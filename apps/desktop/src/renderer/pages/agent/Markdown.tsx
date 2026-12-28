@@ -2,7 +2,7 @@
  * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
  * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
  */
-import { createContext, createElement, memo, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, createElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { FileText } from "lucide-react";
 import { ask } from "../../data/store";
@@ -119,25 +119,17 @@ const blockClass: Record<string, string> = {
   table: "w-full text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
 };
 
-/** How wide words stand on one line, in the size of the letters around them; a little more than they are. Words in backticks have a frame. */
-const wide = (words: string): number => [...words].reduce((sum, letter) => sum + (letter < "\u0250" ? .65 : 1.05), 0);
+/** About how wide words stand on one line, in the size of the letters around them. */
+const wide = (words: string): number => [...words].reduce((sum, letter) => sum + (letter < "\u0250" ? .6 : 1), 0);
 /**
- * The least each column of a table is: as wide as its longest cell, but no more than eight characters, or one long word. Below that the words
- * would stand one to a line, or a number be cut in two; from there on the words go on below, and only a table that is still too wide is dragged.
+ * How the words of a cell may break, by how many they are. A few, a number, and one name stand on one line: the column is then as wide as they
+ * are. More go on below, eight characters to a line at the least; a word is cut in two only where it is long, as a path is.
  */
-function leastOf(tokens: readonly Token[]): number[] {
-  const least: number[] = [];
-  let column = 0;
-  for (const token of tokens) {
-    if (token.type === "tr_open") column = 0;
-    else if (token.type === "inline") {
-      const words = (token.children ?? []).map(child => child.type === "text" ? child.content : child.type === "code_inline" ? `${child.content}  ` : child.type === "image" ? `图：${child.content}` : "").join("");
-      const longest = Math.max(0, ...words.split(/[^\u0021-\u024f]+/).map(wide));
-      least[column] = Math.max(least[column] ?? 0, Math.min(8, wide(words)), Math.min(12, longest));
-      column += 1;
-    }
-  }
-  return least;
+function cellClass(cell: Token | undefined): string {
+  const words = (cell?.children ?? []).map(child => child.content).join("");
+  const longest = Math.max(...words.split(/[^\u0021-\u024f]+/).map(wide));
+  if (wide(words) <= Math.max(8, Math.min(12, longest))) return "whitespace-nowrap";
+  return longest > 12 ? "min-w-[calc(12em+1.5rem)]" : "min-w-[calc(8em+1.5rem)] [overflow-wrap:break-word]";
 }
 
 /** Where a picture can be shown in its place, the page says how; elsewhere only its name is written. */
@@ -168,19 +160,15 @@ function inline(tokens: Token[]): ReactNode[] {
 
 /** The elements of one block's tokens. */
 function elements(tokens: Token[]): ReactNode[] {
-  const stack: Array<{ tag: string; hidden: boolean; start?: number; style?: CSSProperties; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
-  let least: number[] = [];
+  const stack: Array<{ tag: string; hidden: boolean; start?: number; cell?: string; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
   const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
   tokens.forEach((token, index) => {
-    if (token.type === "table_open") least = leastOf(tokens.slice(index, tokens.findIndex((other, at) => at > index && other.type === "table_close")));
-    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {},
-      // With the room at its sides (px-3).
-      ...token.tag === "th" ? { style: { minWidth: `calc(${least.shift() ?? 0}em + 1.5rem)` } } : {}, children: [] });
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, ...token.tag === "th" || token.tag === "td" ? { cell: cellClass(tokens[index + 1]) } : {}, children: [] });
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (!made) return;
       if (made.hidden) { made.children.forEach(put); return; }
-      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start, style: made.style }, ...made.children);
+      const element = createElement(made.tag, { key: index, className: made.cell ? `${blockClass[made.tag]} ${made.cell}` : blockClass[made.tag] || undefined, start: made.start }, ...made.children);
       put(made.tag === "table" ? <div key={index} className={`rounded-lg border border-border ${dragged}`} tabIndex={0}>{element}</div> : element);
     } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
     else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);

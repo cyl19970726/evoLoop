@@ -156,14 +156,14 @@ function workspaceDuration(item:Record<string,unknown>,timings?:{startedAtMs?:un
   return positiveDuration(item.durationMs)??(started!==null&&completed!==null?positiveDuration(completed-started):null);
 }
 /**
- * When it began: as told, beside the item or on it (what tells of its end often has only the end beside it). Told only by its end, it began as
- * long before as it took: whoever shows it adds that time to this.
+ * When it began: as told, beside the item or on it (what tells of its end often has only the end beside it), but no later than as long before its
+ * end as it took: whoever shows it adds that time to this, and where the start was not seen the end is told for it too.
  */
 function beganAt(item:Record<string,unknown>,at:unknown,timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):string|null{
-  const told=iso(timings?.startedAtMs,1)??iso(item.startedAtMs,1);if(told)return told;
+  const told=positiveDuration(timings?.startedAtMs)??positiveDuration(item.startedAtMs);
   const ended=positiveDuration(timings?.completedAtMs??item.completedAtMs),took=positiveDuration(item.durationMs);
-  if(ended!==null&&took!==null&&took<ended)return iso(ended-took,1);
-  return iso(at,1)??iso(item.completedAtMs,1);
+  const latest=ended!==null&&took!==null&&took<ended?ended-took:null;
+  return iso(told!==null&&latest!==null?Math.min(told,latest):told??latest,1)??iso(at,1)??iso(item.completedAtMs,1);
 }
 const toolDetail=(item:Record<string,unknown>):{input:string|null;output:string|null;error:string|null;resources:string[]}=>{
   switch(item.type){

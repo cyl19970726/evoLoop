@@ -70,6 +70,7 @@ test('when a step began: as it is told, on the step itself too, else as long bef
   assert.deepEqual(live({startedAtMs:ended-41_000,completedAtMs:ended}),['2023-11-14T22:13:19.000Z',40_000],'its start is told');
   assert.deepEqual(live({completedAtMs:ended},{...item,startedAtMs:ended-41_000,completedAtMs:ended}),['2023-11-14T22:13:19.000Z',40_000],'its start is told on the item, beside it only the end');
   assert.deepEqual(live({completedAtMs:ended},{...item,startedAtMs:0}),[began,40_000],'nought is no time');
+  assert.deepEqual(live({completedAtMs:ended},{...item,startedAtMs:ended,completedAtMs:ended}),[began,40_000],'its start was not seen, and the end is told for it');
   assert.deepEqual(live({completedAtMs:ended},{...item,durationMs:null}),['2023-11-14T22:14:00.000Z',null],'how long is not known');
   for(const wrapped of [{completedAtMs:ended,item},{startedAtMs:null,completedAtMs:ended,item:{...item,startedAtMs:ended-40_000}}]){
     const reader=fake(method=>method==='thread/read'?meta():method==='thread/items/list'?{data:[{turnId:'turn',...wrapped}],nextCursor:null}:{data:[{id:'turn',status:'completed'}],nextCursor:null});

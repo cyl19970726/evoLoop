@@ -97,15 +97,23 @@ export function duration(ms: number): string {
 /** How long a command has been running, by the whole second. */
 export const elapsed = (since: string, now: number): string => duration(Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000));
 
-/** From the first step's start to the last one's end, so that steps at the same time count once. Null: when one of them was is not known. */
+/** Claude tells of these neither when they were nor how long they took. They are over soon, or their length is not known anywhere. */
+const untold = new Set<StepKind>(["read", "search", "edit", "thought"]);
+/**
+ * From the first step's start to the last one's end, so that steps at the same time count once. Null: it is not known when a step was that may
+ * have taken long, or the group only thought, of which just the beginnings are told.
+ */
 function spent(steps: readonly Step[]): number | null {
-  let from = Infinity, to = -Infinity;
+  let from = Infinity, to = -Infinity, worked = false;
   for (const step of steps) {
-    const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN;
-    if (!Number.isFinite(at)) return null;
-    from = Math.min(from, at); to = Math.max(to, at + (step.kind === "tool" ? step.durationMs ?? 0 : 0));
+    const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN, took = step.kind === "tool" ? step.durationMs : null;
+    if (!Number.isFinite(at)) {
+      if (took === null && untold.has(stepKind(step))) continue;
+      return null;
+    }
+    from = Math.min(from, at); to = Math.max(to, at + (took ?? 0)); worked ||= step.kind === "tool";
   }
-  return to - from;
+  return worked ? to - from : null;
 }
 
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */

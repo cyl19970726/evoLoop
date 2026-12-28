@@ -33,11 +33,21 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(duration(3_600_000), "1 小时");
 });
 
-test("steps at the same time count once in how long a group took, and with a time missing it is not said", () => {
-  const waited = ran("b", 1, "Command", { durationMs: 40_000 }), beside = ran("c", 2, "Command", { durationMs: 40_000 }), untimed = { occurredAt: null };
-  assert.equal(groupSummary([waited, beside], false).words, "跑了 2 条命令，用时 41 秒");
-  assert.equal(groupSummary([ran("a", 1, "Command", untimed), waited, beside], false).words, "跑了 3 条命令");
-  assert.equal(groupSummary([ran("a", 1, "Command", { ...untimed, durationMs: 40_000 })], false).words, "跑了 1 条命令");
+test("steps at the same time count once in how long a group took", () => {
+  const waited = ran("b", 1, "Command", { durationMs: 40_000 }), said = (...steps: Step[]) => groupSummary(steps, false).words;
+  assert.equal(said(waited, ran("c", 2, "Command", { durationMs: 40_000 })), "跑了 2 条命令，用时 41 秒");
+  assert.equal(said(waited, ran("c", 2, "Command", { durationMs: 2_000 })), "跑了 2 条命令，用时 40 秒", "the last to begin is not the last to end");
+});
+
+test("how long a group took is not said where it is not known; what Claude reads, changes and thinks has no time, and the commands beside it have", () => {
+  const untimed = { occurredAt: null, durationMs: null, exitCode: null }, said = (...steps: Step[]) => groupSummary(steps, false).words;
+  const thought = (id: string, second: number | null) => ({ ...common(id, second ?? 0), kind: "reasoning", body: "想", ...second === null ? { occurredAt: null } : {} }) as unknown as Step;
+  const long = ran("b", 1, "Command", { durationMs: 40_000 }), after = ran("d", 50, "Command", { durationMs: 22_000 });
+  assert.equal(said(thought("t", null), long, ran("c", 0, "Read", untimed), ran("e", 0, "Edit", untimed), ran("g", 0, "Grep", untimed), after), "读了 1 个文件，查了 1 次，跑了 2 条命令，改了 1 个文件，用时 1 分 11 秒");
+  for (const name of ["Command", "WebFetch", "Agent"]) assert.doesNotMatch(said(long, ran("c", 0, name, untimed)), /用时/, name);
+  assert.equal(said(ran("a", 1, "Command", { occurredAt: null, durationMs: 40_000 })), "跑了 1 条命令");
+  assert.equal(said(long, ran("c", 0, "Read", { occurredAt: null, durationMs: 9_000 })), "读了 1 个文件，跑了 1 条命令", "it took a while, and nobody knows when");
+  assert.equal(said(thought("t", 1), thought("u", 30)), "想了 2 次");
 });
 
 test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
