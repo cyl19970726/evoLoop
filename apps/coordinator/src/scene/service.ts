@@ -172,10 +172,10 @@ export class SceneService implements TurnStarts {
     if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, passedBy: false });
   }
   onCommandEnded(projectId: string, sessionId: string, itemId: string): void { this.checksOpen.delete(`${sessionId}:${itemId}`); this.emit(projectId, sessionId, ["processes"]); }
-  /** A command of any Session ended; without an exit code it is not known how, which counts only of the latest check there is. */
+  /** A command of any Session ended. Where it is not known how, without an exit code or from the one it has, that counts only of the latest check there is. */
   onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = ""): void {
-    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id);
-    if ((exitCode !== null || own && !own.passedBy) && this.keepCheck(projectId, sessionId, command, exitCode))
+    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), known = exitCode !== null && checkOf(innerCommand(command), exitCode)?.passed != null;
+    if ((known || (own ? !own.passedBy : exitCode !== null)) && this.keepCheck(projectId, sessionId, command, exitCode))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }

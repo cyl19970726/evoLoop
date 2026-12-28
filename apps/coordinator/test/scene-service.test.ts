@@ -264,7 +264,18 @@ test("one left running from before the latest check says nothing over it", async
   run("t6", "serve6", "npm run build && npm run preview"); run("t6", "ls6", "ls", { status: "completed", exitCode: 0 }); over("t6"); assert.deepEqual(await check(), ["npm run build", null], "what is no check does not come after it");
   run("t7", "test7", "npm test"); run("t7", "lint7", "npm run lint"); run("t7", "test7", "npm test", { status: "completed", exitCode: 0 }, false); assert.deepEqual(await check(), ["npm test", true]);
   over("t7"); assert.deepEqual(await check(), ["npm run lint", null], "it began later, though the other ended meanwhile");
+  run("t8", "serve8", "npm run build && npm run preview"); run("t8", "test8", "npm test", { status: "failed", exitCode: 1 }); run("t8", "serve8", "npm run build && npm run preview", { status: "failed", exitCode: 143 }, false);
+  assert.deepEqual(await check(), ["npm test", false], "it was killed: its code does not say which of the two failed");
+  run("t9", "long9", "npm run build"); run("t9", "test9", "npm test", { status: "completed", exitCode: 0 }); run("t9", "long9", "npm run build", { status: "failed", exitCode: 2 }, false); assert.deepEqual(await check(), ["npm run build", false], "how it came out is known, and it ended last");
   assert.equal((w.state.scene as unknown as { checksOpen: Map<string, unknown> }).checksOpen.size, 0, "nothing is kept of a Turn that is over");
+});
+test("a check of one Session says nothing over the one another Session runs", async t => {
+  const other = randomUUID(), trees = new Map<string, string>(), tree = (id: string) => trees.get(id) ?? null;
+  const w = await world(t, undefined, { session: async (_project, id) => tree(id) ? { cwd: tree(id)! } : null, own: (_project, id) => tree(id) ? { worktree: tree(id)!, base: "main" } : null });
+  trees.set(own, w.wt); trees.set(other, `${w.wt}-other`); w.git("worktree", "add", "-q", "-b", "other", trees.get(other)!);
+  const build = { id: "build", type: "commandExecution", command: "npm run build", cwd: trees.get(other) }, test = { id: "test", type: "commandExecution", command: "npm test", cwd: w.wt };
+  w.said("item/started", "t1", build, other); w.said("item/started", "t2", test, own); w.said("item/completed", "t2", { ...test, status: "completed", exitCode: 0 }, own); w.state.scene.onTurn(projectId, other, "t1", false);
+  for (const [id, expected] of [[own, ["npm test", true]], [other, ["npm run build", null]]] as const) { await w.state.scene.uncommitted(trees.get(id)!); const { check } = (await w.get<SceneProcesses>("processes", id)).body; assert.deepEqual([check?.command, check?.passed], expected); }
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };

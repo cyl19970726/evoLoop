@@ -68,9 +68,9 @@ export async function endOf(block: { is_error?: unknown; content?: unknown }, re
   if (block.is_error === true) {
     const code = /^Exit code (\d{1,3})(?:\n|$)/.exec(text), refused = /^<tool_use_error>([\s\S]*?)(?:<\/tool_use_error>)?$/.exec(text);
     if (code) return { state: "failed", exitCode: Number(code[1]), ...keptOutput(ofFailure(text.slice(code[0].length)), words) };
-    // Without a code it is Claude Code that speaks, not the command: a rule, a hook or Claude Code itself kept it from running. Or the owner pressed
-    // stop, and what it then tells the model is of no use to a person.
-    if (/^(?:The user doesn't want to |\[Request interrupted by user)/.test(text)) return { state: "interrupted", exitCode: null, output: null };
+    // Without a code it is Claude Code that speaks, not the command: a rule, a hook or Claude Code itself kept it from running. Or it was stopped, by
+    // the owner or midway, and what it then tells the model is of no use to a person.
+    if (/^(?:The user doesn't want to |\[Request interrupted by user)/.test(text) || (reported as { interrupted?: unknown } | null | undefined)?.interrupted === true) return { state: "interrupted", exitCode: null, output: null };
     return { state: "declined", exitCode: null, output: null, error: firstOf(words.redact(refused?.[1] ?? text), OUTPUT_HEAD_BYTES) };
   }
   const own = reported !== null && typeof reported === "object" ? reported as { stdout?: unknown; stderr?: unknown; interrupted?: unknown; isImage?: unknown; backgroundTaskId?: unknown; returnCodeInterpretation?: unknown; persistedOutputPath?: unknown } : null;

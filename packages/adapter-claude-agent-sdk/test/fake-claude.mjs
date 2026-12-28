@@ -181,6 +181,7 @@ function turn(message) {
     ran("refused", "sleep 600", "<tool_use_error>Blocked: sleep 600</tool_use_error>", true, "Error: Blocked: sleep 600");
     ran("denied", "npm test -- denied", "Permission to use Bash with command npm test -- denied has been denied.", true, "Error: Permission to use Bash");
     ran("hooked", "npm test -- hooked", "PreToolUse:Bash hook error: [hook.sh]: API_KEY=abc not this one", true, "Error: PreToolUse:Bash hook error");
+    ran("aborted", "npm run aborted", "<error>Command was aborted before completion</error>", true, plain("", { interrupted: true }));
     ran("stopped", "npm run build", "The user doesn't want to proceed with this tool use. STOP what you are doing.", true, "User rejected tool use");
     ran("picture", "cat a.png", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], false, plain("data:image/png;base64,AAAA", { isImage: true }));
     ran("long", `cat > a.txt <<'END'\n${"x".repeat(20_000)}\nEND\nwc -c a.txt`, "cut by the program", false, plain(`first line\n${"长".repeat(9_000)}\nlast line`));

@@ -48,7 +48,7 @@ test("an own Session shows the commands Claude ran, how each came out, how long 
     assert.deepEqual(t.steps.filter(step => step.nativeKind === "commandExecution").map(step => [step.nativeItemId, step.state, step.exitCode]), [
       ["passed", "completed", 0], ["broke", "failed", 2], ["silent", "failed", 7],
       // It ended with 1, which nobody says: a 0 would be made up.
-      ["nothing", "completed", null], ["refused", "declined", null], ["denied", "declined", null], ["hooked", "declined", null], ["stopped", "interrupted", null], ["picture", "completed", 0], ["long", "completed", 0], ["huge", "completed", 0], ["lost", "completed", 0],
+      ["nothing", "completed", null], ["refused", "declined", null], ["denied", "declined", null], ["hooked", "declined", null], ["aborted", "interrupted", null], ["stopped", "interrupted", null], ["picture", "completed", 0], ["long", "completed", 0], ["huge", "completed", 0], ["lost", "completed", 0],
       ["short-of-it", "failed", 1], ["more-of-it", "failed", 1], ["chinese-middle", "failed", 1], ["half-quoted", "failed", 1], ["half-key", "failed", 1], ["with-ticks", "failed", 1], ["one-line", "failed", 1], ["chinese", "failed", 1], ["ahead", "completed", 0], ["behind", "completed", 0], ["slow", "completed", 0],
       // Left running as the Turn ended: whether it still does is not known.
       ["served", "unknown", null],
@@ -122,7 +122,7 @@ test("a command shows as it runs, under the identity the history keeps", async (
       method: "item/completed", projectId: t.binding.projectId, sessionId: t.binding.sessionId, threadId: undefined, turnId: t.turn.id,
       item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd, exitCode: 0, status: "completed" } }]);
     assert.deepEqual(t.events.filter(({ method }) => method === "item/completed").map(event => { const { item } = event.params as { item: { id: string; exitCode: number | null } }; return `${item.id} ${item.exitCode}`; }), ["passed 0", "broke 2", "silent 7",
-      "nothing null", "refused null", "denied null", "hooked null", "stopped null", "picture 0", "long 0", "huge 0", "lost 0",
+      "nothing null", "refused null", "denied null", "hooked null", "aborted null", "stopped null", "picture 0", "long 0", "huge 0", "lost 0",
       "short-of-it 1", "more-of-it 1", "chinese-middle 1", "half-quoted 1", "half-key 1", "with-ticks 1", "one-line 1", "chinese 1", "ahead 0", "behind 0", "slow 0", "left null", "early 0", "tested 4"], "one that goes on in the background is not over");
   } finally { await t.close(); }
 });
