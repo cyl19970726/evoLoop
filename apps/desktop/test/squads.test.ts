@@ -36,16 +36,18 @@ test("who belongs together goes by role and Session, not by what they sign with:
   assert.deepEqual([...squadOf(members, alike)], [["a1", "a"], ["a2", "a"], ["a3", "a"], ["b1", "b"]]);
   // What is said to one of them by the third of the squad stays in it.
   const { rows, shared } = heardToday({ day: { owners: {}, said: [{ id: "m1", at: "2026-01-15T01:00:00.000Z", from: "as-a1", sessionId: "s-a2" }, { id: "m2", at: "2026-01-15T01:00:00.000Z", from: "both", sessionId: "s-a1" }] }, members, file: alike, decisions: null, me: "me", since: "2026-01-15T00:00:00.000Z" });
-  assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 1, 0], ["squad:b", 0, 0]]); assert.equal(shared, 1, "whose words those were cannot be told");
+  assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 2, 0], ["squad:b", 0, 0]]); assert.equal(shared, 0, "whose words those were cannot be told, and which squad's they were can");
   const seats = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })], line = (name: string, sessionId: string | null) => ({ name, roleId: "r", actorId: name, sessionId });
   assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, lines: [], leadersHear: null, squads: [squad("a", "甲组", null, ["y"])] })], [["y", "a"]]);
   assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, lines: [], leadersHear: null, squads: [squad("a", "甲组", null, ["y"])] })], [], "which of two seats is not said");
 });
 
 test("what is said from one squad to another, each way by itself, and what is told the lead; the rest is between nobody", () => {
-  const said = (from: string, to: string | null): Heard => ({ id: `${from}-${to}`, at: "2026-01-15T01:00:00.000Z", from, to });
+  const said = (from: string, to: string | null): Heard => ({ id: `${from}-${to}`, at: "2026-01-15T01:00:00.000Z", from, to }), some = (squad: string, to: string | null): Heard => ({ ...said(squad, to), from: null, squad });
   const { pairs, up } = betweenSquads([said("a1", "b1"), said("a2", "b1"), said("b1", "a1"), said("a1", "a2"), said("a2", "lead"), said("b1", "lead"), said("b1", "lead"), said("lead", "a1"), said("solo", "a1"), said("solo", "lead"), said("a1", "solo"), said("a1", null)], squadOf(members, file()), "lead");
   assert.deepEqual(pairs, [{ from: "a", to: "b", count: 2 }, { from: "b", to: "a", count: 1 }]); assert.deepEqual([...up], [["a", 1], ["b", 2]]);
+  // Of several who sign alike only the squad is known: it is said by that squad all the same.
+  const by = betweenSquads([some("b", "a1"), some("b", "b1"), some("b", "lead"), some("b", null), said("b1", "lead")], squadOf(members, file()), "lead"); assert.deepEqual(by.pairs, [{ from: "b", to: "a", count: 1 }]); assert.deepEqual([...by.up], [["b", 2]]);
 });
 
 test("what lies between two squads: handed on by one, for the other to take up", () => {
