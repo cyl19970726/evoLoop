@@ -81,6 +81,8 @@ test("a Role that several seats share is called by the Role, never by the first 
   assert.deepEqual(["s2", "b"].map(id => [rowFor(id, members)?.name, nameOf(id, members)]), [["乙 群助手", "乙 群助手"], ["复盘", "复盘"]]);
   // Of the two, neither is named: the Role is, and nobody is there to open.
   assert.deepEqual([rowFor("a", members), nameOf("a", members)], [undefined, "群助手"]);
+  // A list kept from before has no Role names: still not a number.
+  assert.equal(nameOf("a", members.map(({ roleName: _, ...member }) => member)), "智能体");
   // A Session that no seat holds is nobody's here.
   assert.deepEqual([rowFor("other", members), nameOf("other", members)], [undefined, undefined]);
 });

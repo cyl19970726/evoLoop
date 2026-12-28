@@ -8,6 +8,7 @@ import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { headDate, clockTime } from "../../../shared/day";
 import { listNotes, outsideRow, outsideTroubles, saysNothing } from "../../../shared/outside-schedules";
 import { byPlace, repeats, routineRow, troubles, weekOf } from "../../../shared/schedules";
+import { nameOf, rowFor } from "../../../shared/team";
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
@@ -44,8 +45,8 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
     const owner = definitions?.find(each => each.id === item.id)?.revision.template.owner ?? tasks?.find(task => task.id === item.rootTaskId)?.owner;
     if (!owner) return null;
     // A role with several seats is not put on one of them: it keeps the role's own name.
-    const holders = members.filter(each => each.roleId === owner), member = holders.length === 1 ? holders[0] : members.find(each => each.sessionIds.includes(owner));
-    return { id: member?.id ?? owner, name: owner === me ? "你" : member?.name ?? owner.replace(/^(?:role|agent)-/, "") };
+    const member = rowFor(owner, members);
+    return { id: member?.id ?? owner, name: owner === me ? "你" : nameOf(owner, members) ?? owner.replace(/^(?:role|agent)-/, "") };
   };
 
   /** The one who looks after one outside, as its list says: the team's member of that name where there is one. */
