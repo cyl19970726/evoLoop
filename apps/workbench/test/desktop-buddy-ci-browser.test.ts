@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { test } from "node:test";
-import { modulePath, skip, uuid, sessionId, at, read, step, words, turn, chatOf, open, pages, push, gate, stopped, failedChat, request, decided } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, step, words, turn, chatOf, open, pages, push, gate, stopped, failedChat, request, decided, now } from "./desktop-pages-harness";
 
 const answer = (body: string, state = "completed") => ({ ...words("a", body), role: "assistant", state, occurredAt: at(2), author: { kind: "session", id: "s", label: "开发甲" } });
 const command = { ...step(1), preview: "npm test", state: "running", exitCode: null, durationMs: null };
@@ -140,24 +140,29 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await is(page, "rest", "rest-known");
   });
 
-  await t.test("a stop is on its card, red or yellow, and not said a second time; an older one keeps its dot", async t => {
+  await t.test("a stop is on its card, and not said a second time: a failure stands there with a red dot, one's own stop rests; an older one keeps its dot", async t => {
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await is(page, "stop");
     const talk = talkOf(page);
     assert.equal(await talk.locator("[data-doing]").count(), 0);
     assert.equal(await talk.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 1);
     assert.deepEqual(await moves(page), []);
-    // The dot in its corner, against the colours the page has for the two.
-    const isOf = (on: any, token: string) => on.locator(".buddy circle").evaluate((dot: Element, name: string) => {
-      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = `var(--${name})`;
+    // The dot in its corner, against the colour the page has for it.
+    assert.equal(await page.locator(".buddy circle").evaluate((dot: Element) => {
+      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--danger)";
       const wanted = getComputedStyle(probe).color; probe.remove();
       return getComputedStyle(dot).fill === wanted;
-    }, token);
-    assert.equal(await isOf(page, "danger"), true, "a failure is red");
+    }), true, "a failure is red");
     const mine = await open(t, dist, { chat: chatOf([asked, step(1)], [turn({ state: "interrupted" })], { session: "blocked" }), recovery: { gate: gate("blocked"), hold: null, onWords: true } });
-    await mine.page.getByRole("heading", { name: "停下了" }).waitFor({ timeout: 5_000 });
-    await is(mine.page, "stop", "stop-own");
-    assert.equal(await isOf(mine.page, "warning"), true, "one's own stop is yellow");
+    await mine.page.getByRole("heading", { name: "你让它停下了" }).waitFor({ timeout: 5_000 });
+    await is(mine.page, "rest", "stop-own");
+    assert.equal(await talkOf(mine.page).getByText("做完了", { exact: true }).count(), 0);
+    assert.deepEqual(await moves(mine.page), [], "stopped long before anybody looked");
+    await push(mine.page, "chat", says(chatOf([asked, step(1)], [turn({ id: "t1", state: "running", completedAt: null })], { session: "working" })));
+    await mine.page.locator("[data-doing]").waitFor({ timeout: 3_000 });
+    await push(mine.page, "chat", says(chatOf([asked, step(1)], [turn({ state: "interrupted", completedAt: now() })], { session: "blocked" })));
+    await is(mine.page, "rest", "stop-own-now");
+    assert.deepEqual(await moves(mine.page), ["buddy-breathe", "buddy-doze"], "seen to stop: it settles down");
     // Work goes on after it: that card is history.
     const next = [{ ...words("q2", "接着改", "t2"), occurredAt: at(6) }, { ...command, id: "s9", nativeItemId: "n9", turnId: "t2", occurredAt: at(7) }];
     await push(page, "chat", says(chatOf([...(failedChat() as any).segments[0].entries, ...next], [...(failedChat() as any).segments[0].turns, turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })));

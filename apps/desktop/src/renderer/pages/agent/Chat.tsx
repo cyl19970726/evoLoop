@@ -190,7 +190,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
   // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
   // and how the Session is are read apart, and one can be behind the other.
-  const settled = failure || alone || hold?.state === "resuming" ? rows.filter(row => !(row.kind === "working" && row.state === "done")) : rows;
+  // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.
+  const listed = hold?.state === "resuming" ? null : failure?.plan ?? null;
+  const settled = failure || alone || hold?.state === "resuming" ? rows.filter(row => !(row.kind === "working" && row.state === "done" || row.kind === "record" && row.entry === listed)) : rows;
   const shown = alone ? withHeld(settled) : settled;
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;

@@ -56,12 +56,23 @@ test("a turn that was stopped keeps the last words it said and how many files it
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
 });
 
-test("a turn that failed says so after its last entry, with the steps that did not work", () => {
+test("a turn that was stopped keeps what it was at: the step left open, else the last thing it did; and the last plan it wrote", () => {
+  const off = turn("t1", { state: "interrupted" });
+  const plan = (id: string, second: number, body: string, turnId = "t1") => ({ ...common(id, second, turnId), kind: "plan", label: "Plan", body, state: "running" }) as unknown as WorkspaceEntry;
+  const stop = (entries: WorkspaceEntry[]) => { const row = rowBuilder()([segment(entries, [off])], closed, [], false).at(-1)!; return row.kind === "failure" ? [row.at?.id ?? null, row.plan?.id ?? null] : null; };
+  const listed = plan("p", 1, "1. [inProgress] 改"), open = ran("open", 2, "Command", { state: "unknown", exitCode: null });
+  assert.deepEqual(stop([said("q", 0, "input", "做"), listed, ran("a", 2)]), ["a", "p"]);
+  assert.deepEqual(stop([said("q", 0, "input", "做"), ran("a", 2), said("r", 3, "assistant", "好了，正在")]), ["r", null]);
+  // It went on talking while a command ran: that command is what was left in the middle.
+  assert.deepEqual(stop([said("q", 0, "input", "做"), open, said("r", 3, "assistant", "等它跑完")]), ["open", null]);
+  // A plan of words only lists nothing, and one of another turn is not this one's.
+  assert.deepEqual(stop([plan("old", 0, "1. [pending] 旧的", "t0"), said("q", 0, "input", "做"), listed, plan("w", 2, "一段话")]), [null, "p"]);
+});
+
+test("a turn that failed says so after its last entry", () => {
   const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" } as unknown as WorkspaceTurn["failure"];
   const rows = rowBuilder()([segment([said("q", 0, "input", "做"), ran("a", 1), ran("b", 2, "Command", { exitCode: 1 })], [turn("t1", { state: "failed", failure })])], closed, [], true);
   assert.deepEqual(ids(rows), ["q", "steps:a", "failure:t1"]);
-  const last = rows.at(-1)!;
-  assert.equal(last.kind === "failure" && last.tried.map(step => step.id).join(), "b");
 });
 
 test("a change of the main session is marked, and an answer to a choice sits where it was given", () => {

@@ -119,20 +119,25 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     }
   });
 
-  await t.test("one's own stop: how far it had got, by its last words and what it changed; no command; and the button says go on", async t => {
-    const said = { ...words("a", "看过三处写法。\n\n接着把 **导出** 那一处改成一次写完。"), role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } };
-    const edit = { ...step(2), nativeKind: "fileChange", name: "File change", preview: "2 个文件", exitCode: null, files: ["src/export.ts", "src/save.ts"].map(path => ({ path, kind: "update", added: 3, removed: 1 })), changeTotals: { files: 2, added: 6, removed: 2 } };
-    const missed = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
-    const chat = chatOf([words("q", "把导出跑过"), said, missed, edit], [turn({ state: "interrupted" })], { session: "blocked" });
-    const { page, sent } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
-    await card(page).getByRole("heading", { name: "停下了", exact: true }).waitFor({ timeout: 5_000 });
-    await card(page).getByText("接着把 导出 那一处改成一次写完。", { exact: true }).waitFor({ timeout: 3_000 });
-    assert.equal(await card(page).getByText(/cat notes/).count(), 0, "no command on the card");
-    assert.equal(await card(page).getByRole("list").count(), 0);
+  const theirs = { role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } };
+  const edit = (n: number, paths: string[], more: Record<string, unknown> = {}) => ({ ...step(n), nativeKind: "fileChange", name: "File change", preview: `${paths.length} 个文件`, exitCode: null, files: paths.map(path => ({ path, kind: "update", added: 3, removed: 1 })), changeTotals: { files: paths.length, added: 6, removed: 2 }, ...more });
+  const missed = { ...step(1), nativeKind: "commandExecution", preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
+  const plan = (...steps: string[]) => ({ ...step(9), id: "plan:t1", nativeItemId: null, nativeKind: "turnPlanUpdated", kind: "plan", label: "Plan", body: steps.map((each, index) => `${index + 1}. ${each}`).join("\n"), state: "running" });
+  const lines = (page: any) => card(page).getByRole("list", { name: "做到哪了" }).getByRole("listitem").evaluateAll((items: Element[]) => items.map(item => [item.querySelector("[role=img]")!.getAttribute("aria-label"), ...[...item.querySelectorAll("p")].map(line => line.textContent)]));
+  const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_STOP_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_STOP_SHOTS}/${name}.png` }); } };
+
+  await t.test("one's own stop: what it had listed, ticked as far as it got; where it stopped; the files it changed; no command; and the button says go on", async t => {
+    const entries = [words("q", "订单页加一个打印版，A4 横着放"), plan("[completed] 纸面排成 A4 横版", "[inProgress] 加打印按钮", "[pending] 核对打印出来的样子"), { ...words("a", "先把纸面排成 A4 横版，再加打印按钮。"), ...theirs }, missed, edit(2, ["shop/print.css"]), edit(3, ["shop/pages/orders.html"], { state: "unknown" })];
+    const { page, sent } = await open(t, dist, { chat: chatOf(entries, [turn({ state: "interrupted", diffSummary: { filesChanged: 2, added: 6, removed: 2, truncated: false } })], { session: "blocked" }), recovery: { gate: gate("blocked"), hold: null, onWords: true } });
+    await card(page).getByRole("heading", { name: "你让它停下了", exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await lines(page), [["做完了", "纸面排成 A4 横版"], ["停在这里", "加打印按钮", "停在改 orders.html，可能只改了一半"], ["还没做", "核对打印出来的样子"]]);
+    assert.equal(await card(page).getByText(/cat notes|shop\/|先把纸面/).count(), 0, "no command, no path, and not again what stands above");
+    const conversation = page.getByRole("region", { name: "对话" }), listed = conversation.getByRole("region", { name: "计划" });
+    assert.equal(await listed.count(), 0, "its list is on the card only");
     // In the folded line a step that did not come off is of the colour of the words beside it.
     const folded = page.getByRole("button", { name: /1 步没成/ });
     assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 1);
-    if (process.env.EVOLOOP_STOP_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_STOP_SHOTS}/own-stop.png` }); }
+    await shot(page, "own-stop");
     await card(page).getByRole("button", { name: "改了 2 个文件" }).click();
     await page.getByRole("tab", { name: /改动/ }).and(page.locator("[aria-selected=true]")).waitFor({ timeout: 3_000 });
     await inCard(page);
@@ -141,6 +146,54 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map(said => said.content), [goOn]);
     assert.equal((await sent("command.run")).length, 0, "nothing is released");
+    // It goes on: that card is history, one line, and the list stands in the conversation again.
+    const next = [{ ...words("q2", goOn, "t2"), occurredAt: at(6) }, { ...step(8, "t2"), state: "running", exitCode: null, occurredAt: at(7) }];
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...entries, ...next], [turn({ state: "interrupted" }), turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })) });
+    await listed.waitFor({ timeout: 3_000 });
+    assert.equal((await card(page).innerText()).trim(), "这一轮没做完就中断了");
+  });
+
+  await t.test("one's own stop with nothing listed: the last it said and where it stopped, and nothing made up of what is left", async t => {
+    const chat = chatOf([words("q", "贺卡上的字太浅了，换深一点"), { ...words("a", "看过了。\n\n颜色换成**深绿**了，正在看印出来清不清楚。"), ...theirs }, edit(2, ["shop/card.css"]), { ...step(3), nativeKind: "commandExecution", preview: "node print.mjs", state: "unknown", exitCode: null }], [turn({ state: "interrupted" })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
+    await card(page).getByRole("heading", { name: "你让它停下了", exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await lines(page), [["停在这里", "颜色换成深绿了，正在看印出来清不清楚。", "停在跑一条命令，没跑完"]]);
+    await card(page).getByRole("button", { name: "改了 1 个文件" }).waitFor({ timeout: 3_000 });
+    await shot(page, "own-stop-no-list");
+  });
+
+  const totals = () => chatOf([words("q", "把上个月的订单按花种算个总数"), plan("[completed] 读上个月的订单", "[inProgress] 按花种归类", "[pending] 算总数", "[pending] 跟账本对一遍"), { ...words("a", "订单读完了，正在按花种归类。"), ...theirs }, missed, edit(2, ["report/total-by-flower.csv"], { state: "unknown" })],
+    [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+  await t.test("the connection broke: why, how far it had got, and the model's own words for whoever asks", async t => {
+    const { page } = await open(t, dist, { chat: totals(), recovery: { gate: null, hold: null } });
+    await card(page).getByRole("heading", { name: "连不上模型", exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await lines(page)).map(line => line[0]), ["做完了", "停在这里", "还没做", "还没做"]);
+    for (const name of ["接着做", "换一种办法", "改了 1 个文件"]) await card(page).getByRole("button", { name, exact: true }).waitFor({ timeout: 3_000 });
+    await shot(page, "broke-off");
+    const more = card(page).getByRole("button", { name: "看详情" });
+    assert.equal(await card(page).getByText("stream disconnected").count(), 0);
+    await more.click(); await card(page).getByText("stream disconnected").waitFor({ timeout: 3_000 });
+    assert.equal(await more.getAttribute("aria-expanded"), "true");
+    await more.click(); await card(page).getByText("stream disconnected").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("out of quota: what to do, and no button; once there is quota again the button is there, as the card said", async t => {
+    const { page } = await open(t, dist, { chat: totals(), recovery: held({ code: "PROVIDER_HELD", canRelease: false, pausedFor: "quota" }) });
+    await card(page).getByRole("heading", { name: "额度用完了", exact: true }).waitFor({ timeout: 5_000 });
+    await card(page).getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 3_000 });
+    for (const name of ["接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name, exact: true }).count(), 0, name);
+    assert.equal((await lines(page)).length, 4);
+    await shot(page, "no-quota");
+    await push(page, recoveryKey, read(held({})));
+    await inCard(page);
+    assert.equal(await card(page).getByText(/等额度恢复/).count(), 0);
+  });
+
+  await t.test("on its way back it is not said to have stopped anywhere: its list stays where it was in the conversation", async t => {
+    const { page } = await open(t, dist, { chat: totals(), recovery: held({ canRelease: false, recovers: true }) });
+    await card(page).getByRole("heading", { name: "正在接上" }).waitFor({ timeout: 5_000 });
+    assert.equal(await card(page).getByRole("list").count(), 0);
+    await page.getByRole("region", { name: "对话" }).getByRole("region", { name: "计划" }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("an old service: the button stands there, takes no press, and says why to the keyboard too", async t => {

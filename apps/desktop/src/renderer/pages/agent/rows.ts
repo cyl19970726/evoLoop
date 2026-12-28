@@ -10,6 +10,7 @@ import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRec
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { lastWords } from "../../../shared/docs";
+import { planOf } from "./plan";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -57,9 +58,12 @@ export function stepTarget(step: Step): string {
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
+/** Nothing says that it ended: it may have been left in the middle. */
+export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
+/** The files a change names; "" for one the service keeps back. */
+export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
 /** The files a Turn changed: as many as the service counted, else those its steps name and that went in. */
-const changedBy = (turn: WorkspaceTurn, steps: readonly Step[]): number => turn.diffSummary?.filesChanged
-  ?? new Set(steps.filter(step => !failed(step)).flatMap(step => step.kind === "tool" && step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [])).size;
+const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => turn.diffSummary?.filesChanged ?? new Set(steps.filter(step => !failed(step)).flatMap(filesOf)).size;
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -189,8 +193,9 @@ export type Row =
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
-  /** `said`: the last line of what it said before it stopped; "" for none. `changed`: how many files the Turn changed. */
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null; said: string; changed: number }
+  /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
+   * `changed`: how many files the Turn changed. */
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -316,10 +321,12 @@ export function rowBuilder() {
           const turn = turns.get(entry.turnId);
           if (turn && badly(turn)) {
             flush();
-            const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
-            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null,
-              said: lastWords(segment.entries.findLast((item): item is WorkspaceMessage => item.turnId === turn.id && item.kind === "message" && item.role === "assistant" && !!item.body.trim())?.body ?? ""),
-              changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
+            const its = segment.entries.filter(item => item.turnId === turn.id), done = its.filter(item => item.kind === "tool"), last = done.at(-1) ?? null;
+            const words = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
+            // A step left open is what was cut off, also where it went on talking meanwhile.
+            const at = last && unfinished(last) ? last : its.findLast(item => item.kind === "tool" || item.kind === "reasoning" || item.kind === "message" && item.role === "assistant") ?? null;
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
+              said: lastWords(words.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });

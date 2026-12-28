@@ -1,0 +1,39 @@
+/** What the card of a stop says under its title: what was done, where it stopped and what is left, by what the agent had listed itself. */
+import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
+import { planOf } from "./plan";
+import { failed, filesOf, stepKind, unfinished, type Step, type StepKind } from "./rows";
+
+/** Where it stopped, in a sentence round the name of a file. */
+export interface Place { before: string; file: string | null; after: string }
+/** `here` with no words: where it stopped is all there is to say. */
+export interface StopLine { state: "done" | "here" | "left"; words: string; at: Place | null }
+
+const verbs: Record<StepKind, [verb: string, what: string]> = { read: ["读", "文件"], search: ["查", "文件"], edit: ["改", "文件"], command: ["跑", "一条命令"], web: ["搜", "网页"], tool: ["用", "一个工具"], thought: ["想", "下一步"] };
+
+const nameOf = (path: string): string => { const name = path.replace(/\/+$/, "").split("/").at(-1)!; return name === "." || name === ".." ? "" : name; };
+/** The file a step was at, by its name only, and how many there were. Of a command nothing is read: what it reads or looks through, the service names beside it. */
+function fileOf(step: Step, kind: StepKind): { name: string; count: number } {
+  if (step.kind !== "tool") return { name: "", count: 0 };
+  const paths = kind === "edit" ? filesOf(step) : kind === "read" || kind === "search" ? [...step.summary.matchAll(/(?:Read file|List files in|Search in) ([^,]+)/g)].map(match => match[1]!) : [];
+  return { name: paths.map(nameOf).find(Boolean) ?? "", count: Math.max(paths.length, kind === "edit" ? step.changeTotals?.files ?? 0 : 0) };
+}
+
+/** `entry`: what it was at when it stopped. No command is written: it says nothing to the person, and stands in the steps above. */
+export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
+  if (!entry) return null;
+  if (entry.kind === "message") return { before: "停在写回答", file: null, after: "" };
+  if (entry.kind !== "tool") return { before: "停在想下一步", file: null, after: "" };
+  const kind = stepKind(entry), [verb, what] = verbs[kind], { name, count } = fileOf(entry, kind);
+  const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !failed(entry) && !unfinished(entry);
+  const tail = failed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
+  return { before: `停在${verb}${over ? "完" : ""}${name ? "" : what}`, file: name || null, after: more + (name ? tail : tail.trimStart()) };
+}
+
+/** `plan`: what it had listed, null for nothing. Without a list there is the last it `said`, and what is left is not made up; with one that stands above already. */
+export function stopLines(plan: string | null, said: string, at: Place | null): StopLine[] {
+  const steps = plan === null ? [] : planOf(plan).steps;
+  if (!steps.length) return said || at ? [{ state: "here", words: said, at }] : [];
+  const marked = steps.findIndex(step => step.state === "inProgress"), here = marked < 0 ? steps.findIndex(step => step.state !== "completed") : marked;
+  const lines = steps.map((step, index): StopLine => index === here ? { state: "here", words: step.words, at } : { state: step.state === "completed" ? "done" : "left", words: step.words, at: null });
+  return here < 0 && at ? [...lines, { state: "here", words: "", at }] : lines;
+}
