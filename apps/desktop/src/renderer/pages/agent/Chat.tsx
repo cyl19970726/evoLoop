@@ -23,7 +23,7 @@ import { Media } from "./Media";
 import { WayIcon } from "./HowToSend";
 import { useRise } from "./rise";
 import { Standing, usePlaces } from "./Standing";
-import { inLine } from "./where";
+import { waitLine } from "./where";
 import { useStop } from "./useStop";
 import { Troubles } from "./Troubles";
 import { Said } from "./Said";
@@ -344,10 +344,10 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   const going = state === "sending" || unsaid && !waits;
   // What waits says its place in line.
   const inQueue = !going && state === "waiting" && !halting;
-  const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送"
-    : `${going ? sendStates.sending : state === "waiting" ? inLine(places.get(messageId)) : sendStates[state]}${why && state !== "waiting" ? `：${why}` : ""}`;
-  // Why it waits is said on hover, and to a reader of the screen: the line says where it stands.
-  const hover = state === "waiting" && !halting ? why || undefined : undefined;
+  const line = waitLine(places.get(messageId), message.error?.code, why);
+  const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送" : going ? sendStates.sending
+    : state === "waiting" ? line.said : `${sendStates[state]}${why ? `：${why}` : ""}`;
+  const hover = state === "waiting" && !halting ? line.unsaid || undefined : undefined;
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
