@@ -12,7 +12,7 @@ const serviceInstructions = (start: string) => `要给人看的服务，${start}
 /** What an own Session that writes in a repository is told about the services it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const SERVICE_INSTRUCTIONS = serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。");
 /** One on Claude: each Turn is a process of its own there, and what its shell tool holds, in the background too, ends with it a few seconds after the Turn. */
-export const CLAUDE_SERVICE_INSTRUCTIONS = serviceInstructions("用 `nohup 命令 >日志文件 2>&1 &` 开，日志放到系统临时目录，不要写进仓库。不要让命令占着工具，也不要用工具自己的后台（`run_in_background`）：那两种你这一轮说完几秒，服务就跟着停了。");
+export const CLAUDE_SERVICE_INSTRUCTIONS = serviceInstructions("用 `nohup 命令 >日志文件 2>&1 &` 开，日志放到系统临时目录，文件名带上端口号，不要写进仓库。不要让命令占着工具，也不要用工具自己的后台（`run_in_background`）：那两种你这一轮说完几秒，服务就跟着停了。");
 
 /**
  * The own Sessions that may still run something, as this process last wrote them. The configuration is composed from it
