@@ -586,6 +586,57 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByRole("textbox", { name: "第一句话" }).inputValue(), "");
   });
 
+  await t.test("how hard to think is picked under the models where the service lists the steps, is remembered, and goes with the request", async t => {
+    const stepped = read({ ...offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]).data, models: [
+      { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+      { model: "n", name: "另一个模型", runtime: "codex", default: false, efforts: ["low", "medium"], defaultEffort: "low" }] });
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...starting, "resource:ownOptions": stepped } });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    const trigger = page.getByRole("button", { name: /^模型：/ }), says = async () => (await trigger.innerText()).replace(/\s+/g, " ").trim();
+    const steps = () => page.getByRole("menuitemradio").evaluateAll((parts: HTMLElement[]) => parts.map(part => `${part.innerText.trim()}${part.getAttribute("aria-checked") === "true" ? "*" : ""}`));
+    const pick = async (role: "menuitem" | "menuitemradio", name: string) => { await trigger.click(); await page.getByRole(role, { name, exact: true }).click(); await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 }); };
+    await page.getByRole("textbox", { name: "第一句话" }).fill("金额换行了，修一下");
+    // Nothing picked yet: the model's own step is the one lit, and said.
+    assert.match(await says(), /示例模型 中$/);
+    await trigger.click();
+    await page.getByText("想多深").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await steps(), ["低", "中*", "高"]);
+    await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "第一句话", undefined, { timeout: 5_000 });
+    assert.match(await says(), /示例模型 高$/);
+    // A model that does not take the step goes back to its own; the pick is still there for one that does.
+    await pick("menuitem", "另一个模型");
+    assert.match(await says(), /另一个模型 低$/);
+    await trigger.click();
+    assert.deepEqual(await steps(), ["低*", "中"]);
+    await page.keyboard.press("Escape");
+    await pick("menuitem", "示例模型");
+    assert.match(await says(), /示例模型 高$/);
+    await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    const { create } = (await sent("own.create"))[0];
+    assert.deepEqual([create.model, create.effort], ["m", "high"]);
+    await page.keyboard.press("Meta+n");
+    await trigger.waitFor({ timeout: 5_000 });
+    assert.match(await says(), /示例模型 高$/);
+  });
+
+  await t.test("a service that lists no steps gets none drawn and none sent", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("textbox", { name: "第一句话" }).fill("金额换行了，修一下");
+    await page.getByRole("button", { name: "模型：示例模型" }).click();
+    await page.getByRole("menuitem", { name: "另一个模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("想多深").count(), 0);
+    assert.equal(await page.getByRole("menuitemradio").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    assert.equal("effort" in (await sent("own.create"))[0].create, false);
+  });
+
   await t.test("a model chosen in its menu, then Enter at once: the words go", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
     await making(page);
