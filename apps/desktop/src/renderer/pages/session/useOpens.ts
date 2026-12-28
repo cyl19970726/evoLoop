@@ -36,11 +36,13 @@ const again = [2_000, 6_000];
 /** The cursor is on the right half, in its terminal or in a box of one of its tabs: turning away would take that from under their fingers. */
 export const typingOnTheRight = (): boolean => !!document.activeElement?.closest('.xterm, [role="tabpanel"] :is(input, textarea, [contenteditable])');
 
-export function useOpensPreview({ session, chat, ready, showing, held, open }: { session: OwnSession; chat: Snapshot<ChatView>;
+export function useOpensPreview({ session, chat, ready, showing, narrow, held, open }: { session: OwnSession; chat: Snapshot<ChatView>;
   /** How the right half was left has been read: nothing is put over it before. */
   ready: boolean;
   /** The preview is on screen. */
   showing: boolean;
+  /** The two sides are one row of tabs: one that is not up is not turned to, only marked. */
+  narrow: boolean;
   /** An element is being picked in it, or one is picked and not yet sent: its page is not taken from under it. */
   held: boolean;
   open(address: Address): void }) {
@@ -49,8 +51,8 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const pending = useSyncExternalStore(subscribe, () => memory.get(key)?.pending ?? null);
   /** Been to this page before in this window, and not looked at it since coming back. */
   const returning = useRef(memory.has(key));
-  const now = useRef({ showing, held, open, gone: false, services: processes?.services ?? [] });
-  Object.assign(now.current, { showing, held, open, services: processes?.services ?? [] });
+  const now = useRef({ showing, narrow, held, open, gone: false, services: processes?.services ?? [] });
+  Object.assign(now.current, { showing, narrow, held, open, services: processes?.services ?? [] });
   /** The application has said how the page stands: nothing waiting is put over it before that is known. */
   const [known, setKnown] = useState(false);
   /** What the application says of the page the preview shows. */
@@ -66,15 +68,15 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   }, [key]);
   // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it. Found on it when they come back to
   // the page is not coming to it: what they typed there is still in it.
-  const was = useRef(showing);
+  const was = useRef(showing), wasNarrow = useRef(narrow);
   useEffect(() => {
-    // Coming to it is asking for what was found. One they have stayed on and used is not turned.
-    const stayed = was.current && showing; was.current = showing;
+    // Coming to it is asking for what was found. One they have stayed on and used is not turned, nor one a window widened shows again.
+    const stayed = (was.current || wasNarrow.current !== narrow) && showing; was.current = showing; wasNarrow.current = narrow;
     const kept = memory.get(key);
     if (!ready || !known || !showing || held || !pending || !kept || stayed && used()) return;
     keep(kept, null);
     now.current.open(pending);
-  }, [ready, known, showing, held, pending, key]);
+  }, [ready, known, showing, narrow, held, pending, key]);
 
   useEffect(() => {
     if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
@@ -108,6 +110,11 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     void showFile(kept, latest.id, mine, !!latest.diffSummary?.filesChanged);
   }, [ready, offline, chat.freshness, chat.data, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Turning to the preview now would take something from under them, or, narrowed, cover what they are looking at. */
+  const busy = () => {
+    const { showing, narrow, held, gone } = now.current;
+    return gone || held || (showing ? used() : narrow || typingOnTheRight());
+  };
   const act = async (kept: Kept, found: Found[], turn: string | null) => {
     const chosen = kept.chosen;
     for (const { from, addresses } of found) {
@@ -118,8 +125,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
         if (page) {
-          const { showing, held, gone } = now.current;
-          const what = take(kept.watched, from, page, gone || held || (showing ? used() : typingOnTheRight()));
+          const what = take(kept.watched, from, page, busy());
           if (what === "open") { keep(kept, null); now.current.open(page); }
           else if (what === "mark") keep(kept, onIt(page) ? null : page);
           break;
@@ -154,8 +160,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
-    const { showing, held, gone } = now.current;
-    const what = take(kept.watched, "file", page, gone || held || (showing ? used() : typingOnTheRight()));
+    const what = take(kept.watched, "file", page, busy());
     if (what === "open") { keep(kept, null); now.current.open(page); }
     else if (what === "mark") keep(kept, onIt(page) ? null : page);
   };

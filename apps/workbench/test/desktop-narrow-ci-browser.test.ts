@@ -119,6 +119,21 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === 3000), undefined, { timeout: 5_000 });
   });
 
+  await t.test("narrowed and widened again, a page they typed in is still the one there", async t => {
+    const { page, sent } = await entered(t, 1280, { tab: "preview" }, [], listening([3000, -30]));
+    const before = Date.now() - 30_000;
+    await push(page, "preview", { ...own.preview, port: 3000, loadedAt: before, usedAt: before, typedAt: before });
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    await page.setViewportSize({ width: 760, height: 640 });
+    await tab(page, "对话", true).waitFor({ timeout: 5_000 });
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("an address pressed in the conversation turns to the preview", async t => {
     const { page, sent } = await entered(t, 760, {}, [reply("开着：http://localhost:3000/")], listening([3000, -30]));
     await page.getByRole("button", { name: /localhost:3000/ }).or(page.getByRole("link", { name: /localhost:3000/ })).first().click();
