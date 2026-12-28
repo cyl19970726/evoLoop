@@ -44,7 +44,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     assert.equal(await dot.evaluate((element: any) => element.kept), true);
   });
 
-  await t.test("asked and not answered, or with no connection: no line", async t => {
+  await t.test("with no connection: no line", async t => {
     const { page } = await open(t, dist, { chat: busy(tool("c", "npm test")) });
     const dot = page.getByRole("region", { name: "对话" }).locator(".buddy");
     await dot.waitFor({ timeout: 3_000 });

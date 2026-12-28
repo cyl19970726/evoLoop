@@ -27,8 +27,8 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await page.locator(`.buddy[data-mood=${mood}]`).waitFor({ timeout: 3_000 });
     assert.equal(await page.locator(".buddy").count(), 1, `${mood}: one, and no other`);
     if (!shots) return;
-    // The page and the card have come into view.
-    await page.waitForFunction(() => document.getAnimations().every(item => String((item as CSSAnimation).animationName).startsWith("buddy-")), undefined, { timeout: 3_000 });
+    // The page and the card have come into view: what is left moving goes on for good, or is 环环.
+    await page.waitForFunction(() => document.getAnimations().every(item => item.effect?.getComputedTiming().iterations === Infinity || String((item as CSSAnimation).animationName).startsWith("buddy-")), undefined, { timeout: 3_000 });
     await page.screenshot({ path: `${shots}/${shot}.png` });
   };
 
@@ -48,6 +48,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await talk.getByRole("button", { name: /跑了 1 条命令/ }).click();
     await push(page, "chat", says(busy(step(1), answer("改", "running"))));
     await is(page, "think", "write");
+    assert.deepEqual(await moves(page), ["agent-pulse", "buddy-dot", "buddy-look"], "but for the mark where it is writing");
     assert.equal(await line.evaluate((element: any) => element.kept), true);
     await push(page, "chat", says(done()));
     await is(page, "rest");
@@ -97,6 +98,38 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await is(page, "work", "asks-and-works");
     await push(page, "chat", says(done()));
     await is(page, "wait", "wait-idle");
+  });
+
+  await t.test("it asks in the Turn that set a stopped Session going again, whose gate is not open yet: the hand is up all the same", async t => {
+    for (const phase of ["message_pending", "reworking"]) {
+      const { page } = await open(t, dist, { chat: busy(command), recovery: { gate: gate(phase), hold: null } });
+      await page.locator(".buddy").waitFor();
+      await push(page, "resource:decisions", asking(question));
+      await is(page, "wait", `wait-${phase}`);
+      await talkOf(page).getByText("等你定", { exact: true }).waitFor({ timeout: 3_000 });
+    }
+  });
+
+  await t.test("done, and then held or on its way back: not said to be done as well", async t => {
+    const { page } = await open(t, dist, { chat: done() }), recovery = `resource:recovery:${sessionId}`;
+    await is(page, "rest", "rest-before");
+    await push(page, recovery, read(stopped(true)));
+    await is(page, "stop", "held");
+    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+    await push(page, recovery, read({ gate: gate("retrying"), hold: null }));
+    await page.locator(".buddy").waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+    await push(page, recovery, read({ gate: null, hold: null }));
+    await is(page, "rest", "rest-after");
+  });
+
+  await t.test("what waits for the person is only known from before: not said to be done until the service has said that nothing does", async t => {
+    const before = { ...asking(), freshness: "checking" };
+    const { page } = await open(t, dist, { chat: done(), resources: { "resource:decisions": before } });
+    await talkOf(page).getByText("改好了，测试都过。").waitFor({ timeout: 5_000 });
+    assert.equal(await page.locator(".buddy").count(), 0);
+    await push(page, "resource:decisions", asking());
+    await is(page, "rest", "rest-known");
   });
 
   await t.test("a stop is on its card, red or yellow, and not said a second time; an older one keeps its dot", async t => {

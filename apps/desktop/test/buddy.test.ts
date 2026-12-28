@@ -24,7 +24,7 @@ test("each mood is a drawing of its own, of one size, that a reader of screens p
     assert.match(markup, /^<svg width="28" height="28" viewBox="0 0 64 64"[^>]* aria-hidden="true" data-mood="\w+" class="buddy /, mood);
     assert.deepEqual(moving(markup), moods[mood], `${mood}: what moves`);
     assert.doesNotMatch(markup, /<style|<text|#[0-9a-f]{6}/i, `${mood}: no style sheet, words or colours of its own`);
-    return markup.replace(/buddy(?!-)\w+/g, "");
+    return markup.replace(/ data-mood="\w+"/, "").replace(/buddy(?!-)\w+/g, "");
   });
   assert.equal(new Set(all).size, 5);
   assert.match(draw("wait"), /cx="61"[^>]*var\(--warning\)/, "what it holds up is yellow: a person is to act");
