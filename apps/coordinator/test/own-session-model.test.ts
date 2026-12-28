@@ -94,8 +94,9 @@ test("changed again before the last one answered: what it goes back to is still 
   const last = { model: "b", effort: "high" };
   const waiting = recordWith({ model: "b", modelName: "乙", effort: "high", modelChange: change() });
   assert.deepEqual((await after(recordWith(), now({ begun: false }))).modelChange, { from: A, to: { ...B, name: "b" }, at, refused: null });
-  assert.deepEqual((await after(waiting, now({ model: "c", effort: null }))).modelChange!.from, A); assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, running: true } }))).modelChange!.from, A, "a Turn that runs has not answered yet");
-  assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, running: false } }))).modelChange!.from, B);
+  assert.deepEqual((await after(waiting, now({ model: "c", effort: null }))).modelChange!.from, A); assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, state: "running" } }))).modelChange!.from, A, "a Turn that runs has not answered yet");
+  assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, state: "completed" } }))).modelChange!.from, B);
+  assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, state: "failed" } }))).modelChange!.from, A);
   assert.equal((await after(waiting, now({ model: "a", effort: null }))).modelChange, null);
 });
 
