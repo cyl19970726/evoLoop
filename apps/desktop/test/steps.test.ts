@@ -604,4 +604,9 @@ test("a Task a Session of one's own took without being given it is not said to s
   const seen = (working: boolean) => { const flow = flowOf([{ id: "a", title: "甲", at: back }], [], { ...known, map: place(working), stands: id => id === "role-dev" }, now); const item = [...flow.long, ...flow.fine, ...flow.rest][0]!; return [!!item.halted, item.by]; };
   assert.deepEqual(seen(false), [true, "role-dev"], "nobody is at it, and whose it is stands still");
   assert.deepEqual(seen(true), [false, null], "at work, and nobody given it: a Session of a person's own has it");
+  // At work by the Turns of the day, and not by the goal map: of who has it by its role, or of who tries it. That is no Session of one's own.
+  const line = (at: ReturnType<typeof standsAt>, more: Partial<Known>) => { const flow = flowOf([{ id: "a", title: "甲", at }], [], { ...known, map: place(false), ...more }, now); const item = [...flow.long, ...flow.fine, ...flow.rest][0]!; return [item.going, item.by]; };
+  assert.deepEqual(line(back, { made: new Set(["a"]) }), [true, "role-dev"], "who has it by their role is making it again");
+  const tried = standsAt(row("awaiting_acceptance", { delivery: handed(), assignment: null, responsible: { kind: "consumer", id: "role-try", label: "" } }));
+  assert.deepEqual(line(tried, { tried: new Set(["a"]) }), [true, "role-try"], "who tries it stays named, though nobody is given it");
 });
