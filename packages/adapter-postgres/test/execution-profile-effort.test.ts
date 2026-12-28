@@ -6,6 +6,8 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import type { Principal } from "@evoloop/contracts";
+import { SessionMessageService } from "@evoloop/core/session-messages";
+import { PgDirectInputs } from "../src/direct-input.ts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -47,9 +49,9 @@ async function apply(command: Record<string, unknown>) {
   assert.equal(result.status, "applied", JSON.stringify(result));
   return result as { revisionId?: string };
 }
-async function newSession() {
+async function newSession(sandbox = "danger-full-access") {
   const sessionId = randomUUID();
-  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd: "/tmp/effort", authorizationScope: "project", model: "deepseek/deepseek-flash", sandbox: "danger-full-access", approvalPolicy: "never" });
+  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd: "/tmp/effort", authorizationScope: "project", model: "deepseek/deepseek-flash", sandbox, approvalPolicy: "never" });
   await runtime.beginSessionCreate(p, sessionId);
   const saved = (await uow.read(p, r => r.getRuntimeSession(sessionId)))!;
   const thread = randomUUID();
@@ -176,6 +178,47 @@ test("changed while a Turn runs: that Turn keeps what it was sent with, the next
   assert.deepEqual((await seen(sessionId)).earlier, [flash], "its end is not a Turn begun with the new one");
   const { sent } = await turnOf(sessionId); assert.deepEqual([sent.model, sent.reasoningEffort], [pro, "low"]);
   assert.deepEqual((await seen(sessionId)).earlier, []);
+});
+
+test("changed while words are on their way to the engine: they are not taken up under the profile that was read before, and wait for the new one", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession(); await turnOf(sessionId);
+  const read = (await profileOf(sessionId)).executionProfile!.revision.revisionId, fingerprint = "a".repeat(64);
+  const messages = new SessionMessageService({ ...base, grantFor: async (item, session) => ({ projectId: p, sessionId: session.id, senderActorId: item.senderActorId, receiverActorId: "worker", receiverRoleId: role, cwd: session.cwd, maxTurns: 9, enabled: true }) });
+  const messageId = randomUUID(), at = new Date().toISOString();
+  await uow.transaction(p, tx => tx.sessionMessages!.insertSessionMessage({ projectId: p, id: messageId, operationId: randomUUID(), target: { kind: "owned", sessionId }, senderActorId: "person", content: "go on", context: null, replyToMessageId: null,
+    state: "queued", version: 1, blockedReason: null, readReceipt: null, createdAt: at, updatedAt: at }));
+  await revise(sessionId, pro, "low");
+  await assert.rejects(messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), fingerprint, null, read), { code: "EXECUTION_PROFILE_CHANGED" });
+  assert.deepEqual((await pool.query("SELECT state FROM session_message WHERE message_id=$1", [messageId])).rows, [{ state: "queued" }]);
+  // Said straight to the Session: kept as words that wait, like those.
+  const inputs = new PgDirectInputs(pool), command = () => ({ inputId: randomUUID(), operationId: randomUUID(), content: "at once", expectedTurnId: null });
+  const grant = { projectId: p, sessionId, senderActorId: "person", receiverRoleId: role, receiverActorId: "worker", cwd: "/tmp/effort", maxTurns: 9, enabled: true, canSteer: true, canStart: true };
+  const kept = await inputs.reserve(p, sessionId, "person", command(), grant, fingerprint, undefined, undefined, read);
+  assert.deepEqual([kept.record.state, kept.record.queuedMessageId], ["rejected", kept.record.inputId]); assert.match(kept.record.reason!, /^PROFILE_CHANGED/);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM session_message_processing WHERE session_id=$1", [sessionId])).rows[0].n, 0, "no Turn counts as begun");
+  assert.deepEqual((await seen(sessionId)).earlier, [flash]);
+  const now = (await profileOf(sessionId)).executionProfile!.revision.revisionId;
+  assert.equal((await messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), fingerprint, null, now)).state, "dispatching");
+});
+
+test("asked for before a Turn began, saved after it: that Turn ran with the one before", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession(); await turnOf(sessionId);
+  const early = new WorkflowService({ ...base, clock: { now: () => new Date(Date.now() - 60_000).toISOString() }, recoveryAuthority: { canRevise: async () => true, effortAppliesNextTurn: () => true } });
+  const s = await profileOf(sessionId);
+  const result = await early.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId, expectedVersion: s.version,
+    expectedExecutionProfileRevisionId: s.executionProfile!.revision.revisionId, model: pro, sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "late" } as never);
+  assert.equal(result.status, "applied", JSON.stringify(result));
+  assert.deepEqual((await seen(sessionId)).earlier, [flash]);
+});
+
+test("a wider policy is still waiting to be told to the Thread: another model waits with it", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession("workspace-write"); await revise(sessionId, flash);
+  assert.equal((await seen(sessionId)).state, "pending");
+  await revise(sessionId, pro);
+  assert.deepEqual(await seen(sessionId), { model: flash, head: pro, effort: null, state: "pending", active: false, earlier: [] });
 });
 
 test("only the model and the effort go this way; a runtime that is told by thread/settings/update keeps its native activation, model and all", async () => {

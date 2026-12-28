@@ -175,9 +175,13 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       session.rows[0].model!==(current.activationState==='rejected'?before.model:active.model)||
       session.rows[0].sandbox!==before.sandbox||session.rows[0].approval_policy!==before.approvalPolicy)
       throw new DomainError('SESSION_NOT_READY','Session execution profile changed');
+    // Which revision a Turn ran under is told by the two times (runtime.ts `earlierModels`). This one was asked for before the locks above were had: a Turn that
+    // began while it waited for them ran under the revision before, so this one is written as the later of the two.
     await this.client.query(`INSERT INTO session_execution_profile_revision(project_id,session_id,revision_id,version,previous_revision_id,model,reasoning_effort,sandbox,approval_policy,cwd,
       authorization_scope,provenance,operation_id,actor_id,reason,evidence_ref,created_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,GREATEST($17::timestamptz,
+        (SELECT max(started_at)+interval '1 millisecond' FROM session_message_processing WHERE project_id=$1 AND session_id=$2),
+        (SELECT max(created_at)+interval '1 millisecond' FROM runtime_run WHERE project_id=$1 AND session_id=$2)))`,
       [this.projectId,revision.sessionId,revision.revisionId,revision.version,revision.previousRevisionId,revision.model,
         revision.reasoningEffort??null,revision.sandbox,revision.approvalPolicy,revision.cwd,revision.authorizationScope,revision.provenance,
         revision.operationId,revision.actorId,revision.reason,revision.evidenceRef,revision.createdAt]);

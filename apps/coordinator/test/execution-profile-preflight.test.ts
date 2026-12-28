@@ -231,13 +231,16 @@ test("an effort-only change on a runtime that applies effort with each turn/star
 test("a Session whose Turns failed can be given another model where the next Turn carries it, and only there",async()=>{
   for(const nextTurn of [true,false])for(const status of ["systemError","idle"]){
     const f=fixture();f.native.appliesEffortWithNextTurn=()=>nextTurn;f.setFailure(null);f.setStatus(status);
-    f.native.listTurns=async()=>({data:[{id:"turn-2",status:"failed"},{id:"turn-1",status:"interrupted"}],nextCursor:null});
+    f.native.listTurns=async()=>({data:[{id:"turn-2",status:"failed",completedAtUtc:"2026-12-01T00:00:00.000Z"},{id:"turn-1",status:"interrupted",completedAtUtc:"2026-12-01T00:00:00.000Z"}],nextCursor:null});
     const check=()=>f.runner.preflightExecutionProfileRevision(f.principal,f.command);
     if(nextTurn){await check();f.session.sandbox=f.session.executionProfile!.revision.sandbox="workspace-write";
       await assert.rejects(check(),(error:unknown)=>/^(EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED|RUNTIME_READ_UNAVAILABLE)$/.test((error as {code:string}).code),"another policy is told to the Thread itself, as before");}
     else await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"));
-    // One that only runs is not over yet.
-    f.native.listTurns=async()=>({data:[{id:"turn-1",status:"inProgress"}],nextCursor:null});f.setStatus("active");
-    await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+    // One that only runs is not over yet; nor is one of which only its state says so.
+    f.setStatus("active");
+    for(const status of ["inProgress","failed","interrupted"]){
+      f.native.listTurns=async()=>({data:[{id:"turn-1",status}],nextCursor:null});
+      await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+    }
   }
 });
