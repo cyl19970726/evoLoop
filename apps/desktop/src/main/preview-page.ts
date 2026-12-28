@@ -1,0 +1,20 @@
+/** What a session's preview view does with its page, kept apart from Electron so that it can be tried without one. */
+import type { PreviewState } from "../shared/preview";
+import { typing } from "../shared/preview";
+
+/** The path to load when `port` is to be shown, or null: what stands there is left. `asked`: the port last asked of this view, null before the first. */
+export function toLoad(asked: number | null, state: Pick<PreviewState, "port" | "path">, port: number): string | null {
+  if (asked === port) return null;
+  // One whose view was given up is opened where it was.
+  return asked === null && state.port === port ? state.path : "/";
+}
+
+/** When a key was last pressed in the page that stands in the view: a page typed into is not turned elsewhere by itself (session/useOpens.ts). */
+export function watchTyping(contents: { on(event: string, listener: (...args: any[]) => void): unknown }, say: (more: Pick<PreviewState, "typedAt">) => void): void {
+  contents.on("input-event", (_event, input: { type: string }) => { if (typing(input.type)) say({ typedAt: Date.now() }); });
+  // Another page stands here now, or none: what was typed went with the one before. A move within the page is not another one, nor is a
+  // download or an answer with nothing, which leave it.
+  contents.on("did-navigate", () => say({ typedAt: null }));
+  contents.on("did-fail-load", (_event, code: number, _description, _url, isMainFrame: boolean) => { if (isMainFrame && code !== -3) say({ typedAt: null }); });
+  contents.on("render-process-gone", () => say({ typedAt: null }));
+}
