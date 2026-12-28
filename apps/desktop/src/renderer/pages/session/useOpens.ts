@@ -182,19 +182,25 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     if (!changed && !steps.some(step => step.files?.length || ["edit", "command"].includes(stepKind(step)))) return;
     const written = await writtenBy(turnId, steps);
     if (!written.some(isWebFile)) return;
-    // A server that answers with a page is what is looked at; the file is not put beside it.
-    if (await firstPage(now.current.listed.map(service => ({ port: service.port, path: "/" })))) return;
+    // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
+    // where the replies said, where the preview stands, and there.
+    const serving = new Set(now.current.listed.map(service => service.port)), at = shown.current;
+    if (await firstPage([
+      ...entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? addressesIn(entry.body) : []),
+      ...at && at.port !== null && at.state !== "failed" ? [{ port: at.port, path: at.path }] : [],
+      ...now.current.listed.map(service => ({ port: service.port, path: "/" })),
+    ].filter(address => serving.has(address.port)))) return;
     const links = entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? linksIn(entry.body) : []);
     const tree = links.some(href => href.startsWith("/")) ? await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "tree", path: "" } }) : null;
     const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
     const path = webFile(written, links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? []))!;
-    const page = await firstPage([{ port: FILES, path: filePath(path) }]);
+    const page = await firstPage([{ port: FILES, path: filePath(path) }]), stays = !!page && await staysPut();
     // Meanwhile they may have said which page, and then theirs stands; so does a server's or a reply's address gone to while this was asked.
     if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
     const { showing, held, gone } = now.current;
-    const what = take(kept.watched, "file", page, gone || held || (showing ? theirs() : typingOnTheRight()));
+    const what = take(kept.watched, "file", page, gone || held || stays || !showing && typingOnTheRight());
     if (what === "open") { keep(kept, null); now.current.open(page); }
     else if (what === "mark") keep(kept, onIt(page) ? null : page);
   };
