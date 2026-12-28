@@ -213,7 +213,7 @@ export class OwnSessionModelWork {
 
   /**
    * Opens the Session's gate where a Turn closed it that failed for its model's sake: with another model there is no reason left to wait. Any other failure stays
-   * with the person who looks at it, and a paused engine opens it when it goes on.
+   * with the person who looks at it. Where the quota of the model it has now is spent as well, the end of that pause opens it.
    */
   async openGate(principal: Principal, record: OwnSessionRecord): Promise<void> {
     const gate = await this.read(record, async reader => {
@@ -221,7 +221,7 @@ export class OwnSessionModelWork {
       if (gate?.phase !== "blocked" || gate.causeKind !== "message" || !gate.causeId || gate.queueId || gate.claimId) return null;
       const turn = await reader.sessionMessages?.getSessionMessageProcessing(gate.causeId);
       if (turn?.state !== "failed" || turn.interruptOperationId || !OF_THE_MODEL[turn.failureCategory ?? ""]) return null;
-      return await reader.recovery?.getActiveProviderHold(record.runtime) ? null : gate;
+      return await reader.recovery?.getHoldOfSession(record.sessionId) ? null : gate;
     });
     if (!gate) return;
     // Refused: somebody else decided first, or it is at work again.

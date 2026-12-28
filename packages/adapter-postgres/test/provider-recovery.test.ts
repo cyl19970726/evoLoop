@@ -9,8 +9,9 @@ import { WorkflowService } from '@evoloop/core';
 import { SessionMessageService } from '@evoloop/core/session-messages';
 import { turnFailure } from '@evoloop/adapter-codex-app-server';
 import { PROVIDER_PROBE_MAX_ATTEMPTS,PROVIDER_RECOVERY_ACTOR,RATE_LIMITED_GATE_WAIT_MS,RATE_LIMIT_RETRY_DELAYS_MS } from '@evoloop/contracts/provider-hold';
-import type { ProviderProbeResult } from '@evoloop/contracts/runtime';
+import { QUOTA_SPENT_SUMMING_UP,type ProviderProbeResult } from '@evoloop/contracts/runtime';
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
+import { modelHeld } from '../src/capability-trials.ts';
 import { migrate,PostgresUnitOfWork } from '../src/index.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { ProviderRecoveryPump, longStopText } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
@@ -20,6 +21,7 @@ const schema=`el_recover_${randomUUID().replaceAll('-','').slice(0,16)}`;
 const pool=new pg.Pool({connectionString:url,options:`-c search_path=${schema}`});
 const uow=new PostgresUnitOfWork(pool);
 const roleId=randomUUID(),cwd='/tmp/evoloop-recovery-test',start=Date.parse('2026-12-17T14:07:00.000Z');
+const MINUTE=60_000;
 let projectId='',time=start;
 const clock={now:()=>new Date(time).toISOString()};
 const service=new SessionMessageService({uow,clock,ids:{next:randomUUID},grantFor:async(m,session)=>({projectId:m.projectId,sessionId:session.id,
@@ -39,12 +41,12 @@ after(async()=>{
   try{await c.query(`DROP SCHEMA "${schema}" CASCADE`);}finally{await c.end();}
 });
 
-async function session(provider:'codex'|'claude'='codex'):Promise<string>{
+async function session(provider:'codex'|'claude'='codex',model:string|null='gpt-6-sol'):Promise<string>{
   const id=randomUUID();
   await pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,model,
     state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
-    VALUES($1,$2,$3,$4,'project','danger-full-access','never','gpt-6-sol','ready',1,$5,$6,$7,'receiver',$8,$8,$9)`,
-    [projectId,id,roleId,cwd,`thread-${id}`,'native-'+id,randomUUID(),clock.now(),provider]);
+    VALUES($1,$2,$3,$4,'project','danger-full-access','never',$10,'ready',1,$5,$6,$7,'receiver',$8,$8,$9)`,
+    [projectId,id,roleId,cwd,`thread-${id}`,'native-'+id,randomUUID(),clock.now(),provider,model]);
   return id;
 }
 async function send(sessionId:string,content='Please do it'):Promise<SessionMessageRecord>{
@@ -167,6 +169,102 @@ test('a spent quota is tried at its reset time, moved on while refused, and rele
   assert.deepEqual((await probes()).map(p=>[p.attempt,p.outcome]),[[1,'refused'],[2,'passed']],'each try is on record');
 });
 
+// Several accounts behind one engine (migration 232).
+const KIMI='kimi-code/kimi-for-coding';
+const reviewer=()=>({actorId:'lead',projectIds:[projectId],permissions:['task','document','session','management'] as ('task'|'document'|'session'|'management')[],decisions:true});
+const release=async(hold:{id:string;version:number;provider:'codex'|'claude'})=>workflow.execute(reviewer(),{type:'runtime.providerHold.release',projectId,operationId:randomUUID(),provider:hold.provider,holdId:hold.id,
+  expectedVersion:hold.version,evidenceRef:'ops://topped-up',reason:'Balance restored'});
+/** Whether a Turn may begin in this Session, asked in each of the places that ask. */
+async function stopped(sessionId:string):Promise<string|null>{
+  const m=await send(sessionId),said=await service.preflightDispatch(projectId,m.id).then(()=>null,(error:Error&{code:string})=>error.code==='PROVIDER_HELD'?error.message:null);
+  const run=await uow.transaction(projectId,tx=>tx.recovery!.assertStartupAllowed(sessionId,'run',randomUUID())).then(()=>null,(error:{code:string;message:string})=>error);
+  // A closed gate is another reason; a pause is told first.
+  if(said===null)assert.notEqual(run?.code,'PROVIDER_HELD');else assert.equal(run?.message,said);
+  assert.equal(!!await uow.read(projectId,r=>r.recovery!.getHoldOfSession(sessionId)),said!==null);
+  return said;
+}
+/** Another model from the next Turn on, as an engine takes it that is told with the Turn. */
+async function changeTo(sessionId:string,model:string){
+  await uow.transaction(projectId,async tx=>{
+    const s=(await tx.getRuntimeSession(sessionId))!,before=s.executionProfile!.revision;
+    await tx.recovery!.adoptExecutionProfile({...before,revisionId:randomUUID(),previousRevisionId:before.revisionId,version:before.version+1,model,provenance:'revised',
+      operationId:randomUUID(),reason:'another model',evidenceRef:'fixture://grant',createdAt:clock.now()},s.version,{appliesNextTurn:true});
+  });
+}
+
+test('a spent quota stops the Sessions of its account and no others; each account has its own pause, its own tries and its own release',async()=>{
+  const [gpt,gptToo,unnamed,kimi,claude]=[await session(),await session(),await session('codex',null),await session('codex',KIMI),await session('claude','claude-opus-5-6')];
+  await failTurn(await send(gpt),SPENT);
+  const [first]=await holds();assert.deepEqual([first!.account,first!.model,first!.category],['','gpt-6-sol','quota_exhausted']);
+  assert.match((await stopped(gptToo))!,/^模型服务codex（gpt-6-sol 那个账号）的额度不足，已暂停用这个账号的新 Turn；/);
+  assert.ok(await stopped(unnamed),'a Session that names no model has the engine\'s own');
+  assert.equal(await stopped(kimi),null);assert.equal(await stopped(claude),null);
+  const of=async(id:string)=>(await uow.read(projectId,r=>r.recovery!.providerHoldImpact(id))).map(item=>item.sessionId).sort();
+  assert.deepEqual(await of(first!.id),[gpt,gptToo,unnamed].sort());
+  for(const [model,held] of [['gpt-6-sol',true],[null,true],[KIMI,false]] as const)assert.equal(await modelHeld(pool,projectId,{provider:'codex',model}),held);
+  // The other account runs out as well: a second pause, and the first stays as it is.
+  time+=MINUTE;await failTurn(await send(kimi),{...SPENT,quotaResetAt:new Date(time+3600_000).toISOString()});
+  const second=(await holds()).find(hold=>hold.id!==first!.id)!;assert.deepEqual([second.account,second.model,second.state],['kimi-code',KIMI,'held']);
+  assert.match((await stopped(kimi))!,/kimi-code\/kimi-for-coding 那个账号/);assert.deepEqual(await of(second.id),[kimi]);
+  await failTurnTwiceIsOnePause(kimi,second.id);
+  // Each is tried with its own model; the one that answers goes on, the other waits.
+  const {asked,tick}=recovery(async()=>({outcome:'passed'}));
+  time=Date.parse(second.nextProbeAt!);await tick();
+  assert.deepEqual(asked,[{provider:'codex',model:KIMI}]);
+  assert.deepEqual((await holds()).map(hold=>[hold.id,hold.state]).sort(),[[first!.id,'held'],[second.id,'released']].sort());
+  assert.equal((await gate(kimi))?.phase,'open');assert.equal((await gate(gpt))?.phase,'blocked');
+  assert.equal(await stopped(kimi),null);assert.ok(await stopped(gptToo));
+  const no=await release({...second,version:second.version+1});assert.equal((no as {code?:string}).code,'PROVIDER_HOLD_CHANGED','that one is over, and the other is not meant');
+  assert.equal((await release(first!)).status,'applied');assert.equal((await gate(gpt))?.phase,'open');assert.equal(await stopped(gptToo),null);
+});
+/** Only words that were already on their way can fail while it is paused. */
+async function failTurnTwiceIsOnePause(sessionId:string,holdId:string){
+  assert.equal(await uow.transaction(projectId,tx=>tx.recovery!.openProviderHold({id:randomUUID(),provider:'codex',category:'quota_exhausted',model:KIMI,causeSessionId:sessionId,causeMessageId:null,
+    reason:'again',quotaResetAt:null,quotaResetText:null},clock.now())),false);
+  assert.ok((await holds()).some(hold=>hold.id===holdId&&hold.state==='held'));
+}
+
+test('a rejected login still stops the whole engine, and is told before a spent quota; a pause from before this stops all of it too',async()=>{
+  const [gpt,kimi,claude]=[await session(),await session('codex',KIMI),await session('claude','claude-opus-5-6')];
+  await failTurn(await send(gpt),SPENT);
+  await failTurn(await send(kimi),turnFailure({message:'401 Unauthorized'},new Date(time)));
+  const login=(await holds()).find(hold=>hold.category==='authentication_failed')!;assert.deepEqual([login.account,login.model],[null,KIMI]);
+  for(const id of [gpt,kimi])assert.match((await stopped(id))!,/^模型服务codex的鉴权失败，已暂停该提供方的新 Turn；/);
+  assert.equal(await stopped(claude),null);
+  assert.equal((await release(login)).status,'applied');assert.match((await stopped(gpt))!,/额度不足/,'the quota is still spent');assert.equal(await stopped(kimi),null);
+  await pool.query("UPDATE runtime_provider_hold SET account=NULL,model=NULL WHERE project_id=$1 AND state='held'",[projectId]);
+  assert.ok(await stopped(kimi));const {asked,tick}=recovery(refused);time=Date.parse(SPENT.quotaResetAt)+MINUTE;await tick();
+  assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model its Session has');
+});
+
+test('the account is that of the Turn that failed, whatever the Session was given since; summing up is the work of the model before',async()=>{
+  const [s,gpt]=[await session(),await session()],m=await send(s);time+=1000;
+  await service.beginDispatch(projectId,m.id,randomUUID(),randomUUID(),'a'.repeat(64));await service.bindTurn(projectId,m.id,{id:'changed-in-it',status:'inProgress'});
+  time+=1000;await changeTo(s,KIMI);time+=1000;
+  await service.settle(projectId,m.id,{id:'changed-in-it',status:'failed',completedAtUtc:clock.now(),error:SPENT},null);
+  const [hold]=await holds();assert.deepEqual([hold!.account,hold!.model],['','gpt-6-sol']);
+  assert.equal(await stopped(s),null,'its next Turn needs the other account');assert.ok(await stopped(gpt));
+  const {asked,tick}=recovery(refused);time=Date.parse(hold!.nextProbeAt!);await tick();assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model that was refused is tried');
+  // The release opens gates of Sessions it stops. This one has left: whoever gave it another model opens it.
+  assert.equal((await gate(s))?.phase,'blocked');assert.equal((await release(hold!)).status,'applied');assert.equal((await gate(s))?.phase,'blocked');
+  const open=(await gate(s))!;
+  assert.equal((await workflow.execute(reviewer(),{type:'runtime.session.recovery.resume',projectId,operationId:randomUUID(),sessionId:s,expectedVersion:open.version,expectedCauseId:open.causeId!,
+    resumeMessageId:open.resumeMessageId,evidenceRef:'fixture://changed',reason:'another model'})).status,'applied');
+  time+=1000;await failTurn(await send(s),{...SPENT,summary:QUOTA_SPENT_SUMMING_UP});
+  const [again]=await holds();assert.deepEqual([again!.state,again!.account,again!.model],['held','','gpt-6-sol'],'the new model has done nothing yet');
+});
+
+test('the Leader hears of each account by a model it knows, with what waits for that one',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},[gpt,kimi]=[await session(),await session('codex',KIMI)];
+  await stops(gpt);await send(gpt);await send(kimi);await send(kimi);
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/^【模型服务停着】Codex（gpt-6-sol 那个账号）的额度用完了/);assert.match(told[0]!,/0 件活、1 句话/);
+  // The other account stops after the first is over: that says nothing of the first.
+  const first=(await holds())[0]!;assert.equal((await release(first)).status,'applied');
+  at(62);await failTurn((await pool.query("SELECT message_id AS id FROM session_message WHERE session_id=$1 AND state='queued' ORDER BY created_at LIMIT 1",[kimi])).rows[0],{...SPENT,quotaResetAt:new Date(time+48*3600_000).toISOString()});
+  at(67);await tick();assert.equal(told.length,2);assert.match(told[1]!,/^【模型服务恢复了】Codex（gpt-6-sol 那个账号）从/);
+});
+
 test('a login that ends while the quota is spent: the pause says so from then on, is still tried, and says the quota again when that is the answer',async()=>{
   const s=await session();
   await failTurn(await send(s),SPENT);
@@ -269,7 +367,7 @@ test('a gate closed before this existed stays with the person it was left to',as
 });
 
 // Whoever arranges the work hears that a provider has stopped for an hour, and that it goes on again.
-const MINUTE=60_000,at=(minutes:number)=>{time=start+minutes*MINUTE;},clockOf=(minutes:number)=>new Date(start+minutes*MINUTE).toISOString();
+const at=(minutes:number)=>{time=start+minutes*MINUTE;},clockOf=(minutes:number)=>new Date(start+minutes*MINUTE).toISOString();
 type Leader={sessionId:string;provider:'codex'|'claude'}|null;
 /** The step alone: no try is ever due or answered, and what is told becomes a real message under the ids given, as the coordinator posts it. */
 function telling(leader:()=>Leader,post?:()=>{ok:false;reason:string;definitelyRejected?:boolean}|null){

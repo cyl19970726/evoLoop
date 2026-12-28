@@ -10,7 +10,7 @@ import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/ru
 import { LOGIN_ENDED, claimDueProbes, listChildLossGates, listLoginsFoundLate, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
   type ChildLossGate, type LoginFoundLate, type LongStop, type LongStopOver, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
 import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
-import { lengthText, providerName } from "../ops-alerts/message.js";
+import { heldName, lengthText } from "../ops-alerts/message.js";
 
 export interface ProviderRecoveryDeps {
   pool: Parameters<typeof claimDueProbes>[0];
@@ -70,18 +70,18 @@ export function neverBeganSenderText(notice: { messageId: string; sessionId: str
 }
 
 /** What the Leader is told of a provider that has stopped for an hour. Never the provider's own words. */
-export function longStopText(stop: Pick<LongStop, "provider" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
-  return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? LOGIN_ENDED : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
+export function longStopText(stop: Pick<LongStop, "provider" | "account" | "model" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
+  return `【模型服务停着】${heldName(stop)}的${stop.category === "authentication_failed" ? LOGIN_ENDED : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
     + (stop.tasks || stop.messages ? `在等它的有 ${stop.tasks} 件活、${stop.messages} 句话，都还排着，不用重派。` : "现在没有活在等它。")
     + (stop.nextProbeAt ? `${stop.category === "authentication_failed" ? "要先有人重新登录。" : ""}系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
 }
 /** Told as a spent quota, and a later try found the login gone too. */
-export function loginFoundLateText(stop: Pick<LoginFoundLate, "provider" | "openedAt" | "nextProbeAt">): string {
-  return `【模型服务停着】${providerName(stop.provider)} 从 ${stop.openedAt} 停到现在，先前说的是额度用完，后来试出登录也失效了，要先有人重新登录。`
+export function loginFoundLateText(stop: Pick<LoginFoundLate, "provider" | "account" | "model" | "openedAt" | "nextProbeAt">): string {
+  return `【模型服务停着】${heldName(stop)}从 ${stop.openedAt} 停到现在，先前说的是额度用完，后来试出登录也失效了，要先有人重新登录。`
     + (stop.nextProbeAt ? `登录好了，系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : "系统不会再自己试，登录好了要有人放行。");
 }
-export function longStopOverText(over: Pick<LongStopOver, "provider" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
-  return `【模型服务恢复了】${providerName(over.provider)} 从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
+export function longStopOverText(over: Pick<LongStopOver, "provider" | "account" | "model" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
+  return `【模型服务恢复了】${heldName(over)}从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
     + "排着的接着走。停下那一刻正在做的不会自己重做，还要的话重新发。" + (over.leftBehind ? `有 ${over.leftBehind} 个会话没有跟着接回，要有人放行。` : "");
 }
 

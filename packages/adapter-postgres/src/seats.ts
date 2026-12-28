@@ -1,4 +1,5 @@
 import { teamSessionSql } from "./own-sessions.js";
+import { sessionHeldSql } from "./held-sessions.js";
 import { isAssignmentNoticeSql } from "./assignment-notices.js";
 import { attachedMedia, attachMedia, carryMedia, mediaOf, type MediaRow } from "./chat-media.js";
 import { readSessionStop, readUnsettledTurn } from "./session-recovery.js";
@@ -165,8 +166,7 @@ export class PgSeats implements SeatTransaction {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM runtime_session here JOIN runtime_session other
         ON other.project_id=here.project_id AND other.role_id=here.role_id AND other.runtime_provider<>here.runtime_provider
       WHERE here.project_id=$1 AND here.session_id=$2 AND other.state='ready'
-        AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=other.project_id AND h.provider=other.runtime_provider
-          AND h.state='held')
+        AND NOT ${sessionHeldSql("other")}
         AND NOT EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=other.project_id AND g.session_id=other.session_id
           AND g.phase<>'open')
         AND NOT EXISTS(SELECT 1 FROM agent_seat a WHERE a.project_id=other.project_id AND a.current_session_id=other.session_id)) AS found`,

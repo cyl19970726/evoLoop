@@ -398,6 +398,22 @@ test("Task 70da6d67: one provider paused, another provider's Session has ready w
   await pump.tick(); assert.equal(h.received.length, 2, "the same stall is not repeated");
 });
 
+test("one account of an engine is paused: only its Sessions are named, and work for another account of the same engine that does not start is a stall", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const failing = await h.run("running");
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  const other = fixtureRoleId("ops-alert-other-account");
+  await seedFixtureRole(h.pool, h.projectId, other);
+  await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,model,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
+    VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','kimi-code/k','ready',1,'n1','n1',$4,'worker',now(),now(),'codex')`, [h.projectId, randomUUID(), other, randomUUID()]);
+  await h.readyTask("Work of the spent account"); await h.readyTask("Work of the other", other);
+  h.state.offsetMs = 2 * 3600_000; await h.pump().tick();
+  assert.deepEqual(h.received.map(m => m.kind).sort(), ["provider_hold", "stall"]);
+  const [hold, stall] = ["provider_hold", "stall"].map(kind => h.received.find(m => m.kind === kind)!);
+  assert.match(hold!.text, /Codex（自己那个账号）已暂停（额度用完）/); assert.match(hold!.text, /1 个 Session 受影响/);
+  assert.match(stall!.text, /另有 1 个 Session 因 Codex 暂停/); assert.match(stall!.text, /压着 1 件活（就绪未派 1/);
+});
+
 test("while a provider is paused, a delivery only its paused consumer can accept is explained by the pause; the consumer was agreed on before the Task started", async t => {
   const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
   const failing = await h.run("running");

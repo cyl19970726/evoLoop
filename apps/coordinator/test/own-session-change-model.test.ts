@@ -76,13 +76,24 @@ test("an effort chosen for a new Session is what its first Turn is asked with; o
   const yes = create("low"); assert.equal((await ok("/own-sessions", yes)).effort, "low"); await over(yes.id); assert.deepEqual(await asked(yes.id), [[KIMI, "low"]]);
 });
 
-test("the one before has to sum up first and has no quota left: that has its own name; and one who runs out can be given another model", async () => {
+test("the one before has to sum up first and has no quota left: that has its own name", async () => {
   await change(KIMI, "low"); await words("先整理");
   const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.match(refused.modelProblem, /^没换成：引擎要先让旧型号整理前面的话，旧型号没额度了/); assert.deepEqual(refused.model, sol);
-  // Until the engine is released nothing goes out; then it goes on with the one that was chosen last.
-  await change(KIMI, "high");
-  const [hold] = await until("the engine is paused", () => rows("SELECT hold_id, version FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId]), held => held.length === 1);
+  await release(); await change(KIMI, "high"); await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
+});
+
+test("no quota left: another account answers at once, with the words that waited; the other Sessions of the spent one stay paused, and go on when it is back", async () => {
+  const other = await working(), there = (await ok(`/own-sessions/${other.id}`)).seatId; tell("完"); await over(other.id); const before = await asked(other.id);
+  await change(SOL, "low"); await say("接着做"); await settled(); await words("没额度"); await until("it is stopped", view, value => value.activity === "blocked");
+  await words("还在吗"); await ok(`/seats/${there}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "你呢" });
+  const both = [(await view()).sessionId, other.sessionId];
+  await until("both wait", () => rows("SELECT 1 FROM session_message WHERE session_id=ANY($1::uuid[]) AND state='queued' AND blocked_reason IS NOT NULL", [both]), waiting => waiting.length === 2);
+  await change(KIMI, "low"); await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);
+  await release(); await over(other.id); assert.deepEqual((await asked(other.id)).slice(before.length), [[SOL, null]]); await settled();
+});
+/** Somebody saw that the quota is back. */
+async function release() {
+  const [hold] = await until("one account is paused", () => rows("SELECT hold_id, version, account FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId]), held => held.length === 1); assert.equal(hold!.account, "");
   const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` }, body: JSON.stringify({ type: "runtime.providerHold.release", operationId: randomUUID(), projectId, provider: "codex",
     holdId: hold!.hold_id, expectedVersion: hold!.version, evidenceRef: "fixture://quota", reason: "有额度了" }) }), result = await reply.json(); assert.equal(result.status, "applied", JSON.stringify(result));
-  await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
-});
+}
