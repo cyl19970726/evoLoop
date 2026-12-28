@@ -96,6 +96,11 @@ export class PgSessionMedia {
     const r = await this.pool.query("SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND turn_id=ANY($3::text[]) ORDER BY created_at, media_id", [projectId, sessionId, turnIds]);
     return r.rows.map(mediaOf);
   }
+  /** Whether this Turn already stored the file with this source key as one its agent looked at or drew. */
+  async keptInTurn(projectId: string, sessionId: string, turnId: string, sourceKey: string): Promise<boolean> {
+    const r = await this.pool.query("SELECT 1 FROM session_media WHERE project_id=$1 AND session_id=$2 AND turn_id=$3 AND source_key=$4 AND origin='viewed' AND state='stored' LIMIT 1", [projectId, sessionId, turnId, sourceKey]);
+    return r.rows.length > 0;
+  }
   async sessionBytes(projectId: string, sessionId: string): Promise<number> {
     const r = await this.pool.query("SELECT coalesce(sum(coalesce(byte_size,0)+coalesce(thumb_byte_size,0)),0) AS n FROM session_media WHERE project_id=$1 AND session_id=$2 AND state='stored'", [projectId, sessionId]);
     return Number(r.rows[0].n);

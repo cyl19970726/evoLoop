@@ -230,7 +230,9 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
   }
   if(item.type==='imageGeneration'){
     // The words for it are the engine's own: it says `in_progress` here where every other Item says `inProgress`.
-    const drawing=item.status==='in_progress'||item.status==='generating'?'running':state(item.status),failure=obj(item.failure);
+    // A picture that is there was drawn, whatever an old record was left saying.
+    const kept=[item.savedPath,item.result].some(value=>typeof value==='string'&&value.length>0);
+    const drawing=item.status!=='failed'&&kept?'completed':item.status==='in_progress'||item.status==='generating'?'running':state(item.status),failure=obj(item.failure);
     const limited=failure?.type==='usageLimitExceeded';
     return {...b,kind:'notice',label:'Image generation',body:'',state:drawing,
       ...(drawing==='failed'?{drawFailure:{reason:limited?'usage_limit' as const:'unreported' as const,resetsAt:limited?iso(failure.resetsAt,1000):null}}:{})};

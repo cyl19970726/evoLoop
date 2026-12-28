@@ -14,8 +14,12 @@ const drawn=(over:Record<string,unknown>)=>{
 };
 
 test('a picture the agent drew says whether it came off',()=>{
-  const states=(['in_progress','generating','completed','failed','something new'] as const).map(status=>drawn({status}).state);
+  const nothing={savedPath:undefined,result:''};
+  const states=(['in_progress','generating','completed','failed','something new'] as const).map(status=>drawn({status,...nothing}).state);
   assert.deepEqual(states,['running','running','completed','failed','unknown']);
+  // An old record may have stopped at `generating` with the picture in it: what is there was drawn.
+  for(const kept of [{savedPath:'/work/private/drawn.png',result:''},{savedPath:undefined,result:'aGVsbG8='}])
+    assert.deepEqual((['generating','something new','failed'] as const).map(status=>drawn({status,...kept}).state),['completed','completed','failed']);
   assert.equal(drawn({}).label,'Image generation');
   assert.equal('drawFailure' in drawn({}),false);
 });

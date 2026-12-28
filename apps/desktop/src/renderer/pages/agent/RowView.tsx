@@ -335,14 +335,14 @@ function Plan({ body }: { body: string }) {
   );
 }
 
-function RecordRow({ row: { sessionKey, entry, live } }: { row: Extract<Row, { kind: "record" }> }) {
-  const zone = useZone();
+function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { kind: "record" }> }) {
+  const zone = useZone(), { offline } = useChatActions();
   if (entry.kind === "plan") return <Plan body={entry.body} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
   );
-  const drawing = entry.label === "Image generation" ? drawn(entry, live, zone) : null;
+  const drawing = entry.label === "Image generation" ? drawn(entry, turn, offline, zone) : null;
   const name = drawing ? drawing.words : entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
   // A record with no words for it is left out; its pictures, if any, are not.
   if (!name) return media;

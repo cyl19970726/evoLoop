@@ -77,7 +77,8 @@ export function settleEndedTools(entries: WorkspaceEntry[], turns: readonly Pick
   const unknownTurn = new Set(turns.filter(turn => turn.state === "unknown").map(turn => turn.id));
   let changed = false;
   const settled = entries.map(entry => {
-    if (entry.kind !== "tool" || entry.state !== "running") return entry;
+    // A picture being drawn is work of the same kind, though it is kept as a notice.
+    if (entry.kind !== "tool" && !(entry.kind === "notice" && entry.nativeKind === "imageGeneration") || entry.state !== "running") return entry;
     // Nothing says this tool belongs to a Turn that is running: without a Turn, or in a Turn of unknown state, "进行中" would be an assertion nobody made.
     if (entry.turnId && !ended.has(entry.turnId) && !unknownTurn.has(entry.turnId)) return entry;
     changed = true;

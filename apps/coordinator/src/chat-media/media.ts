@@ -171,7 +171,8 @@ export class SessionMediaService {
     else if (item.type === "agentMessage" && typeof item.text === "string" && item.text)
       work = async cwd => {
         for (const p of localImageRefs(item.text as string, cwd))
-          await this.ingestPath(projectId, sessionId, { origin: "reply", path: p, cwd, restrictToCwd: true, turnId, itemId });
+          // Named again in the words after it: it is on the page already, and refusing it for where it lies would say that it was not kept.
+          if (!await this.deps.store.keptInTurn(projectId, sessionId, turnId, sourceKeyOf(p))) await this.ingestPath(projectId, sessionId, { origin: "reply", path: p, cwd, restrictToCwd: true, turnId, itemId });
       };
     if (!work) return;
     const run = work, key = `${projectId}:${sessionId}`;
