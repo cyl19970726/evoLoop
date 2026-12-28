@@ -253,13 +253,13 @@ export interface Flow {
   /** Handed over, and not used for real yet. */ toUse: number;
 }
 
-/** To be made by who has it, who took it or was asked to. What broke off, or came to nothing, says so in its own words. */
 /**
  * Given to nobody and said to be at work while it is being written or made: a Session of a person's own took it without being given it, sent back
  * and made again included. `working`: what the goal map says of it, which a try under way says as well.
  */
 export const sessionHasIt = (at: Pick<StandsAt, "unheld" | "step" | "waits">, working: boolean | undefined): boolean =>
   !!at.unheld && working === true && (at.step === "写清" || at.step === "做") && !["lead", "work", "unsure"].includes(at.waits);
+/** To be made by who has it, who took it or was asked to. What broke off, or came to nothing, says so in its own words. */
 const inHand = ({ step, waits, back }: Pick<StandsAt, "step" | "waits" | "back">): boolean => step === "做" && (["take", "turn", "work", "unsure", "hand", "held"].includes(waits) || waits === "again" && back);
 
 const byAge = (a: { since: string | null }, b: { since: string | null }): number => (a.since ?? "9999").localeCompare(b.since ?? "9999");

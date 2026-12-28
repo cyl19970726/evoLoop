@@ -55,7 +55,8 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
   /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
-  const [trouble, setTrouble] = useState<string | null>(null);
+  // `cut`: turned back for want of a connection. It is said until there is one; what was turned back for another reason stays.
+  const [trouble, setTrouble] = useState<{ words: string; cut: boolean } | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
   // Enter with no connection: why nothing happened is said by the box, until it is back.
@@ -112,7 +113,14 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
     element.style.height = `${Math.min(element.scrollHeight, 24 * 8)}px`;
   }, [text]);
 
-  const wrong = hung.over ? `${mostAtOnce}，拿掉几个` : trouble ?? hung.trouble;
+  const wrong = hung.over ? `${mostAtOnce}，拿掉几个` : trouble?.words ?? hung.trouble;
+  // As it connects, and not while it is connected: what comes back then is there to be read. The words stay in the box, for the person to send.
+  const online = link.state === "online";
+  useEffect(() => {
+    if (!online) return;
+    setTrouble(said => said?.cut ? null : said);
+    if (hanging.shown().cut) hanging.say(null);
+  }, [online, hanging]);
   const carried = attach && !attach.small ? attach.pointed : null;
   // Kept with the box, which outlives this: words that wait for an upload take the place shown above it when they go.
   useEffect(() => { if (attach) hanging.above = { pointed: carried, point: attach.point }; });
@@ -123,7 +131,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
     const way = whenBusy(state, chosen, other), now = attach ? { pointed: carried, point: attach.point } : null;
     /** `later`: it waited for an upload, and the person may have looked elsewhere meanwhile: what went wrong is kept with the box. */
     const say = async (words: string, later = false) => {
-      const complain = (why: string | null) => { setTrouble(why); hanging.say(later ? why : null); };
+      const complain = (why: string | null, cut = false) => { setTrouble(why === null ? null : { words: why, cut }); hanging.say(later ? why : null, cut); };
       const place = later ? hanging.above : now, pointed = place?.pointed ?? null;
       // Looked at again as they really go: what was turned back while these waited may hang here marked, or make one too many.
       if (!words || sending.current || seatId && (hanging.held() || !hanging.fits())) return;
@@ -135,7 +143,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
       sentFromBox(operationId, content);
       const reply = await ask("chat.send", { spaceId, target, content, whenBusy: way, ...attachments.length ? { attachments } : {}, fromBox: true, operationId });
       sending.current = false;
-      complain(reply.ok ? null : reply.error.message);
+      complain(reply.ok ? null : reply.error.message, !reply.ok && reply.error.code === "OFFLINE");
       if (!reply.ok) return;
       // Into whichever box shows this draft now.
       writeDraft(spaceId, chatDraftKey(target), "");

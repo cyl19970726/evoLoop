@@ -74,7 +74,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const isToday = (at: string) => !!zone && dayOf(at, zone) === today;
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
-  const past = turned(closings, now, zone), link = useLink().state;
+  const past = turned(closings, now, zone), linked = useLink(), link = linked.state, keychain = linked.state === "connecting" && !!linked.keychain;
   // What was read by another zone says the zone itself may have changed since it was read: both are asked again.
   const rezoned = !!zone && [closings?.zone, mapRead.data?.timeZone].some(other => !!other && other !== zone);
   useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
@@ -318,10 +318,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
-          {!decisions.data && (decisions.freshness === "failed" || decisions.freshness === "saved"
-            ? <p role="status">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事" : "还没读过"}</p> : <Reading />)}
-          {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
-          {open && !waiting.length && trust === "unknown" && <Reading />}
+          {/* Nothing is read while the keychain keeps the client waiting: that is said in the place of how the reading stands. */}
+          {keychain ? <p role="status">在等系统的钥匙串。弹出了框，点“始终允许”</p> : <>
+            {!decisions.data && (decisions.freshness === "failed" || decisions.freshness === "saved"
+              ? <p role="status">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事" : "还没读过"}</p> : <Reading />)}
+            {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
+            {open && !waiting.length && trust === "unknown" && <Reading />}
+          </>}
           {/* Old for both is said once, above. */}
           {unread && !(trust === "old" && mapRead.data) && <Missed what={mapRead.data?.truncated && mapTrust !== "old" && !waiting.length && !rowIds.length ? "任务没列全" : unread} />}
           {standing.length + stuck.length > 0 && <Section name="停住了"><StoppedList stuck={stuck} stops={standing} onOpenAgent={onOpenAgent} /></Section>}

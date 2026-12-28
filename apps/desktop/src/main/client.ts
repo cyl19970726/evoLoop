@@ -57,6 +57,8 @@ export interface ClientDeps {
 /** All local copies together. More than that: the conversations nobody opened for the longest time go, the service has them. */
 const mostBytes = 512 * 1024 * 1024, tidyMs = 3_600_000;
 
+/** A keychain that answers takes far less. Longer, and it is likely waiting for the person: what is on screen says so. */
+const slowKeychainMs = 2_000;
 const keychainRefused: Failure = { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" };
 /** Who is signed in where. Every signed-in project keeps one connection; one of them is open, the others only count what waits. */
 export class Client {
@@ -263,7 +265,12 @@ export class Client {
    */
   private async authorize(identityId: string): Promise<void> {
     this.tokens.set(identityId, "asked");
+    const slow = setTimeout(() => {
+      if (this.tokens.get(identityId) !== "asked") return;
+      for (const space of this.live.values()) if (space.identityId === identityId) space.engine.waitsForKeychain();
+    }, slowKeychainMs);
     const found = await this.deps.vault.load(identityId);
+    clearTimeout(slow);
     if (this.tokens.get(identityId) !== "asked") return;
     const refused = typeof found === "string";
     this.tokens.set(identityId, refused ? "refused" : "had");

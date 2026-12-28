@@ -66,8 +66,11 @@ export interface AppView {
 
 /** The connection of one space. */
 export type LinkView =
-  /** Making contact: the application was just opened, or the computer woke up. Saved content is already on screen. */
-  | { state: "connecting" }
+  /**
+   * Making contact: the application was just opened, or the computer woke up. Saved content is already on screen. `keychain`: before any of that,
+   * the system keychain has not answered for two seconds; it may be waiting for the person in a dialog of its own.
+   */
+  | { state: "connecting"; keychain?: true }
   /** `chat` false: this identity gets no streamed text; conversations are read, not streamed. */
   | { state: "online"; chat: boolean }
   /**
