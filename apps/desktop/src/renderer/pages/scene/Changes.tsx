@@ -210,7 +210,7 @@ type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId:
  * whole directory, so no other reason is asked about. */
 const passing = /还在跑|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
 /** Said of a Turn that cannot be undone any more, not by waiting either. */
-const over = /已经提交过|换了分支|已经撤销了|退不回去|没有改文件/;
+const over = /已经提交过|换了分支|已经撤销了|退不回去|没有改文件|没有能退的|还没有跑过一轮/;
 /** What goes back, a line each: the two names of a file that was only renamed are one line, left or taken together. */
 function goingBack({ paths = [], moved = [] }: Offered): { label: string; names: string[] }[] {
   const to = new Map(moved.map(move => [move.from, move.to])), second = new Set(to.values());
@@ -256,9 +256,13 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // Pressed while it cannot be undone: why is written over the button, and the box opens by itself once it can. Nothing is undone by that, which
   // takes the press in the box. `busyThen`: a Turn was going on already at the press, so that only one begun since puts the wish away.
   const [wanted, setWanted] = useState(false), busyThen = useRef(false);
+  // Why the box, or a press that waited, was put away: true of the Turn it was said of, and gone with it (`mark`).
+  const [closed, setClosed] = useState<{ words: string; unknown: boolean; mark: string } | null>(null);
+  // Opened by itself it leaves what another press at the foot was told: only a press of one's own takes that away.
+  const openBox = (of: Offered, tree: string) => { waited.current = false; looked.current = of.paths ?? []; setWanted(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...of, tree }); };
   const press = () => {
-    if (undo && data?.tree) { waited.current = false; looked.current = undo.paths ?? []; setWanted(false); setTrouble(null); setUnheard(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); }
-    else if (withheld) { busyThen.current = own?.activity === "working"; setTrouble(null); setUnheard(false); setWanted(true); again(); }
+    if (undo && data?.tree) { setTrouble(null); setUnheard(false); setClosed(null); openBox(undo, data.tree); }
+    else if (withheld) { busyThen.current = own?.activity === "working"; setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
   };
   const doUndo = async () => {
     if (!asked) return;
@@ -272,17 +276,21 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // also where the range on screen cannot be read.
   const no = data && !data.undo.available ? data.undo.reason : null;
   const held = (asked || wanted) && !undo ? no || data?.unavailable || "现在读不到能退哪些" : null;
+  const mark = undo?.turnId ?? no ?? "";
+  useEffect(() => { if (data && closed && closed.mark !== mark) setClosed(null); }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
+  const putAway = (words: string | null, unknown = false) => { setTrouble(null); setUnheard(false); setClosed(words === null ? null : { words, unknown, mark }); };
   // The list as the person last looked at it, and whether the box has waited since.
   const looked = useRef<readonly string[]>([]), waited = useRef(false);
   useEffect(() => {
     if (!wanted) return;
     const working = own?.activity === "working", begun = working && !busyThen.current;
-    busyThen.current = working;
+    // Only seen at rest is it over: a state that could not be told is no Turn's end.
+    if (working || own?.activity === "idle" || own?.activity === "blocked") busyThen.current = working;
     // Another Turn since: the press was about the one before.
     if (begun) return setWanted(false);
-    if (undo && data?.tree) return press();
+    if (undo && data?.tree) return openBox(undo, data.tree);
     // Not by waiting either: said once, and no longer waited for.
-    if (no && over.test(no)) { setWanted(false); if (!restorable) setTrouble(no); }
+    if (no && over.test(no)) { setWanted(false); putAway(restorable ? null : no); }
   }, [wanted, undo, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!asked || busy) return;
@@ -292,8 +300,8 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     if (gone) {
       setAsked(null); setStale(false);
       // Undone from elsewhere, the foot says so by itself where it can. After a press nobody answered, what became of it is not known.
-      if (/已经撤销了/.test(gone)) { setUnheard(false); return setTrouble(restorable ? null : gone); }
-      return setTrouble(`${unheard ? "没收到回话，不知道撤没撤" : "没有撤销"}：${gone}`);
+      if (/已经撤销了/.test(gone)) return putAway(restorable ? null : gone);
+      return putAway(`${unheard ? "没收到回话，不知道撤没撤" : "没有撤销"}：${gone}`, unheard);
     }
     if (!undo || !data?.tree) { waited.current = true; return; }
     const back = waited.current; waited.current = false;
@@ -325,11 +333,12 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
   const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
   const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-warning" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
       {!asked && waiting && <div className="px-4">{waiting}</div>}
+      {closed && <NotDone unknown={closed.unknown} className="px-4 pt-2 text-small">{closed.words}</NotDone>}
       {trouble && trouble !== held && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">

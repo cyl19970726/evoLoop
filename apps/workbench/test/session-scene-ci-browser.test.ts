@@ -1063,6 +1063,16 @@ test("changes: a press that waits is put away by a new Turn, and by a Turn that 
   await changed(page, { available: false, reason: "这一轮已经提交过，或者换了分支，不能再撤销", restore: null });
   await page.getByRole("alert").filter({ hasText: "已经提交过" }).waitFor();
   await stays();
+  // What was said was of that Turn: it is gone once another can be undone.
+  assert.equal(await page.getByRole("alert").count(), 0);
+  // Nothing of it to undo, by waiting or not: said once, and nothing is left waiting.
+  await changed(page, notYet);
+  await button.and(page.locator('[aria-disabled="true"]')).click({ force: true });
+  await line.waitFor();
+  await changed(page, { available: false, reason: "这一轮改的文件后来又改过，或者开轮前没存下来，没有能退的", restore: null });
+  await page.getByRole("alert").filter({ hasText: "没有能退的" }).waitFor();
+  assert.equal(await line.count(), 0);
+  await stays();
 });
 
 test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
