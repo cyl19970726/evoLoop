@@ -32,6 +32,11 @@ test("the same command run again and again is one row with its count; a failure,
   assert.equal(clusterTail(clusters[0]!), "全过 · 共 12 秒");
 });
 
+test("steps that only read alike, a text of their command left out, each keep their own row", () => {
+  const patch = (id: string, commandStart: string) => tool(id, { preview: "apply_patch cat.css", commandStart });
+  assert.deepEqual(stepClusters([patch("a", "one\n…"), patch("b", "two\n…"), patch("c", "two\n…")]).map(cluster => cluster.entries.map(entry => entry.id).join("")), ["a", "bc"]);
+});
+
 test("each kind of step makes its own point: exit code and time, +added −removed, what was searched", () => {
   assert.deepEqual(stepPoint(tool("c", { durationMs: 1200 })), { text: "1.2 秒" });
   assert.deepEqual(stepPoint(tool("f", { state: "failed", exitCode: 7, durationMs: 1200 })), { text: "退出码 7 · 1.2 秒" });
