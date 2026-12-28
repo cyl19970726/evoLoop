@@ -460,6 +460,17 @@ test("a command that outlived a stop stays with its Turn: the words said since s
   assert.deepEqual(shown(fresh), expected);
 });
 
+test("a command timed when it ended does not lift what was said since above the stop", () => {
+  const input = (id: string, turnId: string, body: string, at: number): WorkspaceEntry => ({ ...step(id, turnId, { occurredAt: minute(at) }), kind: "message", role: "input", phase: "unknown", body, clientId: null }) as unknown as WorkspaceEntry;
+  const log = new ChatLog();
+  // Stopped in the second minute; the command ran on, and what is read of it carries the time it ended.
+  log.merge([input("first", "t1", "跑一下", 1), input("next", "t2", "接着做", 3), answer("done", "t2", "好了", { occurredAt: minute(5) }), step("command", "t1", { occurredAt: minute(10) })], "end");
+  log.mergeTurns([{ ...turn("t1", "interrupted", minute(1)), completedAt: minute(2) }, { ...turn("t2", "completed", minute(3)), completedAt: minute(5) }]);
+  // Put into the second Turn and not yet written down by the engine; and, later, words that were taken back.
+  log.mergeSaved([said(uuid(1), "再加一句", minute(4), { state: "completed", turnId: "t2", clientId: uuid(1) }), said(uuid(2), "撤回的那句", minute(6), { state: "completed", outcome: "cancelled" })]);
+  assert.deepEqual(log.arranged(false, new Set()).map(entry => entry.kind === "message" ? entry.body : entry.kind), ["跑一下", "tool", "接着做", "再加一句", "好了", "撤回的那句"]);
+});
+
 test("whatever changes between two lists, the page ends up with the same one", () => {
   let seed = 7;
   const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
