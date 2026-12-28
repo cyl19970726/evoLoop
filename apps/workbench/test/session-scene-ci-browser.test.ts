@@ -1019,6 +1019,52 @@ test("changes: after a press nobody answered the box does not say that nothing w
   assert.equal(await page.getByText("没有撤销：").count(), 0);
 });
 
+const unsure = "没看清它开的命令停没停，先不给撤销，过一会儿再看";
+const notYet = { available: false, reason: unsure, restore: null };
+
+test("changes: a press while it cannot be undone is answered on the page, and the box opens by itself once it can", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: notYet }) }));
+  await page.clock.install();
+  const button = page.getByRole("button", { name: "撤销本轮" }), line = page.getByRole("status").filter({ hasText: unsure });
+  assert.equal(await line.count(), 0);
+  // Dimmed, and pressed all the same, as a person does.
+  await button.click({ force: true });
+  await line.waitFor();
+  assert.equal(await asking(page).count(), 0);
+  assert.ok((await calls(page, "again")).length > 0, "nothing was asked again at the press");
+  // Tens of seconds, and still not.
+  await page.clock.runFor(30_000);
+  await changed(page, notYet, { tree: "tree-2" });
+  await line.waitFor();
+  await changed(page, offered, { tree: "tree-3" });
+  await asking(page).getByRole("button", { name: "撤销这 2 个" }).waitFor();
+  assert.equal(await line.count(), 0);
+  assert.deepEqual(await calls(page, "undo"), [], "undone without the press in the box");
+  await asking(page).getByRole("button", { name: "撤销这 2 个" }).click();
+  await until(async () => (await calls(page, "undo")).length === 1, "not undone");
+  assert.deepEqual((await calls(page, "undo"))[0], [{ turnId: "turn-1", expectedTree: "tree-3", include: [] }]);
+});
+
+test("changes: a press that waits is put away by a new Turn, and by a Turn that cannot be undone", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: notYet }) }));
+  const button = page.getByRole("button", { name: "撤销本轮" }), line = page.getByRole("status").filter({ hasText: unsure });
+  const become = (activity: string) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity });
+  const stays = async () => { await changed(page, offered); await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(':not([aria-disabled="true"])')).waitFor();
+    await new Promise(done => setTimeout(done, 200)); assert.equal(await asking(page).count(), 0); };
+  await button.click({ force: true });
+  await line.waitFor();
+  await become("working");
+  await line.waitFor({ state: "detached" });
+  await become("idle");
+  await stays();
+  await changed(page, notYet);
+  await button.and(page.locator('[aria-disabled="true"]')).click({ force: true });
+  await line.waitFor();
+  await changed(page, { available: false, reason: "这一轮已经提交过，或者换了分支，不能再撤销", restore: null });
+  await page.getByRole("alert").filter({ hasText: "已经提交过" }).waitFor();
+  await stays();
+});
+
 test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");

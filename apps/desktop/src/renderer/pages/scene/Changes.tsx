@@ -253,7 +253,13 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   }, [passes, again]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); setUnheard(false); const result = await work(); setBusy(false); if (refused(result)) { setTrouble(result.message); setUnheard(!!result.unanswered); } return result; };
-  const press = () => { if (undo && data?.tree) { waited.current = false; looked.current = undo.paths ?? []; setTrouble(null); setUnheard(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  // Pressed while it cannot be undone: why is written over the button, and the box opens by itself once it can. Nothing is undone by that, which
+  // takes the press in the box. `busyThen`: a Turn was going on already at the press, so that only one begun since puts the wish away.
+  const [wanted, setWanted] = useState(false), busyThen = useRef(false);
+  const press = () => {
+    if (undo && data?.tree) { waited.current = false; looked.current = undo.paths ?? []; setWanted(false); setTrouble(null); setUnheard(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); }
+    else if (withheld) { busyThen.current = own?.activity === "working"; setTrouble(null); setUnheard(false); setWanted(true); again(); }
+  };
   const doUndo = async () => {
     if (!asked) return;
     const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include], ...out.length ? { exclude: out } : {} }));
@@ -265,9 +271,19 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // it can again. It is put away, with a line, only when the Turn it lists cannot be undone any more. What the service says of the undo counts
   // also where the range on screen cannot be read.
   const no = data && !data.undo.available ? data.undo.reason : null;
-  const held = asked && !undo ? no || data?.unavailable || "现在读不到能退哪些" : null;
+  const held = (asked || wanted) && !undo ? no || data?.unavailable || "现在读不到能退哪些" : null;
   // The list as the person last looked at it, and whether the box has waited since.
   const looked = useRef<readonly string[]>([]), waited = useRef(false);
+  useEffect(() => {
+    if (!wanted) return;
+    const working = own?.activity === "working", begun = working && !busyThen.current;
+    busyThen.current = working;
+    // Another Turn since: the press was about the one before.
+    if (begun) return setWanted(false);
+    if (undo && data?.tree) return press();
+    // Not by waiting either: said once, and no longer waited for.
+    if (no && over.test(no)) { setWanted(false); if (!restorable) setTrouble(no); }
+  }, [wanted, undo, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!asked || busy) return;
     // The list of Sessions can be behind what is read here: a new Turn is taken for one only where the service says so too.
@@ -309,9 +325,11 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
   const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  if (!asked && !said && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-warning" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
+      {!asked && waiting && <div className="px-4">{waiting}</div>}
       {trouble && trouble !== held && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
@@ -342,7 +360,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small">它的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完可能又写文件</p>}
           {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={14} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
-          {held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-warning" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>}
+          {waiting}
           <div className="flex gap-2 pt-2">
             <Button variant="primary" size="compact" disabled={busy || !back || !!unseen || !!held} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
             <Button variant="ghost" size="compact" onClick={() => setAsked(null)}>不撤</Button>
@@ -358,7 +376,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld) && <Why words={undo ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
+            : !asked && (undo || withheld) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
           {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
         </span>
       </div>
