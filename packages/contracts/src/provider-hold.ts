@@ -138,6 +138,8 @@ export interface ProviderHold {
 }
 export interface ProviderHoldImpact {
   sessionId:string;gatePhase:string|null;blockedByQuotaFailure:boolean;queuedMessages:number;
+  /** Another pause stops it as well, and the end of that one opens its gate. */
+  stoppedByAnother?:boolean;
 }
 export interface ProviderHoldView extends ProviderHold {
   /** Live for a held provider; empty once released. */

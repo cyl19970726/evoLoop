@@ -13,6 +13,7 @@ import { QUOTA_SPENT_SUMMING_UP,type ProviderProbeResult } from '@evoloop/contra
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
 import { modelHeld } from '../src/capability-trials.ts';
 import { migrate,PostgresUnitOfWork } from '../src/index.ts';
+import { readRecoveryHold } from '../src/session-recovery.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
 import { ProviderRecoveryPump, longStopText } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
 
@@ -191,6 +192,9 @@ async function stopped(sessionId:string):Promise<string|null>{
   return said;
 }
 /** Another model from the next Turn on, as an engine takes it that is told with the Turn. */
+/** The database dates a gate by its own clock; here it closed now, by the clock of the test. */
+const closedNow=(sessionId:string)=>pool.query(`ALTER TABLE session_recovery_gate DISABLE TRIGGER session_gate_stamp_blocked;
+  UPDATE session_recovery_gate SET blocked_since='${clock.now()}' WHERE session_id='${sessionId}' AND phase='blocked';ALTER TABLE session_recovery_gate ENABLE TRIGGER session_gate_stamp_blocked`);
 async function changeTo(sessionId:string,model:string){
   await uow.transaction(projectId,async tx=>{
     const s=(await tx.getRuntimeSession(sessionId))!,before=s.executionProfile!.revision;
@@ -247,21 +251,21 @@ test('a rejected login still stops the whole engine, and is told before a spent 
 test('the account is that of the Turn that failed, whatever the Session was given since; given the model of another account, its gate opens by itself',async()=>{
   // One that names no model has the engine's own, also when it has another by now.
   const [s,gpt,unnamed]=[await session(),await session(),await session('codex',null)],both=[await begin(await send(s)),await begin(await send(gpt)),await begin(await send(unnamed))];
-  time+=1000;await changeTo(s,KIMI);await changeTo(unnamed,KIMI);time+=1000;for(const end of both)await end({status:'failed',error:SPENT});
+  time+=1000;await changeTo(s,KIMI);await changeTo(unnamed,KIMI);time+=1000;for(const end of both)await end({status:'failed',error:SPENT});for(const one of [s,gpt,unnamed])await closedNow(one);
   const [hold]=await holds();assert.deepEqual([hold!.account,hold!.model],['','gpt-6-sol']);
   assert.equal(await stopped(s),null,'its next Turn needs the other account');assert.ok(await stopped(gpt));assert.equal((await gate(s))?.phase,'blocked');
   const {asked,tick}=recovery(refused);await tick();
   for(const one of [s,unnamed])assert.equal((await gate(one))?.phase,'open');assert.equal((await gate(gpt))?.phase,'blocked');assert.equal((await holds())[0]!.state,'held');
   time=Date.parse(hold!.nextProbeAt!);await tick();assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model that was refused is tried');
   // Once for each change: the other account is spent as well, and nothing opens until it is back or somebody chooses again.
-  time+=1000;await failTurn(await send(s),SPENT);assert.deepEqual((await holds()).map(one=>one.account).sort(),['','kimi-code']);await tick();assert.equal((await gate(s))?.phase,'blocked');
+  time+=1000;await failTurn(await send(s),SPENT);await closedNow(s);assert.deepEqual((await holds()).map(one=>one.account).sort(),['','kimi-code']);await tick();assert.equal((await gate(s))?.phase,'blocked');
   // Only how deep it thinks, or another model of the same account: still that quota.
   time+=1000;await changeTo(gpt,'gpt-6-luna');await tick();assert.equal((await gate(gpt))?.phase,'blocked');
 });
 
 test('summing up is the work of the model before: a Session waits for that one with the new model too, until somebody chooses again',async()=>{
   const [s,kimi]=[await session(),await session('codex',KIMI)],SUMMING={...SPENT,summary:QUOTA_SPENT_SUMMING_UP};
-  await (await begin(await send(s)))({status:'completed'});time+=1000;await changeTo(s,KIMI);time+=1000;await failTurn(await send(s),SUMMING);
+  await (await begin(await send(s)))({status:'completed'});time+=1000;await changeTo(s,KIMI);time+=1000;await failTurn(await send(s),SUMMING);await closedNow(s);
   const [hold]=await holds();assert.deepEqual([hold!.account,hold!.model],['','gpt-6-sol'],'the new model has done nothing yet');
   assert.match((await stopped(s))!,/gpt-6-sol 那个账号/);assert.equal(await stopped(kimi),null);
   const {tick}=recovery(refused);await tick();assert.equal((await gate(s))?.phase,'blocked');
@@ -271,6 +275,30 @@ test('summing up is the work of the model before: a Session waits for that one w
   time+=1000;await failTurn(await send(s),SUMMING);
   assert.deepEqual((await holds()).map(one=>[one.id,one.state]),[[hold!.id,'held']]);assert.equal(await stopped(kimi),null,'the new model is not to blame');assert.ok(await stopped(s));
   assert.equal((await release((await holds())[0]!)).status,'applied');assert.equal((await gate(s))?.phase,'message_pending','what waited when it closed goes first');assert.equal(await stopped(s),null);
+});
+
+test('stopped by two pauses, a gate stays closed until both are over, in whichever order that is',async()=>{
+  const SUMMING={...SPENT,summary:QUOTA_SPENT_SUMMING_UP};
+  for(const other of ['quota','login'] as const){
+    const [s,kimi]=[await session(),await session('codex',KIMI)];
+    await (await begin(await send(s)))({status:'completed'});time+=1000;await changeTo(s,KIMI);time+=1000;
+    // Its next Turn needs the model before to sum up, and the new one to answer.
+    const words=await begin(await send(kimi));await failTurn(await send(s),SUMMING);
+    if(other==='quota')await words({status:'failed',error:SPENT});else await words({status:'failed',error:turnFailure({message:'401 Unauthorized'},new Date(time)) as typeof SPENT});
+    const first=(await holds()).find(one=>one.state==='held'&&one.account==='')!,second=(await holds()).find(one=>one.state==='held'&&one.id!==first.id)!;
+    assert.deepEqual(second.account,other==='quota'?'kimi-code':null);
+    const done=await release(second);assert.equal(done.status,'applied');
+    assert.deepEqual([(await gate(s))?.phase,(await gate(kimi))?.phase],['blocked','open'],'opened now, what waits there would fail once more');assert.match((await stopped(s))!,/gpt-6-sol 那个账号/);
+    assert.deepEqual((await holds()).find(one=>one.id===second.id)!.releaseSummary,{resumed:[kimi],skipped:[]});
+    assert.equal((await release((await holds()).find(one=>one.id===first.id)!)).status,'applied');assert.equal((await gate(s))?.phase,'open');assert.equal(await stopped(s),null);
+  }
+});
+
+test('given another account while the Turn ran, minutes before that one failed: from the moment its gate closes it says that it opens by itself',async()=>{
+  time=Date.now()-10*MINUTE;const s=await session(),end=await begin(await send(s));time+=MINUTE;await changeTo(s,KIMI);
+  time=Date.now();await end({status:'failed',error:SPENT});assert.equal((await gate(s))?.phase,'blocked');
+  const held=await readRecoveryHold(pool,projectId,s);assert.deepEqual([held?.canRelease,held?.recovers],[false,true],JSON.stringify(held));
+  time=Date.now()+1000;await recovery(refused).tick();assert.equal((await gate(s))?.phase,'open');
 });
 
 test('a Leader on the same engine hears of the account that stopped as long as its own answers',async()=>{

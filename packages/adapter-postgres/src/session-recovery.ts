@@ -420,6 +420,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
           OR g.phase='blocked' AND g.cause_kind='run' AND EXISTS (SELECT 1 FROM runtime_run r
           WHERE r.project_id=g.project_id AND r.run_id=g.cause_id
             AND r.failure_category IN ('quota_exhausted','authentication_failed'))) AS blocked_by_quota,
+        EXISTS (SELECT 1 FROM session_provider_hold n WHERE n.project_id=o.project_id AND n.session_id=o.session_id AND n.state='held' AND n.hold_id<>o.hold_id) AS by_another,
         (SELECT count(*)::int FROM session_message m WHERE m.project_id=s.project_id AND m.target_kind='owned'
           AND m.session_id=s.session_id AND m.state='queued') AS queued
       FROM session_provider_hold o JOIN runtime_session s ON s.project_id=o.project_id AND s.session_id=o.session_id
@@ -427,7 +428,7 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       WHERE o.project_id=$1 AND o.hold_id=$2 AND s.state<>'closed'${teamOnly?` AND ${teamSessionSql('s.project_id','s.session_id')}`:''}
       ORDER BY s.session_id LIMIT 200`,[this.projectId,holdId]);
     return r.rows.map(row=>({sessionId:row.session_id,gatePhase:row.phase??null,blockedByQuotaFailure:!!row.blocked_by_quota,
-      queuedMessages:row.queued}));
+      queuedMessages:row.queued,...(row.by_another?{stoppedByAnother:true}:{})}));
   }
   async modelOfTurn(sessionId:string,startedAt:string,summing:boolean):Promise<string|null>{
     return (await this.client.query('SELECT turn_model($1,$2,$3,$4) AS model',[this.projectId,sessionId,startedAt,summing])).rows[0]?.model??null;
