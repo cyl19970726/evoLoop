@@ -218,15 +218,15 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
   const tree = { items: [], truncated: false, root: "/work/shop" };
   const button = (page: any, name: string) => page.getByRole("button", { name, exact: true });
 
-  await t.test("a full path into the working directory opens that file among the files, a web page as another", async t => {
+  await t.test("a full path into the working directory opens the file: a web page in the preview, another among the files", async t => {
     const { page, sent } = await entered(t, { tab: "changes" }, { tree });
     await says(page, false, edit, answer);
     await button(page, "说明").click();
     await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "docs/notes.md"), undefined, { timeout: 5_000 });
     await button(page, "看页面").click();
-    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "index.html"), undefined, { timeout: 5_000 });
-    await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: /预览/, selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === 0 && item[1].path === "/index.html"), undefined, { timeout: 5_000 });
     assert.equal(await button(page, "别处的").count(), 0);
     assert.equal(await button(page, "出去的").count(), 0);
     assert.equal((await sent("scene.read")).filter(input => input.read.name === "tree" && input.read.path === "").length >= 1, true);
