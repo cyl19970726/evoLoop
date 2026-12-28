@@ -39,7 +39,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
-  /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
+  /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | "nobody" | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
@@ -49,7 +49,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
         // What the goal map says of it, unless the record read of the Task is newer than the map.
         const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
         const holder = !still && ofRole && stoppedRole(task.owner) ? holderOf(task.at, standing?.working) : undefined;
-        const member = still ? held.get(task.id) ?? undefined : holder === yourSession ? undefined : holder ?? ofRole;
+        const member = still ? held.get(task.id) ?? undefined : typeof holder === "string" ? undefined : holder ?? ofRole;
         // Nobody of the team to go to where it is a Session of one's own: the Task is opened.
         const name = holder === yourSession ? yourSession : member?.name;
         const facts = detail ? taskFacts(detail, standing) : null;

@@ -88,9 +88,9 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
   const recovery = useResourceIf("recovery", sessionId).data, models = useListIf("ownOptions", !model).data?.models;
   // A service that does not say how hard it thinks has nothing written for it.
   const effort = recovery?.profile ? recovery.profile.effort : undefined;
-  // Asked only while it is busy.
   // Whether another company answers in the place of the one this Session asks. Read again every few minutes while a box is on screen.
   const plans = useResource("subscriptions").data;
+  // Asked only while it is busy.
   const can = useResourceIf("interjectable", busy && !held ? sessionId : null).data?.can;
   const state: Busy = { busy, held, stopping, can: can ?? null };
   const [chosen, choose] = useWay(), ways = offered(state);

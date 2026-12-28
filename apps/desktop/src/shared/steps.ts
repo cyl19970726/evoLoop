@@ -49,6 +49,8 @@ export interface StandsAt {
    */
   why?: "unsound" | "redo" | "merged" | "stuck" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
+  /** The service's list has nobody it is given to. Where it is at work all the same, a Session of a person's own took it. */
+  unheld?: true;
   /** It was given to a person by hand, and they have it. */
   person?: true;
   /** Of `try`: the service names somebody else in the place of who was asked to. The name the goal map has for it is not that of `by`. */
@@ -79,7 +81,7 @@ export function standsAt(row: Row): StandsAt {
   // Whether it was sent back, and why it came to nothing where it was not, the goal map asks in the same words.
   const returned = wasSentBack(row), nothing = cameToNothing(row), because = returned ? null : nothing === "check" ? "unsound" as const : nothing === "redo" ? "redo" as const : null;
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
-    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...(step === "写清" || step === "做") && holder !== null && holder !== by && { has: holder }, ...person && by === holder && { person }, ...more });
+    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...(step === "写清" || step === "做") && holder !== null && holder !== by && { has: holder }, ...person && by === holder && { person }, ...holder === null && !person && (!row.assignment || row.assignment.state === "released") && { unheld: true as const }, ...more });
 
   // Who said last what it goes by. Somebody else may have said something after who was asked: that settles nothing. Bad in real use, by whom is not told.
   const last = current?.observationActorId ?? null, asked = current?.consumer ?? null;
@@ -276,7 +278,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     const made = (at.step === "写清" || at.step === "做") && at.waits !== "lead", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
     const byTurns = !told && (made && known.made.has(id) || at.waits === "try" && known.tried.has(id)), going = told || byTurns;
     // Given to nobody, and at work: a Session of a person's own took it.
-    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
+    const item: Item = { ...at, by: going && (at.waits === "assign" || at.unheld) ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
     const asked = known.carded.has(id), theirs = asked || !!place && forThePerson(place);
     // Sent back, and asked of the person: nobody else can move it on, and it is theirs as the rest is. That who has it stands still is said beside their name.
     if (stop && !(item.back && theirs)) return { ...item, stop, since: stop.since, going: false };
@@ -288,7 +290,9 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does. Asked of the very one that has it and stands still, there
     // is nobody else to wait for; since when it waits is told as before.
-    const halts = (called?: string): boolean => inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called) === true;
+    // Given to nobody and at work: a Session of a person's own has it, so it does not stand still with whoever's it is by its role.
+    const own = going && !!at.unheld;
+    const halts = (called?: string): boolean => !own && inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called) === true;
     if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) {
       const own = halts(place.waitingOn);
       return { ...item, waits: "answer", by: own ? at.by : null, from: at.by, going: false, since: place.since, ...own && { halted: true } };

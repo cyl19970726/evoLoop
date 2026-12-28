@@ -165,12 +165,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   /**
    * Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. A Session
    * of one's own is nobody of the team (`yourSession`): one it was given to, or one that took it without being given it, which leaves it at work
-   * though nobody is given it. `working`: what the goal map says of that.
+   * though nobody is given it. `working`: what the goal map says of that. Only the project's owner has Sessions of their own: to anybody else
+   * nobody is named for it (`"nobody"`), neither a Session nor the one who stands.
    */
-  const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined, working: boolean | undefined): TeamMember | typeof yourSession | undefined => {
+  const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined, working: boolean | undefined): TeamMember | typeof yourSession | "nobody" | undefined => {
     const id = at?.has ?? (at?.step === "做" ? at.by : at?.step === "试" ? at.from : null), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
+    if (working && at?.unheld) return ownAllowed ? yourSession : "nobody";
     if (of.length === 1) return of[0];
-    return working && at?.waits === "assign" || !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
+    return !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
   };
   // An agent whose Task waits for the person is not also listed as being at something.
   // One whose Task went live is at something else now: it is listed as that.
