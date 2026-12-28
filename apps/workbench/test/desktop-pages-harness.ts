@@ -150,6 +150,8 @@ const bridge = `function (given) {
     "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
+  // What a test reads of a session's scene, to change it while the page is open.
+  window.sceneReads = (given.sceneReads ||= {});
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
   window.evoloop = {
     request: async (name, input) => {

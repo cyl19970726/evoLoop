@@ -1180,6 +1180,42 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual(await sent("external.open"), []);
   });
 
+  await t.test("its preview is opened once more when the service on that port was stopped and started again, and left alone otherwise", async t => {
+    const running = (...pids: number[]) => ({ commands: [], unavailable: null, asOf: at(0), check: null,
+      services: pids.map((pid, n) => ({ pid, name: "node", port: 3000, since: at(n + 1), by: "session" })) });
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "开服务")], [turn()]), sceneReads: { processes: running(101) },
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]), preview: { port: 3000, path: "/", title: "", state: "ready", message: null, external: null } } });
+    await enter(page, "核对口径");
+    await page.getByRole("tab", { name: "预览" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show" && item[1].port === 3000), undefined, { timeout: 5_000 });
+    /** The service says what runs has changed, and the page reads it again. */
+    const now = async (processes: unknown) => {
+      const reads = () => page.evaluate(() => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length);
+      const before = await reads();
+      await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, processes);
+      await push(page, "scene", { what: ["processes"] });
+      await page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length > count, before, { timeout: 5_000 });
+      await stood(page);
+    };
+    // Read again with the same process, and with one more beside it: it was never cut off.
+    await now(running(101));
+    await now(running(101, 102));
+    assert.equal((await sent("preview.reload")).length, 0);
+    // Stopped: nothing to open yet.
+    await now(running());
+    assert.equal((await sent("preview.reload")).length, 0);
+    // Another process on the same port.
+    await now(running(203));
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+    await now(running(203));
+    assert.equal((await sent("preview.reload")).length, 1);
+    // Restarted while the reader is on another tab: the page kept for it is the old one's, and is opened once more on coming back.
+    await page.getByRole("tab", { name: "文件" }).click();
+    await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, running(304));
+    await page.getByRole("tab", { name: "预览" }).click();
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.reload").length === 2, undefined, { timeout: 5_000 });
+  });
+
   await t.test("what the button said in its earlier words is still one line", async t => {
     const before = "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
     const { page } = await open(t, dist, { chat: chatOf([words("q", before)], [turn()]), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
