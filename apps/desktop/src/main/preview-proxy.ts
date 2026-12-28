@@ -8,7 +8,7 @@ import { lookup } from "node:dns/promises";
 import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { BlockList, connect, isIP, isIPv4, type Socket } from "node:net";
 import { pipeline, type Duplex } from "node:stream";
-import { FILES, filesHost } from "../shared/preview";
+import { FILES, filesHost, ofFiles } from "../shared/preview";
 import { Refused } from "./tunnel";
 
 export interface ProxyDeps {
@@ -55,7 +55,7 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   };
   const forward = (incoming: IncomingMessage, response: ServerResponse, to: URL, again: boolean) => {
     const bodiless = incoming.method === "GET" || incoming.method === "HEAD";
-    const own = to.hostname.toLowerCase() === filesHost;
+    const own = ofFiles(to);
     const out = send({ agent: own ? files : agent, host: own ? filesHost : "localhost", port: Number(to.port || 80), method: incoming.method, path: to.pathname + to.search, headers: onward(incoming.headers), setHost: false }, answer => {
       // What a server says may not be sayable again (a status of two digits): that is its failure, not ours.
       try { response.writeHead(answer.statusCode!, answer.headers); }
@@ -91,7 +91,7 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
     client.on("error", () => client.destroy());
     if (incoming.headers["proxy-authorization"] !== expected) return void client.end('HTTP/1.1 407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm="preview"\r\ncontent-length: 0\r\n\r\n');
     const [, host, port] = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(incoming.url ?? "") ?? [];
-    const reached = !host ? Promise.reject(new Error("no address")) : host.toLowerCase() === filesHost ? Promise.reject(new Error("files")) : isLocalName(host) ? deps.tunnel(Number(port)) : Number(port) === 443 ? direct(host) : Promise.reject(new Error("not here"));
+    const reached = !host ? Promise.reject(new Error("no address")) : host.toLowerCase() === filesHost && port === "80" ? Promise.reject(new Error("files")) : isLocalName(host) ? deps.tunnel(Number(port)) : Number(port) === 443 ? direct(host) : Promise.reject(new Error("not here"));
     reached.then(other => {
       if (client.destroyed) return void other.destroy();
       sockets.add(other);

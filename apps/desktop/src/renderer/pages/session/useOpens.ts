@@ -134,7 +134,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     return said.files.filter(file => file.change !== "delete").map(file => file.path).sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
   };
   const showFile = async (kept: Kept, turnId: string, entries: readonly WorkspaceEntry[], changed: boolean) => {
-    const chosen = kept.chosen, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
+    const chosen = kept.chosen, had = kept.watched.opened.size, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
     if (!changed && !steps.some(step => step.files?.length || ["edit", "command"].includes(stepKind(step)))) return;
     const written = await writtenBy(turnId, steps);
     if (!written.some(isWebFile)) return;
@@ -145,8 +145,8 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
     const path = webFile(written, links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? []))!;
     const page = await firstPage([{ port: FILES, path: filePath(path) }]);
-    // Meanwhile they may have said which page, and then theirs stands.
-    if (!page || kept.chosen !== chosen) return;
+    // Meanwhile they may have said which page, and then theirs stands; so does a server's or a reply's address gone to while this was asked.
+    if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size) keep(kept, page); return; }
     const { showing, held, gone } = now.current;

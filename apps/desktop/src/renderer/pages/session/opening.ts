@@ -81,12 +81,12 @@ export function webFile(written: readonly string[], linked: readonly string[]): 
 
 /**
  * An address found to answer with a page: what is done with it. `busy`: the person is at something that turning to it would get in the way of.
- * Null: nothing, it has been opened already, a reply has had the last word over a server appearing, or a file comes after either of the two. A
- * file shown is in the way of neither: a server that appears after it takes the preview.
+ * Null: nothing, it has been opened already, or a reply has had the last word over a server appearing. A file is asked for only once nothing
+ * that runs answers, so a server gone to earlier is not in its way; and a file shown is in the way of neither: a server that appears takes over.
  */
 export function take(watched: Watched, from: Found["from"] | "file", address: Address, busy: boolean): "open" | "mark" | null {
   const name = `${address.port}${address.path}`;
-  if (watched.opened.has(name) || from !== "reply" && (watched.byService || watched.byReply) || from === "file" && watched.byFile) return null;
+  if (watched.opened.has(name) || from === "service" && (watched.byService || watched.byReply) || from === "file" && watched.byFile) return null;
   watched.opened.add(name);
   if (from === "service") watched.byService = true; else if (from === "reply") watched.byReply = true; else watched.byFile = true;
   return busy || watched.touched || watched.left ? "mark" : "open";

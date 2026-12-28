@@ -57,16 +57,19 @@ function useBehind(sessionId: string, edited: SceneProps["edited"], state: Previ
   return what === "reload" ? null : what;
 }
 
+/** What each session's preview showed last, while the window lives: come back to, it shows that again. */
+const lastShown = new Map<string, number>();
+
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
   const processes = useSteadyRead("scene.processes", {});
   // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
   const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
-  const last = useRef<number | null>(null);
   const [state, setState] = useState<PreviewState | null>(null);
-  // With no server listed, a file the view shows is still what is looked at, also after coming back.
-  const shownPort = port ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? (state?.port === FILES ? FILES : null));
-  last.current = shownPort;
+  const before = lastShown.get(props.sessionId) ?? null;
+  // A file shown is still what is looked at, whatever listens; a server, for as long as it is listed.
+  const shownPort = port ?? (before === FILES || services.some(service => service.port === before) ? before : services[0]?.port ?? (state?.port === FILES ? FILES : null));
+  if (shownPort !== null) lastShown.set(props.sessionId, shownPort);
   const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
   const [width, setWidth] = useState<number | null>(390);

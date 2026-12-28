@@ -11,6 +11,8 @@ export const previewPort = z.number().int().min(1).max(65535);
  */
 export const FILES = 0;
 export const filesHost = "page.localhost";
+/** Whether an address is of the files: their name with no port. With one it is a name of this computer like any other. */
+export const ofFiles = (url: URL): boolean => url.hostname.toLowerCase() === filesHost && !url.port;
 /** A port, or FILES. */
 export const previewAt = z.union([z.literal(FILES), previewPort]);
 /** A path of the server that is shown: it can name no other one. */
@@ -35,7 +37,9 @@ export const stuckPage = "页面没有响应。点刷新会停掉它重开。";
 /** Input of a view that is a click or typing: the pointer going over a page, or scrolling it, is not. */
 export const byHand = (type: string): boolean => type === "mouseDown" || type === "keyDown" || type === "rawKeyDown" || type === "touchStart" || type === "gestureTap";
 /** The page asked for is the one the view shows: the client asking by itself leaves it, so that its place is kept. */
-export const alreadyThere = (state: PreviewState, port: number, path: string): boolean => state.state !== "failed" && state.port === port && state.path === path;
+export const alreadyThere = (state: PreviewState, port: number, path: string): boolean => state.state !== "failed" && state.port === port
+  // A file is one page wherever in it they are; a server may show something else at every address.
+  && (port === FILES ? state.path.replace(/[?#].*$/, "") : state.path) === path;
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";

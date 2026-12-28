@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { alreadyThere, byHand, FILES, filesHost, noPreview, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
@@ -268,7 +268,7 @@ export class Previews implements PreviewHost {
       const history = contents.navigationHistory;
       if (history.getActiveIndex() > 0 && history.getEntryAtIndex(0)?.url === "about:blank") history.clear();
     };
-    const where = (value: string) => { const url = local(value); return url ? { port: url.hostname === filesHost ? FILES : Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
+    const where = (value: string) => { const url = local(value); return url ? { port: ofFiles(url) ? FILES : Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
       entry.refusal = null;
