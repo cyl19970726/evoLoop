@@ -1353,6 +1353,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
     stageId: null, place: n === 2 ? "rework" : "doing", working: true, since: at(n), waitingOn: n === 2 ? "开发甲" : null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: n ? null : mine, pullRequest: null })) });
   const scene = (allowed: boolean) => ({ clock: at(20), chat: failedChat(), recovery: stopped(false), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:teamDay": { ...read({ day: "2026-01-01", zone: "Asia/Shanghai", turns: [], said: [], owners: {}, after: { task: null, message: null }, whole: true }), readAt: at(20) },
     "resource:ownOptions": read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false }),
     "resource:ownSessions": read([{ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: mine, sessionKey: `owned:${mine}`, title: "核对口径", mode: "branch_new", repository: { id: "r", name: "示例仓库" },
       branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null, firstMessage: null, activity: "working", waitingYou: false, changes: null, pullRequest: null,
