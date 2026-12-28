@@ -20,7 +20,7 @@ const ahead = (at: string | undefined, now: number): boolean => !!at && Date.par
 /**
  * The Tasks left alone, unless it is written when they are looked at again: three days at their step, waiting for others, sent back or under way, and
  * nobody is at them. `working` of the map speaks of who makes it and was read when the Task last changed, so a Turn that goes on counts as well; what a
- * person has taken is theirs to go on with. Where it is not told since when, or who is at it, the Task stays where it is.
+ * person has is theirs to go on with, unless their row says they are still to take it. Where it is not told since when, or who is at it, it stays.
  */
 export function quiet(map: GoalMap, rows: readonly Row[], them: AtThem | null, now: number): string[] {
   if (!them) return [];
@@ -28,7 +28,7 @@ export function quiet(map: GoalMap, rows: readonly Row[], them: AtThem | null, n
   return map.tasks.flatMap(task => {
     const row = told.get(task.id), at = row?.at;
     if (!at?.since || !movable.has(task.place) || task.working !== false || now - Date.parse(at.since) < staleAfter) return [];
-    const taken = at.person && (at.waits === "turn" || at.waits === "work");
+    const taken = at.person && at.waits !== "take";
     return taken || them.asked.has(task.id) || them.atIt.has(task.id) || ahead(row!.planned?.startAt, now) || ahead(at.dueAt, now) ? [] : [task.id];
   });
 }

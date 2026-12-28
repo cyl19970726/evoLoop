@@ -69,11 +69,13 @@ export function useStoppedTasks(clock: number): { held: ReadonlyMap<string, Team
 
 /**
  * Who has a Turn on which Task and what a card asks the person about, for telling what is left alone (shared/piles.ts): as 协作 has them. `them` is null
- * till both are read, or where the day's Turns were not read to their end. `now` stops where the readings are from before.
+ * till both are read, where the day's Turns were not read to their end, and where either could not be read again though the service is there: a Turn or a
+ * card may have come since. `now` stops where the readings are from before.
  */
 export function useAtThem(clock: number, wanted: boolean): { them: AtThem | null; now: number } {
-  const { facts, now, turns, dayRead, rest } = useStanding(clock, wanted), decisions = rest[1]!;
-  const heard = (turns !== null || notThere(dayRead)) && (decisions.here || notThere(decisions.read));
+  const { facts, now, turns, dayRead, rest, offline } = useStanding(clock, wanted), decisions = rest[1]!, day = rest[2]!;
+  const told = ({ read, here, trust }: typeof day): boolean => notThere(read) || here && (offline || trust !== "old");
+  const heard = told(decisions) && (turns !== null || notThere(dayRead)) && told(day);
   // Told apart by what is in it, so that nothing is drawn again for the same.
   const key = heard ? JSON.stringify([[...facts.carded.keys()].sort(), [...new Set([...facts.made, ...facts.tried])].sort()]) : "";
   const them = useMemo((): AtThem | null => {

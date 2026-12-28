@@ -1,7 +1,7 @@
 /** What a Task waits for and from whom, as a line of 今天 says it (canvas board 124): 协作's words, with the name in them, to be pressed. */
 import type { OpenWork } from "../../../shared/resources";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import type { Waits } from "../../../shared/steps";
+import type { Item, Waits } from "../../../shared/steps";
 import { named } from "../task/side";
 import { besides, waitWords } from "../team/handed";
 
@@ -14,7 +14,7 @@ export function awaitsOf(task: OpenWork["tasks"][number], standing: GoalMapTask,
   if (!at) return name ? { before: "等", name, after: "" } : { before: "等别人", name: null, after: "" };
   // Something was asked of somebody besides the step it is at: as 协作 has it.
   const asked = standing.place === "waiting_other" && !standing.waitingTaskId && !!name && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits);
-  const waits = asked ? "answer" : at.waits, item = { ...at, waits, key: task.id, taskId: task.id, title: task.title, yours: false, going: false, over: false };
+  const waits = asked ? "answer" : at.waits, item: Item = { ...at, waits, key: task.id, taskId: task.id, title: task.title, yours: false, going: false, over: false };
   // What was sent back is to be made again, unless something else has to happen first: as 协作 has it.
   const after = !asked && at.back && !besides(item) ? "重做" : then[waits];
   if (name && !at.task && after) return { before: "等", name, after };
