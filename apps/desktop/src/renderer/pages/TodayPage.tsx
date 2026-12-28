@@ -7,6 +7,7 @@ import { AlertTriangle, Check, CircleHelp } from "lucide-react";
 import type { OpenWork } from "../../shared/resources";
 import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
+import { sessionHasIt } from "../../shared/steps";
 import { whoIs, yourSession } from "../../shared/who";
 import { goalTitle } from "../../shared/goal-map";
 import { carded, forThePerson } from "../../shared/waiting";
@@ -170,7 +171,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
    */
   const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined, working: boolean | undefined): TeamMember | typeof yourSession | "nobody" | undefined => {
     const id = at?.has ?? (at?.step === "做" ? at.by : at?.step === "试" ? at.from : null), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
-    if (working && at?.unheld) return ownAllowed ? yourSession : "nobody";
+    if (at && sessionHasIt(at, working)) return ownAllowed ? yourSession : "nobody";
     if (of.length === 1) return of[0];
     return !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
   };
