@@ -1,0 +1,169 @@
+// The preview beside a session: its page is read again after a Turn changed files, unless somebody is at it; the button to pick an element says
+// what to do; a stopped server can be asked for again. See desktop-pages-harness.ts; the native view is not here, only what the page asks of it.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood } from "./desktop-pages-harness";
+
+const session = (n: number, title: string) => ({ projectId: uuid(1), id: uuid(600 + n), seatId: uuid(700 + n), sessionId: uuid(800 + n), sessionKey: `owned:${uuid(800 + n)}`,
+  title, mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null,
+  firstMessage: null, activity: "working", waitingYou: false, changes: null, pullRequest: null, createdAt: at(0), lastAt: at(1), version: 1 });
+const nothing = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null };
+const own = { "resource:ownOptions": read({ allowed: true, reason: null, repositories: [], models: [], terminal: false }),
+  "resource:ownSessions": read([session(1, "做个小店页面")]), preview: nothing };
+
+const asked = words("q", "开个服务");
+const edit = { id: "e1", turnId: "t1", nativeItemId: "e1", kind: "tool", name: "File change", summary: "Changed index.html", preview: "index.html", state: "completed",
+  exitCode: null, durationMs: 1, occurredAt: at(1), origin: null, files: [{ path: "index.html", kind: "update", added: 1, removed: 1 }] };
+const command = { id: "c1", turnId: "t1", nativeItemId: "c1", kind: "tool", name: "Command", summary: "Command", preview: "sed -i s/a/b/ index.html", state: "completed",
+  exitCode: 0, durationMs: 1, occurredAt: at(1), origin: null };
+const chat = (running: boolean, ...more: unknown[]) => chatOf([asked, ...more], [turn(running ? { state: "running", completedAt: null } : {})], { session: running ? "working" : "idle" });
+const listening = { commands: [], unavailable: null, check: null, asOf: at(10), services: [{ pid: 1, name: "node", port: 3000, since: at(-30), by: "session" }] };
+const changes = (files: unknown[]) => ({ range: "turn", base: null, branch: null, files, truncated: false, asOf: at(2), tree: null, unavailable: null, undo: { available: false, reason: "", restore: null } });
+
+test("the desktop pages: the preview beside a session stays fresh", { skip, timeout: 180_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  async function entered(t: Parameters<typeof open>[0], kept: Record<string, unknown> = {}, reads: Record<string, unknown> = {}) {
+    const opened = await open(t, dist, { chat: chat(true), resources: own, sceneReads: { processes: listening, ...reads } }), { page } = opened;
+    await page.evaluate((text: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const answer = await request(name, input); return name === "place.read" ? { ok: true, value: { text } } : answer; };
+    }, JSON.stringify({ open: true, wide: false, tab: "preview", pointed: null, ...kept }));
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
+    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ timeout: 5_000 });
+    await page.getByText("开个服务").waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "processes"), undefined, { timeout: 5_000 });
+    await settle(page);
+    return opened;
+  }
+  async function settle(page: any) {
+    await stood(page);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  }
+  /** The view's page as the main process tells it; a time is this moment on the page's own clock. */
+  async function shows(page: any, more: Record<string, unknown> = {}, times: Array<"loadedAt" | "usedAt"> = ["loadedAt"]) {
+    const now: number = await page.evaluate(() => Date.now());
+    const state = { port: 3000, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null, ...Object.fromEntries(times.map(name => [name, now])), ...more };
+    await push(page, "preview", state);
+    await settle(page);
+    await page.waitForTimeout(5);
+    return state;
+  }
+  async function says(page: any, running: boolean, ...more: unknown[]) {
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(running, ...more)) });
+    await settle(page);
+    await page.waitForTimeout(5);
+  }
+  const marked = (page: any) => page.getByRole("button", { name: "重新读取，改过了" });
+  const reloads = async (sent: (name: string) => Promise<any[]>) => (await sent("preview.reload")).length;
+
+  await t.test("after a Turn that changed a file the page is read again, once", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await says(page, true, edit);
+    assert.equal(await reloads(sent), 0, "not while it runs");
+    await says(page, false, edit);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+    await says(page, false, edit);
+    assert.equal(await reloads(sent), 1);
+    assert.equal(await marked(page).count(), 0);
+  });
+
+  await t.test("a page loaded after the change, and a Turn that changed nothing, read nothing again", async t => {
+    const { page, sent } = await entered(t);
+    await says(page, true, edit);
+    await shows(page);
+    await says(page, false, edit);
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("a page clicked or typed in during the Turn is left, with a mark on the button until it is read again", async t => {
+    const { page, sent } = await entered(t);
+    const before = await shows(page);
+    await says(page, true, edit);
+    await shows(page, { loadedAt: before.loadedAt }, ["usedAt"]);
+    await says(page, false, edit);
+    await marked(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+    await marked(page).click();
+    assert.equal(await reloads(sent), 1);
+    await shows(page);
+    await marked(page).waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("with an element picked and not yet sent the page is left, and marked", async t => {
+    const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
+    const { page, sent } = await entered(t, { pointed: picked });
+    await shows(page);
+    await says(page, true, edit);
+    await says(page, false, edit);
+    await marked(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("a Turn that ended while another tab was up is read again on coming back to the preview", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await page.getByRole("tab", { name: "改动" }).click();
+    await says(page, true, edit);
+    await says(page, false, edit);
+    assert.equal(await reloads(sent), 0);
+    await page.getByRole("tab", { name: /预览/ }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("where only a command ran, the service is asked what changed", async t => {
+    const { page } = await entered(t, {}, { "changes:turn": changes([{ path: "index.html", kind: "modified", added: 1, removed: 1 }]) });
+    await shows(page);
+    await says(page, true, command);
+    await says(page, false, command);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("a command that changed nothing reads nothing again", async t => {
+    const { page, sent } = await entered(t, {}, { "changes:turn": changes([]) });
+    await shows(page);
+    await says(page, true, command);
+    await says(page, false, command);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.range === "turn"), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("picking says what to press, and pressing the button again calls it off", async t => {
+    const { page } = await entered(t);
+    await shows(page);
+    const pick = page.getByRole("button", { name: "选取元素" }), picking = page.getByRole("button", { name: "点一下要改的地方" });
+    await pick.click();
+    await picking.waitFor({ timeout: 5_000 });
+    assert.equal(await picking.getAttribute("aria-pressed"), "true");
+    assert.match(await picking.innerText(), /点一下要改的地方/);
+    await picking.click();
+    await pick.waitFor({ timeout: 5_000 });
+    assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  });
+
+  await t.test("a stopped server can be asked for again where it is read again", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page, { state: "failed", message: "这个网页服务停了（3000 端口）" }, []);
+    await page.getByRole("button", { name: "重读" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "让它开起来" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把能在预览里看的服务开起来，开好告诉我地址。"]);
+    // Pressed once: it is not said twice.
+    await page.getByRole("button", { name: "让它开起来" }).click({ force: true });
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
+  await t.test("a page opened by itself is not loaded over the one already there, a link pressed is", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(true, { ...words("a", "开好了：[看页面](http://localhost:3000/)"), role: "assistant" })) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("preview.go")).map(input => [input.port, input.keep]), [[3000, true]]);
+    await page.getByRole("link", { name: "看页面" }).click();
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.go").length === 2, undefined, { timeout: 5_000 });
+    assert.equal((await sent("preview.go"))[1].keep, undefined);
+  });
+});

@@ -1,0 +1,68 @@
+// When the preview reads its page again by itself after a Turn changed files (session/edited.ts, scene/stale.ts).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { changedBy, firstWatch, watch, type StepSeen, type TurnSeen } from "../src/renderer/pages/session/edited";
+import { stale } from "../src/renderer/pages/scene/stale";
+
+const turn = (id: string, running: boolean, more: Partial<TurnSeen> = {}): TurnSeen => ({ id, startedAt: `2026-01-0${id.slice(1)}`, running, changed: false, ...more });
+const edit = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: true, command: false });
+const command = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: false, command: true });
+
+test("a Turn that changed files is told of when it is over, with when the change was seen", () => {
+  const kept = firstWatch([turn("t1", true)], [], 100);
+  assert.deepEqual(watch(kept, [turn("t1", true)], [edit("s1", "t1")], 200), []);
+  assert.equal(kept.edited, null, "not while it runs");
+  assert.deepEqual(watch(kept, [turn("t1", false)], [edit("s1", "t1")], 300), []);
+  assert.deepEqual(kept.edited, { at: 200, since: 100 });
+  watch(kept, [turn("t1", false)], [edit("s1", "t1")], 400);
+  assert.deepEqual(kept.edited, { at: 200, since: 100 }, "once");
+});
+
+test("what had ended before the session was opened, and older Turns read in later, are not changes", () => {
+  const kept = firstWatch([turn("t2", false, { changed: true })], [edit("s2", "t2")], 100);
+  watch(kept, [turn("t2", false, { changed: true }), turn("t1", false, { changed: true })], [edit("s2", "t2"), edit("s1", "t1")], 200);
+  assert.equal(kept.edited, null);
+});
+
+test("a Turn that ran whole while nobody looked counts from when it is seen", () => {
+  const kept = firstWatch([turn("t1", false)], [], 100);
+  watch(kept, [turn("t1", false), turn("t2", false)], [edit("s2", "t2")], 500);
+  assert.deepEqual(kept.edited, { at: 500, since: 500 });
+});
+
+test("a Turn's own record that it changed files is taken where no step says so", () => {
+  const kept = firstWatch([turn("t1", true)], [], 100);
+  assert.deepEqual(watch(kept, [turn("t1", false, { changed: true })], [], 300), []);
+  assert.deepEqual(kept.edited, { at: 300, since: 100 });
+});
+
+test("where only commands ran, what changed is asked of the service", () => {
+  const kept = firstWatch([turn("t1", true)], [command("s1", "t1")], 100);
+  assert.deepEqual(watch(kept, [turn("t1", false)], [command("s1", "t1")], 300), ["t1"]);
+  assert.equal(kept.edited, null);
+  changedBy(kept, "t1", 350);
+  assert.deepEqual(kept.edited, { at: 350, since: 100 });
+  const quiet = firstWatch([turn("t1", true)], [], 100);
+  assert.deepEqual(watch(quiet, [turn("t1", false)], [], 300), [], "nothing ran: nothing to ask");
+});
+
+const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null };
+const edited = { at: 200, since: 150 };
+const fresh = () => ({ reloaded: null as number | null, marked: null as number | null });
+
+test("a page loaded before the change is read again, one loaded after it is left", () => {
+  assert.equal(stale(edited, page, false, fresh()), "reload");
+  assert.equal(stale(edited, { ...page, loadedAt: 250 }, false, fresh()), null);
+  assert.equal(stale(null, page, false, fresh()), null);
+  assert.equal(stale(edited, { ...page, loadedAt: null }, false, fresh()), null);
+  assert.equal(stale(edited, { ...page, state: "failed" }, false, fresh()), null);
+  assert.equal(stale(edited, page, false, { reloaded: 200, marked: null }), null, "asked once");
+});
+
+test("a page somebody is at is not read again: it is marked, and stays marked", () => {
+  assert.equal(stale(edited, page, true, fresh()), "mark", "picking, or picked and not sent");
+  assert.equal(stale(edited, { ...page, usedAt: 160 }, false, fresh()), "mark", "clicked or typed in during the Turn");
+  assert.equal(stale(edited, { ...page, usedAt: 120 }, false, fresh()), "reload", "before the Turn");
+  assert.equal(stale(edited, page, false, { reloaded: null, marked: 200 }), "mark", "let go of since: still theirs to read again");
+  assert.equal(stale(edited, { ...page, loadedAt: 250 }, false, { reloaded: null, marked: 200 }), null, "read again by hand");
+});
