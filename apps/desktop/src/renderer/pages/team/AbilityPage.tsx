@@ -1,6 +1,6 @@
 /**
  * 团队 · 能力 (canvas board 64): who can do what, by what each was really tried at, which skills it has, and what it needs and has not (shared/abilities.ts).
- * A column nobody has anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
+ * A column nobody has or was given anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
  * be looked at: a name opens that agent beside the table.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { Face } from "./Face";
 import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { answered, roleFacts, useAnswered, without } from "./role-facts";
-import { marks, markWords, Sign, unsaid } from "./Sign";
+import { dotted, marks, markWords, Sign, unsaid } from "./Sign";
 import { Tabs, type Side } from "./Tabs";
 import { Tell } from "./Tell";
 import { useColumn } from "./useColumn";
@@ -77,10 +77,11 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => roleFacts(id, { trials: pending(id) ? null : trials.get(id)!, standing: standings.get(id)?.data ?? null, settings: settingsRead, skills: skillsRead }), now);
-  const seen = marks.filter(([mark]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)));
+  const drawn = ([mark]: (typeof marks)[number]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)), seen = marks.filter(drawn);
   // That nobody said so is known by the settings, and of a skill by the skills: only those that are to be there are told.
   const dotOf: Record<Kind, string> = { skill: unsaid, general: settings || without(settingsRead) ? unsaid : answered(settingsRead) ? "要不要用没读到" : "要不要用，正在读" };
-  const dots = new Set(rows.flatMap(row => row.cells.flatMap((cell, n) => cell || row.unread.includes(columns[n]!.kind) ? [] : [columns[n]!.kind]))), dot = dots.has("general") ? dotOf.general : dots.size ? dotOf.skill : null;
+  /** All that a dot says somewhere in the table. */
+  const dots = [...new Set([...rows.flatMap(row => row.cells.flatMap((cell, n) => cell || row.unread.includes(columns[n]!.kind) ? [] : [dotOf[columns[n]!.kind]])), ...dotted.filter(drawn).map(([, words]) => words)])];
   const groups = (["general", "skill"] as const).map(kind => ({ kind, columns: columns.filter(column => column.kind === kind) })).filter(group => group.columns.length > 0);
   const lacking = rows.some(row => row.lacks?.length), counted = columns.some(column => column.can !== null), unread = rows.some(row => row.unread.length > 0);
   const reading: Record<Kind, boolean> = { general: roles.some(pending), skill: !answered(skillsRead) };
@@ -89,7 +90,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
 
   // Whose line it is and what they lack stay in sight, and what lies under either fades there. With nobody lacking anything the edge at the right is one of its own.
   const edge = `sticky right-0 z-10 ${under ? "before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-7 before:border-r before:border-line-strong before:bg-linear-to-l before:from-background before:to-transparent" : ""}`, lacks = `bg-card ${edge}`;
-  const pinned = `sticky left-0 z-10 w-[140px] min-w-[140px] pl-3 pr-2 text-left @[560px]:w-[200px] @[560px]:min-w-[200px] @[560px]:pl-4 ${before ? "after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-7 after:border-l after:border-line-strong after:bg-linear-to-r after:from-background after:to-transparent" : ""}`;
+  const pinned = `sticky left-0 z-10 w-[140px] min-w-[140px] max-w-[140px] pl-3 pr-2 text-left @[560px]:w-[200px] @[560px]:min-w-[200px] @[560px]:max-w-[200px] @[560px]:pl-4 ${before ? "after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-7 after:border-l after:border-line-strong after:bg-linear-to-r after:from-background after:to-transparent" : ""}`;
   /** The names over the columns keep off what is pressed to go on. */
   const clear = `${before ? "left-[176px] @[560px]:left-[236px]" : ""} ${!under ? "" : lacking ? "right-[144px] @[560px]:right-[168px]" : "right-9"}`;
   /** As far as there are columns in sight, but for one that goes along. */
@@ -123,7 +124,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                   <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
                     <Face id={member.id} name={member.name} />
                     <span className="min-w-0 leading-[1.3]">
-                      <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
+                      <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
                       {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
                     </span>
                   </button>
@@ -149,11 +150,15 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   const at = columns.findIndex(column => column.key === ability), column = columns[at], lead = team.members.find(member => member.lead);
   const all = column ? rows.flatMap((row, n) => row.cells[at] || row.unread.includes(column.kind) ? [{ member: team.members[n]!, cell: row.cells[at] ?? null, reading: column.kind === "general" ? pending(team.members[n]!.roleId) : reading.skill }] : []) : [];
 
+  // What is read here is known here: beside the table nothing of it is waited for once more.
+  const role = team.members.find(member => member.id === one)?.roleId;
+  const somebody = one && role && <Person key={one} id={one} reads={{ trials: trials.get(role), standing: standings.get(role), settings: settingsRead, skills: skillsRead }} now={now} onClose={close} onOpenAgent={onOpenAgent} />;
+
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       {head}
       <div ref={body} className="flex min-h-0 flex-1">
-        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
+        {one && !beside ? somebody : (
           <div className="flex min-w-0 flex-1 flex-col">
             {column ? <>
               <div className="min-h-0 flex-1 overflow-y-auto px-7 py-4">
@@ -165,7 +170,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                 <Parts at="abilities" onGo={onPart} />
                 <ul aria-label="记号" className="ml-auto flex flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-text-secondary">
                   {seen.map(([mark, name]) => <li key={mark} className="flex items-center gap-1.5"><Sign mark={mark} />{name}</li>)}
-                  {dot && <li className="flex items-center gap-1.5"><Sign mark={null} />{dot}</li>}
+                  {dots.length > 0 && <li className="flex items-center gap-1.5"><Sign mark={null} />{dots.join("；")}</li>}
                 </ul>
               </div>
               {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? reading.general ? "谁试过什么，正在读" : "谁试过什么没读到" : reading.skill ? "谁带着哪些 Skill，正在读" : "谁带着哪些 Skill 没读到"}</p>)}
@@ -174,7 +179,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
             </div>}
           </div>
         )}
-        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
+        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border">{somebody}</aside>}
       </div>
     </div>
   );
