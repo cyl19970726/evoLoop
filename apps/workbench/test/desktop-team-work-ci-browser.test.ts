@@ -77,7 +77,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.equal(await waits.evaluate((element: Element) => element.scrollWidth <= element.clientWidth && [...element.querySelectorAll("b")].every(each => each.parentElement!.getClientRects().length === 1)), true); await page.setViewportSize(before);
     await push(page, "resource:goalMap", failed); await waits.getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 }); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { ...(day.resources["resource:openWork"] as any).data, more: true } });
     // What waits for the person is not known to be theirs, nor for whom else it is: it stands in the other one, so neither is "at least", and nothing is red.
-    await page.getByRole("button", { name: /^耽搁了 1 件\s*没耽搁 8 件\s*没读全/ }).waitFor({ timeout: 5_000 }); assert.notEqual(await dot(), danger);
+    await page.waitForTimeout(300); assert.equal(await words(waits), "耽搁了 1 件 没耽搁 8 件 没读全 看协作"); assert.notEqual(await dot(), danger);
     // Nothing is left open and nobody stands still, as far as was read.
     await push(page, `resource:recovery:${uuid(206)}`, read({ gate: { phase: "open" }, hold: null })); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { tasks: [], more: false } }); await page.getByRole("button", { name: /^有没有耽搁没读全/ }).waitFor({ timeout: 5_000 }); assert.equal(await waits.getByText("没读全", { exact: true }).count(), 0);
     await push(page, `resource:recovery:${uuid(206)}`, day.resources[`resource:recovery:${uuid(206)}`]);
