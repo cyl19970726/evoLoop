@@ -508,12 +508,16 @@ test("changes: only a reason that can change by itself is asked about again, ten
 
 test("changes: a check that did not pass is not ticked, nor one that is out of date", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { processes: { ...processes, check: { command: "npm test -- login", passed: false, staleSinceChange: false } } }));
-  const line = page.getByTitle("npm test -- login");
-  await line.getByText("检查没过").waitFor();
+  const line = page.getByRole("button", { name: "检查没过" });
+  await line.waitFor();
   assert.deepEqual([await line.locator("svg.lucide-check").count(), await line.locator("svg.lucide-x").count()], [0, 1]);
+  // What was run is there once the line is pressed.
+  await line.click();
+  await page.getByText("npm test -- login", { exact: true }).waitFor();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, check: { command: "npm test -- login", passed: true, staleSinceChange: true } });
-  await line.getByText("改过以后还没重跑检查").waitFor();
-  assert.equal(await line.locator("svg.lucide-check").count(), 0);
+  const stale = page.getByRole("button", { name: "改过以后还没重跑检查" });
+  await stale.waitFor();
+  assert.equal(await stale.locator("svg.lucide-check").count(), 0);
 });
 
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {
