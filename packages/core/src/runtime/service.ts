@@ -1,6 +1,7 @@
 import { hasDecisionAuthority, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord } from "@evoloop/contracts";
 import { bindingMatchesSession, sessionProvider, type RuntimeProvider, nativeChildDiagnosticSchema, preTurnProofSchema, type PreTurnProof, type ContinuationInputChange, type EvaluationPacketBinding, type NativeChildDiagnosticRecord,
   type NativeResumeRejection, type RunActual, type RuntimeBinding, type RuntimeSessionSpec, type RuntimeTurn, type RuntimeUsage } from "@evoloop/contracts/runtime";
+import { givenPages, givenPagesDetail, type GivenPage } from "@evoloop/contracts/work-rules";
 import type { ExecutionProfileRevision } from "@evoloop/contracts/session-recovery";
 import { DomainError } from "@evoloop/contracts/ports";
 import { holdsProvider } from "@evoloop/contracts/provider-hold";
@@ -284,7 +285,8 @@ export class RuntimeWorkflowService {
   }
 
   async beginDispatch(projectId: string, runId: string,
-    inputReceipt?: { protocol: string; contentHash: string; byteLength: number }): Promise<RuntimeRunRecord> {
+    inputReceipt?: { protocol: string; contentHash: string; byteLength: number },
+    /** The pages of a kind of work this Run is given now; none when it was given them before. */ pages: readonly (GivenPage & { title: string })[] = []): Promise<RuntimeRunRecord> {
     if (inputReceipt && (!/^[a-z0-9-]{1,80}$/.test(inputReceipt.protocol) ||
         !/^[a-f0-9]{64}$/.test(inputReceipt.contentHash) ||
         !Number.isSafeInteger(inputReceipt.byteLength) || inputReceipt.byteLength < 1))
@@ -315,11 +317,18 @@ export class RuntimeWorkflowService {
       await validateDispatchBasis(tx, task.id, basis);
       const next = { ...current, state: "dispatching" as const, version: current.version + 1, updatedAt: this.deps.clock.now() };
       await tx.updateRuntimeRun(next, current.version);
+      if (pages.length) await this.emit(tx, runId, current.sessionId, "run.methodPages", givenPagesDetail(pages), null, projectId);
       await this.emit(tx, runId, current.sessionId, "run.dispatching",
         inputReceipt ? `External turn/start may now begin; prepared input ${inputReceipt.protocol} SHA256 ${inputReceipt.contentHash} bytes ${inputReceipt.byteLength}` :
           "External turn/start may now begin", null, projectId);
       return next;
     });
+  }
+
+  /** Which version of which page the Run was given when it was dispatched; null: it was not written down, or cannot be read back. */
+  async methodPages(projectId: string, runId: string): Promise<GivenPage[] | null> {
+    const event = (await this.deps.uow.read(projectId, reader => reader.listRuntimeEvents(runId))).find(item => item.kind === "run.methodPages");
+    return event ? givenPages(event.detail) : null;
   }
 
   /** Coordinator registers the already verified Blob-backed native input before any startTurn attempt. */

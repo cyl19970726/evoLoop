@@ -18,6 +18,7 @@ import { SessionTimelineService } from "../src/session-timeline/index.js";
 import { currentSessionGrant } from "../src/orchestration/dynamic-admission.js";
 import { grantAllowsModel } from "../src/configuration.js";
 import { loopIntentId } from "../src/orchestration/runner.js";
+import { ConfigurationRefused, ConfigurationSectionClosed } from "../src/configuration-sections.js";
 
 const projectId = randomUUID();
 const actorId = "reviewer";
@@ -1056,6 +1057,27 @@ test("drain mode: a requested Run is not started while held (queued untouched) a
     assert.equal(beginCalls, 1);
     assert.equal(bindCalls, 1);
     assert.deepEqual(seenOperations, [requested.operationId]);
+  } finally { await runner.stop(); }
+});
+
+test("the pages a Run was given go down with its start, and while the configuration that names them is wrong it waits and is not refused", async () => {
+  const requested = { ...run, state: "requested" as const, nativeTurnId: null }, pages = [{ name: "method-sample", title: "改软件", commit: "a".repeat(40), contentHash: "b".repeat(64) }];
+  const runtime = new FakeRuntime(), given: unknown[] = [];
+  let wrong: Error | null = new ConfigurationSectionClosed("workRules"), refused = 0;
+  runtime.startTurn = async () => { runtime.starts++; return { id: "turn-managed", status: "inProgress" }; };
+  runtime.listTurns = async () => ({ data: [{ id: "turn-managed", status: "inProgress" }], nextCursor: null });
+  const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [session], listRuntimeRuns: async () => [requested], getRuntimeSession: async () => session } as unknown as WorkflowService;
+  const trusted = { recoverDispatching: async () => ({ sessions: [], runs: [] }), rejectDispatch: async () => { refused++; }, beginDispatch: async (...of: unknown[]) => { given.push(of[3]); },
+    bindTurn: async () => ({ ...requested, state: "running", nativeTurnId: "turn-managed" }) } as unknown as RuntimeWorkflowService;
+  const runner = new RuntimeRunner({ runtimeFactory: () => runtime as unknown as RuntimePort & FakeRuntime, workflow, trusted, principals: [{ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true }],
+    canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true, requesterAuthorityMissing: async () => false });
+  Object.assign(runner, { lightweightInput: async () => { if (wrong) throw wrong; return { input: "fixed task input", protocol: "evoloop-lightweight-v1", contentHash: "a".repeat(64), byteLength: 16, pages }; } });
+  try {
+    await runner.start();
+    wrong = new ConfigurationRefused(); await runner.pump();
+    assert.deepEqual([runtime.starts, refused, given], [0, 0, []]);
+    wrong = null; await runner.pump();
+    assert.deepEqual([runtime.starts, refused, given], [1, 0, [pages]]);
   } finally { await runner.stop(); }
 });
 

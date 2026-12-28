@@ -110,6 +110,11 @@ test("what stands still ends with the stop, which is said by the page; what wait
   assert.deepEqual(seen({ item: null, detail: task({ state: "done", closures: [{ id: "c", deliveryId: "d1", actorId: "role-统筹", reason: "", createdAt: at("14:00") }], deliveries: [made({ taskRevisionId: "r0" })] }) }), [["11:55", "开发交了", "done"], ["14:00", "办完了", "done"]], "gone from the list while it was open");
 });
 
+test("who has it stands still at another: that stands over the lines, and is not said again as how it is now", () => {
+  const hand = { step: "做", waits: "turn", back: true, from: "role-独立体验", by: "s-开发" } as const, now = (more: Partial<Item>) => seen({ item: item({ ...hand, ...more }), words: more.halted ? "停住了" : "返工", awaited: dev }).filter(([at]) => at === null);
+  assert.deepEqual([now({}).length, now({ halted: true }).length], [1, 0]);
+});
+
 test("what the service did for a Session of a person's own is not said to be done by the one of the team it signs as", () => {
   const forThem = "检查过了，服务替自己开的会话交付。", detail = task({ deliveries: [made({ reason: forThem })] });
   assert.deepEqual([seen({ detail })[0], seen({ detail: task({ deliveries: [made({ reason: "改好了。" })] }) })[0]], [["11:55", "有人交了", "done"], ["11:55", "开发交了", "done"]]);

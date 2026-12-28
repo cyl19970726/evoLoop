@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
-import { firstLine, heardToday, signers, squadOf, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
+import { firstLine, heardToday, seatsOf, signers, squadOf, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
 import type { TeamMember } from "../src/shared/team";
 
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
@@ -65,6 +65,41 @@ test("an identity is somebody's when only one signs with it", () => {
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "as-y", sessionId: "sy" }]), [["as-x", "x"], ["as-y", "y"]]);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "both", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "both", sessionId: "sy" }]), []);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: null }]), [], "two seats of the role, and it is not said which");
+});
+
+test("one written down under the role of another, with a Session of its own that no seat has, is not that other", () => {
+  const list = [member("lead", { lead: true, chat: { seatId: "seat" }, sessionId: "s-now", sessionIds: ["s-now", "s-before"] })], one = (name: string, sessionId: string | null): TeamFile["members"][number] => ({ name, roleId: "role-lead", actorId: `as-${name}`, sessionId });
+  const written = (...of: Array<ReturnType<typeof one>>): TeamFile => ({ members: of, sender: null, squads: [], lines: [], leadersHear: null }), who = (...of: Array<ReturnType<typeof one>>) => [[...signers(list, written(...of))], [...seatsOf(list, written(...of)).keys()]];
+  assert.deepEqual(who(one("lead", "s-now"), one("check", "s-check")), [[["as-lead", "lead"]], ["lead"]]);
+  // Taken up under that role, it is among the Sessions of the other in the list; the one that is talked to is the other's all the same.
+  assert.deepEqual(who(one("check", "s-before"), one("lead", "s-now")), [[["as-lead", "lead"]], ["lead"]]);
+  // The Session of the other was changed since: the one the queue of the role goes to is it, or the one that signs with its name; else it is not told which, as it was.
+  const [gone, check] = [one("top", "s-gone"), one("check", "s-before")];
+  assert.deepEqual(who(check, { ...gone, primary: true as const }), [[["as-top", "lead"]], ["top"]]); assert.deepEqual(who(check, { ...gone, actorId: "lead" }), [[["lead", "lead"]], ["top"]]); assert.deepEqual(who(check, gone)[1], ["check", "top"]);
+  // Two Sessions that sign alike are one to whoever reads the list.
+  assert.deepEqual(who(one("lead", "s-now"), { ...one("lead-2", "s-other"), actorId: "as-lead" }), [[["as-lead", "lead"]], ["lead", "lead-2"]]);
+  // Its Session was changed since the file was written: with nobody else to be it, it is still the one of that role.
+  assert.deepEqual(who(one("lead", "s-gone")), [[["as-lead", "lead"]], ["lead"]]);
+});
+
+test("with no seat, the Session one is talked to in is only the last that did something, and tells nobody", () => {
+  const list = [member("lead", { lead: true, chat: { sessionKey: "owned:s-check" }, sessionId: "s-check", sessionIds: ["s-check", "s-lead"] })], one = (name: string, more: object = {}): TeamFile["members"][number] => ({ name, roleId: "role-lead", actorId: `as-${name}`, sessionId: `s-${name}`, ...more });
+  const who = (...of: Array<ReturnType<typeof one>>) => [...seatsOf(list, { members: of, sender: null, squads: [], lines: [], leadersHear: null }).keys()];
+  assert.deepEqual(who(one("check"), one("lead", { primary: true })), ["lead"]); assert.deepEqual(who(one("check"), one("top", { actorId: "lead" })), ["top"]); assert.deepEqual(who(one("check"), one("lead")), ["check", "lead"], "nothing tells which: both, as it was");
+});
+
+test("who only works under the role of another is not that other: what is said to them, by them and asked by them is counted as of nobody here", () => {
+  const list = members.map(one => one.id === "lead" ? { ...one, chat: { seatId: "seat" }, sessionIds: ["s-lead", "s-check"] } : one) as TeamMember[], filed: TeamFile = { ...file(), members: [...members.map(({ id }) => signed(id, { sessionId: `s-${id}` })), { ...signed("check"), roleId: "role-lead", sessionId: "s-check" }] };
+  const asks = { items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "as-check", at: "2026-01-15T03:00:00.000Z", sessionId: "s-check" }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
+  const today = heard([], { members: list, file: filed, decisions: asks, day: { owners: { "s-check": "lead" }, said: [said("lead", "check"), said("check", "lead"), said("a1", "check"), said("a1", "lead")] } });
+  assert.deepEqual([today.all.map(({ from, to }) => [from, to]), today.outside, today.shared], [[["a1", "lead"]], 4, 0]);
+});
+
+test("one of two seats of a role had another Session this morning, which the file still names: what was said to it there was said to it", () => {
+  const seat = (id: string, sessionId: string) => member(id, { roleId: "r", chat: { seatId: id }, sessionId, sessionIds: [sessionId] }), list = [member("lead", { lead: true }), seat("x", "s-new"), seat("y", "s-y")];
+  const filed: TeamFile = { ...file(), members: [signed("lead"), signed("x", { roleId: "r", sessionId: "s-old" }), signed("y", { roleId: "r", sessionId: "s-y" })] };
+  const today = heard([], { members: list, file: filed, day: { owners: { "s-old": "x" }, said: [{ ...said("lead", "x"), sessionId: "s-old" }, { ...said("y", "x"), sessionId: "s-old" }] } });
+  assert.deepEqual([today.all.map(({ from, to }) => [from, to]).sort(), today.outside], [[["lead", "x"], ["y", "x"]], 0]);
 });
 
 test("a question is of the day it was asked on, also when it was answered since; with no time of asking it is left out", () => {

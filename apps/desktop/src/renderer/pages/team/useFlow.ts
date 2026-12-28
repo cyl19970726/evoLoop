@@ -32,19 +32,35 @@ export function useFlow(clock: number) {
   const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
   const known = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = known && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
-  const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
-  const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
-  const { signs, nameOf } = useSigners(members), signerOf = (id: string | null): TeamMember | undefined => members.find(each => each.id === signs.get(id ?? ""));
+  const places = new Map(map?.tasks.map(task => [task.id, task])), listed = withPast(team?.members ?? [], dayRead.data?.owners);
+  const { signs, alone, nameOf } = useSigners(listed);
+  // A Session of somebody who only works under the role of another is among those of that other in the list. What is done in it is not theirs.
+  const members = !alone.size ? listed : listed.map(member => member.sessionIds.some(id => alone.has(id)) ? { ...member, sessionIds: member.sessionIds.filter(id => !alone.has(id)) } : member), lead = members.find(member => member.lead);
+  /** How the map calls who it waits for. Not where that is whose Task it is, in the place of who was asked to try it: they do not stand in for them. */
+  const heardOf = (task: GoalMapTask | undefined, { waits, misnamed }: Pick<Item, "waits" | "misnamed">) => task && !task.waitingTaskId && !(waits === "try" && misnamed) ? named(task)?.waitingOn : null;
+  const signerOf = (id: string | null): TeamMember | undefined => members.find(each => each.id === signs.get(id ?? ""));
+  /** With no seat, the Session one is talked to in may be of somebody who only works under the role. */
+  const sessionOf = (member: TeamMember | null | undefined): string | null => member?.sessionIds.find(id => id === member.sessionId) ?? member?.sessionIds[0] ?? null;
   /** An agent goes by an identity of its own in what it is asked to try: the team file says whose, and where it does not, by its name it is known again. */
   const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
-  const byOf = (id: string | null, { by, waits }: Pick<Item, "by" | "waits">): string | null =>
-    waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? (signerOf(by) ?? calledSo(heardOf(id ? places.get(id) : undefined)))?.sessionId ?? by : by;
-  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = signerOf(task.at.from)?.sessionId ?? task.at.from; return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
+  const byOf = (id: string | null, at: Pick<Item, "by" | "waits" | "misnamed">): string | null => {
+    // Who makes it is known by the Session it is in: the Turns of the day and what waits for it go by that.
+    if (at.waits !== "try" || !at.by || at.by === actorId) return at.by;
+    const by = alone.get(at.by) ?? at.by;
+    return members.some(each => isSeatOf(each, by)) ? by : sessionOf(signerOf(by) ?? calledSo(heardOf(id ? places.get(id) : undefined, at) ?? nameOf(by))) ?? by;
+  };
+  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = sessionOf(signerOf(task.at.from)) ?? task.at.from; return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
   const stands = useResources("recovery", stops.map(stop => stop.sessionId)), stopped = stops.map(({ id, sessionId, member, since, cause, taskId }) => {
     const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
   });
-  const facts: Known = { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
+  // Of a role with several seats, all of them. The goal map calls one of the team by their name, or by the title of their role.
+  const still = new Set(stops.filter(stop => !alone.has(stop.sessionId)).map(stop => stop.member.id)), roles = useResources("role", [...new Set(stops.map(stop => stop.member.roleId))]);
+  const standsStill = (id: string, called?: string): boolean => {
+    const sat = members.filter(each => each.sessionIds.includes(id)), of = sat.length ? sat : members.filter(each => each.roleId === id);
+    return of.length > 0 && of.every(each => still.has(each.id)) && (called === undefined || of.some(each => called === each.name || called === roles.get(each.roleId)?.data?.proposal.title));
+  };
+  const facts: Known = { map: places, stands: standsStill, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
   const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);
   // What was written is asked for only of what would wait too long without it.
   const wanted = [...new Set(drawn({}).long.flatMap(item => item.taskId && !item.yours ? [item.taskId] : []))].slice(0, asked), follows = useResources("taskFollowUp", wanted);

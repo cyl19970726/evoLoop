@@ -24,6 +24,8 @@ export interface GoalMapTask {
   since: string | null;
   /** 等谁，给人看的名字；null：说不出是谁，或者没有人接着做。 */
   waitingOn: string | null;
+  /** 等的是哪个身份：要认出是谁，拿它比，不拿名字比。等的是职责、会话、另一件任务，或者说不出是谁，是 null。旧版服务没有这一格。 */
+  waitingActorId?: string | null;
   /** 等的是另一件任务时。 */
   waitingTaskId: string | null;
   /** 职责 id。 */

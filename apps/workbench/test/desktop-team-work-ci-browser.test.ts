@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, read, chatOf, open, pages, push } from "./desktop-pages-harness";
-import { at, itsTask, itsWork, work } from "./desktop-team-day";
+import { at, itsTask, itsWork, turnOf, work } from "./desktop-team-day";
 
 const words = async (of: any) => ((await of.innerText()) as string).replace(/\s+/g, " ").trim();
 const ink = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
@@ -340,6 +340,71 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     // Not heard of again since, whether they are still at the other one is not known.
     assert.equal((await said(page, title, "走到哪一步")).at(-1), "13:57 独立体验正在忙“登录页移动端修复”");
     await push(page, "resource:teamDay", { ...day.resources["resource:teamDay"] as object, freshness: "failed", error: unread.error }); await column(page, title).getByText("独立体验在忙“登录页移动端修复”").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("handed over by a Session of the person's own: it is theirs, and which one is told on it", async t => {
+    const day = itsWork(), title = "登录页修一下", mine = { projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "改三个文件", mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x",
+      model: { model: "m", name: "示例模型", runtime: "claude" }, state: "ended", problem: null, firstMessage: null, activity: "idle", waitingYou: false, changes: null, pullRequest: null, createdAt: at("9:00"), lastAt: at("11:00"), version: 1 };
+    const open_ = { ...read({ tasks: [work(410, title, "试", "try", "11:54", { by: uuid(107), from: uuid(801) }), work(411, "首页改版", "做", "work", "14:30", { by: uuid(801) })], more: false }), readAt: at("14:41") }, allowed = (allowed: boolean) => read({ allowed, reason: null, repositories: [], models: [], terminal: false });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": open_, "resource:ownOptions": allowed(true), "resource:ownSessions": read([mine]) } });
+    await page.setViewportSize({ width: 1440, height: 900 }); await toWork(page); const line = lines(page, "等太久了").filter({ hasText: title }); await line.waitFor({ timeout: 5_000 });
+    assert.match(await words(line), /你的会话.*独立体验.*等独立体验试/); assert.equal(await line.getByText("你的会话", { exact: true }).getAttribute("title"), "改三个文件");
+    assert.match(await words(lines(page, "正常等着").filter({ hasText: "首页改版" })), /你的会话.*正在做/);
+    await line.getByRole("button", { name: title }).click(); await column(page, title).getByText("你的会话", { exact: true }).waitFor({ timeout: 5_000 });
+    // Not among them, nobody knows whose it is.
+    await push(page, "resource:ownSessions", read([])); await line.getByText("没认出是谁", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("who was asked to try it is named as on the page of the Task, also under the role of another; whose Task it is stands in for nobody", async t => {
+    const day = itsWork(), title = "登录页修一下", map = day.resources["resource:goalMap"] as { data: { tasks: object[] } }, file = day.resources["resource:teamFile"] as { data: { members: object[] } };
+    // Written down in the team under the role of the lead, with a Session that has no line in the list.
+    const members = [...file.data.members, { name: "check-a", roleId: uuid(100), sessionId: uuid(299), actorId: "走查" }];
+    const asked = async (at_: object, waitingOn: string | null, place: object = {}) => { await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [{ ...map.data.tasks.at(-1), id: uuid(410), title, place: "waiting_other", waitingOn, owner: uuid(100), ...place }] } });
+      await push(page, "resource:openWork", { ...read({ tasks: [work(410, title, "试", "try", "11:54", { from: uuid(205), ...at_ })], more: false }), readAt: at("14:41") }); };
+    // The lead has a seat; without one it is not told whose the Session is that it is talked to in.
+    const team = day.resources["resource:team"] as { data: { members: Array<{ id: string; sessionIds: string[] }> } }, seated = (...more: string[]) => ({ ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, chat: { seatId: uuid(700) }, sessionIds: [...one.sessionIds, ...more] } : one) } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:team": seated(), "resource:teamFile": { ...file, data: { ...file.data, members } } } });
+    await toWork(page); const line = lines(page, "等太久了").filter({ hasText: title });
+    await asked({ by: "走查" }, "走查"); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹|check-a/);
+    // Taken up under that role, their Session is among those of the lead in the list: what is done in it is not the lead's.
+    await push(page, "resource:team", seated(uuid(299)));
+    for (const by of ["走查", uuid(299)]) { await asked({ by }, "走查"); await page.waitForTimeout(200); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/); }
+    // They are at it by the Turns of the day: the try, and then what came back to them, which nobody has left lying.
+    const turns = day.resources["resource:teamDay"] as { data: { turns: object[] } }, fine = lines(page, "正常等着").filter({ hasText: title });
+    await push(page, "resource:teamDay", { ...turns, data: { ...turns.data, turns: [...turns.data.turns, turnOf("s", uuid(299), "14:00", null, 410, title)] } }); await fine.getByText("正在试").waitFor({ timeout: 5_000 }); assert.match(await words(fine), /走查/);
+    await asked({ step: "做", waits: "again", back: true, by: uuid(299), from: uuid(207) }, null, { place: "doing", working: true });
+    const again = fine.getByText("返工", { exact: true }); await again.waitFor({ timeout: 5_000 }); assert.notEqual(await ink(again), await token(page, "--danger")); assert.equal(await line.count(), 0);
+    await push(page, "resource:teamDay", turns);
+    // It cannot be tried by them yet, and the map names the lead, whose Task it is.
+    await asked({ by: "agent-试用", misnamed: true }, "统筹"); await line.getByText("等试用试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);
+    await asked({ by: null }, "统筹"); await line.getByText("还没人试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);
+  });
+
+  await t.test("who has it stands still at another Task: that is said in red, with neither why nor a way to the lead, and it counts as before", async t => {
+    const day = itsWork(), list_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, given = { ...list_, data: { ...list_.data, tasks: list_.data.tasks.map(one => one.id === uuid(411) ? { ...one, at: { ...one.at, by: uuid(206) } } : one) } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }), title = "导出文件名乱码", line = page.getByRole("main").getByRole("listitem").filter({ has: page.locator("[data-opens]"), hasText: title });
+    await page.setViewportSize({ width: 1440, height: 900 }); await toWork(page); await line.getByText("返工", { exact: true }).waitFor({ timeout: 5_000 }); const counts = await words(steps(page));
+    await push(page, "resource:openWork", given); const says = line.getByText("停住了", { exact: true }); await says.waitFor({ timeout: 5_000 }); const danger = await token(page, "--danger");
+    assert.equal(await ink(says), danger); assert.match(await words(line), /独立体验.*开发乙/); assert.doesNotMatch(await words(line), /连不上模型|返工|看它怎么处理/); assert.equal(await words(steps(page)), counts);
+    // Where it stopped, why is said as it was.
+    const there = lines(page, "正常等着").filter({ hasText: "导出改版" }); assert.match(await words(there), /停住了：连不上模型/); assert.equal(await ink(there.getByText("停住了：连不上模型")), danger);
+    await line.getByRole("button", { name: title }).click(); assert.match(await words(column(page, title)), new RegExp(`^${title} 看这件活 独 独立体验 开 开发乙 停住了`)); assert.equal(await ink(column(page, title).getByText("停住了", { exact: true })), danger);
+    // Asked of the person since, it is theirs.
+    const map = day.resources["resource:goalMap"] as { data: { tasks: object[] } }; await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [...map.data.tasks, { ...map.data.tasks.at(-1), id: uuid(411), title, place: "waiting_you", forYou: true, waitingOn: null, since: at("14:35") }] } });
+    await line.getByText("等你定", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("who works under the role of the lead stands still, and the lead has no seat: what the lead has is not said to stand still", async t => {
+    const day = itsWork(), list_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, team = day.resources["resource:team"] as { data: { members: Array<{ id: string }> } }, file = day.resources["resource:teamFile"] as { data: { members: Array<{ roleId: string }> } }, title = "导出文件名乱码";
+    const has = (sessionId: string) => ({ ...list_, data: { ...list_.data, tasks: list_.data.tasks.map(one => one.id === uuid(411) ? { ...one, at: { ...one.at, by: sessionId } } : one) } });
+    // Theirs did something last, so it is the one the lead is talked to in.
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": has(uuid(200)), [`resource:recovery:${uuid(299)}`]: day.resources[`resource:recovery:${uuid(206)}`],
+      "resource:team": { ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, state: "blocked", sessionId: uuid(299), sessionIds: [uuid(299), uuid(200)] } : one) } },
+      "resource:teamFile": { ...file, data: { ...file.data, members: [...file.data.members.map(one => one.roleId === uuid(100) ? { ...one, primary: true } : one), { name: "check-a", roleId: uuid(100), sessionId: uuid(299), actorId: "走查" }] } } } });
+    await toWork(page); const line = page.getByRole("main").getByRole("listitem").filter({ has: page.locator("[data-opens]"), hasText: title });
+    await line.getByText("返工", { exact: true }).waitFor({ timeout: 5_000 }); assert.match(await words(line), /统筹/); assert.doesNotMatch(await words(line), /停住了/);
+    // It is said of whoever does stand still.
+    await push(page, "resource:openWork", has(uuid(206))); await line.getByText("停住了", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   for (const width of [900, 1200, 1440]) await t.test(`one opened in a window of ${width}: beside the list or in its place, and nothing runs over`, async t => {

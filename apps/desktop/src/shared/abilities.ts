@@ -6,7 +6,7 @@
  */
 import type { Capability, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
-import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
+import type { SkillSource, TeamSkillsView } from "@evoloop/contracts/role-skills";
 import { sameRuntime, triedOf, type Tried } from "./person";
 import type { TeamMember } from "./team";
 
@@ -19,7 +19,9 @@ export interface RoleStanding extends NonNullable<TeamMember["runtime"]> { lacks
 /** Null: could not be read. */
 export interface RoleFacts {
   trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">> | null;
-  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }> } | null | /** This service has no word on them. */ undefined;
+  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }>;
+    /** Every skill its settings name. Absent: an older service, which does not tell those it is not to use, nor those that may not be there. */
+    mentioned?: ReadonlyArray<{ name: string; /** Null: its settings do not say from where. */ source: SkillSource | null; state: "there" | "missing" | "unsure" | "off" }> } | null | /** This service has no word on them. */ undefined;
   /** What it needs, as its settings say; none where none is written. */
   needs: readonly Capability[] | null;
   /** Read only where `asksStanding`. */
@@ -43,8 +45,9 @@ export function judgedOf(member: Pick<TeamMember, "runtime">, trials: Trials, st
 /**
  * `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed, or it is not known whether that still holds.
  * `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. With a day (`at`): it did not come out then, which counts no more.
+ * Of a skill only: `unsure`, given to it, and it cannot be told whether it is there; `off`, written down as not to be used, from wherever others were given it.
  */
-export type Mark = "can" | "missing" | "cannot" | "untried";
+export type Mark = "can" | "missing" | "cannot" | "untried" | "unsure" | "off";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
 /** Of an `untried` one with a day. */
 export const lapsedWords = (day: string) => `${day} 试过，不会，现在不算数了`;
@@ -54,12 +57,13 @@ export type Kind = "general" | "skill";
 export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
 /** Which of the five that are tried a column is; null for a skill. */
 export const generalOf = (key: string): Capability | null => key.startsWith("general:") ? key.slice("general:".length) as Capability : null;
-const quoted = "“[^”]*”|\"[^\"]*\"|「[^」]*」|『[^』]*』";
+/** A straight single one is a quote only where it is no apostrophe. */
+const quoted = "“[^”]*”|\"[^\"]*\"|「[^」]*」|『[^』]*』|‘[^’]*’|(?<![A-Za-z])'[^']*'(?![A-Za-z])", bracketed = "（[^）]*）|\\([^)]*\\)";
 /** A sentence: what ends within quotes or brackets ends none, nor does a full stop within a name. */
-const sentences = new RegExp(`(?:${quoted}|（[^）]*）|\\([^)]*\\)|[.!?](?!\\s)|[^。！？.!?\\r\\n])+[。！？.!?]?`, "gu");
-/** What a skill says it is for, in one sentence: the first that is in Chinese, whatever one in another language quotes. Null: it has none. */
+const sentences = new RegExp(`(?:${quoted}|${bracketed}|[.!?](?!\\s)|[^。！？.!?\\r\\n])+[。！？.!?]?`, "gu");
+/** What a skill says it is for, in one sentence: the first that is in Chinese, whatever one in another language has in quotes or brackets. Null: it has none. */
 export function inChinese(about: string | null): string | null {
-  const count = (words: string, what: RegExp) => words.replace(new RegExp(quoted, "gu"), "").match(what)?.length ?? 0;
+  const count = (words: string, what: RegExp) => words.replace(new RegExp(`${quoted}|${bracketed}`, "gu"), "").match(what)?.length ?? 0;
   const said = about?.match(sentences)?.find(words => count(words, /\p{Script=Han}/gu) > count(words, /[A-Za-z][\w-]*/g));
   return said?.trim().replace(/。$/u, "") ?? null;
 }
@@ -76,9 +80,18 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
     if (skills) {
       for (const { name } of skills.skills) cells.set(`skill:${name}`, { mark: "untried" });
       for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing", why: lostWords });
+      for (const { name, state } of skills.mentioned ?? []) if (state === "unsure" && !cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "unsure" });
     }
     return { id: member.id, facts, cells };
   });
+  // The column of a skill is of all the places it was given from. One that is not to use it from one of them may use that of another, as what its work
+  // directory has: nothing is said of that. One that nobody was given is no column. Named without a place and not found, it can only come with the engine.
+  const from = new Map<string, Set<SkillSource>>();
+  for (const { facts } of each) for (const { name, source, state } of facts.skills?.mentioned ?? []) if (state !== "off") from.set(name, new Set(from.get(name)).add(source ?? "builtin"));
+  for (const { facts, cells } of each) for (const [name, places] of from) {
+    const off = (facts.skills?.mentioned ?? []).filter(one => one.state === "off" && one.name === name).map(({ source }) => source);
+    if (!cells.has(`skill:${name}`) && (off.includes(null) || [...places].every(place => off.includes(place)))) cells.set(`skill:${name}`, { mark: "off" });
+  }
 
   const about = new Map(each.flatMap(({ facts }) => (facts.skills?.skills ?? []).map(skill => [skill.name, skill.description] as const)).reverse().sort((a, b) => Number(!!a[1]) - Number(!!b[1])));
   const had = (key: string) => each.filter(({ cells }) => cells.get(key)?.mark === "untried").length;
@@ -93,7 +106,7 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
   return { columns, rows: each.map(({ id, facts, cells }) => {
     const missing = columns.filter(({ key }) => cells.get(key)?.mark === "missing").map(({ name }) => name), { needs } = facts;
     return { id, cells: columns.map(({ key }) => cells.get(key) ?? null), unread: [...facts.trials ? [] : ["general" as const], ...facts.skills === null ? ["skill" as const] : []],
-      // That it lacks nothing is said only of one that says what it needs, and was seen to do all of it.
-      lacks: missing.length ? missing : needs?.length && facts.trials && facts.skills && needs.every(capability => cells.get(`general:${capability}`)?.mark === "can") ? [] : null };
+      // That it lacks nothing is said only of one that says what it needs, and was seen to do all of it, with no skill given to it that may not be there.
+      lacks: missing.length ? missing : needs?.length && facts.trials && facts.skills && ![...cells.values()].some(({ mark }) => mark === "unsure") && needs.every(capability => cells.get(`general:${capability}`)?.mark === "can") ? [] : null };
   }) };
 }

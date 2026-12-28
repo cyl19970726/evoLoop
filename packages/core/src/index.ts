@@ -24,6 +24,7 @@ import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedPa
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
 import { improvementLooks, watchImprovements } from "./improvement-watch.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
+import { assertRuleChange } from "./rule-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
 export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
@@ -97,6 +98,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   projectOwner?(projectId: string): Promise<string | null>;
   /** What the project settled about 改进任务 (./improvement-gate.ts); null, or no such dependency: off. */
   improvementTasks?(projectId: string): Promise<import("@evoloop/contracts").ImprovementSettings | null>;
+  /** Which documents are rules of how the project works (./rule-gate.ts), and what keeps a text from being such a page. No such dependency: none is. */
+  workRules?: { facts(projectId: string): Promise<import("@evoloop/contracts/work-rules").WorkRuleFacts>; problem(name: string, body: string): string | null };
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -116,7 +119,10 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   isHumanActor?: import("./acceptance-signable.js").ActorIsHuman;
   /** Reads the project's method skills. Absent (unit fixtures): a Task's method is stored unchecked and closing asks nobody to look. */
   taskMethods?: {
-    describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
+    /** `reader`: of the transaction the asker is in, for a page the project keeps as a document. */
+    describe(name: string, projectId: string, reader?: Reader): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
+    /** Why a page the project keeps as a document cannot be read there; null: it can, or it is kept nowhere but in the code. */
+    unreadable?(name: string, projectId: string, reader?: Reader): Promise<string | null>;
     /** The identity asked to look at the result of a closed Task whose method is new or on trial; null: nobody is asked. */
     resultReviewer?(projectId: string): string | null;
   };
@@ -306,7 +312,7 @@ export class WorkflowService {
     });
     const method = revision?.method;
     if (!revision || !method) return;
-    const info = method === NEW_TASK_METHOD ? null : await methods.describe(method).catch(() => null);
+    const info = method === NEW_TASK_METHOD ? null : await methods.describe(method, command.projectId).catch(() => null);
     if (info?.maturity === "approved") return;
     const knownSubjects = [...new Set((this.deps.decisionRequestRecipients ?? []).flatMap(actor =>
       actor.actorId === reviewer && isProjectMember(actor, command.projectId) && actor.decisionSubject ? [actor.decisionSubject] : []))];
@@ -372,6 +378,8 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
+      if (this.deps.workRules) tx.workRules = { by: written ? principal.actorId : null, decides: hasDecisionAuthority(principal, command.projectId, "document"),
+        facts: () => this.deps.workRules!.facts(command.projectId), problem: (name, body) => this.deps.workRules!.problem(name, body) };
       if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, now: this.deps.clock.now(), settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
@@ -468,6 +476,40 @@ export class WorkflowService {
     const latest = [...await tx.listDeliveries(task.id)].sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.id.localeCompare(y.id)).at(-1);
     if (!latest || latest.id !== delivery.id) throw new DomainError("DELIVERY_NOT_CURRENT", "Only the Task's current delivery can be marked");
     return { task, delivery };
+  }
+  /** This version counts from now on: who agreed to it is written down, and whoever works from an older one is asked to look. */
+  private async adoptDocument(tx: Transaction, command: { projectId: string; operationId: string; reason: string }, document: Document, revisionId: string, actorId: string, now: string): Promise<Outcome> {
+    const base = { status: "applied" as const, operationId: command.operationId };
+    const decisionId = this.deps.ids.next();
+    const decision: DocumentDecision = {
+      projectId: command.projectId, id: decisionId, documentId: document.id,
+      revisionId: revisionId, actorId, reason: command.reason, createdAt: now,
+    };
+    await tx.insertDocumentDecision(decision);
+    await tx.updateDocument({ ...document, status: "published", version: document.version + 1, adoptedRevisionId: revisionId }, document.version);
+    const impactIds: string[] = [];
+    const effects: Effect[] = [{ kind: "document", entityId: document.id, version: document.version + 1 }];
+    for (const task of await tx.findTasksUsingDocument(document.id)) {
+      if (task.state !== "in_progress") continue;
+      const taskRevision = required(await tx.getTaskRevision(task.id, task.currentRevisionId), "Task revision");
+      if (!taskRevision.basisSetId) continue;
+      const basis = required(await tx.getBasisSet(task.id, taskRevision.id, taskRevision.basisSetId), "Basis set");
+      const member = basis.members.find((item) => item.documentId === document.id);
+      if (!member || member.revisionId === revisionId) continue;
+      const superseded = (await tx.listImpacts(task.id)).filter((item) => item.documentId === document.id && item.state === "pending");
+      await tx.supersedeImpacts(task.id, document.id);
+      for (const old of superseded) effects.push({ kind: "impact.superseded", entityId: old.id, version: 2 });
+      const impact: Impact = {
+        projectId: command.projectId, id: this.deps.ids.next(), taskId: task.id,
+        taskRevisionId: taskRevision.id, documentId: document.id,
+        fromRevisionId: member.revisionId, toRevisionId: revisionId,
+        state: "pending", decisionId: null, createdAt: now,
+      };
+      await tx.insertImpact(impact);
+      impactIds.push(impact.id);
+      effects.push({ kind: "impact", entityId: impact.id, version: 1 });
+    }
+    return { result: { ...base, entityId: document.id, version: document.version + 1, revisionId: revisionId, decisionId, impactIds }, effects };
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
@@ -662,37 +704,27 @@ export class WorkflowService {
         if (document.currentRevisionId !== command.revisionId || document.adoptedRevisionId === command.revisionId) {
           throw new DomainError("NOT_CANDIDATE", "Only the current unadopted candidate can be adopted");
         }
-        required(await tx.getDocumentRevision(document.id, command.revisionId), "Document revision");
-        const decisionId = this.deps.ids.next();
-        const decision: DocumentDecision = {
-          projectId: command.projectId, id: decisionId, documentId: document.id,
-          revisionId: command.revisionId, actorId, reason: command.reason, createdAt: now,
-        };
-        await tx.insertDocumentDecision(decision);
-        await tx.updateDocument({ ...document, status: "published", version: document.version + 1, adoptedRevisionId: command.revisionId }, document.version);
-        const impactIds: string[] = [];
-        const effects: Effect[] = [{ kind: "document", entityId: document.id, version: document.version + 1 }];
-        for (const task of await tx.findTasksUsingDocument(document.id)) {
-          if (task.state !== "in_progress") continue;
-          const taskRevision = required(await tx.getTaskRevision(task.id, task.currentRevisionId), "Task revision");
-          if (!taskRevision.basisSetId) continue;
-          const basis = required(await tx.getBasisSet(task.id, taskRevision.id, taskRevision.basisSetId), "Basis set");
-          const member = basis.members.find((item) => item.documentId === document.id);
-          if (!member || member.revisionId === command.revisionId) continue;
-          const superseded = (await tx.listImpacts(task.id)).filter((item) => item.documentId === document.id && item.state === "pending");
-          await tx.supersedeImpacts(task.id, document.id);
-          for (const old of superseded) effects.push({ kind: "impact.superseded", entityId: old.id, version: 2 });
-          const impact: Impact = {
-            projectId: command.projectId, id: this.deps.ids.next(), taskId: task.id,
-            taskRevisionId: taskRevision.id, documentId: document.id,
-            fromRevisionId: member.revisionId, toRevisionId: command.revisionId,
-            state: "pending", decisionId: null, createdAt: now,
-          };
-          await tx.insertImpact(impact);
-          impactIds.push(impact.id);
-          effects.push({ kind: "impact", entityId: impact.id, version: 1 });
-        }
-        return { result: { ...base, entityId: document.id, version: document.version + 1, revisionId: command.revisionId, decisionId, impactIds }, effects };
+        const revision = required(await tx.getDocumentRevision(document.id, command.revisionId), "Document revision");
+        await assertRuleChange(tx, document, { as: "agree", revision });
+        return this.adoptDocument(tx, command, document, revision.id, actorId, now);
+      }
+      case "document.returnTo": {
+        const document = required(await tx.getDocument(command.documentId), "Document");
+        requireVersion(document.version, command.expectedVersion);
+        if (document.status === "archived") throw new DomainError("DOCUMENT_ARCHIVED", "这份撤下了。先恢复它，再退回。");
+        const before = required(await tx.getDocumentRevision(document.id, command.revisionId), "Document revision");
+        const present = document.adoptedRevisionId ? await tx.getDocumentRevision(document.id, document.adoptedRevisionId) : null;
+        if (!present || !await tx.hasDocumentAdoption(document.id, before.id)) throw new DomainError("NOT_AGREED_BEFORE", "只能退回到以前点过头的一版。");
+        if (before.contentHash === present.contentHash) throw new DomainError("INVALID_STATE", "现在生效的就是这一版的原文，没有要退的。");
+        if (!await assertRuleChange(tx, document, { as: "return", revision: before }))
+          throw new DomainError("NOT_A_RULE", "这份文档不是规矩，不能这样退回。改正文存一版，再点头。");
+        const revision: DocumentRevision = { projectId: document.projectId, documentId: document.id, id: this.deps.ids.next(), body: before.body, format: "markdown", mediaType: "text/markdown",
+          originalName: `${document.id}.md`, payloadRef: null, entrypoint: null, assetsManifest: [], contentHash: before.contentHash, author: actorId, createdAt: now,
+          previousRevisionId: document.currentRevisionId, reason: command.reason, ...(before.organizationReview ? { organizationReview: before.organizationReview } : {}) };
+        await tx.insertDocumentRevision(revision);
+        const outcome = await this.adoptDocument(tx, command, { ...document, currentRevisionId: revision.id }, revision.id, actorId, now);
+        return document.currentRevisionId === document.adoptedRevisionId ? outcome :
+          { ...outcome, result: { ...outcome.result, notices: ["另有一版没点头的，没有带上。它还在历史里。"] } };
       }
       case "document.archive":
       case "document.restore": {
@@ -702,8 +734,13 @@ export class WorkflowService {
         const next = command.type === "document.archive" ? "archived" : document.adoptedRevisionId ? "published" : "draft";
         if (document.status === next || command.type === "document.restore" && document.status !== "archived")
           throw new DomainError("INVALID_STATE", "Document is not in the required state");
+        const rule = await assertRuleChange(tx, document, { as: command.type === "document.archive" ? "archive" : "restore" });
+        // A rule counts again at once: whoever brings it back agreed to it anew.
+        if (rule && next === "published") await tx.insertDocumentDecision({ projectId: document.projectId, id: this.deps.ids.next(), documentId: document.id,
+          revisionId: document.adoptedRevisionId!, actorId, reason: command.reason, createdAt: now });
         await tx.updateDocument({ ...document, status: next, version: document.version + 1 }, document.version);
-        return { result: { ...base, entityId: document.id, version: document.version + 1 },
+        return { result: { ...base, entityId: document.id, version: document.version + 1, // Who took it down and when is with the operation; why is kept there as well.
+          ...(rule && next === "archived" && document.adoptedRevisionId ? { notices: [`规矩「${rule.name}」撤下了：${command.reason}`] } : {}) },
           effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
       }
       case "document.reportDay.set": {
@@ -761,7 +798,7 @@ export class WorkflowService {
         let visualEvidence = undefined as Awaited<ReturnType<typeof taskVisualEvidence>> | undefined;
         await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
         let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
-        await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
+        await collect(async () => { method = await this.checkedMethod(tx, command.projectId, command.method ?? null); });
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
         const decisionOnly = command.acceptanceTarget === "decision";
@@ -799,7 +836,7 @@ export class WorkflowService {
         let parts: TaskPart[] | undefined, flowName: string | undefined;
         const before = problems.length;
         await collect(async () => {
-          const page = decisionOnly ? null : await this.methodParts(command.method ?? null);
+          const page = decisionOnly ? null : await this.methodParts(tx, command.projectId, command.method ?? null);
           flowName = command.parts || page ? (await claimingFlow())?.flowName : undefined;
           parts = agreedParts({ written: command.parts, prior: undefined, methodChanged: true, interface: command.affectsInterface === true, interfaceChanged: true, page: flowName ? null : page });
           const problem = taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface, decisionOnly, flowName });
@@ -1010,12 +1047,12 @@ export class WorkflowService {
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
-        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
+        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(tx, command.projectId, command.method);
         const methodChanged = method !== (prior.method ?? null), interfaceChanged = (affectsInterface === true) !== (prior.visualEvidence?.affectsInterface === true);
         const decisionOnly = !!priorProposal && !acceptanceMode && !priorProposal.useRequired;
         // The page is read only when the pieces are worked out again: renaming a Task never depends on it.
         const parts = agreedParts({ written: command.parts, prior: priorProposal?.parts, methodChanged, interface: affectsInterface === true, interfaceChanged,
-          page: keepsPin || decisionOnly || !methodChanged && !interfaceChanged && !command.parts ? null : await this.methodParts(method) });
+          page: keepsPin || decisionOnly || !methodChanged && !interfaceChanged && !command.parts ? null : await this.methodParts(tx, command.projectId, method) });
         const partsChanged = !sameParts(parts, priorProposal?.parts);
         if (partsChanged) {
           // Going on with fewer pieces changes what was agreed; one more is only one more to bring.
@@ -1480,14 +1517,17 @@ export class WorkflowService {
   }
 
   /** A named method must be a method skill the service can read; `new` and null need no skill. */
-  private async checkedMethod(method: string | null): Promise<string | null> {
-    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method))
+  private async checkedMethod(reader: Reader, projectId: string, method: string | null): Promise<string | null> {
+    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method, projectId, reader)) {
+      const why = await this.deps.taskMethods.unreadable?.(method, projectId, reader);
+      if (why) throw new DomainError("TASK_METHOD_UNKNOWN", `方法 ${method} 在这个项目里存成了文档，现在读不到：${why}。请统筹或者使用者看一下那份文档和私有配置的 workRules。`);
       throw new DomainError("TASK_METHOD_UNKNOWN", `没有名为 ${method} 的方法 skill（.agents/skills/${method}/SKILL.md，metadata.kind 须为 task-method）；没做过的一类事写 new`);
+    }
     return method;
   }
   /** What the method's page asks a Task of its kind to hand in; null when it names nothing. */
-  private async methodParts(method: string | null): Promise<{ title: string; parts: PartKind[] } | null> {
-    const page = method && method !== NEW_TASK_METHOD ? await this.deps.taskMethods?.describe(method) : null;
+  private async methodParts(reader: Reader, projectId: string, method: string | null): Promise<{ title: string; parts: PartKind[] } | null> {
+    const page = method && method !== NEW_TASK_METHOD ? await this.deps.taskMethods?.describe(method, projectId, reader) : null;
     if (page?.unknownParts?.length)
       throw new DomainError("TASK_METHOD_PARTS_UNKNOWN", `方法「${page.title}」那一页的 parts 写了不认得的零件：${page.unknownParts.join("、")}。只认 ${Object.values(partWords).map(word => word.title).join("、")}。先改好那一页，或者换一个方法。`);
     return page?.parts?.length ? { title: page.title, parts: page.parts } : null;

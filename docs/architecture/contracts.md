@@ -124,6 +124,7 @@
 | `document.publish` | `document` | 是 |
 | `document.reportDay.set` | `document` | 是 |
 | `document.restore` | `document` | 是 |
+| `document.returnTo` | `document` | 是 |
 | `runtime.handoff.record` | `session` | 否 |
 | `session.input.reply` | `session` | 否 |
 | `session.message.cancel` | `session` | 否 |
@@ -345,7 +346,7 @@
 **命令与查询。**
 
 - `task.create` 接收 title、content、acceptance（或 `acceptanceItems`）、owner 和按需元数据，一次创建 Task 与主 DocumentRevision。验收相关字段（`acceptanceTarget`、`acceptancePurpose`、`acceptancePrecondition`、`completionBoundary`）和界面申报见[验收](#验收声明接力与关闭条件)。
-- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`；没写方法、有画稿的界面任务，这里的 `method` 是 `method-prototype-ui`。
+- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对（存成文档的那几页，照[规矩当文档存](#规矩当文档存)读），读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）带固定提交、固定哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；给的是哪一版，记在那一轮的运行记录里（`run.methodPages`），验收交接照它带同一版；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`；没写方法、有画稿的界面任务，这里的 `method` 是 `method-prototype-ui`。
 - 申报改变界面（`affectsInterface: true`）的任务，要么方法是 `method-prototype-ui`（照原型改界面），要么[要交的几样](#一件任务交几样)里有画稿。改前截图和目标图两种都要。创建、把任务改成界面任务、改方法、改 `parts` 这四种时候检查，两样都没有就拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
@@ -569,6 +570,41 @@
 **协调器的检查。** 每 30 秒按项目看一批还没“交了”的 `used` 任务（`recordHandovers`）。合并事实读不到时保持不变，下一轮再看，原因写在任务详情的 `completion.reason`（条件都齐了、这一行还没记上时写“验收过了，正在登记“交了””）；重复检查不会记第二行，某一件出错不挡其他任务；它只记“交了”，不关闭任务。
 
 **迁移 200 和旧数据。** 加三张表、`task_proposal` 四个可空列、`session_line_entry` 一个可空列；把四条 CHECK 换成更宽的（完成条件、变化种类、返工来源、队列放行种类）。不改旧行、不回填。旧任务没有条目，`acceptance` 原样读；完成条件为空或 `delivered`、`merged` 照原来关闭；两张真用表对它们是空的。迁移按号顺序执行，199 必须先于 200 合入。
+
+### 规矩当文档存
+
+一类活的手册页，平常从服务自己那份代码里读，改一句要合一个 PR、装一版。项目可以把其中一页存成一份普通文档：存一版、点一下头，下一次派的活就照新的做，不发版、不重启。
+
+**哪份文档算规矩，写在私有配置 `workRules` 里**：页名 `name`、文档 `documentId`、给谁用 `members`（现在只收 `"all"`，不写也是它）、最低归谁点头 `asks`（`leader` 或 `user`，不写就是使用者）。一页、一份文档各只写一次；以后改内容不动配置。没配的页照旧读代码。`members` 写名字的整段不收：谁领到这一类活都读得到这一页，写了名字也挡不住别人读，要等“先给一支队伍试”做好再放开。
+
+**读哪一版。** 读点过头的那一版（`adoptedRevisionId`）；文档、版本、内容的指纹三样对得上才给。
+
+| 文档现在 | 读到的是 |
+| --- | --- |
+| 有点过头的一版 | 那一版；后来存的、没点头的不算 |
+| 还没有人点过头，或者撤下了（归档） | 代码里那份，跟没配以前一样 |
+| 文档不在、正文对不上指纹、不是手册页的写法 | 读不到，照实说；**不换成代码里那份** |
+| `workRules` 这一段写错 | 不知道哪几页存成了文档：带方法的任务登记不了、派不出去，过程文档也都点不了头、归不了档，回 503 `CONFIGURATION_SECTION_CLOSED`；要带这一页的验收消息先不发，原因记在验收安排上。改好自己接着走。整份私有配置不收时一样，代码是 `CONFIGURATION_REFUSED` |
+
+任务正文、讨论、网页格式的文档不能当规矩。`GET /api/projects/:projectId/task-methods` 里，这样的一页带 `document`（文档、版本、谁点的头、哪天），不带 `path`、`commit`；项目配了规矩时另有一列 `rules`，写每一份现在是 `in_force`、`not_agreed`、`taken_down` 还是 `unreadable`（带 `why`）。
+
+**谁能点头、谁能拿掉。** `document.adopt`、`document.publish`、`document.archive`、`document.restore`、`document.returnTo` 都走同一个 `assertRuleChange`。不是规矩的文档不受影响。错误码是 `RULE_NOT_AGREED`，说明写清差哪一样。
+
+- 使用者（`projectOwners`）都能点，自己写的也能。别人里只有统筹能点；身份上单开的 `extraCommands` 在这里不算数。
+- 统筹点头，下面几样都要成立，差一样就归使用者：配置里 `asks` 写了 `leader`；这一版不是统筹自己写的；这一版理由的第一行写着“改进任务：编号”，那件是改进任务、正在做；照 `whoAgrees` 算也归统筹。“改到谁”按配置里的 `members` 算，任务里写得窄不算数；现在 `members` 只有所有人，改到所有人的归使用者，所以**眼下每一版都要使用者点头**，统筹这几条到能只给一支队伍时才用得上。项目没开 `improvementTasks` 的，全归使用者。
+- **拿掉一版，要和让它生效的人一样够格。** 退回、撤下、恢复，都看生效的那一版是谁点的头：统筹点的，统筹或使用者都行；不是统筹点的，只有使用者行。恢复按重新点一次头算，另记一条谁点的头。
+- 统筹在使用者那一版前面盖了自己的一版，也不能借它绕过去：最远退到最后那一版不是统筹点头的，再往前归使用者；只要有过一版不是统筹点头的，撤下归使用者；不是统筹撤下的，恢复归使用者。把旧的原文手抄一遍再点头算退回，多几个空格、空行也算。改了字的是新的一版，照新的一版判。
+- 不是手册页写法的一版，或者 `parts` 写了不认得的零件，点不了头（`RULE_TEXT_INVALID`），免得一点头大家都读不到、这一类任务都登记不了。
+
+**退回** `document.returnTo`：`documentId`、`expectedVersion`、`revisionId`（以前点过头的一版）、`reason`。那一版的原文存成新的一版，同时生效，一个事务。中间那几版还在历史里；最新一版没点过头的，回话的 `notices` 写“另有一版没点头的，没有带上”。没点过头的版本退不过去（`NOT_AGREED_BEFORE`），原文和现在一样的不用退（`INVALID_STATE`），不是规矩的文档不能这样退（`NOT_A_RULE`）。**撤下**就是归档：没有上一版可退的时候用，理由记在这条操作的回话里。
+
+**做的人和验的人读同一版。** 派活那一刻，把页名、从哪来、哪一版、指纹记进那一轮的运行记录，种类 `run.methodPages`，代码里的页也记。说明两行：第一行给人看；第二行固定写法，一页一段，用“分号加空格”隔开，写和读都在 `packages/contracts/src/work-rules.ts`：
+
+```text
+method-sample code 提交 指纹; method-other document 文档 版本 指纹
+```
+
+只认第二行，读不出就当不知道，不猜。同一轮重发照它取，所以中间换了规矩，正文还是一字不差；验收照交付的那一轮（`delivery.runId`）取。没有受管一轮的交付，读现在生效的那一版，存成文档的页另写一句“不知道做的人读的是哪一版”。
 
 ### 改进任务：开工前的一道门
 
@@ -849,7 +885,7 @@
 - **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
   `sessions` 是可见的当前承担会话，`closedSessions` 保留可见的已关闭会话送达记录。关闭会话不删除窗口内的工作证据。`sessionScope` 为 `project` 或 `restricted`。受限视角只返回获准会话，不披露其他会话的数量。
 - 只读领域路由仅对接得了新工作的 Role 给出承载状态，判断同上（修订待定不影响）。
-- **全队配了哪些 Skill**：`GET /api/projects/:projectId/role-skills`，项目读者可读，一次给出每个没退役的 Role 点名配的 Skill（运行设定写的，没写的算默认那一个 `evoloop-workflow`；和运行时选择里 `add` 的，跑 Codex 的职责不算只在 `.claude/skills` 里的）：名字、来源、说明、内容哈希，以及点了名却找不到的 `missing`。只看文件，不问引擎，不给目录。`add` 里没写来源又找不到的可能是引擎自带的，不算找不到。`commit` 是业务 Skill 现在这一版，配上哈希就能用 `GET …/roles/:roleId/skills/:name` 读全文；说不准时为空。
+- **全队配了哪些 Skill**：`GET /api/projects/:projectId/role-skills`，项目读者可读，一次给出每个没退役的 Role 点名配的 Skill（运行设定写的，没写的算默认那一个 `evoloop-workflow`；和运行时选择里 `add` 的，跑 Codex 的职责不算只在 `.claude/skills` 里的）：名字、来源、说明、内容哈希，以及点了名却找不到的 `missing`。只看文件，不问引擎，不给目录。`add` 里没写来源又找不到的可能是引擎自带的，不算找不到。`mentioned` 把设定里提到过的每个 Skill 都列出来，`state` 分四样：`there` 配了，在；`missing` 配了，找不到；`unsure` 配了，说不准有没有（可能随引擎来，或者还没有会话，不知道工作目录在哪）；`off` 写了不用。不在里面的就是没提过；旧版服务没有这一格。`commit` 是业务 Skill 现在这一版，配上哈希就能用 `GET …/roles/:roleId/skills/:name` 读全文；说不准时为空。
 - **职责的运行设定**用 `role.settings.configure`（`roleId`、`expectedVersion`、`spec`、`reason`），由 `role.yml` 顶层的 `skills`、`can`、`runtime`、`needs` 写出，管理决定权，和 `team.configure`、`flow.configure` 一样经 `manifestCommandSchema` 核对、不进共享 `commandSchema`。它和职责文字分开：改设定不追加职责修订，也不用重新决定。每个 Role 一条追加历史（迁移 180，`role_settings_revision`，视图 `role_settings_current`），`spec: null` 清空，私有文件重新生效。读回 `GET /api/projects/:projectId/role-settings`。
   - `skills`：业务 skill 名，对应源码检出里的 `.agents/skills/<名>/SKILL.md`，代替私有 `runtime.roleSkills` 的这一条。
   - `can`：这个职责的成员可以被授予的工程动作类别（`worktree.write`、`git.commit`、`git.push`、`pr.create`、`pr.review`、`pr.merge`、`deployment`）。只收窄不放宽：私有 `residentQueue.actionGrants` 里给某成员的授权，类别不在他所有职责的 `can` 里就不用；具体授权（身份、仓库、工作树）仍只在私有文件。
