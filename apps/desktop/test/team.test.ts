@@ -125,7 +125,7 @@ test("an identity is called by the team file: the one who signs with it, the dut
 test("an identity that reads as a name stands as it is: the name in the file is not put in its place", () => {
   const members = [{ id: "seat-lead", name: "统筹", roleId: "r-lead", sessionIds: ["s-lead"] }] as unknown as TeamMember[];
   // Written down under the role of the lead, with no line in the list.
-  const file = { sender: "notifier", members: [{ name: "lead", roleId: "r-lead", actorId: "leader", sessionId: "s-lead", primary: true }, { name: "check-a", roleId: "r-lead", actorId: "走查", sessionId: "s-other" }] };
+  const file = { sender: "notifier", members: [{ name: "lead", roleId: "r-lead", actorId: "leader", sessionId: "s-lead", primary: true as const }, { name: "check-a", roleId: "r-lead", actorId: "走查", sessionId: "s-other" }] };
   assert.equal(nameOf("走查", members, file), undefined);
   assert.equal(knownName("走查", "me", members, file), "走查");
   assert.equal(nameOf("leader", members, file), "统筹");
