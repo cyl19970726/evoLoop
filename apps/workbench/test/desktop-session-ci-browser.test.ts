@@ -422,26 +422,33 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await whoSays(page), "Claude Code 小模型 低");
   });
 
-  await t.test("who can be pressed keeps inside the box however narrow it is, and clear of the send button", async t => {
+  await t.test("who answers keeps inside the box however narrow it is, and lies over none of its buttons", async t => {
     const next = { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null };
-    for (const activity of ["idle", "working"]) {
-      const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable({ activity, next })) });
+    const busy = chatOf([words("q", "看一下")], [turn()], { session: "working" });
+    // Nothing else to pick and a change that waits: it is said, and there is nothing to press.
+    const nothingElse = offers([{ model: "s", name: "小模型", runtime: "claude", default: true, efforts: ["low"], defaultEffort: "low" }]);
+    for (const [said, activity, models] of [["idle", "idle", both], ["at work", "working", both], ["only said", "idle", nothingElse], ["only said, at work", "working", nothingElse]] as const) {
+      const { page } = await open(t, dist, { chat: activity === "working" ? busy : chat(), resources: { ...holding(changeable({ activity, next }), models), [`resource:interjectable:${sessionId}`]: read({ can: true }) } });
       await enter(page, "核对口径");
-      await opener(page).waitFor({ timeout: 5_000 });
+      await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+      if (activity === "working") await page.getByRole("button", { name: "停下" }).waitFor({ timeout: 5_000 });
       const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
-      for (const wanted of [700, 476, 400, 320, 285, 250]) {
+      for (const wanted of [900, 700, 560, 476, 400, 320, 285, 250]) {
         await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
-        assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `${activity} at ${wanted} something is wider than the box`);
-        const spilled = await opener(page).evaluate((button: HTMLElement) => {
-          const edge = button.getBoundingClientRect();
-          return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return !at.width || at.left < edge.left - 0.5 || at.right > edge.right + 0.5 || at.bottom > edge.bottom + 0.5; }).map(part => part.textContent);
+        assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `${said} at ${wanted} something is wider than the box`);
+        const wrong = await form.evaluate((element: HTMLElement) => {
+          const group = element.querySelector('[role="group"][aria-label="谁在答"]')!, box = element.querySelector('[class~="@container"]')!.getBoundingClientRect();
+          const others = [...element.querySelectorAll<HTMLElement>("button")].filter(other => !group.contains(other));
+          return [...group.querySelectorAll<HTMLElement>(":scope > *, :scope > button > *")].flatMap(part => {
+            const at = part.getBoundingClientRect(), holder = part.parentElement!.getBoundingClientRect();
+            const out = !at.width || at.left < box.left - 0.5 || at.right > box.right + 0.5 || at.left < holder.left - 0.5 || at.right > holder.right + 0.5 ? [`${part.textContent} out`] : [];
+            return out.concat(others.filter(other => { const by = other.getBoundingClientRect(); return at.left < by.right - 0.5 && by.left < at.right - 0.5 && at.top < by.bottom - 0.5 && by.top < at.bottom - 0.5; })
+              .map(other => `${part.textContent} over ${other.getAttribute("aria-label") ?? other.textContent}`));
+          });
         });
-        assert.deepEqual(spilled, [], `${activity} at ${wanted} out of what is pressed`);
-        const inner = (await form.locator('[class~="@container"]').boundingBox())!, who = (await opener(page).boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!;
-        assert.ok(who.x >= inner.x && who.x + who.width <= inner.x + inner.width, `${activity} at ${wanted} it is out of the box`);
-        assert.ok(who.x + who.width <= send.x + 0.5 || who.y + who.height <= send.y + 0.5, `${activity} at ${wanted} it lies over the send button`);
-        // With room it is one line.
-        if (wanted >= 700) assert.equal(who.height, 30, `${activity} at ${wanted} folded`);
+        assert.deepEqual(wrong, [], `${said} at ${wanted}`);
+        // With room, what is pressed is one line.
+        if (wanted >= 900 && models === both) assert.equal((await opener(page).boundingBox())!.height, 30, `${said} at ${wanted} folded`);
       }
     }
   });
@@ -845,11 +852,39 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.keyboard.press("Meta+n");
     await trigger.waitFor({ timeout: 5_000 });
     assert.match(await says(), /示例模型 高$/);
-    // In a small window the others give way before the name of the model is gone.
-    await page.setViewportSize({ width: 760, height: 560 });
-    const name = trigger.getByText("示例模型", { exact: true });
-    assert.ok((await name.boundingBox())!.width >= 30, "the name of the model is squeezed out");
-    assert.ok(await page.locator("form").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), "something is wider than the box");
+  });
+
+  await t.test("in a small window the buttons of a new session keep clear of each other, and the model keeps its name", async t => {
+    const stepped = read({ ...offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]).data, models: [
+      { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "high" }] });
+    const long = "fix/the-line-under-the-changes-says-whether-the-check-passed";
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...starting, "resource:ownOptions": stepped } });
+    await page.evaluate((branch: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "own.branches" ? { ok: true, value: [{ name: branch, lastAt: "2025-12-31T02:00:00Z", checkedOutAt: null }] } : reply; };
+    }, long);
+    await page.keyboard.press("Meta+n");
+    const model = page.getByRole("button", { name: /^模型：/ }), how = page.getByRole("button", { name: /^怎么开：/ }), send = page.getByRole("button", { name: "发送" });
+    const clear = async (said: string) => {
+      for (const width of [760, 800, 920]) {
+        await page.setViewportSize({ width, height: 560 });
+        const spilled = await model.evaluate((button: HTMLElement) => {
+          const edge = button.getBoundingClientRect();
+          return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).map(part => part.textContent);
+        });
+        assert.deepEqual(spilled, [], `${said} at ${width} out of the button of the model`);
+        const [before, own, after] = [(await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
+        assert.ok(before.x + before.width <= own.x + 0.5 && own.x + own.width <= after.x + 0.5, `${said} at ${width} the buttons lie over one another`);
+        assert.ok((await model.getByText("示例模型", { exact: true }).boundingBox())!.width >= 30, `${said} at ${width} the name of the model is squeezed out`);
+      }
+    };
+    await model.waitFor({ timeout: 5_000 });
+    await clear("a new branch");
+    await how.click();
+    await page.getByRole("menuitem", { name: /接着已有的分支改/ }).press("Enter");
+    await page.getByRole("menuitem", { name: /fix\/the-line/ }).press("Enter");
+    await page.getByRole("button", { name: `怎么开：接着 ${long} 改` }).waitFor({ timeout: 5_000 });
+    await clear("a long branch");
   });
 
   await t.test("a service that lists no steps gets none drawn and none sent", async t => {
