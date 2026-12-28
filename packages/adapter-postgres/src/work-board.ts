@@ -1,4 +1,5 @@
 import { teamRoleSql, teamSessionSql } from "./own-sessions.js";
+import { sessionHeldSql } from "./held-sessions.js";
 import { pendingPersonalReviewSql } from "./team.js";
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -277,7 +278,7 @@ export async function readWorkBoard(pool: Pool, projectId: string, leads: Readon
         (SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
           WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role_title,
         COALESCE(g.phase,'open') AS gate_phase, g.cause_kind,
-        EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='held') AS held,
+        ${sessionHeldSql("s")} AS held,
         coalesce(oldest.total,0) AS queued_messages,oldest.message_id,oldest.created_at AS queued_at,
         oldest.created_at < now() - make_interval(mins => ${IDLE_MESSAGE_WAIT_MINUTES}) AS overdue
       FROM runtime_session s LEFT JOIN session_recovery_gate g ON g.project_id=s.project_id AND g.session_id=s.session_id

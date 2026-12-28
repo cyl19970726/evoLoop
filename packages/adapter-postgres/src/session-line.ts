@@ -54,8 +54,7 @@ export class PgSessionLine implements SessionLineTransaction {
     // The two may overlap; time covered twice counts once.
     const { rows: [row] } = await this.client.query(`SELECT COALESCE(sum(extract(epoch FROM upper(t.span)-lower(t.span))),0)*1000 AS ms FROM (
         SELECT unnest(range_agg(tstzrange(GREATEST(p.began,$3::timestamptz),LEAST(p.ended,$4::timestamptz)))) AS span FROM (
-          SELECT h.opened_at AS began,COALESCE(h.released_at,'infinity') AS ended FROM runtime_provider_hold h
-            JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider WHERE s.project_id=$1 AND s.session_id=$2
+          SELECT h.opened_at AS began,COALESCE(h.released_at,'infinity') AS ended FROM session_provider_hold h WHERE h.project_id=$1 AND h.session_id=$2
           UNION ALL SELECT d.at,COALESCE(d.next_at,'infinity') FROM (SELECT action,at,lead(at) OVER (ORDER BY version) AS next_at FROM instance_drain_event) d WHERE d.action='start'
         ) p WHERE p.began<$4::timestamptz AND p.ended>$3::timestamptz) t`, [this.projectId, sessionId, from, until]);
     return Number(row.ms);

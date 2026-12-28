@@ -90,14 +90,14 @@ test('a Run that fails on the account opens the provider hold; other Runs stay r
   assert.equal((await runState(failing)).failureCategory, 'quota_exhausted', 'the category is kept on the Run');
   const [hold] = await held();
   assert.equal(hold?.category, 'quota_exhausted');
-  const active = await uow.read(project, r => r.recovery!.getActiveProviderHold('codex'));
+  const active = await uow.read(project, r => r.recovery!.getHoldOfSession(waiting.sessionId));
   assert.equal(active?.quotaResetAt, '2026-12-08T10:00:00.000Z');
   assert.equal(active?.quotaResetText, '6:00 PM');
   assert.deepEqual(await gate(failing), { phase: 'blocked', cause_kind: 'run' }, 'the failed Run closes its Session gate as before');
   // 2. The gate view and the impact say why, so the recovery panel and the banner can.
   const view = await uow.read(project, r => r.recovery!.getRecoveryGate(failing.sessionId));
   assert.equal(view?.failureCategory, 'quota_exhausted');
-  const impact = await uow.read(project, r => r.recovery!.providerHoldImpact('codex'));
+  const impact = await uow.read(project, r => r.recovery!.providerHoldImpact(hold!.hold_id));
   assert.equal(impact.find(item => item.sessionId === failing.sessionId)?.blockedByQuotaFailure, true, 'a Run-caused gate counts as blocked by the quota failure');
   // 3. Another Session's Run is not dispatched and not failed: it stays requested, nothing saved against it.
   await assert.rejects(runtime.beginDispatch(project, waiting.runId), { code: 'PROVIDER_HELD' });

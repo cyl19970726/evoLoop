@@ -79,10 +79,13 @@ export interface SessionRecoveryReader {
   getRecoveryGate(sessionId:string):Promise<SessionRecoveryGate|null>;
   getExecutionProfileRevision(sessionId:string,revisionId:string):Promise<ExecutionProfileRevision|null>;
   listRecoveryDecisions(sessionId:string,limit?:number):Promise<SessionRecoveryDecision[]>;
-  /** The held provider decision that currently stops new Turns, or null. */
-  getActiveProviderHold(provider:'codex'|'claude'):Promise<ProviderHold|null>;
+  /** The pause that stops the next Turn of this Session, or null. */
+  getHoldOfSession(sessionId:string):Promise<ProviderHold|null>;
+  /** All pauses that are open for this engine: of the whole of it, and of single accounts. */
+  listActiveProviderHolds(provider:'codex'|'claude'):Promise<ProviderHold[]>;
   listProviderHolds(limit:number):Promise<ProviderHold[]>;
-  providerHoldImpact(provider:'codex'|'claude',options?:{teamOnly?:boolean}):Promise<ProviderHoldImpact[]>;
+  /** The Sessions this pause stops. */
+  providerHoldImpact(holdId:string,options?:{teamOnly?:boolean}):Promise<ProviderHoldImpact[]>;
 }
 export interface SessionRecoveryTransaction extends SessionRecoveryReader {
   lockRecoveryGate(sessionId:string):Promise<SessionRecoveryGate>;
@@ -98,7 +101,9 @@ export interface SessionRecoveryTransaction extends SessionRecoveryReader {
     sourceRunVersion:number,expectedGateVersion:number,newRunId:string,operationId:string,
     actorId:string,reason:string,evidenceRef:string,nowUtc:string):Promise<void>;
   assertStartupAllowed(sessionId:string,kind:'run'|'message',id:string):Promise<void>;
-  /** Idempotent per provider: an active hold is kept, never replaced. Returns true when this call opened it. */
-  openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>;
+  /** The model the Turn that began then was asked with; `summing`: the one before, which was to sum up what was said (QUOTA_SPENT_SUMMING_UP). Null: the engine's own default. */
+  modelOfTurn(sessionId:string,startedAt:string,summing:boolean):Promise<string|null>;
+  /** Idempotent per provider and account, which comes of the category and the model: an active hold is kept, never replaced. Returns true when this call opened it. */
+  openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'model'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>;
   releaseProviderHold(holdId:string,expectedVersion:number,actorId:string,reason:string,summary:NonNullable<ProviderHold['releaseSummary']>,nowUtc:string):Promise<void>;
 }
