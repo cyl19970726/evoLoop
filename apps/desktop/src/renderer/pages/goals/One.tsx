@@ -1,8 +1,8 @@
 /** One goal (canvas board GoalZoom): its stages, and its Tasks as cards that can be read. */
 import { memo } from "react";
-import { goalTitle, placeNames, placesInOrder, watched, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
+import { goalTitle, pileNames, pilesInOrder, watched, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
 import { curve, type Ghost, type Zoomed } from "./layout";
-import { colourOf, counted, ink, mark, noGoal, noStage, placeOf } from "./look";
+import { counted, ink, mark, noGoal, noStage, pileColourOf, placeOf } from "./look";
 import { stationOf } from "./stations";
 import { at, Bar, beside, card, said } from "./Whole";
 
@@ -20,7 +20,7 @@ export const One = memo(function One({ map, asked, drawn, truncated, now, chosen
   map: GoalMap; /** The station that was pressed on 走到哪. */ asked: string | null; drawn: Zoomed; /** Not all Tasks were read. */ truncated: boolean; now: number; chosen: string | null; on: ReadonlySet<string> | null; onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void;
   /** The card of the goal itself: all of it in the window. */ onHere: () => void; /** It was opened with the keyboard. */ focus: boolean;
 }) {
-  const { goal, numbers, groups } = drawn, words = said(numbers, truncated, !!goal), number = goal ? watched(map, goal) : null, stuckAt = (["waiting_you", "waiting_other", "rework"] as const).filter(place => numbers.at[place]);
+  const { goal, numbers, groups } = drawn, words = said(numbers, truncated, !!goal), number = goal ? watched(map, goal) : null, stuckAt = (["waiting_you", "waiting_other", "rework", "stale"] as const).filter(place => numbers.at[place]);
   // Where the keyboard goes when a station brought it here.
   const atStation = focus && groups.some(group => group.stage?.id === asked);
   return <>
@@ -37,7 +37,7 @@ export const One = memo(function One({ map, asked, drawn, truncated, now, chosen
           <span className="truncate">现在：{number.now ? `${number.now.amount}${number.now.unit ? ` ${number.now.unit}` : ""}，${number.now.on}读的` : "还没读过"}</span>
         </>}
       </span>}
-      {stuckAt.length > 0 && <span className="mt-auto flex flex-wrap gap-x-3 gap-y-1 text-small">{stuckAt.map(place => <span key={place} className={ink[place]}>{counted(numbers.at[place], truncated)}{placeNames[place]}</span>)}</span>}
+      {stuckAt.length > 0 && <span className="mt-auto flex flex-wrap gap-x-3 gap-y-1 text-small">{stuckAt.map(place => <span key={place} className={ink[place]}>{counted(numbers.at[place], truncated)}{pileNames[place]}</span>)}</span>}
     </button>
     {groups.map(({ stage, card: box, tasks, numbers: of }) => (
       <section key={stage?.id ?? ""} aria-label={stage?.name ?? noStage}>
@@ -47,7 +47,7 @@ export const One = memo(function One({ map, asked, drawn, truncated, now, chosen
         </span>}
         <div data-at={stage && stage.id === asked ? "" : undefined} tabIndex={stage && stage.id === asked ? -1 : undefined} ref={atStation && stage?.id === asked ? take : undefined} className={`${card} flex flex-col justify-center gap-1.5 px-3.5 py-2 ${stage ? "" : "border-dashed"} ${stage && stage.id === asked ? "border-primary shadow-[0_0_0_1px_var(--accent)]" : ""}`} style={at(box)}>
           <h2 className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{stage?.name ?? noStage}</h2>
-          {of.all > 0 && !truncated && <span aria-hidden="true" className="flex h-1.5 flex-none overflow-hidden rounded-[3px]">{placesInOrder.map(place => of.at[place] > 0 && <span key={place} className={`h-1.5 border-y ${mark[place]}`} style={{ width: `${100 * of.at[place] / (of.all + of.at.cancelled)}%` }} />)}</span>}
+          {of.all > 0 && !truncated && <span aria-hidden="true" className="flex h-1.5 flex-none overflow-hidden rounded-[3px]">{pilesInOrder.map(place => of.at[place] > 0 && <span key={place} className={`h-1.5 border-y ${mark[place]}`} style={{ width: `${100 * of.at[place] / (of.all + of.at.cancelled)}%` }} />)}</span>}
           <span className="flex justify-between gap-2 text-caption tabular-nums text-muted-foreground"><span>{stage?.dueOn?.slice(5) ?? ""}</span><span>{counted(of.all, truncated)}</span></span>
         </div>
         {tasks.map(({ task, box: place }) => {
@@ -57,7 +57,7 @@ export const One = memo(function One({ map, asked, drawn, truncated, now, chosen
             <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-pressed={here} onClick={() => onTask(task)}
               className={`${card} goal-card flex flex-col justify-center gap-1.5 px-3.5 text-left ${here ? "border-primary shadow-[0_0_0_1px_var(--accent)]" : "hover:border-text-secondary"}`} style={at(place)}>
               <span className="line-clamp-2 text-[14.5px] font-semibold leading-[1.4]">{task.title}</span>
-              <span className={`flex items-center gap-[7px] text-label ${ink[colourOf(task)]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[colourOf(task)]}`} /><span className="flex-none">{status}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
+              <span className={`flex items-center gap-[7px] text-label ${ink[pileColourOf(task)]}`}><span aria-hidden="true" className={`size-2 flex-none rounded-[2px] border-[1.5px] ${mark[pileColourOf(task)]}`} /><span className="flex-none">{status}</span><span className="min-w-0 flex-1 truncate text-right text-caption tabular-nums text-text-secondary">{time}</span></span>
             </button>
           );
         })}
