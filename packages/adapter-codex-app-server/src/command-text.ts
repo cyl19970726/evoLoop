@@ -2,10 +2,10 @@
 const LIMITS = { chars: 200_000, depth: 20 };
 /** With one of these in front of a command, taking commands out would make another line of it. */
 const reserved = /^(?:if|then|elif|else|fi|for|while|until|select|do|done|case|esac|function|time|coproc|[{}!]|\[\[)(?:\s|$)/;
-/** What only prepares the command after it. */
-const quiet = /^(?:cd|pushd|set)(?:\s|$)/;
+/** What only prepares the command after it, or ends the line when that cannot be done. */
+const quiet = /^(?:cd|pushd|popd|set|exit|return|true|:)(?:\s|$)/;
 /** With no words of its own, at most where its output goes. */
-const alone = /^(?:\S*\/)?apply_?patch(?:\s+(?:\d*|&)>{1,2}(?:&\d|\s*[^\s&|;]+))*$/;
+const alone = /^(?:\S*\/)?apply_?patch(?:\s+(?:\d*|&)>{1,2}(?:&\d|\s*[^\s&|;>][^\s&|;]*))*$/;
 
 /** One command of a line, without the texts it is given, and what joins it to the next. */
 interface Part { text: string; joint: string; given: string[] }
@@ -29,7 +29,7 @@ class Reader {
 
   /** The commands up to the end of the line, or up to the bracket that closes this one. */
   parts(depth = 0): Part[] {
-    const { line } = this, all: Part[] = [], waiting: Array<{ end: string; tabs: boolean; part: Part }> = [];
+    const { line } = this, all: Part[] = [], waiting: Array<{ end: string; tabs: boolean; plain: boolean; part: Part }> = [];
     if (depth > LIMITS.depth) throw new Unsure();
     let part: Part = { text: "", joint: "", given: [] };
     const close = (joint: string) => { part.text = part.text.trim(); part.joint = joint; if (part.text) all.push(part); part = { text: "", joint: "", given: [] }; };
@@ -37,7 +37,11 @@ class Reader {
     while (this.at < line.length) {
       const c = line[this.at]!, next = line[this.at + 1], rest = () => line.slice(this.at, this.at + 200);
       if (c === "\\") take(2);
-      else if (c === "'" || c === "`" || c === "$" && next === "'") take(this.quoted());
+      else if (c === "'" || c === "`" || c === "$" && next === "'") {
+        const length = this.quoted();
+        if (c === "`" && line.slice(this.at, this.at + length).includes("<<")) throw new Unsure();
+        take(length);
+      }
       else if (c === '"') this.double(part, depth);
       else if ((c === "$" || c === "(") && line.startsWith("((", this.at + (c === "$" ? 1 : 0))) throw new Unsure();
       else if ((c === "$" || c === "<" || c === ">") && next === "(") this.nested(part, depth, 2);
@@ -48,10 +52,14 @@ class Reader {
       else if (c === "<" && next === "<") {
         const mark = /^<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/.exec(rest());
         if (!mark) throw new Unsure();
-        waiting.push({ tabs: mark[1] === "-", end: mark[2]!.replace(/['"\\]/g, ""), part }); this.at += mark[0].length; this.found = true;
+        // `3<<END`: which of its files the text is.
+        let digits = this.at; while (/\d/.test(line[digits - 1] ?? "")) digits--;
+        if (digits < this.at && /\s/.test(line[digits - 1] ?? " ")) part.text = part.text.slice(0, digits - this.at);
+        const end = mark[2]!.replace(/['"\\]/g, "");
+        waiting.push({ tabs: mark[1] === "-", end, plain: end === mark[2], part }); this.at += mark[0].length; this.found = true;
       }
-      else if (c === "\n") { this.at++; for (const { end, tabs, part: to } of waiting.splice(0)) to.given.push(this.given(end, tabs)); close("\n"); }
-      else if (c === ">" && next === "&" || c === "&" && next === ">") take(2);
+      else if (c === "\n") { this.at++; for (const { end, tabs, plain, part: to } of waiting.splice(0)) to.given.push(this.given(end, tabs, plain)); close("\n"); }
+      else if (c === ">" && (next === "&" || next === "|") || c === "<" && next === "&" || c === "&" && next === ">") take(2);
       else if (c === ";" || c === "&" || c === "|") {
         const joint = /^(?:&&|\|\||\|&|;;|[;&|])/.exec(rest())![0];
         if (joint === ";;") throw new Unsure();
@@ -90,14 +98,15 @@ class Reader {
     this.at++;
     part.text += open === "$(" && only?.text === "cat" && only.given.length ? "…" : `${open}${told(all)})`;
   }
-  /** The text that starts here, and past the row that ends it. */
-  private given(end: string, tabs: boolean): string {
-    const { line } = this, from = this.at;
+  /** The text that starts here, and past the row that ends it. In one that is `plain`, a row may go on in the next. */
+  private given(end: string, tabs: boolean, plain: boolean): string {
+    const { line } = this, from = this.at; let on = false;
     for (;;) {
       if (this.at >= line.length) throw new Unsure();
       const start = this.at, stop = line.indexOf("\n", start), row = line.slice(start, stop < 0 ? undefined : stop);
       this.at = stop < 0 ? line.length : stop + 1;
-      if ((tabs ? row.replace(/^\t+/, "") : row) === end) return line.slice(from, start);
+      if (!on && (tabs ? row.replace(/^\t+/, "") : row) === end) return line.slice(from, start);
+      on = plain && /(?:^|[^\\])(?:\\\\)*\\$/.test(row);
     }
   }
 }

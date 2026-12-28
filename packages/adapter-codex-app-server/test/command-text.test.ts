@@ -12,6 +12,7 @@ function preview(command: string): string | undefined {
   assert.deepEqual([entry.detail?.input, entry.detail?.output], [command, "out"], "opened, it is all there");
   return entry.preview;
 }
+const starts = (command: string) => { const entry = mapWorkspaceItem({ id: "command", type: "commandExecution", command }, "turn", binding, "now"); return entry?.kind === "tool" ? entry.commandStart : assert.fail("expected a tool"); };
 const says = (cases: Array<[line: string, wanted: string]>) => { for (const [line, wanted] of cases) for (const command of [line, engine(line)]) assert.equal(preview(command), wanted, command); };
 const update = (name: string, body = "@@\n-a\n+b") => `*** Update File: ${name}\n${body}\n`;
 const patch = (files: string, end = "PATCH") => `apply_patch <<'${end}'\n*** Begin Patch\n${files}*** End Patch\n${end}\n`;
@@ -25,6 +26,8 @@ test("a patch alone is told by the files it changes", () => says([
   [patch(update("a.ts")) + patch(update("b.ts")), "apply_patch a.ts 等 2 个"],
   [patch(update("a.ts")) + patch(update("a.ts")), "apply_patch a.ts"],
   [patch(update("a.ts")).replace("<<'PATCH'", "<<-\"PATCH\" >/dev/null 2>&1"), "apply_patch a.ts"],
+  [`cd web || exit 1\n${patch(update("cat.css"))}`, "apply_patch cat.css"],
+  [`pushd web\n${patch(update("cat.css"))}popd`, "apply_patch cat.css"],
   [patch(update("cat.css", `@@\n${"+a long line of the page\n".repeat(400)}`)), "apply_patch cat.css"],
 ]));
 
@@ -37,6 +40,7 @@ test("with a patch in front of it, the other command is the one that is running"
   [`${patch(update("a.ts"))}cd web && npm test`, "cd web && npm test"],
   [`${patch(update("a.ts"))}node server.js &`, "node server.js &"],
   [`git status && ${patch(update("a.ts"))}npm test`, "git status; npm test"],
+  [`cd web || exit 1\n${patch(update("a.ts"))}npm test`, "npm test"],
   [`node server.js &\n${patch(update("a.ts"))}npm test`, "node server.js & npm test"],
   [`(cd web; ls)\n${patch(update("a.ts"))}npm test`, "(cd web; ls); npm test"],
 ]));
@@ -45,6 +49,9 @@ test("a text given with << is not in the preview, whatever command it is for", (
   ["cat > web/cat.css <<'EOF'\nbody { color: red }\nEOF\n", "cat > web/cat.css"],
   ["cat <<EOF > a.sh\nnpm test\nEOF\nnpm run lint", "cat > a.sh; npm run lint"],
   ["python3 - <<'PY' | head\nprint(1)\nPY", "python3 - | head"],
+  ["cat >| a.sh <<'EOF'\nx\nEOF\nexec 3<&0", "cat >| a.sh; exec 3<&0"],
+  ["python3 /dev/fd/3 3<<'PY'\nprint(1)\nPY", "python3 3"],
+  ["cat > a <<EOF\none \\\nEOF\nEOF\nls", "cat > a; ls"],
   ["cat <<A <<'B' > both\none\nA\ntwo\nB\nls", "cat > both; ls"],
   ["git commit -m \"$(cat <<'EOF'\nit's \"fixed\nEOF\n)\" && git push", "git commit -m \"…\" && git push"],
   ["if true; then\ncat > a <<EOF\nx\nEOF\nfi", "if true; then cat > a fi"],
@@ -78,4 +85,20 @@ test("what is not surely read stays as it was", () => says([
   ["echo $((1<<4)) && npm test", "echo $((1<<4)) && npm test"],
   ["git status\nnpm test # both", "git status npm test # both"],
   ["cat <<< x\nnpm test", "cat <<< x npm test"],
+  ["cat > a <<EOF\nx\nEOF\necho `cat <<E\ny\nE\n`", "cat > a <<EOF x EOF echo `cat <<E y E `"],
 ]));
+
+test("a preview that leaves something out comes with how the command starts, lines and all, so that two that differ can be told apart and none is run from its preview", () => {
+  const line = "cat > web/cat.css <<'EOF'\nbody { color: red }\n\n  TOKEN=abc\nEOF";
+  for (const command of [line, engine(line)]) assert.equal(starts(command), "cat > web/cat.css <<'EOF'\nbody { color: red }\n[redacted]\nEOF");
+  assert.notEqual(starts(patch(update("a.ts", "+one"))), starts(patch(update("a.ts", "+two"))));
+  const long = starts(`cat > ${"a".repeat(200)} <<EOF\nx\nEOF`)!;
+  assert.deepEqual([Array.from(long).length, long.slice(-2)], [112, "\n…"], "cut before its first line ends, it still is no line to run");
+  for (const command of ["npm test", "git status\nnpm test", "cat <<EOF 'open\nx\nEOF"]) assert.equal(starts(command), undefined, command);
+});
+
+test("a line nobody would write is read in no time", () => {
+  const from = performance.now();
+  for (const where of [" >>a", " 2>>a", " >a", " >>>a", " &>a"]) preview(`apply_patch <<E${where.repeat(10_000)} x\n*** Begin Patch\nE`);
+  assert.ok(performance.now() - from < 5_000);
+});
