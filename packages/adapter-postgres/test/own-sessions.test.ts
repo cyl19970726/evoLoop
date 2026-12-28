@@ -1445,3 +1445,22 @@ test("a Session that had a Turn and cannot be read says so instead of being repl
   assert.equal(now.state, "open");
   assert.match(now.problem!, /读不到/);
 });
+
+test("a Turn begins and ends in a Session while what it has is read for another one: refused, half of it may be missing; asked for again it is made", async () => {
+  const { view, tree } = await started("边读边跑"); writeFileSync(join(tree, "README.md"), "没提交\n");
+  let meanwhile: (() => Promise<void>) | null = async () => {
+    await working(view.sessionId);
+    await pool.query("UPDATE session_message_processing SET state='failed',failure='done',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId]);
+    await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='processing'", [projectId, view.sessionId]);
+  };
+  const before = service, transaction: typeof uow.transaction = async (project, action) => { const first = meanwhile; meanwhile = null; await first?.(); return uow.transaction(project, action); };
+  service = new OwnSessionService({ ...deps, uow: { read: uow.read.bind(uow), transaction } });
+  try {
+    const asked = request("接着做", { continues: view.id }), carried = () => refs().split("\n").filter(ref => ref.startsWith("refs/evoloop/carried/"));
+    await assert.rejects(service.create(owner, projectId, asked), code("OWN_SESSION_CONTINUED_BUSY")); assert.deepEqual(carried(), []);
+    const made = await service.create(owner, projectId, asked); assert.equal(made.id, asked.id); assert.equal((await open(made)).state, "open");
+    assert.equal(readFileSync(join(directory, "trees", made.id, "README.md"), "utf8"), "没提交\n"); assert.deepEqual(carried(), []);
+    // The number is taken, on another day too: what is kept for the one that has it is not written over.
+    await assert.rejects(service.create(owner, projectId, { ...request("又一个", { continues: view.id }), id: asked.id }), (error: unknown) => error instanceof DomainError && ["ALREADY_EXISTS", "BRANCH_TAKEN"].includes(error.code));
+  } finally { await service.stop(); service = before; }
+});
