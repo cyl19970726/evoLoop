@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
 import { fileShown, readAddress } from "./address";
-import { FILES } from "../../../shared/preview";
+import { FILES } from "../../../shared/preview-state";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";

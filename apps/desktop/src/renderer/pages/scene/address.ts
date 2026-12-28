@@ -1,5 +1,5 @@
 /** A file of the working directory, by its path from there, as the preview's server of files has it; and back. */
-import { FILES, filesHost } from "../../../shared/preview";
+import { FILES, filesHost } from "../../../shared/preview-state";
 
 export const filePath = (path: string): string => new URL(`http://${filesHost}/${path.split("/").map(part => part.replace(/[%?#]/g, encodeURIComponent)).join("/")}`).pathname;
 export function fileShown(path: string): string {

@@ -27,7 +27,7 @@ import { PrAgain } from "./PrAgain";
 import { useEdited } from "./useEdited";
 import { isWebFile } from "./opening";
 import { filePath } from "../scene/address";
-import { FILES } from "../../../shared/preview";
+import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
 import { useRoot } from "./useRoot";
 

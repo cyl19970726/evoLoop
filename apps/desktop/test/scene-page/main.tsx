@@ -6,7 +6,6 @@ import { coverPreview } from "../../src/renderer/pages/scene/cover";
 import { SceneIOProvider, type SceneIO, type TerminalEvent, type PreviewState } from "../../src/renderer/pages/scene/io";
 import { SceneView } from "../../src/renderer/pages/scene/SceneView";
 import type { Pointed } from "../../src/shared/pointed";
-import { noPreview } from "../../src/shared/preview";
 import "./page.css";
 
 // As the application does at its start (renderer/main.tsx): the menu library numbers its style sheet with this.
@@ -18,7 +17,8 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const calls: unknown[][] = [], note = (...call: unknown[]) => { calls.push(call); };
 const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, (event: TerminalEvent) => void>();
 let previewState: ((state: PreviewState) => void) | null = null;
-let previewSaid: PreviewState = noPreview;
+// Written out: the module that has it brings its schemas, whose making the page's policy reports.
+let previewSaid = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, typedAt: null } as PreviewState;
 const none = { data: null, error: null, reading: false, again: () => undefined };
 /** Whether the agent has a Turn under way, as the test says. */
 let working = !!given.working;
