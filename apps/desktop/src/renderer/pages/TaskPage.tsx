@@ -13,7 +13,7 @@ import { sentPlace } from "../../shared/task-check";
 import { nameOf, type TeamMember } from "../../shared/team";
 import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
-import { rowOf } from "../../shared/steps";
+import { rowOf, nobodyTries } from "../../shared/steps";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import { AgentPage } from "./AgentPage";
@@ -325,14 +325,35 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   // Left alone (放着没动): whom it waits for and for how long stands under the steps, with what comes next.
   const listed = useResource("openWork").data?.tasks.find(item => item.id === taskId);
   const alone = standing?.stale && listed?.at ? { task: listed, at: listed.at, standing } : null;
-  const awaited: Awaits | null = !alone ? null : alone.standing.stopped ? { before: alone.standing.stopped, name: null, after: "", waits: null }
-    : awaitsOf(alone.task, alone.standing, id => map.data?.tasks.find(each => each.id === id)?.title);
+  // Whom it waits for is who the bar under the head says: who tries it, whom a stopped one is with, who is to say what is asked of it.
+  const waitsFor = (): Awaits => {
+    const { at, standing: on } = alone!, told = named(on)!.waitingOn;
+    if (work?.reader?.kind === "purpose-unspecified") return told ? { before: "等", name: told, after: "写明要你验收还是给意见", waits: null }
+      : { before: "等负责的人写明要你验收还是给意见", name: null, after: "", waits: null };
+    if (on.stopped) return worker ? { before: "", name: worker.name, after: `，${on.stopped}`, waits: null } : { before: on.stopped, name: null, after: "", waits: null };
+    if (at.waits === "try" && !at.task && tried !== undefined) return tried ? { before: "等", name: tried, after: "试", waits: "try" }
+      : { before: nobodyTries, name: null, after: "", waits: "try" };
+    return awaitsOf(alone!.task, on, id => map.data?.tasks.find(each => each.id === id)?.title);
+  };
+  const awaited = alone ? waitsFor() : null;
   const stoodSince = alone?.standing.since ?? alone?.at.since ?? null;
-  const next = alone && awaited && !alone.standing.stopped
-    ? nextStep(awaited, alone.at, named(alone.standing)!.waitingOn, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done")) : null;
+  const next = alone && awaited && !alone.standing.stopped ? nextStep(awaited, alone.at, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done"),
+    { flow: work?.flowSteps?.filter(each => each.required && each.state !== "passed"), opinion: proposal?.acceptancePurpose === "opinion" }) : null;
   const namesakes = awaited?.name ? members.filter(member => member.name === awaited.name) : [];
-  // The next step speaks of the lines below: they are what is shown, until the person turns elsewhere.
-  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? (next?.includes("照下面") ? "acceptance" : "story");
+  // The next step speaks of the lines below: they are what is shown. Set once, and by whatever the person does on that side first: what is
+  // being read never changes under them.
+  const suggested = next?.includes("照下面") ? "acceptance" : "story";
+  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? suggested;
+  useEffect(() => { if (next !== null) setLeftTab(was => was ?? suggested); }, [next === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hold = () => { if (leftTab === null) setLeftTab(story); };
+  // The one named is who makes it: the talk with them is brought into view, with the box ready to be typed in.
+  const [typing, setTyping] = useState(0);
+  useEffect(() => {
+    if (!typing) return;
+    tabs.current?.scrollIntoView({ block: "nearest" });
+    tabs.current?.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus();
+  }, [typing]);
+  const toChat = () => { setChosen("chat"); setTyping(count => count + 1); };
 
   const liveUse = (result: "good" | "bad", seen: string, operationId: string) => send({ type: "task.liveUse.record" as const, operationId, taskId,
     deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result });
@@ -375,17 +396,17 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
-        <Track steps={alone ? steps.map(step => step.state === "now" ? { ...step, note: "", since: null } : step) : steps} now={now} day={day} /></div>
+        <Track steps={alone && awaited && !full ? steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } }) : steps} now={now} day={day} /></div>
       {awaited && !full && <div className="flex-none px-5 pt-3">
         <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
-          whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} /></div>}
+          whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? toChat() : onOpenAgent(memberId)} /></div>}
       {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={live} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
         : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} found={found} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="task-read flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
-        <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
+        <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} onPointerDownCapture={hold} onWheelCapture={hold} onKeyDownCapture={hold} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {opinion ? <Opinion key={delivery!.id} newer={newer} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,

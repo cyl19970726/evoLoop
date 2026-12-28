@@ -26,8 +26,8 @@ test("another Task that is waited for is named as the goal map has it where the 
 
 test("what comes next of one left alone is said only where it can be said without guessing", () => {
   const at = (more: Partial<StandsAt> = {}): StandsAt => ({ step: "做", waits: "work", since: null, by: "s", from: null, back: false, ...more });
-  const next = (waits: StandsAt["waits"], who: string | null, more: Partial<StandsAt> = {}, checks = 3, releases = true, after = "") =>
-    nextStep({ before: "", name: who, after, waits }, at({ waits, ...more }), who, checks, releases);
+  const next = (waits: StandsAt["waits"], who: string | null, more: Partial<StandsAt> = {}, checks = 3, releases = true, after = "",
+    other: Parameters<typeof nextStep>[4] = {}) => nextStep({ before: "", name: who, after, waits }, at({ waits, ...more }), checks, releases, other);
   assert.equal(next("try", "独立体验"), "独立体验照下面 3 条试一遍，都过了就上线");
   assert.equal(next("try", "独立体验", {}, 0, false), "独立体验试一遍");
   assert.equal(next("release", "统筹"), "统筹上线");
@@ -42,4 +42,20 @@ test("what comes next of one left alone is said only where it can be said withou
   assert.equal(next("try", null), null);
   assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: null } }), "“导出带上备注”办完以后接着做");
   assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: "cancelled" } }), null);
+  // Sent back and to be given to somebody again: not said to be made by whoever gives it.
+  assert.equal(next("assign", "统筹", { back: true }, 3, true, "重做"), "统筹派给做的人");
+  // Only an opinion is asked; a Flow's step settled by a verdict; and one with another step of the Flow after it.
+  assert.equal(next("try", "独立体验", {}, 3, true, "试", { opinion: true }), "独立体验给意见");
+  const step = (state: string, verdict = false) => ({ state, verdict });
+  assert.equal(next("try", "架构", {}, 3, true, "试", { flow: [step("waiting", true), step("waiting")] }), "架构给结论");
+  assert.equal(next("try", "独立体验", {}, 3, true, "试", { flow: [step("waiting"), step("waiting", true)] }), "独立体验照下面 3 条试一遍");
+  assert.equal(next("try", "独立体验", {}, 3, true, "试", { flow: [step("waiting")] }), "独立体验照下面 3 条试一遍，都过了就上线");
+});
+
+test("one who was not asked to try is not named for it, and a failed check is said as such", () => {
+  const map = { waitingOn: "开发甲" };
+  assert.equal(said({ waits: "try", misnamed: true }, map), "等别人试");
+  assert.equal(said({ waits: "try", by: null }, map), "还没人试");
+  assert.equal(said({ waits: "try" }, map), "等开发甲试");
+  assert.equal(said({ waits: "again", why: "unsound" }, { ...map, place: "doing" }), "检查没过，等开发甲重交");
 });
