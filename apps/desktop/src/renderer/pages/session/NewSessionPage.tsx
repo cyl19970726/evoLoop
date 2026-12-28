@@ -1,7 +1,7 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
@@ -14,7 +14,8 @@ import { PageHead } from "../../shell/PageHead";
 import { Reading, Spoken } from "../../shell/Reading";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
-import { engineNames, type Engine } from "../agent/who";
+import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
+import { engineNames } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
@@ -51,6 +52,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
 
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
+  const { efforts, effort } = depthOf(model, choices?.effort ?? null);
   const mode: OwnSessionMode = !repository ? "talk" : choices?.mode ?? "branch_new";
   const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
   const offline = link.state === "offline" || link.state === "stopped";
@@ -74,7 +76,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (words.length > 16_000) return setTrouble("太长了，删短一点");
     // The button that picks it says so.
     if (mode === "branch_existing" && !branch) return;
-    const body: Body = { text: words, mode, model: model.model, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
+    const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
     going.current = true; setSending(true); setTrouble(null);
     const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); };
     const open = (session: OwnSession) => {
@@ -140,8 +142,9 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span>{/* Nothing to choose here: a session begins with it never set. */}<HowHard effort={null} /></>}>
+          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" whole wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
+            <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
@@ -154,40 +157,18 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   );
 }
 
-const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
+const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
 
-function Pick({ label, shown, children, align = "start", onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; onClose: (event: Event) => void }) {
+function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it: what it says cannot be cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
+        <button type="button" aria-label={label} className={`flex h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "max-w-[min(280px,60%)] flex-none" : "min-w-0 max-w-[280px]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto" onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
+      <DropdownMenuContent align={align} className={`overflow-y-auto ${wide ? "max-h-[min(460px,var(--radix-dropdown-menu-content-available-height))] w-[304px]" : "max-h-[320px] w-[240px]"}`} onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** The models under whose engine they run: what is picked is who does the work. */
-function Models({ models, chosen, onSelect }: { models: OwnSessionOptions["models"]; chosen: string; onSelect: (model: string) => void }) {
-  const groups = (Object.keys(engineNames) as Engine[]).map(engine => ({ engine, models: models.filter(item => item.runtime === engine) })).filter(group => group.models.length);
-  return groups.map((group, index) => (
-    <DropdownMenuGroup key={group.engine} aria-label={engineNames[group.engine]}>
-      {index > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuLabel className="flex items-center py-1"><EngineMark engine={group.engine} /></DropdownMenuLabel>
-      {group.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === chosen} onSelect={() => onSelect(item.model)} />)}
-    </DropdownMenuGroup>
-  ));
-}
-
-function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {
-  return (
-    <DropdownMenuItem onSelect={onSelect}>
-      <span className="flex w-4 flex-none justify-center">{chosen && <Check size={13} aria-label="已选" />}</span>
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {side && <span className="flex-none text-caption text-muted-foreground">{side}</span>}
-    </DropdownMenuItem>
   );
 }
 

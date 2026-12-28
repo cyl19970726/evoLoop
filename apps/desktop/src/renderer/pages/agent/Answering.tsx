@@ -30,7 +30,7 @@ export function HowHard({ effort }: { effort: string | null }) {
   );
 }
 
-function Bars({ lit }: { lit: number }) {
+export function Bars({ lit }: { lit: number }) {
   return (
     <span aria-hidden="true" className="inline-flex items-end gap-0.5">
       {[1, 2, 3, 4].map(level => <i key={level} style={{ height: `${Math.round(13 * (level + 1) / 5)}px` }} className={`w-1 rounded-[1px] ${level <= lit ? "bg-foreground" : "bg-line-strong"}`} />)}
