@@ -166,7 +166,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       return { page, panel };
     };
     const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
+    // Narrowed, the conversation is up: the changes are a tab of the one row.
     await page.setViewportSize({ width: 760, height: 800 });
+    await page.getByRole("tab", { name: /^改动/ }).click();
     const line = panel.getByRole("button", { name: "检查没过", exact: true });
     await line.waitFor({ timeout: 5_000 });
     const [region, words_] = [await panel.boundingBox(), await line.boundingBox()];
@@ -496,7 +498,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("in the windows it was tried in, each way is a word one can read: a short one where the right side squeezes the box", async t => {
-    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, false]] as const) {
+    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, true]] as const) {
       const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
       await enter(page, "核对口径");
       // The right side of a session of one's own is open until it is closed.

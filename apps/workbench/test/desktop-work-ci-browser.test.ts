@@ -262,7 +262,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   await t.test("where the right half's tabs do not all fit, it says on which side there are more", async t => {
     const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] })));
-    await page.setViewportSize({ width: 900, height: 700 });
+    // The narrowest at which there are still two sides: under it the tabs have the whole width.
+    await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
@@ -294,7 +295,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
     reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
     const { page } = await open(t, dist, made);
-    await page.setViewportSize({ width: 900, height: 700 });
+    await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
@@ -385,9 +386,9 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.deepEqual(await cut(), []);
     const [button, frame] = [await panel.getByRole("button", { name: "看改动" }).boundingBox(), await panel.boundingBox()];
     assert.ok(button!.x + button!.width <= frame!.x + frame!.width + 0.5, "看改动 is inside the panel");
-    // What is said of it goes under the name.
+    // What is said of it goes under the name, or beside it where there is room, and never over it.
     const [name, said] = [await panel.getByRole("heading").boundingBox(), await panel.getByRole("status").first().boundingBox()];
-    assert.ok(said!.y >= name!.y + name!.height - 1, "the words of where it stands are under the name");
+    assert.ok(said!.y >= name!.y + name!.height - 1 || said!.x >= name!.x + name!.width - 1, "the words of where it stands run over the name");
     // Two columns as well, once installed and looked at again.
     await push(page, `resource:task:${taskId}`, read(task({ deliveries: [delivery(1)], observations: [looked(1, 1, good), { ...looked(3, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "正式站上横过来就挡住"]]), createdAt: at(40) }] })));
     await push(page, "resource:ownSessions", read([session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: at(20) }), version: 2 })]));

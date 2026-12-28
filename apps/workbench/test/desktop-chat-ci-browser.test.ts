@@ -1266,7 +1266,10 @@ test("an agent's page opens its right half: what it changed and what it serves",
       assert.equal(await side(page).getByText(command).count(), 0, said);
       const line = side(page).getByRole("button", { name: said, exact: true });
       assert.equal(await line.count(), 1, said);
+      // Narrowed, the conversation is up: the changes are a tab of the one row.
       await page.setViewportSize({ width: 760, height: 800 });
+      await page.getByRole("tab", { name: /^改动/ }).click();
+      await line.waitFor({ timeout: 5_000 });
       const [region, words_] = [await side(page).boundingBox(), await line.boundingBox()];
       assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width, `${said} whole`);
       await line.click();
