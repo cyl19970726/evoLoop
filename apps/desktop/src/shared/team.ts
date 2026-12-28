@@ -49,15 +49,23 @@ export function signedName(id: string, members: ReadonlyArray<Pick<TeamMember, "
   const [first, ...others] = file.members.filter(one => one.actorId === id), list = members as readonly TeamMember[];
   if (!first) return undefined;
   if (!others.length) { const [row] = signedBy(list, file).get(id) ?? []; return list.find(each => each.id === row)?.name ?? first.name; }
-  return others.every(one => one.roleId === first.roleId) ? list.find(each => each.roleId === first.roleId)?.roleName : undefined;
+  if (!others.every(one => one.roleId === first.roleId)) return undefined;
+  // A role without a seat is one row under the role's own name.
+  const of = list.find(each => each.roleId === first.roleId);
+  return of && (of.roleName ?? (of.id === of.roleId ? of.name : undefined));
 }
-/** The goal map writes the identity where the service has no name for it: there it is said who that is. */
-export function withSigned(map: GoalMap, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file: Identities | null | undefined): GoalMap {
-  if (!file) return map;
-  return { ...map, tasks: map.tasks.map(task => {
+/** Whom the goal map writes by identity, where the service has no name for it: each such Task, and who that is. */
+export function signedWaits(map: GoalMap, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file: Identities | null | undefined): Array<[string, string]> {
+  return map.tasks.flatMap(task => {
     const name = task.waitingActorId && task.waitingOn === task.waitingActorId ? signedName(task.waitingActorId, members, file) : undefined;
-    return name ? { ...task, waitingOn: name } : task;
-  }) };
+    return name ? [[task.id, name] as [string, string]] : [];
+  });
+}
+/** The map with those names said; the very same one where there is none to say. */
+export function withWaits(map: GoalMap, waits: ReadonlyArray<readonly [string, string]>): GoalMap {
+  if (!waits.length) return map;
+  const names = new Map(waits);
+  return { ...map, tasks: map.tasks.map(task => names.has(task.id) ? { ...task, waitingOn: names.get(task.id)! } : task) };
 }
 /** What `id` is called here: by its row; a Role that several share by its own name, never by one of them or by its number; an identity as the
  *  team file has it. Undefined: not told. */

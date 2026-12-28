@@ -103,7 +103,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 }
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
-  const zone = useZone();
+  const zone = useZone(), called = useCalled();
   const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
   const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
