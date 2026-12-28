@@ -6,14 +6,14 @@ import type { Box } from "./layout";
 import { legend, mark } from "./look";
 import { Mover, type MoverDeps } from "./mover";
 import { fromMini, miniFrame, miniView, toWorld, zoomStep, type Room, type View } from "./view";
-import type { TaskPlace } from "../../../shared/goal-map";
+import type { Pile } from "../../../shared/goal-map";
 
 /** Under the drawing there is a line of controls. */
 export const room: Room = { top: 8, right: 8, bottom: 68, left: 8 };
 /** For one thing that has to be seen, with `right` for what lies over the canvas there. */
 export const roomFor = (right: number): Room => ({ ...room, top: 24, left: 24, right });
 const miniSize = { w: 196, h: 110 };
-export interface MiniBox { box: Box; place: TaskPlace | null }
+export interface MiniBox { box: Box; place: Pile | null }
 
 function Mini({ mover, bounds, boxes }: { mover: Mover; bounds: Box; boxes: readonly MiniBox[] }) {
   const small = miniView(bounds, miniSize), view = useSyncExternalStore(mover.subscribe, mover.now), frame = miniFrame(small, view, mover.size, miniSize);

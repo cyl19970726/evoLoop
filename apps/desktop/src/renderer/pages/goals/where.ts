@@ -2,7 +2,7 @@
  * Where the reader is on 目标与任务: the canvas or the list, which goal, which Task, how large. Kept by project and identity for coming back from a Task and for the next
  * time the application is opened. Only ids and numbers, no words of anybody.
  */
-import { placesInOrder, type TaskPlace } from "../../../shared/goal-map";
+import { pilesInOrder, type Pile } from "../../../shared/goal-map";
 import { ask } from "../../data/store";
 import type { Size, View } from "./view";
 
@@ -27,8 +27,8 @@ export interface Where {
   /** The station pressed there, while its goal is open. */
   station: string | null;
   listTop: number;
-  /** The list shows the Tasks of this place only; null: all of them. */
-  only: TaskPlace | null;
+  /** The list shows the Tasks of this pile only; null: all of them. */
+  only: Pile | null;
 }
 export const nowhere: Where = { view: "canvas", onlyOpen: false, task: null, whole: null, one: null, road: null, station: null, listTop: 0, only: null };
 
@@ -50,7 +50,7 @@ export function readWhere(text: string | null): Where {
   const { goal } = value;
   const view: GoalsView = value.view === "road" || value.view === "canvas" || value.view === "list" ? value.view : value.list === true ? "list" : "canvas";
   return { view, onlyOpen: value.onlyOpen === true, ...typeof goal === "string" || goal === null ? { goal } : {}, task: typeof value.task === "string" ? value.task : null,
-    whole: place(value.whole), one: place(value.one), road: place(value.road), station: typeof value.station === "string" ? value.station : null, listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0, only: placesInOrder.find(place => place === value.only) ?? null };
+    whole: place(value.whole), one: place(value.one), road: place(value.road), station: typeof value.station === "string" ? value.station : null, listTop: number(value.listTop) ? Math.max(0, value.listTop) : 0, only: pilesInOrder.find(place => place === value.only) ?? null };
 }
 const here = new Map<string, Where>();
 /** Undefined: not read yet, since the page was loaded. */
