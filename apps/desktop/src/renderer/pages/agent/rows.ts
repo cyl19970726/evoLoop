@@ -9,6 +9,8 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { lastWords } from "../../../shared/docs";
+import { planOf } from "./plan";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -56,6 +58,19 @@ export function stepTarget(step: Step): string {
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
+/** Nothing says that it ended: it may have been left in the middle. */
+export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
+/** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own, or that of the signal. */
+export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || [130, 137, 143].includes(step.exitCode));
+/** The files a change names; "" for one the service keeps back. */
+export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
+/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. Of those kept back it is only known how many one step had. */
+const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
+  if (turn.diffSummary) return turn.diffSummary.filesChanged;
+  const files = steps.filter(step => !failed(step)).map(filesOf);
+  return new Set(files.flat().filter(Boolean)).size + Math.max(0, ...files.map(names => names.filter(name => !name).length));
+};
+
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
   if (seconds < 1) return "不到 1 秒";
@@ -82,14 +97,14 @@ export function spent(steps: readonly Step[]): number {
   return to > from ? to - from : sum;
 }
 
-/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
-export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
+/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
+export function groupSummary(steps: readonly Step[], running: boolean, cut: string | null = null): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
   let files = 0, failures = 0;
   for (const step of steps) {
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
-    if (failed(step)) failures += 1;
+    if (failed(step) && step.id !== cut) failures += 1;
     if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
   }
   const parts: string[] = [];
@@ -181,10 +196,12 @@ export type Row =
   | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
   /** `live`: its Turn is running, so what is at work in it can be timed. */
-  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
+  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean; cut: string | null }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
+  /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
+   * `changed`: how many files the Turn changed. */
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -193,6 +210,8 @@ export type Row =
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
+/** What an agent does: a step, a thought, words of its own. */
+const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant";
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
@@ -273,7 +292,9 @@ export function rowBuilder() {
         taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
         const running = group.some(step => step.state === "running") && turn?.state !== "interrupted", live = turn?.state === "running";
-        push({ kind: "group", id, steps: group, open, running, live }, first.occurredAt);
+        const ends = turn && badly(turn) ? segment.entries.findLast(item => item.turnId === turn.id && did(item)) : undefined;
+        const cut = ends?.kind === "tool" && killed(ends) && group.includes(ends) ? ends.id : null;
+        push({ kind: "group", id, steps: group, open, running, live, cut }, first.occurredAt);
         if (open) group.forEach((step, index) => {
           const stepId = `step:${step.id}`;
           push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1, live }, step.occurredAt);
@@ -310,8 +331,13 @@ export function rowBuilder() {
           const turn = turns.get(entry.turnId);
           if (turn && badly(turn)) {
             flush();
-            const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
-            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null }, turn.completedAt ?? entry.occurredAt);
+            const its = segment.entries.filter(item => item.turnId === turn.id), done = its.filter(item => item.kind === "tool"), last = done.at(-1) ?? null;
+            const words = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
+            // A command left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
+            // search of the web never says, nor does any step of a Claude Turn that did not get done.
+            const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(did) ?? null;
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
+              said: lastWords(words.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });

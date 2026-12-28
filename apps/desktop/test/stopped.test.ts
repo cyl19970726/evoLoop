@@ -32,32 +32,34 @@ test("which stops a release ends, and which it does not", () => {
 });
 
 // What the card of a stop shows, one case for each row of the table it was decided in.
-const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, after: "npm test", halfDone: false, own: false, retry: true, next: "这一轮到此结束。", ...given });
+const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, ...given });
 
-test("a stop of one's own: where it stopped, and the button says go on", () => {
-  assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "停在 npm test 之后", button: "say", line: null });
-  assert.deepEqual(stopCard(facts({ state: "words", own: true, after: null, halfDone: true })), { mark: "amber", title: "停下了", button: "say", line: "上一步可能做了一半" });
+test("a stop of one's own: that it was stopped and no command, and the button says go on", () => {
+  assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
+  assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: null })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
   // Stopped by the person and nothing holds it: the same card.
-  assert.deepEqual(stopCard(facts({ state: null, own: true })), { mark: "amber", title: "停在 npm test 之后", button: "say", line: null });
+  assert.deepEqual(stopCard(facts({ state: null, own: true })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
 });
 
 test("a stop that needs releasing: why, and the button releases", () => {
   assert.deepEqual(stopCard(facts({})), { mark: "red", title: "连不上模型", button: "release", line: null });
-  assert.deepEqual(stopCard(facts({ halfDone: true, cause: null })), { mark: "red", title: "停住了", button: "release", line: "上一步可能做了一半" });
+  assert.deepEqual(stopCard(facts({ cause: null })), { mark: "red", title: "停住了", button: "release", line: null });
 });
 
-test("quota or login paused: named when the service says which, and never a button", () => {
-  for (const [pausedFor, title] of [["quota", "额度用完"], ["login", "登录失效"], [undefined, "模型暂停了"]] as const)
-    assert.deepEqual(stopCard(facts({ state: "provider", ...pausedFor && { pausedFor } })), { mark: "red", title, button: null, line: null });
+test("quota or login paused: named when the service says which, and never a button; out of quota, when one comes back", () => {
+  for (const [pausedFor, title, line] of [["quota", "额度用完了", "充值，或者等额度恢复。恢复了，这里会出现“接着做”"], ["login", "登录失效", null], [undefined, "模型暂停了", null]] as const)
+    assert.deepEqual(stopCard(facts({ state: "provider", ...pausedFor && { pausedFor } })), { mark: "red", title, button: null, line });
 });
 
 test("an outcome nobody knows: no button, and what has to be done first", () => {
+  // No button is promised where there will be none, or none this person may press.
+  assert.equal(stopCard(facts({ state: "provider", pausedFor: "quota", returns: false })).line, "充值，或者等额度恢复");
   assert.deepEqual(stopCard(facts({ state: "stuck" })), { mark: "red", title: "连不上模型", button: null, line: "上一步可能做了一半，要先核对" });
 });
 
 test("an old service, or somebody else's to release: the button stands there and says why it cannot be pressed", () => {
   assert.deepEqual(stopCard(facts({ state: "outdated" })).button, { off: "服务版本旧，要先升级" });
-  assert.deepEqual(stopCard(facts({ state: "unpermitted", halfDone: true })), { mark: "red", title: "连不上模型", button: { off: "要统筹来点" }, line: "上一步可能做了一半" });
+  assert.deepEqual(stopCard(facts({ state: "unpermitted" })), { mark: "red", title: "连不上模型", button: { off: "要统筹来点" }, line: null });
 });
 
 test("it comes back by itself: only that it is on its way, never that it stopped", () => {
@@ -236,6 +238,14 @@ test("a stop of one's own waits for words and not for a release", () => {
   // Stopped from here, before why it is held is read: the card does not turn into a mark that spins and back.
   assert.deepEqual(stopCard(facts({ state: "unread", own: true, reading: "reading" })), stopCard(facts({ state: "words", own: true })));
   assert.equal(stopCard(facts({ state: "unread", own: false, reading: "reading" })).mark, "spin");
+  // Where it takes more than words, as at a Task's run, it is no mishap either: the same button, and nothing red.
+  for (const state of ["ready", "unpermitted", "outdated", "unreleasable"] as const) {
+    assert.equal(stopCard(facts({ state, own: true })).mark, "amber", state);
+    assert.deepEqual(stopCard(facts({ state, own: true })).button, stopCard(facts({ state })).button, state);
+  }
+  assert.equal(stopCard(facts({ state: "released", own: true })).mark, "amber", "nor does it turn red by going on");
+  // What has to be checked, and a pause of the model, are said as that whoever stopped it.
+  for (const state of ["stuck", "provider"] as const) assert.equal(stopCard(facts({ state, own: true })).mark, "red", state);
 });
 
 test("the card names nobody: the service's sentence stands as written, with nothing put before it or after it", () => {

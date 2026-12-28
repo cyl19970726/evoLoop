@@ -503,16 +503,17 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   // Under a stop, what is said of a command it had running is the service's word: that it runs, or that it could not tell. Nothing is made of the rest.
   await t.test("a command of a stopped Turn is said to run only where the service says so, and to maybe run only where it could not tell", async t => {
     const cut = { ...step(1), nativeKind: "commandExecution", preview: "npm test", state: "interrupted", exitCode: null };
-    // A step that had ended when the Turn was stopped is not what still runs: its name is not given to it.
+    // A step that had ended when the Turn was stopped is not what may still run.
     const done = { ...step(1), nativeKind: "commandExecution", preview: "git status", state: "completed", exitCode: 0 };
     const changes = (reason: string) => ({ range: "turn", base: null, branch: null, files: [], truncated: false, asOf: at(3), tree: null, unavailable: null, undo: { available: false, reason, restore: null } });
     const runs = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
     for (const [last, reason, said] of [
-      [cut, runs, "npm test 还在跑"],
-      [cut, "没看清它开的命令停没停，先不给撤销，过一会儿再看", "npm test 可能还在跑"],
+      [cut, runs, "它开的命令还在跑"],
+      [cut, "没看清它开的命令停没停，先不给撤销，过一会儿再看", "它开的命令可能还在跑"],
       [cut, "这一轮没有改文件", null],
       [cut, "只有自己开的会话能撤销", null],
       [done, runs, "它开的命令还在跑"],
+      [done, "没看清它开的命令停没停，先不给撤销，过一会儿再看", null],
     ] as const) {
       const { page } = await open(t, dist, { chat: chatOf([words("q", "跑一下"), last], [turn({ state: "interrupted" })]), resources: own, sceneReads: { "changes:turn": changes(reason) } });
       await enter(page, "核对口径");
@@ -520,7 +521,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await stood(page);
       if (said) await page.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
       else assert.equal(await page.getByText(/还在跑/).count(), 0, reason);
-      assert.equal(await page.getByText("git status 还在跑").count(), 0, reason);
+      assert.equal(await page.getByRole("region", { name: "这一轮停了" }).getByText(/npm test|git status/).count(), 0, "no command is on the card");
     }
   });
 

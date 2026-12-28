@@ -20,7 +20,7 @@ export interface Card {
   title: string;
   /** The one button. `release` lets the Session go and then says go on; `say` only says it; `off` cannot be pressed, for this reason. */
   button: "release" | "say" | { off: string } | null;
-  /** One line under the title, in plain colour. */
+  /** One line under the title, in plain colour. Where the Turn stopped is said by its card (stopLines.ts). */
   line: string | null;
 }
 
@@ -35,35 +35,35 @@ export interface Facts {
   service: string | null;
   /** Which pause of the model it is, where the service says. */
   pausedFor?: "quota" | "login";
-  /** The step it got to: the command, the file. */
-  after: string | null;
-  /** The last step may or may not have happened. */
-  halfDone: boolean;
   /** The person stopped it. */
   own: boolean;
   /** Saying "go on" can help; when it cannot, `next` says what would. */
   retry: boolean;
   next: string;
+  /** Once the pause of the model is over there will be a button here for this person. */
+  returns: boolean;
 }
 
-const half = "上一步可能做了一半";
-const paused = { quota: "额度用完", login: "登录失效" } as const;
+/** Out of quota the button comes back by itself, once the service says it is there again. */
+const paused = (what: "quota" | "login" | undefined, returns: boolean) => what === "quota" ? { title: "额度用完了", line: `充值，或者等额度恢复${returns ? "。恢复了，这里会出现“接着做”" : ""}` }
+  : { title: what ? "登录失效" : "模型暂停了", line: null };
 
-export function stopCard({ state, reading, cause, service, pausedFor, after, halfDone, own, retry, next }: Facts): Card {
-  const title = cause ?? "停住了", halfLine = halfDone ? half : null;
-  if (state === "released") return { mark: "red", title, button: null, line: "可以接着做了，正在按顺序送出。" };
+export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next, returns }: Facts): Card {
+  // Their own stop is no mishap, also where it takes more than words to go on.
+  const title = cause ?? "停住了", mark = own ? "amber" : "red";
+  if (state === "released") return { mark, title, button: null, line: "可以接着做了，正在按顺序送出。" };
   if (state === "resuming") return { mark: "spin", title: "正在接上", button: null, line: null };
   // Their own stop: the card stays as it was while why it is held is read.
   const theirs = state === "words" || own && (state === null || state === "unread");
   if (state !== null && !theirs && reading === "reading") return { mark: "spin", title: "", button: null, line: null };
-  if (theirs) return { mark: "amber", title: after ? `停在 ${after} 之后` : "停下了", button: "say", line: halfLine };
+  if (theirs) return { mark: "amber", title: "你让它停下了", button: "say", line: null };
   // Nothing is known of what holds it: only why it stopped.
-  if (reading === "late") return { mark: "red", title, button: null, line: null };
-  if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: halfLine ?? (retry ? null : next) };
-  if (state === "ready") return { mark: "red", title, button: "release", line: halfLine };
-  if (state === "provider") return { mark: "red", title: pausedFor ? paused[pausedFor] : "模型暂停了", button: null, line: null };
-  if (state === "stuck") return { mark: "red", title, button: null, line: `${half}，要先核对` };
-  if (state === "outdated") return { mark: "red", title, button: { off: "服务版本旧，要先升级" }, line: halfLine };
-  if (state === "unpermitted") return { mark: "red", title, button: { off: "要统筹来点" }, line: halfLine };
-  return { mark: "red", title, button: null, line: service };
+  if (reading === "late") return { mark, title, button: null, line: null };
+  if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: retry ? null : next };
+  if (state === "ready") return { mark, title, button: "release", line: null };
+  if (state === "provider") return { mark: "red", button: null, ...paused(pausedFor, returns) };
+  if (state === "stuck") return { mark: "red", title, button: null, line: "上一步可能做了一半，要先核对" };
+  if (state === "outdated") return { mark, title, button: { off: "服务版本旧，要先升级" }, line: null };
+  if (state === "unpermitted") return { mark, title, button: { off: "要统筹来点" }, line: null };
+  return { mark, title, button: null, line: service };
 }
