@@ -74,11 +74,11 @@ export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "tur
       const name = safeName(item.name) ?? "Tool";
       if (command) {
         // The same as a Codex command, so that everything that reads those reads these: the page, the terminal's list, the checks.
-        const { end } = command, over = end && end.state !== "background" ? end : null, chosen = detailItemId === item.id;
+        const { end } = command, over = end && end.state !== "background" ? end : null, chosen = detailItemId === item.id, startedAt = command.waited ? null : command.startedAt;
         return { ...base, kind: "tool", nativeKind: "commandExecution", name, summary: name, preview: command.preview, ...(command.commandStart ? { commandStart: command.commandStart } : {}),
-          occurredAt: command.startedAt, state: over ? over.state as WorkspaceState : state === "running" ? "running" : "unknown", exitCode: over?.exitCode ?? null,
-          durationMs: over ? Math.max(0, Date.parse(over.at) - Date.parse(command.startedAt)) : null, detailAvailable: true, detailReason: null,
-          ...(chosen ? { truncated: !!command.cut || !!end?.cut, detail: { input: command.text, output: end?.output ?? null, error: null, resources: [] } } : {}) };
+          occurredAt: startedAt, state: over ? over.state as WorkspaceState : state === "running" ? "running" : "unknown", exitCode: over?.exitCode ?? null,
+          durationMs: over && startedAt ? Math.max(0, Date.parse(over.at) - Date.parse(startedAt)) : null, detailAvailable: true, detailReason: null,
+          ...(chosen ? { truncated: !!command.cut || !!end?.cut, detail: { input: command.text, output: end?.output ?? null, error: end?.error ?? null, resources: [] } } : {}) };
       }
       return { ...base, kind: "tool", name, summary: name, state: state === "running" ? "running" : state === "completed" ? "completed" : "unknown",
         durationMs: null, exitCode: null, detailAvailable: false,

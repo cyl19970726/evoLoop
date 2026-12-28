@@ -28,10 +28,11 @@ test("Claude's commands are listed for the terminal as Codex's are, and the last
   const { w, adapter, binding, turn } = await ran(t); await turn();
   const listed = commandsOf(await adapter.readWorkspaceHistory(binding));
   assert.deepEqual(listed.map(({ command, exitCode, state }) => [command, exitCode, state]), [["[redacted] npm test", 0, "completed"], ["npm run lint", 2, "failed"], ["exit 7", 7, "failed"],
-    ["echo a | grep b", null, "completed"], ["sleep 600", null, "failed"], ["npm run build", null, "failed"], ["cat a.png", 0, "completed"], [listed[7]!.command, 0, "completed"], ["npm run huge", 0, "completed"], ["npm run lost", 0, "completed"], ["sleep 3", 0, "completed"],
-    ["npm run dev", null, "failed"], ["npm run all", 4, "failed"]]);
-  assert.match(listed[7]!.command, /^cat > a\.txt <<'END'\tx+…?\t…$/, "without the text it was given it is not the line that was run");
-  assert.ok(listed.every(({ startedAt, endedAt, exitCode }) => startedAt && (exitCode === null || endedAt! >= startedAt)));
+    ["echo a | grep b", null, "completed"], ["sleep 600", null, "failed"], ["cat a.png", 0, "completed"], [listed[6]!.command, 0, "completed"], ["npm run huge", 0, "completed"], ["npm run lost", 0, "completed"],
+    ["npm run some", 1, "failed"], ["npm run many", 1, "failed"], ["npm run one", 1, "failed"], ["npm run zh", 1, "failed"], ["sleep 3", 0, "completed"], ["date", 0, "completed"], ["sleep 3", 0, "completed"],
+    ["npm run quick", 0, "completed"], ["npm run all", 4, "failed"]], "not those stopped midway or left running as the Turn ended (`npm run build`, `dev`, `watch`): the list would say of them that they did not pass");
+  assert.match(listed[6]!.command, /^cat > a\.txt <<'END'\tx+…?\t…$/, "without the text it was given it is not the line that was run");
+  assert.deepEqual(listed.filter(({ startedAt, endedAt }) => !startedAt || !endedAt || endedAt < startedAt).map(({ command }) => command), ["date"], "when the second of two at once began is not known");
   let check: SceneProcesses["check"] = null;
   for (let i = 0; i < 100 && check?.command !== "npm run lint"; i++) { await new Promise(done => setTimeout(done, 50)); check = (await w.get<SceneProcesses>("processes")).body.check; }
   assert.deepEqual([check?.command, check?.passed], ["npm run lint", false]); assert.deepEqual(w.notes, []);

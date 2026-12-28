@@ -4,9 +4,12 @@ import { open } from "node:fs/promises";
 export interface CommandText { preview(command: string): { preview: string; commandStart?: string }; redact(text: string): string }
 
 /** What the ledger keeps of a command: without credentials, then cut. The short line is made of the whole command, which may be longer than what is kept. */
-export interface KeptCommand { text: string; preview: string; commandStart?: string; cut?: true }
-/** How a command came out. `background`: Claude Code gave the answer and left it running. */
-export interface CommandEnd { state: "completed" | "failed" | "declined" | "background"; exitCode: number | null; output: string | null; cut?: true }
+export interface KeptCommand { text: string; preview: string; commandStart?: string; cut?: true; /** Asked for while another was still to answer: when it began is not known. */ waited?: true }
+/**
+ * How a command came out. `background`: Claude Code gave the answer and left it running. `interrupted`: ended from outside, so it neither passed nor
+ * failed. `error`: why it was not run, in Claude Code's words.
+ */
+export interface CommandEnd { state: "completed" | "failed" | "declined" | "interrupted" | "background"; exitCode: number | null; output: string | null; error?: string; cut?: true }
 /** A command of a Turn with what is known of its end, as the ledger reads back. */
 export interface LedgerCommand extends KeptCommand { startedAt: string; end: (CommandEnd & { at: string }) | null }
 
@@ -27,18 +30,31 @@ export function keptCommand(command: string, words: CommandText): KeptCommand {
   const text = words.redact(command), cut = Buffer.byteLength(text) > COMMAND_BYTES;
   return { text: cut ? `${firstOf(text, COMMAND_BYTES)}\n…（太长，后面的没有留下）` : text, ...words.preview(command), ...(cut ? { cut } : {}) };
 }
-/** All that was said, or its two ends with something missing between them; `last` is null where the end is not known. */
-function keptOutput(said: string | { first: string; last: string | null }, { redact }: CommandText): Pick<CommandEnd, "output" | "cut"> {
+/** What is there of an output that is not there as a whole: its beginning, and the last that is known, in whole lines. `more`: that may not be its end. */
+interface Parts { first: string; last: string; more?: boolean }
+function keptOutput(said: string | Parts, { redact }: CommandText): Pick<CommandEnd, "output" | "cut"> {
   const parts = typeof said === "string" ? null : said, clean = (text: string) => redact(text).replace(/\s+$/, "");
-  if (parts?.last === null) return { output: `${firstOf(clean(parts.first), OUTPUT_HEAD_BYTES + OUTPUT_TAIL_BYTES)}\n…（太长，后面的没有留下）`, cut: true };
-  const first = clean(parts?.first ?? said as string), last = parts ? clean(parts.last!) : first;
+  const first = clean(parts ? parts.first : said as string), last = parts ? clean(parts.last) : first;
   if (!parts && Buffer.byteLength(first) <= OUTPUT_HEAD_BYTES + OUTPUT_TAIL_BYTES) return { output: first || null };
-  return { output: `${firstOf(first, OUTPUT_HEAD_BYTES)}\n…（太长，中间的没有留下）\n${lastOf(last, OUTPUT_TAIL_BYTES).value}`, cut: true };
+  return { output: [firstOf(first, OUTPUT_HEAD_BYTES), ...(last ? ["…（太长，中间的没有留下）", lastOf(last, OUTPUT_TAIL_BYTES).value, ...(parts?.more ? ["…（太长，后面的可能没有留下）"] : [])] : ["…（太长，后面的没有留下）"])].join("\n"), cut: true };
 }
+// A line that is there only in part may hold part of a credential, which nothing would know for one.
+const fromWholeLine = (text: string) => text.slice((text.indexOf("\n") + 1) || text.length), toWholeLine = (text: string) => text.slice(0, text.lastIndexOf("\n") + 1);
 export const liveTail = (output: string) => lastOf(output, LIVE_TAIL_BYTES);
 
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(part => (part as { text?: unknown } | null)?.text).filter((text): text is string => typeof text === "string").join("\n") : "";
+
+/**
+ * What a command that failed said. Claude Code keeps the first 30,000 bytes of it, then cuts the middle out of those, and names no file with the whole;
+ * so where there was about that much, what comes last here may not be its end. The missing piece is counted in characters, of one to three bytes.
+ */
+function ofFailure(said: string): string | Parts {
+  const cut = said.length >= 10_000 ? /\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n/.exec(said) : null;
+  const first = cut ? said.slice(0, cut.index) : said, last = cut ? fromWholeLine(said.slice(cut.index + cut[0].length)) : said;
+  const more = Buffer.byteLength(said) + (cut ? Number(cut[1]) * (/[^\0-\x7f]/.test(said) ? 3 : 1) : 0) >= 29_000;
+  return cut || more ? { first: toWholeLine(first) || first, last: more ? toWholeLine(last) : last, more } : said;
+}
 
 /**
  * How a command came out, from its result (tried with the pinned Claude Code, 2026-12-29). There is no exit code of its own: a result that is an error
@@ -49,14 +65,16 @@ export async function endOf(block: { is_error?: unknown; content?: unknown }, re
   const text = textOf(block.content);
   if (block.is_error === true) {
     const code = /^Exit code (\d{1,3})(?:\n|$)/.exec(text), refused = /^<tool_use_error>([\s\S]*?)(?:<\/tool_use_error>)?$/.exec(text);
-    // Ended from outside, it comes with what Claude Code tells the model about that, and nothing of what the command said.
-    return { state: refused ? "declined" : "failed", exitCode: code ? Number(code[1]) : null, ...keptOutput(code ? text.slice(code[0].length) : refused?.[1] ?? "", words) };
+    if (code) return { state: "failed", exitCode: Number(code[1]), ...keptOutput(ofFailure(text.slice(code[0].length)), words) };
+    // Without a code it is Claude Code that speaks, not the command. What it tells the model when the owner pressed stop is of no use to a person.
+    if (/^(?:The user doesn't want to |\[Request interrupted by user)/.test(text)) return { state: "interrupted", exitCode: null, output: null };
+    return { state: refused ? "declined" : "failed", exitCode: null, output: null, error: firstOf(words.redact(refused?.[1] ?? text), OUTPUT_HEAD_BYTES) };
   }
   const own = reported !== null && typeof reported === "object" ? reported as { stdout?: unknown; stderr?: unknown; interrupted?: unknown; isImage?: unknown; backgroundTaskId?: unknown; returnCodeInterpretation?: unknown; persistedOutputPath?: unknown } : null;
   const told = own?.isImage === true ? "" : own ? [own.stdout, own.stderr].filter(part => typeof part === "string" && part).join("\n") : text;
-  const said = typeof own?.persistedOutputPath === "string" && told ? { first: told, last: (await partsOfFile(own.persistedOutputPath))?.last ?? null } : told;
+  const said = typeof own?.persistedOutputPath === "string" && told ? await partsOfFile(own.persistedOutputPath) ?? { first: told, last: toWholeLine(told), more: true } : told;
   if (own?.backgroundTaskId) return { state: "background", exitCode: null, ...keptOutput(said, words) };
-  if (own?.interrupted === true) return { state: "failed", exitCode: null, ...keptOutput(said, words) };
+  if (own?.interrupted === true) return { state: "interrupted", exitCode: null, ...keptOutput(said, words) };
   return { state: "completed", exitCode: own && !own.returnCodeInterpretation ? 0 : null, ...keptOutput(said, words) };
 }
 
@@ -64,21 +82,21 @@ export async function endOf(block: { is_error?: unknown; content?: unknown }, re
 export async function backgroundEnd(notice: { status?: unknown; summary?: unknown; output_file?: unknown }, before: CommandEnd, words: CommandText): Promise<CommandEnd> {
   const code = typeof notice.summary === "string" ? / (?:failed with exit code (\d{1,3})|completed \(exit code (\d{1,3})\))$/.exec(notice.summary) : null;
   const said = typeof notice.output_file === "string" && notice.output_file ? await partsOfFile(notice.output_file) : null;
-  const { output, cut } = said ? keptOutput(said.whole ? said.first : said, words) : before;
-  return { state: notice.status === "completed" ? "completed" : "failed", exitCode: code ? Number(code[1] ?? code[2]) : null, output, ...(cut ? { cut } : {}) };
+  const { output, cut } = said !== null ? keptOutput(said, words) : before;
+  return { state: notice.status === "completed" ? "completed" : notice.status === "stopped" ? "interrupted" : "failed", exitCode: code ? Number(code[1] ?? code[2]) : null, output, ...(cut ? { cut } : {}) };
 }
-/** The two ends of a file Claude Code wrote an output to; the same twice when that is all of it. */
-async function partsOfFile(path: string): Promise<{ first: string; last: string; whole: boolean } | null> {
+/** What is in a file Claude Code wrote an output to, or its two ends. The last line may be Claude Code's own. */
+async function partsOfFile(path: string): Promise<string | Parts | null> {
   try {
     const file = await open(path, "r");
     try {
       const stat = await file.stat();
       if (!stat.isFile()) return null;
       const read = async (length: number, at: number) => { const bytes = Buffer.alloc(length); return bytes.subarray(0, (await file.read(bytes, 0, length, at)).bytesRead).toString("utf8"); };
-      if (stat.size <= FILE_BYTES) { const all = await read(stat.size, 0); return { first: all, last: all, whole: true }; }
-      const first = await read(FILE_BYTES / 2, 0), last = await read(FILE_BYTES / 2, stat.size - FILE_BYTES / 2);
-      // A line that is there only in part may hold part of a credential, which nothing would know for one.
-      return { first: first.slice(0, first.lastIndexOf("\n") + 1) || first, last: last.slice(last.indexOf("\n") + 1), whole: false };
+      const saidOnly = (text: string) => text.replace(/(^|\n)\[exited with code \d{1,3}\]\s*$/, "$1");
+      if (stat.size <= FILE_BYTES) return saidOnly(await read(stat.size, 0));
+      const first = await read(FILE_BYTES / 2, 0);
+      return { first: toWholeLine(first) || first, last: saidOnly(fromWholeLine(await read(FILE_BYTES / 2, stat.size - FILE_BYTES / 2))) };
     } finally { await file.close(); }
   } catch { return null; }
 }

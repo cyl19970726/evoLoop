@@ -186,10 +186,24 @@ function turn(message) {
     writeFileSync(`${process.cwd()}/huge.txt`, `first line\n${"长\n".repeat(30_000)}API_KEY=abc last line\n`);
     ran("huge", "npm run huge", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/huge.txt`, persistedOutputSize: 120_000 }));
     ran("lost", "npm run lost", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/none.txt`, persistedOutputSize: 120_000 }));
+    // Of a failure it keeps the first 30,000 bytes, cuts the middle out of those, and says nowhere that there was more.
+    const middle = (first, last, gone) => `Exit code 1\n${first}\n\n... [${gone} characters truncated] ...\n\n${last}`;
+    ran("short-of-it", "npm run some", middle(`first line\n${"a".repeat(5_000)}\nAPI_KEY=se`, `cretsecret\nline 9\n${"b".repeat(5_000)}\n3 failed`, 500), true, "Error");
+    ran("more-of-it", "npm run many", middle(`first line\n${"a".repeat(5_000)}`, `ne 7\n${"b".repeat(5_000)}\nline 31`, 20_011), true, "Error");
+    ran("one-line", "npm run one", middle(`first line\n${"a ".repeat(2_500)}API_KEY=se`, "cretsecret".repeat(500), 500), true, "Error");
+    ran("chinese", "npm run zh", `Exit code 1\n${"长".repeat(10_000)}`, true, "Error");
+    // Two at once: the second waits for the first.
+    assistant([{ type: "tool_use", id: "ahead", name: "Bash", input: { command: "sleep 3" } }, { type: "tool_use", id: "behind", name: "Bash", input: { command: "date" } }]);
+    said("ahead", "", false, plain("")); said("behind", "now", false, plain("now"));
     // A notice may also come before the result of one that was only slow: that is not the end of it.
     assistant([{ type: "tool_use", id: "slow", name: "Bash", input: { command: "sleep 3" } }]); notice("slow", "completed", "x"); said("slow", "slept", false, plain("slept"));
     assistant([{ type: "tool_use", id: "wrong", name: "Bash", input: { cmd: "echo x" } }]); said("wrong", "<tool_use_error>InputValidationError</tool_use_error>", true, "InputValidationError");
     ran("served", "npm run dev", "Command running in background with ID: 1", false, plain("", { backgroundTaskId: "1" }));
+    ran("left", "npm run watch", "Command running in background with ID: 3", false, plain("", { backgroundTaskId: "3" })); notice("left", "stopped", 'Background command "x" was stopped');
+    // Over before it is said to be in the background; and the program writes a line of its own to the file.
+    writeFileSync(`${process.cwd()}/early.output`, "one\ntwo\n[exited with code 0]\n");
+    assistant([{ type: "tool_use", id: "early", name: "Bash", input: { command: "npm run quick" } }]); notice("early", "completed", 'Background command "x" completed (exit code 0)', `${process.cwd()}/early.output`);
+    said("early", "one", false, plain("one", { backgroundTaskId: "4", timedOutAfterMs: 1000 }));
     ran("tested", "npm run all", "one\nCommand did not complete within its 120s timeout and was moved to the background", false, plain("one", { backgroundTaskId: "2", timedOutAfterMs: 120000 }));
     writeFileSync(`${process.cwd()}/tested.output`, "one\nAPI_KEY=abc two\n");
     notice("tested", "failed", 'Background command "exit code 3" failed with exit code 4', `${process.cwd()}/tested.output`);

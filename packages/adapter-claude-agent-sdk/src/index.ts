@@ -118,7 +118,8 @@ export interface ClaudeAgentSdkAdapterOptions {
 }
 
 /** A tool call with no result yet, or a command left running. `ran`: the command of an own Session; its `line`, as it was run, is never written down. */
-interface OpenTool { item: RuntimeHistoryItem; ran?: { line: string; command: LedgerCommand; words: CommandText } }
+interface OpenTool { item: RuntimeHistoryItem; ran?: { line: string; command: LedgerCommand; words: CommandText; notice?: BackgroundNotice } }
+interface BackgroundNotice { tool_use_id?: string; status?: unknown; summary?: unknown; output_file?: unknown }
 
 interface LiveTurn {
   projectId: string; nativeSessionId: string; turnId: string;
@@ -847,7 +848,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       const { item } = open;
       if (open.ran) {
         // What the program reports beside the message is about its only result.
-        const end = await endOf(value, content.length === 1 ? message.tool_use_result : undefined, open.ran.words);
+        let end = await endOf(value, content.length === 1 ? message.tool_use_result : undefined, open.ran.words);
+        if (end.state === "background" && open.ran.notice) end = await backgroundEnd(open.ran.notice, end, open.ran.words);
         if (end.state !== "background") live.openTools.delete(item.id);
         await this.commandEnded(binding, live, item, open.ran, end);
         continue;
@@ -859,10 +861,11 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     }
   }
 
-  /** The end of a command that was left running. One that was only slow is told of in the same way, before its result: that says more. */
-  private async observeBackground(binding: RuntimeBinding, live: LiveTurn, message: { tool_use_id?: string; status?: unknown; summary?: unknown; output_file?: unknown }): Promise<void> {
+  /** The end of a command that was left running. It may come before the result that says so; of one that was only slow it comes too, and there the result says more. */
+  private async observeBackground(binding: RuntimeBinding, live: LiveTurn, message: BackgroundNotice): Promise<void> {
     const open = message.tool_use_id ? live.openTools.get(message.tool_use_id) : undefined, before = open?.ran?.command.end;
-    if (!open?.ran || !before) return;
+    if (!open?.ran) return;
+    if (!before) { open.ran.notice = message; return; }
     live.openTools.delete(open.item.id);
     await this.commandEnded(binding, live, open.item, open.ran, await backgroundEnd(message, before, open.ran.words));
   }
@@ -903,6 +906,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     });
     for (const item of items) {
       const at = this.now(), line = words && lines.get(item.id), kept = words && line ? keptCommand(line, words) : undefined;
+      if (kept && [...live.openTools.values()].some(open => !open.ran?.command.end)) kept.waited = true;
       const ran = words && line && kept ? { line, words, command: { ...kept, startedAt: at, end: null } } : undefined;
       try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at, turnId: live.turnId, item, ...(kept ? { command: kept } : {}) }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
