@@ -45,6 +45,8 @@ export interface SceneChanges {
   tree: string | null;
   /** One sentence when this range cannot be given; `files` is then empty. */
   unavailable: string | null;
+  /** Of range `turn` of a Session of one's own: the Turn this speaks of. It may be one that has only just been begun. Left out when not known. */
+  turnId?: string;
   /** Changed or new files that could not be read (no permission, a filter that fails), and directories that could not be entered before the latest Turn (with a `/` at the end): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
   unread?: string[];
   undo: SceneUndo;

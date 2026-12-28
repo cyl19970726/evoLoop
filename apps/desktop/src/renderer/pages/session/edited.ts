@@ -49,7 +49,7 @@ export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly S
     kept.counted.add(counted);
     if (step.command) open.commandAt = now; else open.at = now;
   }
-  const ask: string[] = [];
+  const ask: string[] = [], last = turns.reduce<TurnSeen | null>((best, turn) => !best || (turn.startedAt ?? "") > (best.startedAt ?? "") ? turn : best, null);
   for (const turn of turns) {
     const open = kept.open.get(turn.id);
     if (!open || turn.running) continue;
@@ -58,7 +58,10 @@ export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly S
     const { at, commandAt, since } = open;
     if (at !== null || turn.changed) kept.edits = [...kept.edits, { at: at ?? now, since }];
     // Commands alone, or one after the last change seen: the service knows what they changed.
-    if (commandAt !== null && (at === null ? !turn.changed : commandAt >= at)) { kept.asked.set(turn.id, { at: commandAt, since }); ask.push(turn.id); }
+    if (commandAt === null || (at === null ? turn.changed : commandAt < at)) continue;
+    // With a later Turn there already the service answers for that one: nobody can say what this one's commands changed, and it is said at once,
+    // so that it is never missing when a later change is looked at.
+    if (turn.id === last?.id) { kept.asked.set(turn.id, { at: commandAt, since }); ask.push(turn.id); } else kept.edits = [...kept.edits, { at: commandAt, since, unsure: true }];
   }
   kept.newest = latest(turns, kept.newest);
   return ask;
