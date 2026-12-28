@@ -132,7 +132,7 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await wentTo(page, 1);
     await push(page, "preview", { ...nothing, port: 0, path: "/index.html", loadedAt: 1 });
     await settle(page);
-    await page.getByRole("navigation", { name: "项目导航" }).getByRole("button", { name: "今天" }).click();
+    await page.getByRole("complementary", { name: "项目导航" }).getByRole("button", { name: "今天" }).click();
     await settle(page);
     const before = (await sent("preview.show")).length;
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
