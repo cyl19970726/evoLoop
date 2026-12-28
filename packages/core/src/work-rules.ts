@@ -6,7 +6,7 @@ import type { RuleNow, WorkRule } from "@evoloop/contracts/work-rules";
 /** The text of a Task starts to count when the Task begins, and what is said in a discussion counts for nobody: neither is agreed to by anyone. */
 const NOT_A_RULE = new Set(["task", "discussion"]);
 export const cannotBeRule = (document: Pick<Document, "kind">, revision: Pick<DocumentRevision, "format" | "body">): string | null =>
-  NOT_A_RULE.has(document.kind ?? "") ? "任务正文和讨论不能当规矩" : revision.format !== "markdown" || revision.body === null ? "点头的那一版不是 Markdown" : null;
+  NOT_A_RULE.has(document.kind ?? "") ? "任务正文和讨论不能当规矩" : revision.format !== "markdown" || revision.body === null ? "点头的那一版不是直接写在文档里的 Markdown" : null;
 
 /** The version somebody agreed to. The document, its version and the hash of its text have to fit together; where they do not, it is said that it cannot be read. */
 export async function readRule(reader: Pick<Reader, "getDocument" | "getDocumentRevision" | "documentDecision">, rule: Pick<WorkRule, "documentId">, hash: (text: string) => string): Promise<RuleNow> {
