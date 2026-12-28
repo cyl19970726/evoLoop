@@ -168,6 +168,14 @@ export class PgOwnSessions implements OwnSessionStore {
       FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at>=$3 ORDER BY started_at DESC,processing_id LIMIT 10`, [this.projectId, sessionId, at]);
     return r.rows.map(row => ({ messageId: row.message_id, nativeTurnId: row.native_turn_id, state: row.state, failure: row.failure, failureCategory: row.failure_category, stopped: row.stopped }));
   }
+  async repliedAt(sessionId: string) {
+    // Nothing is written on either once it is over: `updated_at` is when it ended.
+    const r = await this.client.query(`SELECT state,updated_at FROM (
+        SELECT started_at AS began,state,updated_at FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state IN ('completed','failed')
+        UNION ALL SELECT created_at,state,updated_at FROM runtime_run WHERE project_id=$1 AND session_id=$2 AND state IN ('completed','failed','interrupted')) turn
+      ORDER BY began DESC,updated_at DESC LIMIT 1`, [this.projectId, sessionId]);
+    return r.rows[0]?.state === "completed" ? iso(r.rows[0].updated_at) : null;
+  }
   async lastSaid(seatId: string) {
     const r = await this.client.query(`SELECT greatest((SELECT max(created_at) FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2),
       (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);

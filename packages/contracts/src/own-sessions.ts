@@ -80,6 +80,9 @@ export interface OwnSession {
   pullRequest: OwnSessionPullRequest | null;
   /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
   work?: OwnSessionWork | null;
+  /** When its last Turn that is over ended with nothing amiss: it has replied. Null when there was none, and when that one failed, was stopped or broke off;
+   * while it works on the next it stands. Left out by a service that does not say. */
+  repliedAt?: string | null;
   createdAt: string; lastAt: string; version: number;
 }
 
