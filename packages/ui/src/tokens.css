@@ -88,8 +88,11 @@
   /* The inverted tile: the selected space on the outer rail is a solid tile in the text colour with the shell colour on it. */
   --ink: #171717;
   --on-ink: #f4f4f3;
-  --logo: #2a52a8; /* the mark keeps its blue; it does not follow the link colour */
+  /* The mark keeps its own colours in both themes; it does not follow the link colour. Its square runs from logo-top down to logo. */
+  --logo-top: #6fb0ff;
+  --logo: #2458d6;
   --on-logo: #ffffff;
+  --logo-eye: #0d1b36;
 
   /* Colour: lines */
   --border: #e6e6e4;
@@ -278,8 +281,10 @@
   --selected-on-shell: #1c2230;
   --ink: #eceff4;
   --on-ink: #0b0e14;
-  --logo: #2f5fd0;
+  --logo-top: #6fb0ff;
+  --logo: #2458d6;
   --on-logo: #ffffff;
+  --logo-eye: #0d1b36;
 
   --border: #222938;
   --border-strong: #333d50;

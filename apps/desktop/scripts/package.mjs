@@ -53,7 +53,9 @@ for (const file of ["LICENSE", "LICENSES.chromium.html"]) cpSync(join(electron, 
 // The icon is the product's mark, drawn from @evoloop/ui at each size macOS asks for, on the margin its icons have.
 const drawing = mkdtempSync(join(tmpdir(), "evoloop-icon-")), set = join(drawing, "icon.iconset");
 mkdirSync(set);
-const mark = readFileSync(fileURLToPath(import.meta.resolve("@evoloop/ui/logo.svg")), "utf8").replace(/<svg[^>]*>/, '<svg x="100" y="100" width="824" height="824" viewBox="0 0 36 36">');
+const drawn = readFileSync(fileURLToPath(import.meta.resolve("@evoloop/ui/logo.svg")), "utf8"), grid = /<svg[^>]* viewBox="([^"]+)"/.exec(drawn)?.[1];
+if (!grid) throw new Error("the mark has no viewBox, so its size in the icon is not known");
+const mark = drawn.replace(/<svg[^>]*>/, `<svg x="100" y="100" width="824" height="824" viewBox="${grid}">`);
 writeFileSync(join(drawing, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${mark.slice(mark.indexOf("<svg"))}</svg>`);
 for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2])
   run("/usr/bin/sips", "-s", "format", "png", "-z", String(size * scale), String(size * scale), join(drawing, "icon.svg"), "--out", join(set, `icon_${size}x${size}${scale === 2 ? "@2x" : ""}.png`));

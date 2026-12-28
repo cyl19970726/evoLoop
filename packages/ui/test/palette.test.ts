@@ -55,8 +55,11 @@ const specification: Array<[string, string, string]> = [
   ["on-brand-soft", "#171717", "#eceff4"],
   ["brand-soft-hover", "#f2f2f1", "#1f2633"],
   ["brand-soft-pressed", "#ececea", "#283142"],
-  ["logo", "#2a52a8", "#2f5fd0"],
+  // The mark is the same in both themes (DEC-087): its square runs from logo-top down to logo.
+  ["logo-top", "#6fb0ff", "#6fb0ff"],
+  ["logo", "#2458d6", "#2458d6"],
   ["on-logo", "#ffffff", "#ffffff"],
+  ["logo-eye", "#0d1b36", "#0d1b36"],
   ["user-bubble", "#ececea", "#232a37"],
   ["on-user-bubble", "#171717", "#ebe9e6"],
   ["count-bg", "#171717", "#ff6b7d"],
@@ -108,7 +111,7 @@ const pairs: Array<[string, string]> = [];
 for (const text of ["text", "text-secondary", "text-muted"]) for (const surface of surfaces) pairs.push([text, surface]);
 for (const role of ["accent", "accent-strong", "running", "warning", "danger", "done"]) for (const surface of surfaces) pairs.push([role, surface]);
 pairs.push(["warning", "warning-soft"], ["danger", "danger-soft"], ["done", "done-soft"], ["text", "warning-soft"], ["text", "danger-soft"], ["text-secondary", "warning-soft"], ["text-secondary", "danger-soft"],
-  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["on-ink", "ink"],
+  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["logo-eye", "on-logo"], ["on-ink", "ink"],
   ["on-brand-soft", "brand-soft"], ["on-brand-soft", "brand-soft-hover"], ["on-brand-soft", "brand-soft-pressed"],
   ["text", "accent-soft"], ["text-secondary", "accent-soft"], ["text-muted", "accent-soft"], ["accent", "accent-soft"]);
 

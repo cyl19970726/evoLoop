@@ -226,25 +226,40 @@ test("avatars draw from the record they are given, and the saved marks never use
   assert.match(mark, /data-mark-color="teal"/);
 });
 
-test("the logo is the canvas's loop on a full rounded square, follows the theme through its own tokens and thickens the loop at small sizes", () => {
-  const loop = "M10.5 18c0-2.6 1.9-4.3 4.1-4.3 4.4 0 2.7 8.6 7.1 8.6 2.2 0 4.1-1.7 4.1-4.3s-1.9-4.3-4.1-4.3c-4.4 0-2.7 8.6-7.1 8.6-2.2 0-4.1-1.7-4.1-4.3Z";
-  const rail = html(h(Logo, {}));
-  assert.match(rail, /^<svg width="34" height="34" viewBox="0 0 36 36"/, "34px on the outer rail by default, on the canvas's 36 grid");
-  assert.match(rail, /<rect width="36" height="36" rx="10" fill="var\(--logo\)">/, "the square fills the whole box");
-  assert.ok(rail.includes(`<path d="${loop}" fill="none" stroke="var(--on-logo)" stroke-width="2.4"`), "the canvas's loop with its 2.4 line");
-  assert.match(html(h(Logo, { size: 16 })), /stroke-width="3.4"/);
-  // The files for other places (the favicon among them) carry the same loop; the small one with the heavier line.
-  const file = (name: string) => readFileSync(join(import.meta.dirname, "../src", name), "utf8");
-  for (const name of ["logo.svg", "logo-dark.svg", "logo-small.svg"]) {
-    assert.match(file(name), /viewBox="0 0 36 36"[\s\S]*<rect width="36" height="36" rx="10"/, name);
-    assert.ok(file(name).includes(`d="${loop}"`), `${name} has the canvas's loop`);
+test("the logo is a white visor with two eyes on a full rounded square, in its own tokens; at 24px and below the visor is larger and the eyes have no light in them", () => {
+  const visor = "M20 20.5c6.1 0 8.9 4.5 12 4.5s5.9-4.5 12-4.5c6.4 0 11 4.9 11 11.5S50.4 43.5 44 43.5c-6.1 0-8.9-4.5-12-4.5s-5.9 4.5-12 4.5C13.6 43.5 9 38.6 9 32s4.6-11.5 11-11.5Z";
+  const larger = 'transform="translate(32 32) scale(1.14) translate(-32 -32)"', circles = (markup: string) => markup.match(/<circle /g)?.length;
+  const rail = html(h(Logo, {})), small = html(h(Logo, { size: 24 }));
+  assert.match(rail, /^<svg width="34" height="34" viewBox="0 0 64 64"/, "34px by default, on the drawing's 64 grid");
+  for (const [name, markup] of [["34px", rail], ["24px", small]] as const) {
+    const [, id, square] = /<linearGradient id="([^"]+)"[\s\S]*(<rect [^>]*>)/.exec(markup)!;
+    assert.equal(square, `<rect width="64" height="64" rx="15" fill="url(#${id})">`, `${name}: the square fills the whole box, with its own gradient`);
+    assert.deepEqual([...markup.matchAll(/stop-color="([^"]+)"/g)].map(match => match[1]), ["var(--logo-top)", "var(--logo)"], `${name}: light at the top, deep at the bottom`);
+    assert.ok(markup.includes(`<path d="${visor}" fill="var(--on-logo)">`), `${name}: the white visor`);
+    assert.match(markup, /fill="var\(--logo-eye\)"/, `${name}: the eyes' own colour`);
   }
-  assert.match(file("logo-small.svg"), /stroke-width="3.4"/);
-  // The exported dark mark is the one the app draws in dark and the drawings show (inventory A22): the dark --logo, a white loop.
-  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8");
-  const darkLogo = /:root\[data-theme="dark"\][\s\S]*?--logo:\s*(#[0-9a-f]{6})/i.exec(tokens)![1]!;
-  assert.match(file("logo-dark.svg"), new RegExp(`<rect[^>]*fill="${darkLogo}"`, "i"));
-  assert.match(file("logo-dark.svg"), /stroke="#fff"/);
+  assert.ok(!rail.includes(larger) && small.includes(larger) && html(h(Logo, { size: 16 })).includes(larger) && !html(h(Logo, { size: 25 })).includes(larger), "drawn larger at 24px and below only");
+  assert.deepEqual([circles(rail), circles(small)], [4, 2], "two eyes, each with a light above 24px");
+  // Two marks on one page: each has its own gradient, by a name `url(#…)` can hold.
+  const ids = [...html(h("div", null, h(Logo, {}), h(Logo, {}), h(Logo, { size: 16 }))).matchAll(/<linearGradient id="([^"]+)"/g)].map(match => match[1]!);
+  assert.equal(new Set(ids).size, 3, `three marks, three gradients (${ids})`);
+  for (const id of ids) assert.match(id, /^[A-Za-z][\w-]*$/, "a name that needs no escaping");
+
+  // The files for other places (the favicon among them) carry the same drawing, in the colours of the tokens; the mark looks the same in both themes.
+  const file = (name: string) => readFileSync(join(import.meta.dirname, "../src", name), "utf8");
+  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8"), darkAt = tokens.indexOf(':root[data-theme="dark"]');
+  const colours = [tokens.slice(0, darkAt), tokens.slice(darkAt)].map(theme => ["logo-top", "logo", "on-logo", "logo-eye"].map(name => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(theme)![1]!));
+  assert.deepEqual(colours[1], colours[0], "one mark in both themes");
+  const [top, deep, , eye] = colours[0]!;
+  for (const name of ["logo.svg", "logo-dark.svg", "logo-small.svg"]) {
+    const drawn = file(name);
+    assert.match(drawn, /^<svg [^>]*viewBox="0 0 64 64" width="(36|16)" height="\1" role="img" aria-label="evoLoop">[\s\S]*<rect width="64" height="64" rx="15" fill="url\(#[\w-]+\)"\/>/, name);
+    assert.ok(drawn.includes(`d="${visor}" fill="#fff"`), `${name} has the visor`);
+    assert.deepEqual([...drawn.matchAll(/stop-color="([^"]+)"/g)].map(match => match[1]), [top, deep], `${name} has the tokens' blues`);
+    assert.ok(drawn.includes(`<g fill="${eye}">`), `${name} has the tokens' eyes`);
+    assert.deepEqual([drawn.includes(larger), circles(drawn)], name === "logo-small.svg" ? [true, 2] : [false, 4], `${name} is drawn as the component draws that size`);
+  }
+  assert.equal(file("logo-dark.svg"), file("logo.svg"), "the mark for dark pages is the same one");
   assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
     file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
 });
