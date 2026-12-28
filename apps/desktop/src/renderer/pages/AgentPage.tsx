@@ -50,7 +50,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
             taskHere={taskHere} above={above} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
         </OpenFile.Provider></OpenLocal.Provider>
-          : <><PageHead title={member.name} /><Empty words={`${member.name}现在还聊不了`} /></>}
+          : <><PageHead title={member.name} /><Empty words={member.lead ? "它现在没有开着的会话" : "它现在没有开着的会话，等统筹给它开一个"} /></>}
       </div>
       {open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}

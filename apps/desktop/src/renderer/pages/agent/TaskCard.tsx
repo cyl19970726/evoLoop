@@ -11,6 +11,7 @@ import { taskFacts, type TaskStep } from "../task";
 import { standingOf } from "../task/model";
 import { useChatActions } from "./context";
 import type { Row } from "./rows";
+import { nameOf } from "../../../shared/team";
 
 /** The mark 目标与任务 gives the place; grey while the map has not said. */
 export const placeDot = (place: TaskPlace | null): string => place ? `border ${mark[place]}` : "bg-idle";
@@ -23,10 +24,11 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
   const { memberOfRole, openMember, openTask, agentId } = useChatActions();
   const { data } = useResource("task", row.taskId), map = useStands(useResource("goalMap").data);
+  const team = useResource("team").data?.members, file = useResource("teamFile").data;
   if (!data) return null;
   // A map from before the Task's latest record says nothing of where it stands now, as on its page.
   const facts = taskFacts(data, standingOf(map, data)), member = memberOfRole(data.task.owner);
-  const owner = member?.name ?? (uuid.test(data.task.owner) ? null : data.task.owner);
+  const owner = member?.name ?? nameOf(data.task.owner, team ?? [], file) ?? (uuid.test(data.task.owner) ? null : data.task.owner);
   const request = data.completion?.pullRequest, open = openTask(row.taskId);
   return (
     <section aria-label={`任务：${data.task.title}`} className="appear my-2.5 grid overflow-hidden rounded-lg border border-border bg-card min-[1100px]:grid-cols-2">

@@ -85,7 +85,7 @@ export function TypedKeeper({ at }: { at: string }) {
 
 function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
   const { id: spaceId, actorId: me } = useSpace(), online = useLink().state === "online", shown = useTurn();
-  const read = useResource("task", taskId), history = useResource("taskRevisions", taskId), members = useResource("team").data?.members;
+  const read = useResource("task", taskId), history = useResource("taskRevisions", taskId), members = useResource("team").data?.members, file = useResource("teamFile").data;
   const detail = read.data, gone = notThere(read);
   // Empty: it cannot be read, and the words are not held back for it.
   const revisions = history.freshness === "current" ? history.data?.map(item => item.revision) ?? null : history.freshness === "failed" ? none : null;
@@ -93,7 +93,7 @@ function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
     // Only the service's latest says that a box is gone.
     if (!online || !gone && (!detail || read.freshness !== "current")) return undefined;
     let live = true;
-    const name = (id: string) => nameOf(id, members ?? []) ?? id.replace(/^(?:role|agent)-/, "");
+    const name = (id: string) => nameOf(id, members ?? [], file) ?? id.replace(/^(?:role|agent)-/, "");
     const why = (box: Typed) => gone ? "这件任务现在看不到了" : whyGone(box, detail!, me, revisions, name);
     const title = detail?.task.title;
     const tell = async (item: Item) => {
@@ -119,6 +119,6 @@ function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
     };
     for (const item of items) telling = telling.then(() => tell(item)).catch(() => undefined);
     return () => { live = false; };
-  }, [spaceId, taskId, me, online, shown, items, detail, gone, read.freshness, revisions, members]);
+  }, [spaceId, taskId, me, online, shown, items, detail, gone, read.freshness, revisions, members, file]);
   return null;
 }

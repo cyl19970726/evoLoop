@@ -90,4 +90,5 @@ export function triedBy(among: Among, at: Pick<StandsAt, "by" | "from">, place: 
 
 /** Which of the team a try is for where its identity is no Session or Role of the list. */
 export const memberFor = (among: Among, id: string, awaited: string | null | undefined, heard: string | null | undefined): TeamMember | null =>
-  awaited ? meant(among, awaited, heard) : among.members.find(each => each.id === among.signs.get(id)) ?? among.calledSo(heard ?? among.nameOf(id));
+  // Written down in the team file it is who signs with it, whatever anybody is called; what several sign with is nobody's by name.
+  awaited ? meant(among, awaited, heard) : among.members.find(each => each.id === among.signs.get(id)) ?? among.calledSo(heard ?? (among.onFile?.identities.has(id) ? null : among.nameOf(id)));

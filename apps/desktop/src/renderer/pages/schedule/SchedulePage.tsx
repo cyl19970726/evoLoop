@@ -31,7 +31,7 @@ function useNow(): number {
 
 export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: ScheduleAt; onGo: (to: ScheduleAt) => void; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void }) {
   const read = useResource("routines"), definitions = useResource("schedules").data, zone = useZone(), now = useNow(), me = useSpace().actorId;
-  const members = useResource("team").data?.members ?? [], tasks = useResource("tasks").data?.items, stages = useResource("goalMap").data?.stages, work = useResource("openWork").data;
+  const members = useResource("team").data?.members ?? [], file = useResource("teamFile").data, tasks = useResource("tasks").data?.items, stages = useResource("goalMap").data?.stages, work = useResource("openWork").data;
   const maySay = useResource("me").data?.mayMessage !== false, lead = maySay ? members.find(member => member.lead && member.chat) : undefined;
   const items = read.data?.items ?? [], opened = items.find(item => item.id === at.one);
   // Not there: an older service, which cannot say what runs outside it.
@@ -46,7 +46,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
     if (!owner) return null;
     // A role with several seats is not put on one of them: it keeps the role's own name.
     const member = rowFor(owner, members);
-    return { id: member?.id ?? owner, name: owner === me ? "你" : nameOf(owner, members) ?? owner.replace(/^(?:role|agent)-/, "") };
+    return { id: member?.id ?? owner, name: owner === me ? "你" : nameOf(owner, members, file) ?? owner.replace(/^(?:role|agent)-/, "") };
   };
 
   /** The one who looks after one outside, as its list says: the team's member of that name where there is one. */
