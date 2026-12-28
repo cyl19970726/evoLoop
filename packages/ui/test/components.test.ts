@@ -226,42 +226,47 @@ test("avatars draw from the record they are given, and the saved marks never use
   assert.match(mark, /data-mark-color="teal"/);
 });
 
-test("the logo is a white visor with two eyes on a full rounded square, in its own tokens; at 24px and below the visor is larger and the eyes have no light in them", () => {
-  const visor = "M20 20.5c6.1 0 8.9 4.5 12 4.5s5.9-4.5 12-4.5c6.4 0 11 4.9 11 11.5S50.4 43.5 44 43.5c-6.1 0-8.9-4.5-12-4.5s-5.9 4.5-12 4.5C13.6 43.5 9 38.6 9 32s4.6-11.5 11-11.5Z";
-  const larger = 'transform="translate(32 32) scale(1.14) translate(-32 -32)"', circles = (markup: string) => markup.match(/<circle /g)?.length;
-  const rail = html(h(Logo, {})), small = html(h(Logo, { size: 24 }));
-  assert.match(rail, /^<svg width="34" height="34" viewBox="0 0 64 64"/, "34px by default, on the drawing's 64 grid");
-  for (const [name, markup] of [["34px", rail], ["24px", small]] as const) {
-    const [, id, square] = /<linearGradient id="([^"]+)"[\s\S]*(<rect [^>]*>)/.exec(markup)!;
-    assert.equal(square, `<rect width="64" height="64" rx="15" fill="url(#${id})">`, `${name}: the square fills the whole box, with its own gradient`);
-    assert.deepEqual([...markup.matchAll(/stop-color="([^"]+)"/g)].map(match => match[1]), ["var(--logo-top)", "var(--logo)"], `${name}: light at the top, deep at the bottom`);
-    assert.ok(markup.includes(`<path d="${visor}" fill="var(--on-logo)">`), `${name}: the white visor`);
-    assert.match(markup, /fill="var\(--logo-eye\)"/, `${name}: the eyes' own colour`);
+/** What a mark draws, shape by shape: its own numbers, the colour it ends up with, and the change of size of the group it stands in. */
+function shapes(markup: string, colours: ReadonlyMap<string, string>): string[] {
+  const groups: Array<{ fill?: string; transform?: string }> = [], drawn: string[] = [];
+  for (const [, closing, tag, rest] of markup.matchAll(/<(\/?)([a-zA-Z]+)([^>]*)>/g)) {
+    if (tag === "g") { if (closing) groups.pop(); }
+    if (closing || tag === "svg" || tag === "defs") continue;
+    const own = Object.fromEntries([...rest!.matchAll(/([\w-]+)="([^"]*)"/g)].map(match => [match[1]!, match[2]!.replace(/^var\(--([\w-]+)\)$/, (_, name) => colours.get(name) ?? name).replace(/^#fff$/, "#ffffff")]));
+    if (tag === "g") { groups.push(own); continue; }
+    const all: Record<string, string> = { ...Object.assign({}, ...groups), ...own };
+    if (tag === "linearGradient") delete all.id;
+    if (all.fill?.startsWith("url(")) all.fill = markup.includes(`<linearGradient id="${all.fill.slice("url(#".length, -1)}"`) ? "its own gradient" : "nothing";
+    drawn.push([tag, ...Object.keys(all).sort().map(name => `${name}=${all[name]}`)].join(" "));
   }
-  assert.ok(!rail.includes(larger) && small.includes(larger) && html(h(Logo, { size: 16 })).includes(larger) && !html(h(Logo, { size: 25 })).includes(larger), "drawn larger at 24px and below only");
-  assert.deepEqual([circles(rail), circles(small)], [4, 2], "two eyes, each with a light above 24px");
-  // Two marks on one page: each has its own gradient, by a name `url(#…)` can hold.
+  return drawn;
+}
+
+test("the logo is a white visor with two eyes on a full rounded square, in its own tokens; at 24px and below the visor is larger and the eyes have no light in them", () => {
+  const source = (name: string) => readFileSync(join(import.meta.dirname, "../src", name), "utf8");
+  const tokens = source("tokens.css"), darkAt = tokens.indexOf(':root[data-theme="dark"]');
+  const [light, dark] = [tokens.slice(0, darkAt), tokens.slice(darkAt)].map(theme => new Map(["logo-top", "logo", "on-logo", "logo-eye"].map(name => [name, new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(theme)![1]!])));
+  assert.deepEqual(dark, light, "one mark in both themes");
+  const colours = light!, [top, deep, white, eye] = [...colours.values()];
+  const ground = ["linearGradient x1=0 x2=0 y1=0 y2=1", `stop offset=0 stop-color=${top}`, `stop offset=1 stop-color=${deep}`, "rect fill=its own gradient height=64 rx=15 width=64"];
+  const visor = `path d=M20 20.5c6.1 0 8.9 4.5 12 4.5s5.9-4.5 12-4.5c6.4 0 11 4.9 11 11.5S50.4 43.5 44 43.5c-6.1 0-8.9-4.5-12-4.5s-5.9 4.5-12 4.5C13.6 43.5 9 38.6 9 32s4.6-11.5 11-11.5Z fill=${white}`;
+  const larger = " transform=translate(32 32) scale(1.14) translate(-32 -32)";
+  const mark = [...ground, visor, `circle cx=22.2 cy=31.6 fill=${eye} r=5.3`, `circle cx=44.2 cy=31.6 fill=${eye} r=5.3`, `circle cx=24.1 cy=29.6 fill=${white} r=1.7`, `circle cx=46.1 cy=29.6 fill=${white} r=1.7`];
+  const small = [...ground, visor + larger, `circle cx=22 cy=31.8 fill=${eye} r=6${larger}`, `circle cx=44 cy=31.8 fill=${eye} r=6${larger}`];
+  assert.match(html(h(Logo, {})), /^<svg width="34" height="34" viewBox="0 0 64 64"/, "34px by default, on the drawing's 64 grid");
+  for (const [size, wanted] of [[34, mark], [25, mark], [24, small], [16, small]] as const) assert.deepEqual(shapes(html(h(Logo, { size })), colours), wanted, `${size}px`);
+  // Marks on one page: each has its own gradient, by a name `url(#…)` can hold whatever React puts into its ids (it has been ":", "«" and "_").
   const ids = [...html(h("div", null, h(Logo, {}), h(Logo, {}), h(Logo, { size: 16 }))).matchAll(/<linearGradient id="([^"]+)"/g)].map(match => match[1]!);
   assert.equal(new Set(ids).size, 3, `three marks, three gradients (${ids})`);
-  for (const id of ids) assert.match(id, /^[A-Za-z][\w-]*$/, "a name that needs no escaping");
+  for (const id of ids) assert.match(id, /^[A-Za-z][A-Za-z0-9]*$/, "a name that needs no escaping");
 
-  // The files for other places (the favicon among them) carry the same drawing, in the colours of the tokens; the mark looks the same in both themes.
-  const file = (name: string) => readFileSync(join(import.meta.dirname, "../src", name), "utf8");
-  const tokens = readFileSync(join(import.meta.dirname, "../src/tokens.css"), "utf8"), darkAt = tokens.indexOf(':root[data-theme="dark"]');
-  const colours = [tokens.slice(0, darkAt), tokens.slice(darkAt)].map(theme => ["logo-top", "logo", "on-logo", "logo-eye"].map(name => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(theme)![1]!));
-  assert.deepEqual(colours[1], colours[0], "one mark in both themes");
-  const [top, deep, , eye] = colours[0]!;
-  for (const name of ["logo.svg", "logo-dark.svg", "logo-small.svg"]) {
-    const drawn = file(name);
-    assert.match(drawn, /^<svg [^>]*viewBox="0 0 64 64" width="(36|16)" height="\1" role="img" aria-label="evoLoop">[\s\S]*<rect width="64" height="64" rx="15" fill="url\(#[\w-]+\)"\/>/, name);
-    assert.ok(drawn.includes(`d="${visor}" fill="#fff"`), `${name} has the visor`);
-    assert.deepEqual([...drawn.matchAll(/stop-color="([^"]+)"/g)].map(match => match[1]), [top, deep], `${name} has the tokens' blues`);
-    assert.ok(drawn.includes(`<g fill="${eye}">`), `${name} has the tokens' eyes`);
-    assert.deepEqual([drawn.includes(larger), circles(drawn)], name === "logo-small.svg" ? [true, 2] : [false, 4], `${name} is drawn as the component draws that size`);
+  // The files for other places (the favicon among them) are the same drawing, in the colours of the tokens.
+  for (const [name, size, wanted] of [["logo.svg", 36, mark], ["logo-dark.svg", 36, mark], ["logo-small.svg", 16, small]] as const) {
+    assert.match(source(name), new RegExp(`^<svg [^>]*viewBox="0 0 64 64" width="${size}" height="${size}" role="img" aria-label="evoLoop">`), name);
+    assert.deepEqual(shapes(source(name), colours), wanted, name);
   }
-  assert.equal(file("logo-dark.svg"), file("logo.svg"), "the mark for dark pages is the same one");
-  assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, "").replace(/ width="16" height="16"/, ""),
-    file("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
+  assert.equal(readFileSync(join(import.meta.dirname, "../../../apps/workbench/public/favicon.svg"), "utf8").replace(/^<!--.*-->\n/, ""),
+    source("logo-small.svg").replace(/ width="16" height="16"/, ""), "the favicon is logo-small.svg");
 });
 
 test("Select's className reaches the outer wrapper only; selectClassName reaches the control itself, additively", () => {
