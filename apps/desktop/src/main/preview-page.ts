@@ -5,8 +5,10 @@ import { typing } from "../shared/preview";
 /** The path to load when `port` is to be shown, or null: what stands there is left. `asked`: the port last asked of this view, null before the first. */
 export function toLoad(asked: number | null, state: Pick<PreviewState, "port" | "path">, port: number): string | null {
   if (asked === port) return null;
-  // One whose view was given up is opened where it was.
-  return asked === null && state.port === port ? state.path : "/";
+  if (state.port !== port) return "/";
+  // A view given up is opened where it was. One that stands on that port without having been asked for it went there itself: loading over it
+  // would lose what is typed into it.
+  return asked === null ? state.path : null;
 }
 
 /** When a key was last pressed in the page that stands in the view: a page typed into is not turned elsewhere by itself (session/useOpens.ts). */

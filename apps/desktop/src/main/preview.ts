@@ -213,6 +213,8 @@ export class Previews implements PreviewHost {
     }
     entry.proxy?.close();
     entry.proxy = null; entry.made = null; entry.asked = null;
+    // What was typed went with the page. The view's own word that it went is no longer taken.
+    if (entry.state.typedAt !== null) this.tell(entry, { typedAt: null });
   }
   private trim(): void {
     const idle = [...this.entries].filter(([, entry]) => entry.view && !entry.shown).sort(([, a], [, b]) => a.used - b.used);
