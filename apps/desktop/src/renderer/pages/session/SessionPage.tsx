@@ -59,10 +59,10 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress(next); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
-  const { touched } = opens;
+  const { touched, chose } = opens;
   /** The person turns to a tab, by its own button or by what they pressed in the chat. */
   const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); change({ ...more, tab: to }); }, [tab, touched, change]);
-  const show = useCallback((next: { port: number; path: string }) => { setAddress(next); turn("preview", { open: true }); }, [turn]);
+  const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
@@ -133,7 +133,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} chose={chose} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

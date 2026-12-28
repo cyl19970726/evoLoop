@@ -11,8 +11,8 @@ import { linksIn } from "../agent/Markdown";
 import { localAddress } from "../scene/address";
 import { firstLook, look, take, type Address, type Found, type Look, type Watched } from "./opening";
 
-/** `pending`: an address found and not gone to yet. */
-interface Kept { watched: Watched; pending: Address | null }
+/** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. */
+interface Kept { watched: Watched; pending: Address | null; chosen: number }
 const memory = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -67,7 +67,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
         ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
-    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null }); returning.current = false; return; }
+    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0 }); returning.current = false; return; }
     const found = look(kept.watched, { ...seen, replies: said(false) });
     // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
     if (returning.current) kept.watched.left = true;
@@ -76,9 +76,12 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   }, [ready, offline, chat.freshness, chat.data, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (kept: Kept, found: Found[], turn: string | null) => {
+    const chosen = kept.chosen;
     for (const { from, addresses } of found) {
       for (let tried = 0; ; tried += 1) {
         const page = await firstPage(addresses);
+        // They have said which page since this was asked: theirs stands.
+        if (kept.chosen !== chosen) return;
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size) keep(kept, page); return; }
         if (page) {
@@ -101,7 +104,9 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     return null;
   };
 
+  /** The person said which page: what was found and not gone to, or is still being asked about, is not put over it. */
+  const chose = useCallback(() => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; keep(kept, null); }, [key]);
   /** The person turned to another tab, or put the right half away. */
   const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
-  return { mark: pending !== null, touched };
+  return { mark: pending !== null, touched, chose };
 }

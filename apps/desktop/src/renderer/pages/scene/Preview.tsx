@@ -231,6 +231,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     setElsewhere(!to && !!address.trim());
     setTold(!to && !!address.trim());
     if (!to || !to.port) return;
+    props.chose?.();
     setPort(to.port);
     preview?.go(to);
   };
@@ -269,7 +270,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[240px]">
               {services.map(service => (
-                <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
+                <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { props.chose?.(); setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
                   <span className="flex-none font-mono">:{service.port}</span><span className="min-w-0 flex-1 truncate">{service.name}</span>
                   {service.by === "terminal" && <span className="flex-none text-text-secondary">终端里开的</span>}
                   {service.port === shownPort && <Check size={13} className="flex-none" aria-label="已选" />}

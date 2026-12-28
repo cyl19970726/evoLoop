@@ -143,6 +143,30 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await goneTo(page, 3000);
   });
 
+  await t.test("with a mark up, the address they press in the chat is the one shown", async t => {
+    const { page, sent } = await entered(t, {}, listening([3000, -30]));
+    await tab(page, "文件").click();
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("商店 http://localhost:3000/shop ，后台 http://localhost:3000/admin"))) });
+    await marked(page);
+    await page.getByRole("link", { name: "http://localhost:3000/shop" }).click();
+    await goneTo(page, 3000);
+    await settle(page);
+    assert.deepEqual((await sent("preview.go")).map(input => input.path), ["/shop"]);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+  });
+
+  await t.test("an answer that comes after they have pressed an address does not take its place", async t => {
+    const { page, sent } = await entered(t, {}, listening(), [reply("开着：http://localhost:3000/shop")]);
+    await page.evaluate(() => { (window as any).holdProbes = true; });
+    await serve(page, listening([3001, 1]));
+    await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
+    await page.getByRole("link", { name: "http://localhost:3000/shop" }).click();
+    await goneTo(page, 3000);
+    await page.evaluate(() => { (window as any).probing[0](true); });
+    await settle(page);
+    assert.deepEqual((await sent("preview.go")).map(input => input.port), [3000]);
+  });
+
   await t.test("asked about a server, gone and back before the answer: the page that is up is marked", async t => {
     const { page } = await entered(t, {});
     await page.evaluate(() => { (window as any).holdProbes = true; });
