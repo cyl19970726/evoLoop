@@ -15,10 +15,11 @@ import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
 
 /** `count`: only when it is the total. */
-export function Section({ name, count, children }: { name: string; count?: number; children: ReactNode }) {
+/** `count` in words: where what is counted is not all of one kind. */
+export function Section({ name, count, children }: { name: string; count?: number | string; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex flex-col gap-2">
-      <h2 className="flex items-baseline gap-2 font-semibold">{name}{count !== undefined && <span className="text-label font-normal text-muted-foreground">{count} 件</span>}</h2>
+      <h2 className="flex items-baseline gap-2 font-semibold">{name}{count !== undefined && <span className="text-label font-normal text-muted-foreground">{typeof count === "number" ? `${count} 件` : count}</span>}</h2>
       {children}
     </section>
   );
@@ -28,6 +29,9 @@ const box = "overflow-hidden rounded-lg border border-border bg-card";
 const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
 const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
 
+/** A Session of one's own at work: what the side says of it, and when it was last spoken to. */
+export interface OwnAtWork { id: string; title: string; word: string; dot: string; stuck: boolean; saidAt: string }
+
 /** A row that asks for its Task's record once it comes near the view: a long list opened does not read them all. */
 const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   if (!element) return;
@@ -36,9 +40,10 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, map, others, asked, stuck: circling, offline, now, memberOfRole, holderOf, stoppedRole, held, onOpenAgent, onOpenTask, onSeen }: {
+export function Doing({ tasks, details, map, others, sessions, onOpenSession, asked, stuck: circling, offline, now, memberOfRole, holderOf, stoppedRole, held, onOpenAgent, onOpenTask, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
-  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
+  tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[];
+  /** One's own Sessions at work, but those whose Task is listed here. */ sessions: ReadonlyArray<OwnAtWork>; onOpenSession: (id: string) => void; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
   /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | "nobody" | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
@@ -98,6 +103,20 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
           </li>
         );
       })}
+      {/* Right after the Tasks, in their columns: a Session has no five steps, and says how long it has been at it. */}
+      {sessions.map(session => (
+        <li key={session.id} className="border-t border-border first:border-t-0">
+          <button type="button" onClick={() => onOpenSession(session.id)} className={line}>
+            <span className="min-w-0 flex-[2] truncate font-semibold">{session.title}</span>
+            <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${session.stuck ? "text-warning" : "text-text-secondary"}`}>
+              <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${session.dot}`} />
+              <span className="min-w-0 flex-1 truncate">{yourSession} · {session.word}</span>
+            </span>
+            <span aria-hidden="true" className="w-[112px] flex-none" />
+            <span className="w-[64px] flex-none text-right text-caption text-muted-foreground">{since(session.saidAt, now)}</span>
+          </button>
+        </li>
+      ))}
       {others.map(member => {
         const stuck = circling.has(member.id), state = stuck ? maybeStuck : stateNow("working", offline);
         return (
