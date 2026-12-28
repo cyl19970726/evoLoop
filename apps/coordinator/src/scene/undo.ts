@@ -2,7 +2,7 @@ import { constants, type Stats } from "node:fs";
 import { access, chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, rmdir, symlink } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SceneKept } from "@evoloop/contracts/scene";
+import type { SceneKept, SceneUndoDone } from "@evoloop/contracts/scene";
 import { entryAt, linkAbove, type Change, type Entry, type Shadow, type Snapshot } from "./shadow.js";
 import { fields } from "./git.js";
 import type { Listed, Unlisted } from "./walk.js";
@@ -23,6 +23,13 @@ export interface UndoRecord extends Plan {
   kind: "undo" | "restore"; operationId: string; turnOperationId: string; turnId: string; at: string; done: boolean;
   /** `restore`: the undo it takes back. */
   of?: string;
+}
+/** The undos that can be told of and still be taken back: a restore names the one it is of. */
+export function undosIn(journal: UndoRecord[], now: number): SceneUndoDone[] {
+  return journal.filter(({ kind, done, at, changes }) => kind === "undo" && done && changes.length > 0 && now - Date.parse(at) <= RESTORE_MS).map(({ operationId, turnId, at, changes }) => {
+    const back = journal.find(record => record.kind === "restore" && record.done && record.of === operationId);
+    return { undoId: operationId, turnId, at, files: changes.length, restored: back ? { at: back.at, files: back.changes.length } : null };
+  });
 }
 const gitlink = (entry: Entry) => entry?.mode === "160000";
 
@@ -197,9 +204,13 @@ export class UndoJournal {
   /** Whether every undo is known to be done. While one is not, no Turn may start. */
   settled = false;
 
+  /** What each commit says: that never changes, and all of them are asked for at every look at the changes. */
+  private known = new Map<string, UndoRecord>();
   async list(): Promise<Array<UndoRecord & { ref: string }>> {
-    const refs = await this.shadow.refs(prefix);
-    return Promise.all(refs.map(async ({ ref, commit }) => ({ ...JSON.parse((await this.shadow.run(["log", "-1", "--format=%B", commit])).text) as UndoRecord, ref })));
+    const refs = await this.shadow.refs(prefix), known = this.known;
+    const all = await Promise.all(refs.map(async ({ ref, commit }) => ({ ref, commit, record: known.get(commit) ?? JSON.parse((await this.shadow.run(["log", "-1", "--format=%B", commit])).text) as UndoRecord })));
+    this.known = new Map(all.map(({ commit, record }) => [commit, record]));
+    return all.map(({ ref, record }) => ({ ...record, ref }));
   }
   private async save(ref: string, record: UndoRecord): Promise<void> {
     const after = await this.shadow.commit(record.result, {});

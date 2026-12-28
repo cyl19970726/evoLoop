@@ -16,7 +16,7 @@ import { Whereabouts } from "./where.js";
 import type { TurnStarts } from "./runtime.js";
 import { Shadow, type Snapshot } from "./shadow.js";
 import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
-import { plan, planTurn, RESTORE_MS, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
+import { plan, planTurn, RESTORE_MS, undosIn, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
 
 /** An own Session's working tree and what its branch is compared with. */
 /** `base`: the branch its own is compared with; null for the default one of `origin`. */
@@ -253,8 +253,9 @@ export class SceneService implements TurnStarts {
       const now = await view.snapshot();
       this.look(projectId, sessionId, cwd, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
+      const undos = own ? undosIn(await place.journal.list(), Date.now()) : [];
       const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
-      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo };
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo, ...undos.length ? { undos } : {} };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
         const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);
