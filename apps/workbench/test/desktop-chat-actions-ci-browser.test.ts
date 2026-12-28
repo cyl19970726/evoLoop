@@ -354,10 +354,11 @@ test("the desktop pages: the line where a day turns, and how long a command has 
     await pass(page, 3_000);
     await figure.filter({ hasText: /^1[56] 秒$/ }).waitFor({ timeout: 3_000 });
     const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
-    const sign = told.filter({ hasText: "npm run watch" }).locator("svg"), calm = [await colour(sign), await colour(figure)];
+    const sign = told.filter({ hasText: "npm run watch" }).locator(".running-mark"), filled = () => sign.evaluate((element: Element) => getComputedStyle(element).backgroundColor);
+    const calm = [await filled(), await colour(figure)];
     await pass(page, 90_000);
     await figure.filter({ hasText: /^1 分 4\d 秒$/ }).waitFor({ timeout: 3_000 });
-    assert.notEqual(await colour(sign), calm[0], "the mark");
+    assert.notEqual(await filled(), calm[0], "the dot");
     assert.equal(await colour(figure), calm[1], "the words keep their colour");
     // Offline it is not said to be running at all.
     await push(page, "link", { state: "offline", chat: false });

@@ -12,6 +12,7 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
+import { WorkingLine } from "../agent/WorkingLine";
 import { OpenFile } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
@@ -118,10 +119,10 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
         {coming ? <>
           {head}
           {opening}
-          <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
-            {session.state === "failed" ? <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone> : <p role="status" className="text-text-secondary">正在准备</p>}
-            {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
-          </div>
+          {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+            <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
+            <Act session={session} what="own.retry" label="再试" />
+          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
