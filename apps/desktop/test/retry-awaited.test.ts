@@ -108,7 +108,7 @@ test("read from the service: the time comes with the seat, goes when the state c
   assert.equal(one().retryAt, retryAt);
   // What it was asked is taken back: nothing is said of the Session's state.
   retryAt = undefined;
-  from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(900), revision: 2, sessionId });
+  from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(900), revision: 2, sessionId, seatId: null });
   await team.until(() => one().retryAt === undefined, "taken back");
   retryAt = "2099-01-02T00:00:00Z";
   from.emit({ kind: "session.state", sessionId, sessionKey: `owned:${sessionId}`, seatId: uuid(500), state: "idle" });

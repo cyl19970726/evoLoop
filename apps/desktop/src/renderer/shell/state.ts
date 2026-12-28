@@ -43,7 +43,8 @@ export const stateNow = (state: ProjectSessionState, offline: boolean): { word: 
  * One agent of the team, said the same way beside its name in the sidebar and on 团队. Two things at once: the dot says whether it is working, the
  * words say whether it waits for the person. `own`: the Sessions the one here stopped.
  */
-export function memberNow(member: TeamMember, waiting: ReadonlySet<string>, own: ReadonlySet<string>, offline: boolean, /** The Sessions that are coming back by themselves. */ returning: ReadonlySet<string> = new Set()): { asks: boolean; stuck: boolean; now: ProjectSessionState | null; word: string | null; dot: string } {
+export function memberNow(member: TeamMember, waiting: ReadonlySet<string>, own: ReadonlySet<string>, offline: boolean, /** The Sessions that are coming back by themselves. */ returning: ReadonlySet<string> = new Set()): { asks: boolean; stuck: boolean; now: ProjectSessionState | null; word: string | null; dot: string;
+  /** Stopped, or resting, and coming back by itself. */ coming: boolean } {
   const asks = member.sessionIds.some(id => waiting.has(id));
   // What one stopped oneself is not stuck: it rests until something is said.
   const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
