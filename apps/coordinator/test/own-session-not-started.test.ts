@@ -51,10 +51,10 @@ test("open, and what was said first has not begun: it is starting and not idle, 
 });
 
 test("an answer that comes late, and names a Turn whose commands are gone, stops nothing of the Turn after it", async () => {
-  const stopped = { id: "turn-1", startedAt: new Date().toISOString() };
+  const stopped = { id: "turn-1", startedAt: new Date(Date.now() - 60_000).toISOString() }, next = { id: "turn-2", startedAt: new Date().toISOString() };
   let looks = 0, answer = (_: typeof stopped) => {}, looked = () => {};
   const late = new Promise<typeof stopped>(done => { answer = done; }), quiet = new Promise<void>(done => { looked = done; });
-  const answers = [stopped, stopped, late, null];
+  const answers = [stopped, stopped, late, null, next, stopped, next];
   const service = new OwnSessionService({ now: () => new Date().toISOString(), nudge: () => looked(), hooks: { leftRunning: async () => { looks += 1; return []; } },
     uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => answers.shift() } }) } } as unknown as OwnSessionServiceDeps);
   assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
@@ -64,4 +64,9 @@ test("an answer that comes late, and names a Turn whose commands are gone, stops
   assert.equal(await service.heldByCommands("p", "s"), null, "the next one runs: none was stopped last");
   answer(stopped);
   assert.equal(await asked, null); assert.equal(looks, 1, "nobody looks for commands to stop while it runs");
+  // The next one was stopped too, and its commands are gone: an answer that still names the one before does not bring that one back.
+  const quietAgain = new Promise<void>(done => { looked = done; });
+  assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
+  await quietAgain;
+  assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(looks, 2);
 });

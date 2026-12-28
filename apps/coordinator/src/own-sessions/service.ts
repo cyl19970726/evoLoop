@@ -655,10 +655,10 @@ export class OwnSessionService {
    */
   async heldByCommands(projectId: string, sessionId: string): Promise<string | null> {
     const turn = await this.read(projectId, records => records.stoppedTurn(sessionId, this.startedAt));
-    // What is known of the Turn before stays: an answer that comes late, and still names that one, must not stop what the next one began.
+    // What is known stays, unless this names a Turn that began later: an answer that comes late must not stop what the next one began.
     if (!turn) return null;
     let now = this.quieted.get(sessionId);
-    if (now?.turn !== turn.id) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
+    if (!now || Date.parse(turn.startedAt) > now.began) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
     if (!now.quiet && !now.work && !this.stopped && Date.now() - now.tried > COMMAND_AGAIN_MS) now.work = this.quieten(projectId, sessionId, now).catch(error => { console.warn(`The commands of a stopped Turn could not be stopped: ${said(error)}`); });
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
   }

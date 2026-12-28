@@ -215,20 +215,29 @@ test("an effort-only change on a runtime that applies effort with each turn/star
       assert.equal(unsupported.statusCode,409,unsupported.body);
       assert.equal(unsupported.json().code,"REASONING_EFFORT_UNSUPPORTED");
     } finally {await listed.close();}
-    // Any model change that carries an effort would need the in-place switch this runtime lacks: refused up front and nothing is saved.
+    // Another model goes the same way, with another effort or with the same one: its next Turn carries both.
     f.calls.length=0;
     const both=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version}});
-    assert.equal(both.statusCode,409,both.body);
-    assert.equal(both.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-    assert.doesNotMatch(both.json().message??"",/先只改模型/,"the advice no longer points to a two-step route that cannot work");
-    assert.match(both.json().message??"",/新建 Session/);
-    assert.deepEqual(f.calls,["register","inspect","listTurns"],"only native history was read");
-    // A model change alone that keeps the Session's effort is the same thing: it was once saved as a model revision nothing could activate.
+    assert.equal(both.statusCode,200,both.body);
+    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"],"only native history was read");
     f.calls.length=0;
     const modelOnly=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},
       payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version,reasoningEffort:f.session.executionProfile!.revision.reasoningEffort}});
-    assert.equal(modelOnly.statusCode,409,modelOnly.body);
-    assert.equal(modelOnly.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-    assert.deepEqual(f.calls,["register","inspect","listTurns"],"completed history is checked before the unsupported change");
+    assert.equal(modelOnly.statusCode,200,modelOnly.body);
+    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"]);
   } finally {await app.close();}
+});
+
+test("a Session whose Turns failed can be given another model where the next Turn carries it, and only there",async()=>{
+  for(const nextTurn of [true,false])for(const status of ["systemError","idle"]){
+    const f=fixture();f.native.appliesEffortWithNextTurn=()=>nextTurn;f.setFailure(null);f.setStatus(status);
+    f.native.listTurns=async()=>({data:[{id:"turn-2",status:"failed"},{id:"turn-1",status:"interrupted"}],nextCursor:null});
+    const check=()=>f.runner.preflightExecutionProfileRevision(f.principal,f.command);
+    if(nextTurn){await check();f.session.sandbox=f.session.executionProfile!.revision.sandbox="workspace-write";
+      await assert.rejects(check(),(error:unknown)=>/^(EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED|RUNTIME_READ_UNAVAILABLE)$/.test((error as {code:string}).code),"another policy is told to the Thread itself, as before");}
+    else await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"));
+    // One that only runs is not over yet.
+    f.native.listTurns=async()=>({data:[{id:"turn-1",status:"inProgress"}],nextCursor:null});f.setStatus("active");
+    await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+  }
 });
