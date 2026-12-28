@@ -75,10 +75,10 @@ export function followRuntimes(scene: SceneService, runner: {
       // Told as it begins too: one that serves a page does not end.
       if (item.type === "commandExecution" && typeof turnId === "string" && typeof item.id === "string" && typeof item.cwd === "string") scene.onCommandAt(projectId, sessionId, turnId, item.id, item.cwd);
       if (item.type === "commandExecution" && typeof item.command === "string" && typeof item.id === "string") {
-        if (!done) scene.onCommandBegun(projectId, sessionId, typeof turnId === "string" ? turnId : "", item.id, item.command);
+        if (!done) scene.onCommandBegun(projectId, sessionId, typeof turnId === "string" ? turnId : "", item.id, item.command, typeof item.cwd === "string" ? item.cwd : null);
         // One that was not allowed did not run.
         else if (item.status === "declined") scene.onCommandEnded(projectId, sessionId, item.id);
-        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id);
+        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id, typeof item.cwd === "string" ? item.cwd : null);
       }
       if (done && item.type === "fileChange" && typeof turnId === "string" && Array.isArray(item.changes)) {
         const paths = (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string");

@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 /** Names a check has, as part of the program or script it runs. */
 const named = /test|check|lint|typecheck|build/i;
 const runners = new Set(["npm", "pnpm", "yarn", "bun"]), builders = new Set(["make", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "dotnet", "swift", "xcodebuild", "deno", "turbo", "nx", "rake", "mix"]);
@@ -142,22 +144,54 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
+/** One check of a line. `to`: the directory the line went to before it, "" where it began; null when that is not known. */
+export interface CheckIn { name: string; to: string | null }
 /**
  * Whether a command has a check in it, its name, and how it ended. `passed` is null when the exit code belongs to something else: `npm test | tail`
- * ends as `tail` does, and `|| true` always ends well.
+ * ends as `tail` does, and `|| true` always ends well. `ran`: the checks this is said of. `others`: those in the line of which nothing is known.
  */
-export function checkOf(command: string, exitCode: number): { name: string; passed: boolean | null } | null {
+export function checkOf(command: string, exitCode: number): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
   if (command.length > LIMITS.chars) return null;
-  const { all, grouped, broken } = split(command), at = all.findLastIndex(simple => isCheck(simple.words));
+  const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null };
+  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), to: wentTo(all, i) });
+  if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, ran: [one(at)], others: [] };
+  const { names, passed } = cameOut(line, at, exitCode), sure = new Set(names);
+  // What had to pass for the last one to run has passed with it.
+  if (passed === true) {
+    let from = names[0]!; while (!grouped && all[from - 1]?.then === "&&" && !["|", "||"].includes(all[from - 2]?.then ?? "")) from--;
+    for (let i = 0; i < at; i++) if (i >= from || stops(all, i)) sure.add(i);
+  }
+  const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
+  return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
+}
+/** Whether the line would have ended at this command, had it failed: `set -e` holds for sure, and it stands by itself. */
+function stops(all: Simple[], i: number): boolean {
+  const at = all.slice(0, i).findLastIndex(({ words }) => words.includes("set") || words.some(word => /err_?exit/i.test(word))), said = all[at], alone = (n: number) => ["", ";"].includes(all[n]!.then) && (n === 0 || all[n - 1]!.then === ";");
+  return !!said && !said.inner && said.words[0] === "set" && alone(at) && said.words.slice(1).every(word => /^-[a-z]+$/.test(word) || word === "pipefail" || word === "errexit") && said.words.some((word, n) => /^-[a-z]*e/.test(word) || word === "errexit" && /^-[a-z]*o$/.test(said.words[n - 1]!)) &&
+    alone(i) && all.slice(0, i + 1).every(({ words, inner }) => !inner && !reserved.has(words[0]!) && !["case", "for", "select"].includes(words[0]!));
+}
+/** Where the line is when command `i` starts. */
+function wentTo(all: Simple[], i: number): string | null {
+  if (all[i]!.inner) return null;
+  let at = "";
+  for (const { words, inner, then } of all.slice(0, i)) {
+    if (inner || !words.some(word => ["cd", "pushd", "popd", "chdir"].includes(word))) continue;
+    const to = words[1] ?? "";
+    if (words[0] !== "cd" || words.length !== 2 || !to || /^[-~]|[$`*?[{]/.test(to) || then !== "&&" && then !== ";") return null;
+    at = to.startsWith("/") ? to : posix.join(at, to);
+  }
+  return at === "." ? "" : at.replace(/(?<=.)\/$/, "");
+}
+/** Which checks the end of the line is about, the last at `at`, and how they came out. */
+function cameOut({ all, grouped, broken }: Line, at: number, exitCode: number): { names: number[]; passed: boolean | null } {
   const lead = all.slice(0, at), errexit = lead.some(({ words }) => words.some(word => /err_?exit/i.test(word)) || words.includes("set") && words.some(word => /^-[a-z]*e/.test(word)));
   // Checks that each had to pass for the next to run are one: which of them failed is not known.
   let first = at; while (all[first - 1]?.then === "|") first--;
   const names = [at];
   for (let i = first - 1; i >= 0 && all[i]!.then === "&&" && !["|", "||"].includes(all[i - 1]?.then ?? ""); i--) if (isCheck(all[i]!.words)) names.unshift(i); else if (!quiet.has(all[i]!.words[0]!)) break;
-  const name = names.map(i => nameOf(all[i]!)).join(" && "), others = lead.filter((simple, i) => !names.includes(i) && !quiet.has(simple.words[0]!));
-  const unsure = { name, passed: null };
+  const others = lead.filter((simple, i) => !names.includes(i) && !quiet.has(simple.words[0]!));
+  const unsure = { names, passed: null };
   const own = all[at]!.words;
   if (broken || unsettled(all, at) || own.slice(0, start(own)).some(word => reserved.has(word))) return unsure;
   const last = all.at(-1)!, after = all.slice(at + 1), pipefail = pipefails(lead, first);
@@ -167,13 +201,13 @@ export function checkOf(command: string, exitCode: number): { name: string; pass
   const chained = plainly && more.length > 0 && all[end]!.then === "&&" && more.slice(0, -1).every(({ then }) => then === "&&" || then === "|");
   if (last.then !== "" && last.then !== ";" || more.length && !chained) return unsure;
   // `a || npm test` ends well when `a` does.
-  if (exitCode === 0) return all[first - 1]?.then === "||" || grouped && lead.some(({ then }) => then === "||") ? unsure : { name, passed: true };
+  if (exitCode === 0) return all[first - 1]?.then === "||" || grouped && lead.some(({ then }) => then === "||") ? unsure : { names, passed: true };
   // It may be what ran before or after it that failed, or what its output went to.
   if (chained) return unsure;
   if (after.some(({ words }) => !passing.has(words[0]!)) || lead.some(({ words }) => words.includes("exit"))) return unsure;
   if (others.length && (grouped || errexit || first < at && lead.some(({ words }) => words.some(word => /pipe_?fail/i.test(word))))) return unsure;
   for (let i = first - 1; i >= 0 && all[i]!.then !== ";" && all[i]!.then !== "&"; i--) if (all[i]!.then !== "||" && !names.includes(i) && !quiet.has(all[i]!.words[0]!)) return unsure;
-  return { name, passed: false };
+  return { names, passed: false };
 }
 /** Whether something up to the check turns the exit code round or may end the line before it. */
 function unsettled(all: Simple[], at: number): boolean {

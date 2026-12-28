@@ -33,9 +33,9 @@ test("Claude's commands are listed for the terminal as Codex's are, and the last
     ["npm run dev", null, "unsure"], ["npm run watch", null, "unsure"], ["npm run quick", 0, "completed"], ["npm run all", 4, "failed"]]);
   assert.match(listed[10]!.command, /^cat > a\.txt <<'END'\tx+…?\t…$/, "without the text it was given it is not the line that was run");
   assert.deepEqual(listed.filter(({ startedAt, endedAt }) => !startedAt || !endedAt || endedAt < startedAt).map(({ command }) => command), ["date", "npm run dev"], "when the second of two at once began is not known, nor when the one left running ended");
-  // Stopped midway, so nothing is known of it; the two after it that serve and watch are no checks, and `npm run all` neither.
+  // On the same code `npm run lint` did not pass, and no later one says it did: neither the build stopped midway nor `npm run quick`; those that serve and watch are no checks, and `npm run all` neither.
   await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body;
-  assert.deepEqual([check?.command, check?.passed], ["npm run build", null]); assert.deepEqual(w.notes, []);
+  assert.deepEqual([check?.command, check?.passed], ["npm run lint", false]); assert.deepEqual(w.notes, []);
 });
 
 test("what is recorded about the Codex connection holds nothing of Claude's", async t => {

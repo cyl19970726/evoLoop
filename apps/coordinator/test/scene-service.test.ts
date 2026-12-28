@@ -265,7 +265,8 @@ test("a check nobody knows the end of is the latest one all the same: what an ea
   await good("g"); w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), true, "nothing was left open");
 });
 test("one left running from before the latest check says nothing over it", async t => {
-  const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; return [command, passed]; };
+  // The code is another one after each look: on the same one a check that did not pass is still said (`check-record.test.ts`).
+  let looks = 0; const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; w.put("a.txt", `${++looks}\n`); return [command, passed]; };
   const run = (turnId: string, item: string, command: string, end?: { status: string; exitCode: number | null }, begun = true) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
     if (begun) w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
   const over = (turnId: string) => w.state.scene.onTurn(projectId, own, turnId, false), stopped = { status: "interrupted", exitCode: null };
