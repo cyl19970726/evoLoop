@@ -240,6 +240,25 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await typed(page), "");
   });
 
+  const inShell = (page: any) => page.waitForFunction(() => document.activeElement?.classList.contains("xterm-helper-textarea"), undefined, { timeout: 5_000 });
+
+  await t.test("turning to 终端 puts the cursor in it, at both widths and back from the conversation", async t => {
+    const wide = await reading(t, 1280);
+    await tab(wide.page, "终端").click();
+    await inShell(wide.page);
+    await wide.page.keyboard.type("ls");
+    assert.equal(await typed(wide.page), "ls");
+    const { page } = await reading(t, 760);
+    await tab(page, "终端").click();
+    await inShell(page);
+    await tab(page, "对话").click();
+    await settle(page);
+    await tab(page, "终端").click();
+    await inShell(page);
+    await page.keyboard.type("pwd");
+    assert.equal(await typed(page), "pwd");
+  });
+
   await t.test("a right side that filled the page, left for 对话 while narrow, comes back as two sides", async t => {
     const { page } = await reading(t, 1100, { wide: true });
     await resize(page, 760);

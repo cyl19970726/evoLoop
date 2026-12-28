@@ -93,6 +93,10 @@ function Side(props: Props) {
   const { tabbed } = props, chatting = !!tabbed?.chat;
   const [put, setPut] = useState(!chatting);
   if (!chatting && !put) setPut(true);
+  // A terminal takes the cursor as it comes up, but not where it is the window widening that brought it up: words are being written elsewhere then.
+  // Until something is pressed here.
+  const [view, setView] = useState({ chatting, widened: false });
+  if (view.chatting !== chatting) setView({ chatting, widened: !chatting && !tabbed });
   // Unseen, it takes no keys, and nothing stands on it: the chat's box shows what is picked.
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { const at = document.activeElement; if (chatting && at instanceof HTMLElement && panel.current?.contains(at)) at.blur(); }, [chatting]);
@@ -102,7 +106,8 @@ function Side(props: Props) {
     : `px-3 text-small ${on ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}`;
   const dot = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${tabbed ? "bg-foreground" : "bg-running"}`} /><span className="sr-only">有新的</span></>;
   return (
-    <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
+    <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col"
+      onPointerDownCapture={() => { if (view.widened) setView({ ...view, widened: false }); }}>
       <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "pointer-events-auto h-[42px] bg-background px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
         <Tabstrip label="现场页签" chosen={chatting ? "chat" : tab}>
           {tabbed && <button type="button" role="tab" aria-selected={chatting} onClick={tabbed.toChat} className={tabClass(chatting)}>对话{tabbed.unseen && dot}</button>}
@@ -125,7 +130,7 @@ function Side(props: Props) {
         {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={shown} port={port} setPort={setPort} unseen={chatting} />}
           {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
-          {tab === "terminal" && <TerminalTab props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
+          {tab === "terminal" && <TerminalTab unseen={chatting} leaveCursor={view.widened} props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })

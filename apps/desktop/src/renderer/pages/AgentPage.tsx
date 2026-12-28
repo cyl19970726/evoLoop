@@ -28,9 +28,11 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
-  const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
+  // Narrowed, one put away comes back beside the conversation once widened, not filling the page.
+  const shut = narrow && !open;
+  const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview", ...shut ? { wide: false } : {} }); }, [change, shut]);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
-  const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
+  const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes", ...shut ? { wide: false } : {} }); }, [change, shut]);
   const offline = link.state === "offline" || link.state === "stopped";
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : null;
   const say = async (words: string) => {
