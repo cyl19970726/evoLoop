@@ -1190,7 +1190,7 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
   });
 
   await t.test("while it is stopping: words queued before wait for another, and once one more is said all of them say they go when it has stopped", async t => {
-    const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } });
+    const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SESSION_BUSY", message: "对方正在忙，已经排队，忙完就读。" } });
     // One is in the record and one still kept by the seat.
     const chat = (...outgoing: unknown[]) => chatOf([words("q", "把导出跑过"), step(1), { ...words(`message:${uuid(70)}`, "顺便看下日志"), state: "pending", turnId: null, occurredAt: at(20), blockedCode: "SESSION_BUSY", blockedReason: "x" }],
       [turn({ state: "running", completedAt: null })], { session: "working", outgoing });

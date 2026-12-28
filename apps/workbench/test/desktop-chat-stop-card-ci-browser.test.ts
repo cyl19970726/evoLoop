@@ -356,14 +356,24 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
   const says = async (page: any, wanted: string[], when: string) => { await page.waitForTimeout(250); assert.deepEqual(await waits(page), wanted, when); };
 
   await t.test("stopped before this window was opened: what waits says that one more word sends it, and can be taken back; once that word is said it stands in line", async t => {
-    const { page } = await open(t, dist, { chat: queue({ session: "blocked" }), recovery: ownStop });
+    const { page } = await open(t, dist, { chat: queue({ session: "blocked" }), recovery: ownStop }), now = (...later: unknown[]) => push(page, "chat", { kind: "snapshot", snapshot: read(queue({ session: "blocked" }, {}, ...later)) });
     await page.getByText(byWords, { exact: true }).first().waitFor({ timeout: 5_000 });
     await says(page, [byWords, byWords], "both");
     assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 2);
     await shot(page, "own-stop-queue");
-    await push(page, "chat", { kind: "snapshot", snapshot: read(queue({ session: "blocked" }, {}, kept(72, 3))) });
-    await page.getByText("排着的 72").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText(byWords).count(), 0, "it was said");
+    // One that cannot go for a reason of its own says that one: it does not go with the others.
+    await now({ ...kept(73, 2), error: { code: "MEDIA_NOT_STORED", message: "这句话带的「图.png」已经不在了，没有送出。" } });
+    await page.getByText("排第 3：这句话带的「图.png」已经不在了，没有送出。", { exact: true }).waitFor({ timeout: 3_000 });
+    await says(page, [byWords, byWords, "排第 3"], "the others go on saying it");
+    // Where nothing can be said, the button is what is left.
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: false }));
+    await page.getByText(byGoOn, { exact: true }).first().waitFor({ timeout: 3_000 });
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: true }));
+    // Said after the service was last asked: that may have let it go on. Asked again it still waits for words: that was a notice of theirs, which counts for nothing.
+    await now(kept(72, 60));
+    await says(page, ["排第 1", "排第 2", "排第 3"], "it was said");
+    await push(page, recoveryKey, { ...read(ownStop), readAt: at(61) });
+    await says(page, [byWords, byWords, byWords], "and did not let it go on");
     // It goes on, and what the service said of the stop is a moment behind.
     await push(page, "chat", { kind: "snapshot", snapshot: read(queue({ session: "working" })) });
     await says(page, ["排第 1", "排第 2"], "at work again");
@@ -380,9 +390,9 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
       await says(page, all, "its Turn is over");
       await push(page, "chat", { kind: "snapshot", snapshot: read(queue({ session: "blocked" }, {}, ...later)) });
       await says(page, all, "held, and why not read yet");
-      if (later.length) continue;
-      await push(page, recoveryKey, read(ownStop));
-      await says(page, all, "why is read");
+      // What was said while it was stopping has let it go on by the time that is read.
+      await push(page, recoveryKey, read(later.length ? { ...ownStop, gate: { ...ownStop.gate, phase: "message_pending" }, onWords: undefined } : ownStop));
+      await says(page, later.length ? ["排第 1", "排第 2", "排第 3"] : all, "why is read");
     }
   });
 
@@ -392,6 +402,11 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await page.getByText(byGoOn, { exact: true }).first().waitFor({ timeout: 5_000 });
     await says(page, [byGoOn, byGoOn, byGoOn], "also under what was said since");
     await shot(page, "run-stop-queue");
+    // One in the record with a reason of its own says that one too.
+    const gone = structuredClone(chat); Object.assign(gone.segments[0]!.entries.at(-1)!, { blockedCode: "MEDIA_NOT_STORED", blockedReason: "MEDIA_NOT_STORED: 这句话带的「图.png」已经不在了，没有送出。" });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(gone) });
+    await page.getByText("排第 1：这句话带的「图.png」已经不在了，没有送出。", { exact: true }).waitFor({ timeout: 3_000 });
+    await says(page, ["排第 1", byGoOn, byGoOn], "the others go on saying it");
     // Nor is it said where somebody else stopped a Turn that words began.
     for (const more of [{ halted: false }, { gate: { ...runStop.gate, causeKind: "message" } }]) {
       const other = await open(t, dist, { chat, recovery: { ...runStop, ...more } });

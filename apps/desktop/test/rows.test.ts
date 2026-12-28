@@ -5,7 +5,7 @@ import type { ChatSegment } from "../src/shared/bridge";
 import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
-import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopped, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -390,19 +390,29 @@ test("while it is being stopped: words from before the press wait for others of 
 });
 
 test("once it stands, what waits says what sets it going, by what the service says of the stop; and no more once that was said", () => {
-  const says = (hold: Partial<Parameters<typeof whileStopped>[0]>, ...waiting: Array<string | null>) => whileStopped({ state: "ready", since: at(10), runStopped: false, ...hold }, waiting.map((time, index) => ({ id: `${index}`, at: time })));
-  assert.equal(whileStopped(null, []), null);
+  type Held = Partial<NonNullable<Parameters<typeof whileStopped>[0]>>;
+  const heard = (readAt: string | null, hold: Held, boxed: boolean, ...waiting: Array<string | null>) => whileStopped({ state: "ready", runStopped: false, ...hold }, readAt, waiting.map((time, index) => ({ id: `${index}`, at: time })), boxed);
+  const says = (hold: Held, ...waiting: Array<string | null>) => heard(at(10), hold, true, ...waiting);
+  assert.equal(whileStopped(null, at(10), [], true), null);
   assert.equal(says({ state: "words" }, at(5), at(9)), "先排着，你再说一句就送");
-  // Said since the stop, on its way or taken already: that is what lets it go on. When it was said, or since when it stands, is not always known.
+  // Said since the service was asked: that may have let it go on. Asked again, and words still do: what was said was none of those that count.
   assert.equal(says({ state: "words" }, at(5), at(11)), null);
+  assert.equal(heard(at(12), { state: "words" }, true, at(5), at(11)), "先排着，你再说一句就送");
+  // When it was said, or when that was read, is not always known.
   assert.equal(says({ state: "words" }, null), "先排着，你再说一句就送");
-  assert.equal(says({ state: "words", since: null }, at(11)), "先排着，你再说一句就送");
+  assert.equal(heard(null, { state: "words" }, true, at(11)), "先排着，你再说一句就送");
+  // Where nothing can be said, only the button lets it go on.
+  assert.equal(heard(at(10), { state: "words" }, false, at(5)), "先排着，等它接着做了才送");
   // A Task's run waits for the button, whatever is said and whoever may press it.
   for (const state of ["ready", "unpermitted", "unreleasable", "outdated"] as const) assert.equal(says({ state, runStopped: true }, at(5), at(11)), "先排着，等它接着做了才送", state);
   // Going on again, or held by something else as well, which says why itself.
   for (const state of ["released", "resuming", "provider", "stuck", "unread"] as const) assert.equal(says({ state, runStopped: true }, at(5)), null, state);
   // Nobody stopped it: it broke, and the line says why it waits.
   for (const state of ["ready", "unpermitted", "unreleasable"] as const) assert.equal(says({ state }, at(5)), null, state);
+  // Words that cannot go for a reason of their own do not go with the others: that reason is said, not what sends the others.
+  for (const code of ["RECOVERY_BLOCKED", "SESSION_BUSY", "SESSION_INPUT_BUSY", "STEER_UNSUPPORTED", "STEER_NOT_GRANTED", "EARLIER_MESSAGE_HELD"]) assert.equal(waitsForStop(code, "为什么"), true, code);
+  for (const code of ["MEDIA_NOT_STORED", "IMAGE_INPUT_UNSUPPORTED", "SENDER_UNAVAILABLE", "PROVIDER_HELD", "TURN_UNSETTLED", "NEW_CODE", null, undefined]) assert.equal(waitsForStop(code, "为什么"), false, `${code}`);
+  assert.equal(waitsForStop("NEW_CODE", ""), true, "nothing better is known");
 });
 
 test("the step it stopped at may be half done: left open, or a command ended from outside; not one that ended, nor one it had gone on from. What a button said is no name for the work", () => {

@@ -29,12 +29,17 @@ export const whileStopping = ({ waited, run }: Pressed, waiting: readonly Waitin
   run ? forGoOn : waiting.some(({ id }) => !waited.has(id)) ? "停好就送" : forWords;
 /**
  * The same once it stands, by what the service says of the stop: so it is said as well after this window was closed, and whichever computer it
- * was stopped from. Null: nobody stopped it, or it goes on: also when the person has said something since, which the service is about to say.
+ * was stopped from. Null: nobody stopped it, or it goes on. `readAt`: when the service said so. Words said after that may have let it go on, and
+ * nothing is said until it is asked again: not every one of the person's words does (a notice of a Task they gave it). `boxed`: they can be said here.
  */
-export function whileStopped(hold: Pick<Hold, "state" | "since" | "runStopped"> | null, waiting: readonly Waiting[]): string | null {
-  if (hold?.state === "words") return hold.since && waiting.some(({ at }) => at && Date.parse(at) > Date.parse(hold.since!)) ? null : forWords;
+export function whileStopped(hold: Pick<Hold, "state" | "runStopped"> | null, readAt: string | null, waiting: readonly Waiting[], boxed: boolean): string | null {
+  if (hold?.state === "words") return readAt && waiting.some(({ at }) => at && Date.parse(at) > Date.parse(readAt)) ? null : boxed ? forWords : forGoOn;
   return hold?.runStopped && (hold.state === "ready" || hold.state === "unpermitted" || hold.state === "unreleasable" || hold.state === "outdated") ? forGoOn : null;
 }
+
+const ofTheStop = new Set(["RECOVERY_BLOCKED", "SESSION_BUSY", "SESSION_INPUT_BUSY", "STEER_UNSUPPORTED", "STEER_NOT_GRANTED", "EARLIER_MESSAGE_HELD"]);
+/** Whether a message waits for the stop, or for the Turn that was stopped, and for nothing of its own: a picture that is gone keeps its words back whatever is said next, and `why` says so. */
+export const waitsForStop = (code: string | null | undefined, why: string): boolean => !why || ofTheStop.has(code ?? "");
 
 export const waitingWords = (rows: readonly Row[], outgoing: ReadonlyArray<{ state: string }>): number =>
   rows.filter(row => row.kind === "input" && row.entry.state === "pending").length + outgoing.filter(item => item.state !== "refused").length;
