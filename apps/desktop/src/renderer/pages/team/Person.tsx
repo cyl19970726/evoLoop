@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import { abilitiesOf, asksStanding, lapsedWords, type Cell } from "../../../shared/abilities";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
 import { checkedLast, joinedAt, joinedWords } from "../../../shared/person";
-import { vendorOf, type TeamMember } from "../../../shared/team";
+import type { TeamMember } from "../../../shared/team";
 import { useResource, useResourceIf, useResources, useZone } from "../../data/hooks";
 import { Age } from "../ReadState";
 import { useTrust } from "../trust";
@@ -17,6 +17,7 @@ import { useGiven } from "./given";
 import { answered, roleFacts, useAnswered, without, type RoleReads } from "./role-facts";
 import { markWords, Sign } from "./Sign";
 import { Tell } from "./Tell";
+import { useVendor } from "./useVendor";
 import { Words } from "./Words";
 
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
@@ -71,7 +72,7 @@ function Checked({ id, me }: { id: string; me: string | undefined }) {
 
 /** `reads`: what the page it is opened on has read of its role. `children`: what else is said of it where there is only this one column. */
 export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /** TeamMember.id */ id: string; reads?: RoleReads; now: number; onClose: () => void; onOpenAgent: (id: string) => void; children?: ReactNode }) {
-  const zone = useZone(), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
+  const zone = useZone(), vendorFor = useVendor(), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
   const roleRead = useResourceIf("role", member?.roleId ?? null), role = roleRead.data, missed = useTrust(roleRead) === "old";
   const seat = useResourceIf("seat", !member || member.id === member.roleId ? null : member.id).data;
   const close = useRef<HTMLButtonElement>(null);
@@ -79,7 +80,7 @@ export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /**
   useEffect(() => { if (document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, []);
   if (!member) return null;
   const since = joinedAt(member, role, seat), lead = members!.find(each => each.lead);
-  const beside = [member.runtime && vendorOf(member.runtime), since && zone && joinedWords(since, now, zone)].filter(Boolean).join("，");
+  const beside = [vendorFor(member), since && zone && joinedWords(since, now, zone)].filter(Boolean).join("，");
   // Two of the same words say no more than one.
   const duty = role && [...new Set([role.proposal.goal, role.proposal.ownerScope].map(text => text?.trim()).filter(Boolean))].join("\n\n");
   return (

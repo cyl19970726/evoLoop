@@ -8,7 +8,6 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Snapshot } from "../../../shared/bridge";
 import { abilitiesOf, asksStanding, inChinese, lapsedWords, type Cell, type Kind } from "../../../shared/abilities";
 import { everyMinute, shortDay, type Zone } from "../../../shared/day";
-import { vendorOf } from "../../../shared/team";
 import { useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
@@ -21,6 +20,7 @@ import { dotted, marks, markWords, Sign, unsaid } from "./Sign";
 import { Tabs, type Side } from "./Tabs";
 import { Tell } from "./Tell";
 import { useColumn } from "./useColumn";
+import { useVendor } from "./useVendor";
 
 const kinds: Record<Kind, string> = { general: "通用", skill: "业务" };
 const waitMs = 1_000;
@@ -41,7 +41,7 @@ function More({ side, onGo }: { side: "left" | "right"; onGo: () => void }) {
 
 export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbility, onOpenAgent }: { /** Whose column is open. */ person: string | null; /** The key of the one that is opened in the place of the table. */ ability: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
   onPerson: (memberId: string | null) => void; onAbility: (key: string | null) => void; onOpenAgent: (memberId: string) => void }) {
-  const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useAnswered(useResource("roleSettings")), settings = settingsRead.data?.items, skillsRead = useAnswered(useResource("roleSkills")), skills = skillsRead.data?.items;
+  const zone = useZone(), vendorFor = useVendor(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useAnswered(useResource("roleSettings")), settings = settingsRead.data?.items, skillsRead = useAnswered(useResource("roleSkills")), skills = skillsRead.data?.items;
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
   const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles);
@@ -125,7 +125,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                     <Face id={member.id} name={member.name} />
                     <span className="min-w-0 leading-[1.3]">
                       <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
-                      {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                      {vendorFor(member) && <span className="block truncate text-caption text-muted-foreground">{vendorFor(member)}</span>}
                     </span>
                   </button>
                 </th>

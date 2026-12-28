@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
-import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
+import { stillWaiting, sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
 import { axisOf, stretchesOf, tasksOf, turnsOfEach, withPast, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf } from "../../../shared/day";
@@ -20,6 +20,7 @@ import { Face } from "./Face";
 import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { Handing } from "./Handing";
+import { usePlans } from "./Plans";
 import { RunsOn } from "./RunsOn";
 import { StopWords } from "./StopWords";
 import { Tabs, type Side } from "./Tabs";
@@ -27,6 +28,7 @@ import { TodayWork } from "./TodayWork";
 import { useColumn } from "./useColumn";
 import { useLeadKnows } from "./useLeadKnows";
 import { useOfToday } from "./useOfToday";
+import { useVendor } from "./useVendor";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
 
@@ -70,7 +72,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
-  const lead = withPast(teamRead.data?.members ?? [], day?.owners).find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
+  const used = usePlans(clock), vendorFor = useVendor(), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
@@ -101,14 +103,14 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
       </div>
       <ul>
         {rows.map(row => {
-          const { member, bars } = row, count = tasksOf(row.turns);
+          const { member, bars } = row, count = tasksOf(row.turns), vendor = vendorFor(member);
           return (
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
               <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
                 <Face id={member.id} name={member.name} />
                 <span className="min-w-0 leading-[1.3]">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
-                  {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                  {vendor && <span className="block truncate text-caption text-muted-foreground">{vendor}</span>}
                 </span>
               </button>
               <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
@@ -135,7 +137,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
               <div className="flex"><Parts at="today" onGo={onPart} /></div>
               {standing(stops)}
               {all}
-              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} /></>}
+              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} members={withTheirs} used={used} /></>}
             </div>
           </div>
         )}

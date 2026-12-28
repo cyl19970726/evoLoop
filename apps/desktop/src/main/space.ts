@@ -103,13 +103,13 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "subscriptions" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
 /** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, and the team is written anew, while nobody does. */
-const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
-const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
+const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }, { name: "subscriptions" }];
 const untoldEveryMs = 300_000;
 /** The service answers with what it read of a pull request for so long, and a moment over. */
 const serviceHoldsMs = PULL_REQUEST_LIMITS.freshMs + 1_000;

@@ -1,14 +1,16 @@
 /**
- * What it all runs on (canvas board 84, at the end): the disk and the last good backup of the computer the service is on. What a service does not say
- * is not drawn; what it could not read is said to be so. How much of each plan is used up is not there to be read yet, and not drawn.
+ * What it all runs on (canvas board 84, at the end): the plans, and the disk and the last good backup of the computer the service is on. What a service
+ * does not say is not drawn; what could not be read is said to be so. How much is left of a plan is not there to be read, and not drawn.
  */
 import { Check, Server, TriangleAlert, type LucideIcon } from "lucide-react";
 import { clockTime, dayOf, readTime } from "../../../shared/day";
 import { backupIsOld, gigabytes, type HostHealth } from "../../../shared/health";
+import type { TeamMember } from "../../../shared/team";
 import { useResource } from "../../data/hooks";
-import { Age } from "../ReadState";
+import { AsOf } from "../ReadState";
 import { since } from "../today/order";
 import { useTrust } from "../trust";
+import { Plans, usePlans } from "./Plans";
 
 /** `wrong`: it needs seeing to. `unsure`: not known whether it does; only the sign of it is coloured, its words are read as any other. */
 type Look = "good" | "wrong" | "unsure" | "none";
@@ -36,18 +38,28 @@ function backupCard({ state, lastGoodAt }: NonNullable<HostHealth["backup"]>, re
   return backupIsOld(lastGoodAt, readAt) ? { look: "wrong" as const, icon: TriangleAlert, words: `${since(lastGoodAt, readAt)}没有好的备份了`, beside } : { look: "good" as const, icon: Check, words: "备份好了", beside };
 }
 
-export function RunsOn({ now, zone }: { now: number; zone: string | null }) {
-  const read = useResource("health"), { data } = read, missed = useTrust(read) === "old";
-  if (data ? !data.disk && !data.backup : !missed) return null;
+/** `members`: each with the Sessions that were theirs today. */
+export function RunsOn({ now, zone, members, used }: { now: number; zone: string | null; members: readonly TeamMember[]; used: ReturnType<typeof usePlans> }) {
+  const read = useResource("health"), { data } = read, old = useTrust(read) === "old", { plans, missed } = used, cards = !!data && !!(data.disk || data.backup), lost = !data && old;
+  if (!plans && !missed && !cards && !lost) return null;
+  // Of what is drawn and could not be read again, the oldest.
+  const asOf = [plans && used.old && used.read.readAt, cards && old && read.readAt].filter(at => !!at).map(String).sort()[0];
   return (
     <section aria-label="靠什么在跑">
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">靠什么在跑</h2><Age read={read} /></div>
-      {!data ? <p role="status">磁盘和备份没读到</p> : (
-        <ul className="flex flex-wrap gap-3">
-          {data.disk && <Card icon={Server} {...diskCard(data.disk)} />}
-          {data.backup && <Card {...backupCard(data.backup, read.readAt ? Date.parse(read.readAt) : now, now, zone)} />}
-        </ul>
-      )}
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">靠什么在跑</h2>
+        {plans && <span className="text-caption tabular-nums text-muted-foreground">{plans.from ? `${clockTime(plans.from, zone)} 起` : "今天"}</span>}
+        {asOf && <AsOf words={zone ? `截至 ${readTime(asOf, zone)}` : "没读到最新的"} />}
+      </div>
+      <div className="flex flex-col gap-2.5">
+        {plans ? <Plans plans={plans} members={members} zone={zone} now={now} /> : missed && <p role="status">几家用了多少没读到</p>}
+        {lost && <p role="status">磁盘和备份没读到</p>}
+        {cards && (
+          <ul className="flex flex-wrap gap-3">
+            {data.disk && <Card icon={Server} {...diskCard(data.disk)} />}
+            {data.backup && <Card {...backupCard(data.backup, read.readAt ? Date.parse(read.readAt) : now, now, zone)} />}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
