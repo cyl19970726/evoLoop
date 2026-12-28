@@ -163,7 +163,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
           </div>
           {item && (from || to || spent) && <p className="flex min-w-0 items-center gap-2.5">
             {from && <Named who={from} />}{from && to && <ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" />}{to && <Named who={to} />}
-            {spent && <span className={`ml-auto flex-none whitespace-nowrap pl-2 tabular-nums ${spent.startsWith(sentBack) ? item.going ? "text-running" : "text-destructive" : !long ? "text-text-secondary" : item.yours ? "text-warning" : "text-destructive"}`}>{spent}</span>}
+            {spent && <span className={`ml-auto flex-none whitespace-nowrap pl-2 tabular-nums ${item.halted ? "text-destructive" : spent.startsWith(sentBack) ? item.going ? "text-running" : "text-destructive" : !long ? "text-text-secondary" : item.yours ? "text-warning" : "text-destructive"}`}>{spent}</span>}
           </p>}
           <Age read={read} />
         </header>

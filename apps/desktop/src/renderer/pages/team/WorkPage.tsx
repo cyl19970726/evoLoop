@@ -10,7 +10,7 @@ import { LEAD, longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type 
 import { seenTo } from "../../../shared/team-day";
 import type { TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
-import { useSpace, useZone } from "../../data/hooks";
+import { useListIf, useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
@@ -102,7 +102,7 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
           {still && <span className="min-w-0 text-destructive @[700px]:col-span-2">{still}</span>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
-        <span className={`line-clamp-2 min-w-0 @[700px]:order-4 ${words !== sentBack ? "text-text-secondary" : item.going ? "text-running" : "text-destructive"}`} title={words}>{words}</span>
+        <span className={`line-clamp-2 min-w-0 @[700px]:order-4 ${item.halted || item.stop && !item.yours && !still ? "text-destructive" : words !== sentBack ? "text-text-secondary" : item.going ? "text-running" : "text-destructive"}`} title={words}>{words}</span>
       </span>
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
@@ -137,7 +137,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, signs, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead);
+  const leadKnows = useLeadKnows(stops, lead), owned = useListIf("ownSessions", useResource("ownOptions").data?.allowed === true).data;
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
@@ -149,9 +149,10 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
   const who = (id: string | null, heard?: string | null): Who | null => {
     if (id === LEAD) return lead ? agent(lead) : { id, name: "统筹", it: "它" };
-    const called = calledSo(heard);
+    const called = calledSo(heard), mine = owned?.find(each => each.sessionId === id);
     if (!id) return heard ? called ? agent(called) : { id: heard, name: heard, it: "对方" } : null;
     if (id === actorId) return you;
+    if (mine) return { id, name: "你的会话", it: "它", which: mine.title };
     const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
     if (of.length === 1) return agent(of[0]!);
     const signed = !of.length && members.find(each => each.id === signs.get(id)) || called;
@@ -165,7 +166,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
     // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const asked = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
+    const asked = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
     // What the person is asked on the way is asked by who has the work.
     const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
     // Where whoever was asked to try it cannot, the map has the one that made it there, who is not to try their own: then it is for nobody.
