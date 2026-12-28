@@ -63,6 +63,8 @@ test("a turn that was stopped keeps the last words it said and how many files it
   assert.deepEqual(stop([edit("e", 3, ["web/cat.css"]), told("f", 4, "apply_patch cat.css")]), ["", 1]);
   assert.deepEqual(stop([kept("e", 1), told("f", 4, "apply_patch .env")]), ["", 1]);
   assert.deepEqual(stop([edit("e", 3, ["a/index.ts", "b/index.ts"]), told("f", 4, "apply_patch page.ts")]), ["", 3]);
+  // One patch that names a file twice changed one.
+  assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), ["", 1]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);

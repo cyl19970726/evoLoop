@@ -70,9 +70,9 @@ export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "com
 /** The files a change names; "" for one the service keeps back. */
 export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
 /**
- * The files a Turn changed: as many as the service counted, else those its steps name and that went in, and never more than there were. A change
- * gives paths, but for those kept back, of which it is only known how many one step had. A patch written as a command names files bare, and not
- * always all of them: such a name may be one already given by its path or one kept back, and the command says only how many there are at least.
+ * The files a Turn changed: as many as the service counted, else those its steps name and that went in. A change gives paths, but for those kept
+ * back, of which it is only known how many one step had. A patch written as a command names files bare, and not always all of them: such a name
+ * may be one already given by its path or one kept back, and is then not counted again; the command says how many there are at least.
  */
 const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
   if (turn.diffSummary) return turn.diffSummary.filesChanged;
@@ -80,7 +80,7 @@ const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number
   const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
   const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
   const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
-  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.length));
+  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
 };
 
 export function duration(ms: number): string {
