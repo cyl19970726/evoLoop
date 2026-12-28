@@ -1447,7 +1447,7 @@ test("an agent's page opens its right half: what it changed and what it serves",
   });
 
   await t.test("a command that patched a file before it went on is told by its own line, with the file beside it; a patch that did not go in is said", async t => {
-    const line = (n: number, preview: string, more: object) => ({ ...step(n), nativeKind: "commandExecution", name: "Command", summary: "Command", preview, state: "completed", exitCode: 0, ...more });
+    const line = (n: number, preview: string, more: object) => ({ ...step(n), nativeKind: "commandExecution", name: "Command", summary: "Command", preview, state: "completed", exitCode: 0, detailAvailable: true, ...more });
     const mixed = line(1, "lsof -ti :8080", { files: [{ path: "src/money.js", kind: "update", added: 2, removed: 1 }], changeTotals: { files: 1, added: 2, removed: 1 } }), lost = line(2, "npm test", { patch: "failed" });
     const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), mixed, lost, { ...said, id: "b", nativeItemId: "b", body: "好了" }], [turn()]), resources, sceneReads });
     const main = page.locator("main");
