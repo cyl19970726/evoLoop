@@ -15,7 +15,8 @@ import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
-import { Elapsed, RunningCommand, timed } from "./Running";
+import { Elapsed, timed, useElapsed } from "./Running";
+import { WorkingLine } from "./WorkingLine";
 import { Withdraw } from "./Withdraw";
 import { CardHead, cardOf, type Latest } from "./StopCard";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
@@ -61,7 +62,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "held": return latest && <Held latest={latest} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
-    case "working": return <Working />;
+    case "working": return <Working row={row} />;
   }
 }
 
@@ -186,9 +187,8 @@ function Handover({ at, by, reason, day }: { at: string; by: string; reason: str
 // ---- What it did --------------------------------------------------------------------------------------------------------------------------
 
 function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
-  const { toggle, offline } = useChatActions();
+  const { toggle } = useChatActions();
   const { words, failures } = groupSummary(row.steps, row.running);
-  const now = row.running && !offline ? row.steps.findLast(step => step.state === "running") : undefined;
   return (
     <div className="flex flex-col items-start gap-1 py-1">
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
@@ -197,13 +197,6 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
         {failures > 0 && <span className="flex-none text-destructive">{failures} 步失败</span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
-      {now && !row.open && (row.live && timed(now) ? <RunningCommand step={now} /> : (
-        <p role="status" className="flex max-w-full items-center gap-2 text-label text-text-secondary">
-          <span aria-hidden="true" className="running-mark size-[7px] flex-none rounded-full bg-running" />
-          <span className="flex-none">正在{stepVerbs[stepKind(now)]}</span>
-          <span className="min-w-0 truncate font-mono text-foreground">{stepTarget(now)}</span>
-        </p>
-      ))}
     </div>
   );
 }
@@ -448,10 +441,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   );
 }
 
-function Working() {
-  return (
-    <p role="status" className="flex h-8 items-center gap-2 text-label text-text-secondary">
-      <span aria-hidden="true" className="running-mark size-[7px] rounded-full bg-running" />正在处理
-    </p>
-  );
+function Working({ row }: { row: Extract<Row, { kind: "working" }> }) {
+  const ran = useElapsed(row.since);
+  return <WorkingLine state={row.state} doing={row.doing} target={row.target} ran={row.since ? ran : null} />;
 }
