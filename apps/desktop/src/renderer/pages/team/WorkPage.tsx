@@ -9,8 +9,8 @@ import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
 import { longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
 import { stopWords } from "../../../shared/waiting";
-import { agentIs, triedBy, whoIs, youAre, type Who } from "../../../shared/who";
-import { useSpace, useZone } from "../../data/hooks";
+import { agentIs, triedBy, whoIs, youAre, yourSession, type Who } from "../../../shared/who";
+import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
@@ -131,6 +131,7 @@ function List({ title, items, partial, action, whole, onWhole, children }: { tit
 
 export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onPart: (part: WorkPart) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { actorId } = useSpace(), zone = useZone();
+  const ownAllowed = useResource("ownOptions").data?.allowed === true;
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
@@ -150,10 +151,12 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
+    // A Session of one's own is nobody of the team: it is named to whoever can have such Sessions. To anybody else neither it nor who sent the work back is.
+    const session = !stop && !item.yours && !!item.ownSession && item.waits !== "answer";
     // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const asked = stop ? agentIs(stop.member) : item.yours ? you : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
+    const asked = stop ? agentIs(stop.member) : item.yours ? you : session ? ownAllowed ? { id: yourSession, name: yourSession, it: "它" } : null : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
     // What the person is asked on the way is asked by who has the work.
-    const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
+    const from = stop || session && !ownAllowed ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
     return { item, title, from: from?.id === asked?.id ? null : from, to: asked, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, asked, titleOf, long), stop };
   };

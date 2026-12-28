@@ -8,6 +8,7 @@ import { atNow, flowOf, isSeatOf, type Item, type Known } from "../../../shared/
 import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded, sinceStop } from "../../../shared/waiting";
+import type { Among } from "../../../shared/who";
 import { useLink, useResource, useResources, useZone } from "../../data/hooks";
 import { useStops } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
@@ -50,10 +51,10 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
   return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, among, heardOf, calledSo, signs, nameOf, byOf };
 }
 
-/** The open Tasks that stand still with somebody, as 协作 has them, and who of the team that is, where it is one. */
-export function useStoppedTasks(clock: number): ReadonlyMap<string, TeamMember | null> {
-  const { drawn, stops, members } = useStanding(clock, false), held = new Map<string, TeamMember | null>();
-  if (!stops.length) return held;
+/** The open Tasks that stand still with somebody, as 协作 has them, and who of the team that is, where it is one. `among`: by what it tells who is meant. */
+export function useStoppedTasks(clock: number): { held: ReadonlyMap<string, TeamMember | null>; among: Among } {
+  const { drawn, stops, members, among } = useStanding(clock, false), held = new Map<string, TeamMember | null>();
+  if (!stops.length) return { held, among };
   // A card about a Task does not take it out of the hands of who stands still: 今天 says 停住了 of it before 等你.
   const flow = drawn({ carded: new Map() });
   for (const item of [...flow.long, ...flow.fine, ...flow.rest]) {
@@ -62,7 +63,7 @@ export function useStoppedTasks(clock: number): ReadonlyMap<string, TeamMember |
     const of = members.filter(member => item.stop ? member.id === item.stop.memberId : isSeatOf(member, item.by));
     held.set(item.key, of.length === 1 ? of[0]! : null);
   }
-  return held;
+  return { held, among };
 }
 
 export function useFlow(clock: number) {

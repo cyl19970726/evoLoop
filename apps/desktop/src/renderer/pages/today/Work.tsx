@@ -6,6 +6,7 @@ import type { TeamMember } from "../../../shared/team";
 import { maybeStuck, stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
+import { yourSession } from "../../../shared/who";
 import { colourOf, placeOf } from "../goals/look";
 import { standingOf } from "../task/model";
 import { named } from "../task/side";
@@ -38,16 +39,19 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
-  /** Who of the team has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"]) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
+  /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | "nobody" | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
       {tasks.map(task => {
         // Stopped with somebody, it is them it is with; else the one of its role, unless that one stands still and it was given to another.
         const detail = details.get(task.id), still = held.has(task.id), ofRole = task.owner ? memberOfRole(task.owner) : undefined;
-        const member = still ? held.get(task.id) ?? undefined : ofRole && stoppedRole(task.owner) ? holderOf(task.at) ?? ofRole : ofRole;
         // What the goal map says of it, unless the record read of the Task is newer than the map.
         const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
+        const holder = !still && ofRole && stoppedRole(task.owner) ? holderOf(task.at, standing?.working) : undefined;
+        const member = still ? held.get(task.id) ?? undefined : typeof holder === "string" ? undefined : holder ?? ofRole;
+        // Nobody of the team to go to where it is a Session of one's own: the Task is opened.
+        const name = holder === yourSession ? yourSession : member?.name;
         const facts = detail ? taskFacts(detail, standing) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
@@ -77,8 +81,8 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
                 {status && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${status.dot}`} />}
                 {/* Where it is short of room the name gives way before what is said of it. */}
                 <span className="min-w-0 flex-1 truncate">
-                  {member && <span className="inline-block min-w-[26px] truncate align-bottom" style={{ maxWidth: status ? `calc(100% - ${status.words.length + 1}em)` : "100%" }}>{member.name}</span>}
-                  {member && status && " · "}{status?.words}
+                  {name && <span className="inline-block min-w-[26px] truncate align-bottom" style={{ maxWidth: status ? `calc(100% - ${status.words.length + 1}em)` : "100%" }}>{name}</span>}
+                  {name && status && " · "}{status?.words}
                 </span>
               </span>
               <span role="img" aria-label={facts ? `走到第 ${reached} 步，共 ${facts.steps.length} 步` : "正在读"} className="flex w-[112px] flex-none gap-1">

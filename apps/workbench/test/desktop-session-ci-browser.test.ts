@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
 import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass, gate } from "./desktop-pages-harness";
 import { rowsAt } from "./helpers/text-rows";
+import { itsPlans, plan } from "./desktop-team-plans";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const options = (allowed: boolean) => read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false });
@@ -307,6 +308,24 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const ways = (page: any) => page.getByRole("radiogroup", { name: "怎么发" });
   const way = (page: any, name: string) => ways(page).getByRole("radio", { name, exact: true });
   const kept = async (sent: (name: string) => Promise<any[]>) => (await sent("place.write")).filter(item => item.page === "composer").map(item => item.text);
+
+  await t.test("answered by another company for now: the box says whom where the model stands, and the model again once its own answers", async t => {
+    const planned = (state: "spent" | "in_use", lastAnswerAt: string) => read(itsPlans([plan("claude", [], null, { state, lastAnswerAt })],
+      { answeredBy: [{ sessionId, wanted: "claude", by: "kimi", model: "k", at: at(10) }] }));
+    const { page } = await open(t, dist, { chat: working, clock: at(59), resources: { ...boxed(true), "resource:subscriptions": planned("spent", at(5)) } });
+    const who = page.getByRole("group", { name: "谁在答" }), said = async () => (await who.innerText()).replace(/\s+/g, " ").trim();
+    // The page of one of the team has the same box.
+    await who.getByText("临时用 Kimi").waitFor({ timeout: 5_000 });
+    await enter(page, "核对口径");
+    const model = who.getByText("临时用 Kimi");
+    await model.waitFor({ timeout: 5_000 });
+    assert.equal(await said(), "Claude Code 临时用 Kimi 高");
+    assert.equal(await model.getAttribute("title"), "原来用 示例模型");
+    // It has quota again, and has answered since.
+    await push(page, "resource:subscriptions", planned("in_use", at(20)));
+    await who.getByText("示例模型").waitFor({ timeout: 5_000 });
+    assert.equal(await said(), "Claude Code 示例模型 高");
+  });
 
   await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
     const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
