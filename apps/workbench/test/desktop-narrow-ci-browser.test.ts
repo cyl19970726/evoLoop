@@ -67,6 +67,11 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await words_(page).isVisible(), false);
     const panel = await rect(page.getByRole("tabpanel", { name: "改动" })), under = await rect(box(page));
     assert.ok(panel.y + panel.height <= under.y && panel.width > 400, `${panel.y + panel.height} over ${under.y}, ${panel.width} wide`);
+    // Drawn over the conversation, not only laid there: what a press on its middle reaches is in it.
+    assert.equal(await page.getByRole("tabpanel", { name: "改动" }).evaluate((element: Element) => {
+      const place = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(place.x + place.width / 2, place.y + place.height / 2));
+    }), true, "the tab's content is drawn");
     await box(page).fill("把价钱对齐");
     await box(page).press("Enter");
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });

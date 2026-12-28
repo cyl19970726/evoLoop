@@ -46,4 +46,5 @@ export const tabbed = (sides: Sides): Tabbed | undefined =>
 export const chatArea = (sides: Pick<Sides, "narrow" | "aside">): string => !sides.narrow ? "" : `[anchor-name:--chat-area] pt-[42px]${sides.aside ? " invisible" : ""}`;
 /** The right side narrowed: the row of tabs alone, or with what the tab shows, over that part. */
 export const overChat = (aside: boolean): string =>
-  `absolute bg-background [position-anchor:--chat-area] top-[anchor(top)] right-[anchor(right)] left-[anchor(left)] ${aside ? "bottom-[anchor(bottom)]" : "h-[42px]"}`;
+  // Drawn also while what it is anchored to is not: left to itself, what is anchored to something unseen is not painted either.
+  `absolute bg-background [position-anchor:--chat-area] [position-visibility:always] top-[anchor(top)] right-[anchor(right)] left-[anchor(left)] ${aside ? "bottom-[anchor(bottom)]" : "h-[42px]"}`;
