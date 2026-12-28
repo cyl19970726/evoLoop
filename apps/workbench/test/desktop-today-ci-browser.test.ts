@@ -1523,3 +1523,61 @@ test("today: while the system keychain keeps the client waiting, that is what is
   assert.equal(await corner.count(), 0);
   assert.equal(await again.count(), 1);
 });
+
+test("today: a Session of one's own that is at work is listed under 正在做, and counted apart from the Tasks", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { tasks, resources } = underWay();
+  const own = (n: number, title: string, more: Record<string, unknown> = {}) => ({ projectId: uuid(1), id: uuid(600 + n), seatId: uuid(700 + n), sessionId: uuid(800 + n), sessionKey: `owned:${uuid(800 + n)}`,
+    title, mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null, firstMessage: null,
+    activity: "working", waitingYou: false, changes: null, pullRequest: null, createdAt: at(0), lastAt: at(1), version: 1, ...more });
+  const allowed = read({ allowed: true, reason: null, repositories: [], models: [], terminal: false });
+  const sessions = (...more: unknown[]) => ({ "resource:ownOptions": allowed, "resource:ownSessions": read([own(1, "值日表改两处"), own(2, "停着的", { activity: "idle" }),
+    own(3, "先放下的", { state: "kept" }), ...more]) });
+  const map = (resources["resource:goalMap"] as any).data;
+  const quiet = { "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:goalMap": read({ ...map, tasks: [] }), "resource:team": read({ members: [] }) };
+  // One Task under way and nothing waiting.
+  const one = { ...quiet, "resource:openWork": openWork([tasks[2]!]), "resource:goalMap": read({ ...map, tasks: [map.tasks[2]] }), "resource:team": resources["resource:team"] };
+  const numbers = async (page: any) => (await page.getByRole("status").filter({ hasText: "没有等你的事" }).innerText()).replace(/\s+/g, " ");
+  const rows = async (region: any) => (await region.getByRole("listitem").allInnerTexts()).map((text: string) => text.replace(/\s+/g, " ").trim());
+  const running = (page: any) => page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /运行中/ }).count();
+  const see = async (given: Record<string, unknown>) => { const { page } = await open(t, dist, { clock: at(20), chat: chatOf([], []), resources: given }); await toToday(page); return page; };
+
+  // Only Sessions at work: nothing says that nothing is being done.
+  const only = await see({ ...quiet, ...sessions() });
+  const doing = only.getByRole("region", { name: "正在做" });
+  await doing.getByText("值日表改两处").waitFor({ timeout: 5_000 });
+  assert.deepEqual(await rows(doing), ["值日表改两处 你的会话 · 运行中 19 分钟"]);
+  assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 个会话/);
+  assert.match(await numbers(only), /1 会话运行中/);
+  assert.doesNotMatch(await numbers(only), /在做/);
+  await doing.getByRole("button", { name: /值日表改两处/ }).click();
+  await only.getByRole("heading", { name: "值日表改两处" }).waitFor({ timeout: 5_000 });
+
+  // Beside a Task: each counted as what it is. The number of Sessions is that of the ones the side says are at work; one whose Task is listed
+  // already is not listed twice, and one that waits for an answer is not at work.
+  const both = await see({ ...one, ...sessions(own(4, "这件任务的会话", { work: { taskId: tasks[2]!.id, step: "fixing", failures: 0, why: null, since: null, mergedAt: null, size: null } }),
+    own(5, "等回话的", { waitingYou: true })) });
+  const beside = both.getByRole("region", { name: "正在做" });
+  await beside.getByText("值日表改两处").waitFor({ timeout: 5_000 });
+  assert.equal(await running(both), 2);
+  assert.match(await numbers(both), /1 在做 2 会话运行中/);
+  assert.match(await beside.getByRole("heading").innerText(), /正在做\s*1 件任务，1 个会话/);
+  // The Sessions come after the Tasks.
+  const listed = await rows(beside);
+  assert.deepEqual([listed.length, listed[1]], [2, "值日表改两处 你的会话 · 运行中 19 分钟"]);
+
+  // Somebody of the team at work on no Task is listed as before, and then the heading writes no number.
+  const extra = { id: "m2", name: "整理", roleId: uuid(101), chat: { sessionKey: `owned:${uuid(202)}` }, sessionId: uuid(202), state: "working", sessionIds: [uuid(202)] };
+  const crowd = await see({ ...one, ...sessions(), "resource:team": read({ members: [...(resources["resource:team"] as any).data.members, extra] }) });
+  const all = crowd.getByRole("region", { name: "正在做" });
+  await all.getByText("值日表改两处").waitFor({ timeout: 5_000 });
+  await all.getByText("整理", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await all.getByRole("listitem").count(), 3);
+  assert.doesNotMatch(await all.getByRole("heading").innerText(), /件|个会话/);
+
+  // The list of Sessions not read: how many run is not known, and nothing is said of it, nor that nothing is being done.
+  const unread = await see({ ...quiet, "resource:ownOptions": allowed, "resource:ownSessions": { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } });
+  await unread.getByRole("status").filter({ hasText: "没有等你的事" }).waitFor({ timeout: 5_000 });
+  assert.doesNotMatch(await numbers(unread), /在做|会话运行中/);
+});

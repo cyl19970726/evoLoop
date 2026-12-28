@@ -1206,6 +1206,31 @@ test("an agent's page opens its right half: what it changed and what it serves",
   const changed = (page: any) => page.locator('[data-group="src/money.js"]', { hasText: "const shown = format(amount);" });
   const to = (page: any, name: string) => page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: new RegExp(name) }).click();
 
+  await t.test("the line of the check says one of four things, and shows what was run when pressed", async t => {
+    const command = "node --import tsx --test --test-name-pattern='the manual can be read without the source checkout' apps/coordinator/test/task-methods.test.ts";
+    const cases = [[{ passed: true, staleSinceChange: false }, "检查通过", true], [{ passed: false, staleSinceChange: false }, "检查没过", true],
+      [{ passed: null, staleSinceChange: false }, "看不出过没过", true], [{ passed: true, staleSinceChange: true }, "没跑检查", false], [null, "没跑检查", false]] as const;
+    for (const [check, said, opens] of cases) {
+      const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下")], [turn()]), resources, sceneReads: { ...sceneReads,
+        processes: { ...sceneReads.processes, check: check && { command, ...check } } } });
+      await page.getByRole("button", { name: "打开右边" }).click();
+      await side(page).getByText(said, { exact: true }).waitFor({ timeout: 5_000 });
+      // Nothing of the command until it is asked for.
+      assert.equal(await side(page).getByText(command).count(), 0, said);
+      const line = side(page).getByRole("button", { name: said, exact: true });
+      assert.equal(await line.count(), opens ? 1 : 0, said);
+      if (!opens) continue;
+      await page.setViewportSize({ width: 760, height: 800 });
+      const [region, words_] = [await side(page).boundingBox(), await line.boundingBox()];
+      assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width, `${said} whole`);
+      assert.equal(await line.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), true, `${said} not cut`);
+      await line.click();
+      await side(page).getByText(command, { exact: true }).waitFor({ timeout: 5_000 });
+      await line.click();
+      await side(page).getByText(command, { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    }
+  });
+
   await t.test("closed to begin with; opened it has the preview, the changes and the files, and nothing that writes", async t => {
     const { page, sent } = await opened();
     assert.equal(await side(page).count(), 0);
