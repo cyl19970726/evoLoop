@@ -401,6 +401,8 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
 
+**停服务的时候，排着的话留在队里。** 一收到停止，消息泵就不再开始新的一轮：还没占下的（`queued`）原样留着，不写原因，服务回来照顺序送。已经占下、还没发给引擎的那一句（通常不到一秒的空当）退不回队里：引擎关了还没送出去的，记成 `failed`，原因写 `not sent`，要再说一遍。发布先排空，等手上的都收尾才停，碰不到这个空当。
+
 ### 步骤怎样实时显示
 
 会话时间线在不改变既有字段的前提下增加了可选字段（工作台可忽略）：
