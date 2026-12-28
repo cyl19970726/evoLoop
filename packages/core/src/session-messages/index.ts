@@ -125,7 +125,8 @@ export async function applySessionMessage(tx:Transaction,principal:Principal,com
     }
     if(command.replyToMessageId){
       const prior=required(await store.getSessionMessage(command.replyToMessageId),'reply target');
-      if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH','reply target has another recipient');
+      if(!sameTarget(prior.target,command.target))throw new DomainError('REPLY_TARGET_MISMATCH',
+        `消息没发出：引用的那条（${prior.id}）不是发给这个会话的。--reply-to（replyToMessageId）只能写先前发给同一个会话的消息：对方发来的不能写，发给别的会话的也不能写，同一个岗位换过会话也算别的。去掉 --reply-to，再发一次；要说清回的是哪条，把它的编号写进正文。`);
     }
     const { reviewNominatorClass, notices } = written ? await postedNomination(principal, command, classifyNominator) : {};
     const item:SessionMessageRecord={projectId:command.projectId,id:command.messageId,operationId:command.operationId,
