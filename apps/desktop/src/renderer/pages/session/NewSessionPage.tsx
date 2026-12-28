@@ -142,7 +142,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span><HowHard effort={effort} /></>}>
+          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
             <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
