@@ -331,7 +331,7 @@ export const requestSchemas = {
   /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
   "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
   "preview.hide": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath, /** The client asks by itself. */ keep: z.boolean().optional() }),
   /** Whether it answers with a web page: asked before the preview opens by itself. */
   "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),

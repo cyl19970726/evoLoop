@@ -1,0 +1,65 @@
+/**
+ * When a Turn that changed files is over, so that a page the preview loaded before the change is read again (scene/stale.ts). Every time here is of
+ * this computer's clock, by when the change was first seen: the preview's own times are, and the service's are not compared with them.
+ */
+
+/** `at`: when the last change of the Turn was seen. `since`: when the Turn was first seen: what the person did in the page from then on is theirs. */
+export interface Edited { at: number; since: number }
+/** `changed`: the Turn's own record counts files. */
+export interface TurnSeen { id: string; startedAt: string | null; running: boolean; changed: boolean }
+/** `edits`: a step that changes files. `command`: a command, which may have. */
+export interface StepSeen { id: string; turnId: string; edits: boolean; command: boolean }
+
+export interface Watch {
+  /** Turns not over yet, and what was seen of each. */
+  open: Map<string, { since: number; at: number | null; command: boolean }>;
+  /** Turns dealt with: theirs is not looked at again. */
+  over: Set<string>;
+  /** Steps whose change was counted. */
+  counted: Set<string>;
+  /** When the latest Turn known began: one that began earlier and turns up is history read in. */
+  newest: string;
+  /** Turns the service is being asked about, and when each was first seen. */
+  asked: Map<string, number>;
+  edited: Edited | null;
+}
+
+const latest = (turns: readonly TurnSeen[], than: string): string => turns.reduce((best, turn) => (turn.startedAt ?? "") > best ? turn.startedAt! : best, than);
+
+/** What had ended when the session was first looked at is no change: a page loaded from now on shows it. */
+export function firstWatch(turns: readonly TurnSeen[], steps: readonly StepSeen[], now: number): Watch {
+  const kept: Watch = { open: new Map(), over: new Set(turns.filter(turn => !turn.running).map(turn => turn.id)), counted: new Set(),
+    newest: latest(turns, ""), asked: new Map(), edited: null };
+  watch(kept, turns, steps, now);
+  return kept;
+}
+
+/** Takes in what the conversation holds now. Answers the Turns that ended with only commands run: what they changed is for the service to say. */
+export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly StepSeen[], now: number): string[] {
+  for (const turn of turns) {
+    if (!kept.over.has(turn.id) && !kept.open.has(turn.id) && (turn.running || (turn.startedAt ?? "") > kept.newest)) kept.open.set(turn.id, { since: now, at: null, command: false });
+  }
+  for (const step of steps) {
+    const open = kept.open.get(step.turnId);
+    if (!open) continue;
+    if (step.command) open.command = true;
+    if (step.edits && !kept.counted.has(step.id)) { kept.counted.add(step.id); open.at = now; }
+  }
+  const ask: string[] = [];
+  for (const turn of turns) {
+    const open = kept.open.get(turn.id);
+    if (!open || turn.running) continue;
+    kept.open.delete(turn.id);
+    kept.over.add(turn.id);
+    if (open.at !== null || turn.changed) kept.edited = { at: open.at ?? now, since: open.since };
+    else if (open.command) { kept.asked.set(turn.id, open.since); ask.push(turn.id); }
+  }
+  kept.newest = latest(turns, kept.newest);
+  return ask;
+}
+
+/** The service says a Turn asked about changed files. */
+export function changedBy(kept: Watch, turnId: string, now: number): void {
+  const since = kept.asked.get(turnId);
+  if (since !== undefined) kept.edited = { at: now, since };
+}

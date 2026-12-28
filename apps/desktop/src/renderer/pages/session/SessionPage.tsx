@@ -24,6 +24,7 @@ import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
+import { useEdited } from "./useEdited";
 import { useOpensPreview } from "./useOpens";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
@@ -45,7 +46,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
-  const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
+  const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
   const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles }), [session.id, session.sessionId, session.activity, session.troubles]);
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
@@ -53,12 +54,13 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  const edited = useEdited(session, chat);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
   const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
-    open: next => { setAddress(next); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
+    open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
   const { touched, chose } = opens;
   /** The person turns to a tab, by its own button or by what they pressed in the chat. */
   const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); change({ ...more, tab: to }); }, [tab, touched, change]);
@@ -133,7 +135,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} chose={chose} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changedBy, firstWatch, watch, type StepSeen, type TurnSeen } from "../src/renderer/pages/session/edited";
 import { stale } from "../src/renderer/pages/scene/stale";
+import { alreadyThere, byHand, noPreview } from "../src/shared/preview";
 
 const turn = (id: string, running: boolean, more: Partial<TurnSeen> = {}): TurnSeen => ({ id, startedAt: `2026-01-0${id.slice(1)}`, running, changed: false, ...more });
 const edit = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: true, command: false });
@@ -65,4 +66,18 @@ test("a page somebody is at is not read again: it is marked, and stays marked", 
   assert.equal(stale(edited, { ...page, usedAt: 120 }, false, fresh()), "reload", "before the Turn");
   assert.equal(stale(edited, page, false, { reloaded: null, marked: 200 }), "mark", "let go of since: still theirs to read again");
   assert.equal(stale(edited, { ...page, loadedAt: 250 }, false, { reloaded: null, marked: 200 }), null, "read again by hand");
+});
+
+test("a click or typing in the view is the person's, the pointer going over it is not", () => {
+  for (const type of ["mouseDown", "keyDown", "rawKeyDown", "touchStart", "gestureTap"]) assert.ok(byHand(type), type);
+  for (const type of ["mouseMove", "mouseWheel", "mouseEnter", "gestureScrollUpdate", "mouseUp"]) assert.ok(!byHand(type), type);
+});
+
+test("the page asked for by the client itself is left where it is already there", () => {
+  const shown = { ...noPreview, port: 3000, path: "/shop" };
+  assert.ok(alreadyThere(shown, 3000, "/shop"));
+  assert.ok(alreadyThere({ ...shown, state: "loading" }, 3000, "/shop"));
+  assert.ok(!alreadyThere(shown, 3000, "/"));
+  assert.ok(!alreadyThere(shown, 3001, "/shop"));
+  assert.ok(!alreadyThere({ ...shown, state: "failed" }, 3000, "/shop"), "one that did not come is asked for again");
 });
