@@ -10,7 +10,7 @@ test("while it is being prepared, what keeps its Session from being made is said
     state: "preparing", problem: null, prepared: true, firstMessageId: "first", owner: "me", removing: false, pullRequest: null, version: 1, createdAt: "2026-10-20T00:00:00.000Z", lastAt: "2026-10-20T00:00:00.000Z" } as unknown as OwnSessionRecord;
   let why: string | null = "Claude Code 2.1.318 太旧。";
   const asked: string[][] = [];
-  const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { activity: async () => "idle", waiting: async () => false, lastSaid: async () => null } }) },
+  const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { modelNow: async () => null, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null } }) },
     notCreatedYet: (...of: string[]) => { asked.push(of); return why; } } as unknown as OwnSessionServiceDeps);
   const problem = async (over: Partial<OwnSessionRecord> = {}) => (await (service as unknown as { view(record: OwnSessionRecord): Promise<OwnSession> }).view({ ...record, ...over })).problem;
   assert.equal(await problem(), why); assert.deepEqual(asked, [["p", "s"]]);
@@ -28,7 +28,7 @@ test("open, and what was said first has not begun: it is starting and not idle, 
   /** `queued`: what is saved of the words once they are with the Session. `begun`: a Turn was started for them, whatever became of it. */
   const activity = async (first: First | null, queued: { state: string; blockedReason: string | null } | null = null, begun = false, activity = "idle", over: Partial<OwnSessionRecord> = {}) => {
     const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({
-      ownSessions: { activity: async () => activity, waiting: async () => false, lastSaid: async () => null },
+      ownSessions: { modelNow: async () => null, activity: async () => activity, waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null },
       seats: { message: async (id: string) => id === "first" && first ? { messageId: id, content: "x", held: null, delivery: null, sessionMessageId: first.state === "sent" ? "queued" : null, ...first } : null },
       sessionMessages: { getSessionMessage: async (id: string) => id === "queued" && queued ? { id, ...queued } : null, getSessionMessageProcessing: async () => begun ? { state: "completed" } : null } }) } } as unknown as OwnSessionServiceDeps);
     return (await (service as unknown as { view(record: OwnSessionRecord): Promise<OwnSession> }).view({ ...record, ...over })).activity;

@@ -30,7 +30,7 @@ function session(problem: string | null, pullRequest: ReturnType<typeof pull> | 
   let row = { projectId: "project", id: `own-${made}`, sessionId: `session-${made}`, mode: "branch_new", repository: { id: "app", name: "app", path: cwd }, branch: "work", cwd, state: "open", removing: false,
     problem, pullRequest, pullRequestMessageId: null, version: 1, lastAt: new Date(clock).toISOString() }, turn = 0, now = pullRequest?.state ?? "open";
   // As the two queries of the store choose them.
-  const store = { get: async () => row, unreadable: async () => ({ stuck: false }), following: async () => row.pullRequest?.state === "open" ? [row] : [],
+  const store = { get: async () => row, modelNow: async () => null, unreadable: async () => ({ stuck: false }), following: async () => row.pullRequest?.state === "open" ? [row] : [],
     unrecorded: async () => row.pullRequest?.state !== "open" || row.problem ? [{ record: row, turn: `turn-${turn}` }] : [],
     update: async (value: typeof row) => { if (value.version !== row.version + 1) return false; row = value; return true; } };
   // What it was asked for has been worked on.

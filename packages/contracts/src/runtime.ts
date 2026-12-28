@@ -318,6 +318,12 @@ export interface RuntimeTurnFailure {
   summary: string;
 }
 
+/**
+ * `summary` of a `quota_exhausted` failure that came while the engine had the conversation summed up. In the first Turn with another model that is the work of
+ * the one before it: that one's quota is spent then, and the new one has done nothing yet.
+ */
+export const QUOTA_SPENT_SUMMING_UP = "Model provider quota or balance exhausted while the conversation was being summed up";
+
 /** Outcome of one smallest request to a provider outside every Session: it answered, it refused (why), or the try itself did not finish. */
 export type ProviderProbeResult = { outcome: "passed" } | { outcome: "refused"; failure: RuntimeTurnFailure } | { outcome: "error"; detail: string };
 
@@ -423,7 +429,8 @@ export interface RuntimeApprovalRequest {
 export interface RuntimeModelList {
   status: "available" | "empty" | "unavailable";
   models: string[];
-  options: Array<{ model: string; supportedReasoningEfforts: string[]; defaultReasoningEffort: string | null; /** The catalog's display name for the model, when it gives one. */ displayName?: string | null }>;
+  options: Array<{ model: string; supportedReasoningEfforts: string[]; defaultReasoningEffort: string | null; /** The catalog's display name for the model, when it gives one. */ displayName?: string | null;
+    /** The full name of the model `model` stands for, where that is a short one. */ resolvedModel?: string }>;
   error: string | null;
   observedAtUtc: string;
 }
