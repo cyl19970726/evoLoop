@@ -7,5 +7,5 @@ export function Face({ id, name, size = "row" }: { id: string; name: string; siz
   return <span aria-hidden="true" style={{ color: `var(--role-${colour})` }} className={`flex flex-none items-center justify-center border border-line-strong bg-selected font-semibold ${sizes[size]}`}>{[...name][0]}</span>;
 }
 
-export interface Who { id: string; /** Null: not known who. */ name: string | null; /** `它` is for an agent: what a person is called by is not known. */ it: string }
-export const Named = ({ who: { id, name } }: { who: Who }) => <span className="flex min-w-0 items-center gap-2">{name && <Face id={id} name={name} size="small" />}<span className="truncate" title={name ?? undefined}>{name ?? "没认出是谁"}</span></span>;
+export interface Who { id: string; /** Null: not known who. */ name: string | null; /** `它` is for an agent: what a person is called by is not known. */ it: string; /** Which one of those that go by that name. */ which?: string }
+export const Named = ({ who: { id, name, which } }: { who: Who }) => <span className="flex min-w-0 items-center gap-2">{name && <Face id={id} name={name} size="small" />}<span className="truncate" title={which ?? name ?? undefined}>{name ?? "没认出是谁"}</span></span>;

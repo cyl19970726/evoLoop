@@ -23,7 +23,7 @@ export const waitedMs = (item: Item, long: boolean, now: number): number | null 
 export function longWords(item: Item, words: string, ms: number | null, day: { whole: boolean } | null): string {
   // It is to be made again; for how long who has it stands still is said where that is said.
   if (words === sentBack && !item.going) return item.stop || ms === null ? words : `${words}，${/^\d/.test(waitedFor(ms)) ? "等了 " : "等了"}${waitedFor(ms)}`;
-  if (item.stop && item.back) return words;
+  if (item.stop && item.back || item.halted) return words;
   if (item.going && !item.stop && item.waits !== "work") return item.byTurns && !item.back && day && !day.whole ? "" : words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
   if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
@@ -54,6 +54,7 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
   const { waits, task } = item, it = to?.it ?? "对方";
   // What was sent back is to be made again, whether who has it goes on or stands still: that they do is said beside their name.
   if (item.stop && !item.back) return stopWords(item.stop.cause);
+  if (item.halted) return stopWords(null);
   if (item.yours) return item.asked ? "等你定" : item.step === "试" ? "等你试" : waits === "use" ? "等你去用" : "等你定";
   if (task) {
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";

@@ -4,7 +4,7 @@ import type { TaskProposal } from "@evoloop/contracts/workflow";
 import type { FixedDocumentSummary } from "./materials.js";
 import { PreflightError } from "./preflight-report.js";
 import { parseQueueHandoff } from "@evoloop/contracts/runtime-handoff";
-import { prototypePageLines, taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
+import { methodReadCommand, prototypePageLines, taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { partsToHandIn } from "@evoloop/core/task-parts";
 import { partTitle, partWords } from "@evoloop/contracts/task-parts";
 
@@ -36,9 +36,9 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
   documents: FixedDocumentSummary[], cliBootstrap: CliBootstrap | null = null,
   roleContext: RoleContextReference | null = null, acceptancePolicy: TaskProposal | null = null,
   taskMethod: TaskMethodForHandoff | null = null, prototypePage: TaskMethodForHandoff | null = null) {
-  // The method travels with the Task, not with the Role: the executor reads it through its own Role's fixed-skill route.
-  const readOf = (page: TaskMethodForHandoff | null) => page?.state === "skill" && roleContext && cliBootstrap
-    ? `${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${page.method.name}?commit=${page.method.commit}&hash=${page.method.contentHash}'` : null;
+  // The method travels with the Task, not with the Role: the executor reads it through its own Role's fixed-skill route, or as the document it is.
+  const readOf = (page: TaskMethodForHandoff | null) => { const read = page && cliBootstrap ? methodReadCommand(page, run.projectId, roleContext?.roleId ?? null) : null;
+    return read ? `${cliBootstrap!.command} ${read}` : null; };
   const methodRead = readOf(taskMethod), prototypeRead = readOf(prototypePage);
   const methodText = taskMethod ? taskMethodLines(taskMethod, "executor", methodRead) : null;
   const prototypeText = prototypePage ? prototypePageLines(prototypePage, "executor", prototypeRead) : null;
