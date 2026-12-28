@@ -33,7 +33,7 @@ import { saidGoOn } from "./goOn";
 import { planOf } from "./plan";
 import { triesAt } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
-import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping, type Pressed } from "./stoppedWork";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopped, whileStopping, type Pressed } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
@@ -183,10 +183,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
   const pressed = useRef<Pressed | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
-  if (stopping.phase === "ready") pressed.current = null; else pressed.current ??= { waited: new Set(waitingOwn), run: false };
+  if (stopping.phase !== "ready") pressed.current ??= { waited: new Set(waitingOwn.map(item => item.id)), run: false };
+  // Its Turn is over, and what the service says of the stop is read a moment later: until then the line stays as it was.
+  else if (!failure || !byYou.has(failure.turn.id) || hold && hold.state !== "unread") pressed.current = null;
   // That it is a Task's run can be read a moment after the press.
   if (pressed.current && running?.origin?.kind === "run") pressed.current.run = true;
-  const halting = pressed.current && whileStopping(pressed.current, waitingOwn);
+  const halting = pressed.current ? whileStopping(pressed.current, waitingOwn) : busy ? null : whileStopped(hold, waitingOwn);
   // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
   // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);

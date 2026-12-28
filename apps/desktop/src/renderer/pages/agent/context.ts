@@ -22,7 +22,7 @@ export interface ChatActions {
   boxed: boolean;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;
-  /** Stop was pressed and its Turn has not ended: what the line of a message that waits says until then. */
+  /** It is being stopped, or was and stands: what the line of a message that waits says until it goes on. Null: its place in line. */
   halting: string | null;
   /** The message sent again by itself, of which the card under it says when and why; null: none. */
   told: string | null;

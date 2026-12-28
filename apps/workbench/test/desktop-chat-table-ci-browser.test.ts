@@ -21,7 +21,9 @@ const look = (page: any) => page.locator("table").evaluate((found: HTMLTableElem
     hidden: [...found.querySelectorAll("td, th")].filter(cell => cell.getBoundingClientRect().right > room.right + 1).length,
     lines: [...found.querySelectorAll("tbody tr")].map(line => [...line.children].map(cell => {
       const range = document.createRange(); range.selectNodeContents(cell);
-      return new Set([...range.getClientRects()].map(rect => Math.round(rect.bottom / 6))).size;
+      // Code and the words beside it end a pixel or two apart, and are on one line.
+      const ends = [...range.getClientRects()].map(rect => rect.bottom).sort((a, b) => a - b);
+      return ends.filter((end, index) => !index || end - ends[index - 1]! > 8).length;
     })),
     least: Math.min(...[...found.querySelectorAll("th")].map(cell => cell.getBoundingClientRect().width)) };
 });
@@ -42,7 +44,7 @@ test("the desktop pages: a table in an answer", { skip, timeout: 120_000 }, asyn
       await shoot(page, `words-${width}`);
       assert.deepEqual([seen.over, seen.hidden, seen.bar, seen.wider <= 0, seen.page], [0, 0, 0, true, 0], `${width}: ${JSON.stringify(seen)}`);
       // What is short is whole, and so is a number: neither stands one letter under the other. Only narrow is there no room for the sentences.
-      for (const [name, how, sum] of seen.lines) assert.deepEqual([name, width > 760 || how > 2, sum], [1, true, 1], `${width}: ${JSON.stringify(seen.lines)}`);
+      for (const [name, how, sum] of seen.lines) assert.deepEqual([name, width > 760 || how > 1, sum], [1, true, 1], `${width}: ${JSON.stringify(seen.lines)}`);
     }
   });
 

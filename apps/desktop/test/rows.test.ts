@@ -5,7 +5,7 @@ import type { ChatSegment } from "../src/shared/bridge";
 import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
-import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopped, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -374,8 +374,8 @@ test("words the model had no room for: one card under them, which try it was and
 test("while it is being stopped: words from before the press wait for others of the person's, and with those all go", () => {
   const me = "me", pending = (id: string, by = me) => ({ ...said(`message:${id}`, 5, "input", "话"), turnId: null, state: "pending", author: { kind: "actor", id: by, label: by } }) as unknown as WorkspaceEntry;
   const rowsOf = (entries: WorkspaceEntry[]) => rowBuilder()([segment(entries)], closed, [], true);
-  const sent = (messageId: string, state: string, other = false) => ({ messageId, state, other });
-  const waited = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me));
+  const sent = (messageId: string, state: string, other = false) => ({ messageId, state, other, createdAt: at(6) });
+  const waited = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me).map(item => item.id));
   assert.deepEqual([...waited], ["a", "b"]);
   const says = (entries: WorkspaceEntry[], outgoing: Array<ReturnType<typeof sent>>, run = false) => whileStopping({ waited, run }, ownWaiting(rowsOf(entries), outgoing, me));
   assert.equal(says([pending("a")], [sent("b", "waiting")]), "先排着，你再说一句就送");
@@ -387,6 +387,22 @@ test("while it is being stopped: words from before the press wait for others of 
   assert.equal(says([pending("a"), pending("c")], []), "停好就送");
   // A Task's run: no words let that go on, said before or after.
   for (const entries of [[pending("a")], [pending("a"), pending("c")]]) assert.equal(says(entries, [], true), "先排着，等它接着做了才送");
+});
+
+test("once it stands, what waits says what sets it going, by what the service says of the stop; and no more once that was said", () => {
+  const says = (hold: Partial<Parameters<typeof whileStopped>[0]>, ...waiting: Array<string | null>) => whileStopped({ state: "ready", since: at(10), runStopped: false, ...hold }, waiting.map((time, index) => ({ id: `${index}`, at: time })));
+  assert.equal(whileStopped(null, []), null);
+  assert.equal(says({ state: "words" }, at(5), at(9)), "先排着，你再说一句就送");
+  // Said since the stop, on its way or taken already: that is what lets it go on. When it was said, or since when it stands, is not always known.
+  assert.equal(says({ state: "words" }, at(5), at(11)), null);
+  assert.equal(says({ state: "words" }, null), "先排着，你再说一句就送");
+  assert.equal(says({ state: "words", since: null }, at(11)), "先排着，你再说一句就送");
+  // A Task's run waits for the button, whatever is said and whoever may press it.
+  for (const state of ["ready", "unpermitted", "unreleasable", "outdated"] as const) assert.equal(says({ state, runStopped: true }, at(5), at(11)), "先排着，等它接着做了才送", state);
+  // Going on again, or held by something else as well, which says why itself.
+  for (const state of ["released", "resuming", "provider", "stuck", "unread"] as const) assert.equal(says({ state, runStopped: true }, at(5)), null, state);
+  // Nobody stopped it: it broke, and the line says why it waits.
+  for (const state of ["ready", "unpermitted", "unreleasable"] as const) assert.equal(says({ state }, at(5)), null, state);
 });
 
 test("the step it stopped at may be half done: left open, or a command ended from outside; not one that ended, nor one it had gone on from. What a button said is no name for the work", () => {
