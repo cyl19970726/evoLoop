@@ -5,6 +5,15 @@ import type { OwnSessionModel } from "@evoloop/contracts/own-sessions";
 import { Bars, EngineMark } from "./Answering";
 import { effortSaid, engineNames, type Engine } from "./who";
 
+/** What the service says of how hard a model can think. An older one says nothing. */
+type Depths = { efforts?: readonly string[]; defaultEffort?: string };
+
+/** The steps this model takes, and the one in use: the one picked where the model takes it, otherwise its own; null where neither is known. */
+export function depthOf(model: OwnSessionModel | null, picked: string | null): { efforts: readonly string[]; effort: string | null } {
+  const { efforts = [], defaultEffort } = (model ?? {}) as Depths;
+  return { efforts, effort: [picked, defaultEffort].find(effort => !!effort && efforts.includes(effort)) ?? null };
+}
+
 /** The models under whose engine they run: what is picked is who does the work. */
 export function Models({ models, chosen, onSelect }: { models: readonly OwnSessionModel[]; chosen: string; onSelect: (model: string) => void }) {
   const groups = (Object.keys(engineNames) as Engine[]).map(engine => ({ engine, models: models.filter(item => item.runtime === engine) })).filter(group => group.models.length);

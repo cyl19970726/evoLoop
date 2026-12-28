@@ -6,11 +6,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { OwnSessionCreateRequest, OwnSessionMode } from "@evoloop/contracts/own-sessions";
 import { ask, useSpace } from "../../data/hooks";
 
-export type Body = Omit<OwnSessionCreateRequest, "operationId" | "id" | "messageId">;
+/** `effort`: how hard to think, sent only where the service listed the steps (an older one lists none, and takes none). */
+export type Body = Omit<OwnSessionCreateRequest, "operationId" | "id" | "messageId"> & { effort?: string };
 export interface Sent { ids: Pick<OwnSessionCreateRequest, "operationId" | "id" | "messageId">; body: Body }
-export interface Choices { mode: OwnSessionMode; repositoryId: string | null; branch: string | null; model: string | null; sent: Sent | null }
+export interface Choices { mode: OwnSessionMode; repositoryId: string | null; branch: string | null; model: string | null; effort: string | null; sent: Sent | null }
 
-const unused: Choices = { mode: "branch_new", repositoryId: null, branch: null, model: null, sent: null };
+const unused: Choices = { mode: "branch_new", repositoryId: null, branch: null, model: null, effort: null, sent: null };
 const modes: readonly OwnSessionMode[] = ["branch_new", "branch_existing", "look", "talk"];
 const window_ = new Map<string, Choices>();
 
@@ -20,7 +21,7 @@ function reread(text: string | null): Choices {
     const kept = JSON.parse(text ?? "") as Partial<Choices>;
     const word = (value: unknown) => typeof value === "string" ? value : null;
     const sent = kept.sent && typeof kept.sent.ids?.id === "string" && typeof kept.sent.body?.text === "string" ? kept.sent : null;
-    return { mode: kept.mode && modes.includes(kept.mode) ? kept.mode : unused.mode, repositoryId: word(kept.repositoryId), branch: word(kept.branch), model: word(kept.model), sent };
+    return { mode: kept.mode && modes.includes(kept.mode) ? kept.mode : unused.mode, repositoryId: word(kept.repositoryId), branch: word(kept.branch), model: word(kept.model), effort: word(kept.effort), sent };
   } catch { return unused; }
 }
 
