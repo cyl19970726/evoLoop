@@ -179,6 +179,8 @@ function turn(message) {
     ran("silent", "exit 7", "Exit code 7", true, "Error: Exit code 7");
     ran("nothing", "echo a | grep b", "(Bash completed with no output)", false, plain("", { returnCodeInterpretation: "No matches found" }));
     ran("refused", "sleep 600", "<tool_use_error>Blocked: sleep 600</tool_use_error>", true, "Error: Blocked: sleep 600");
+    ran("denied", "npm test -- denied", "Permission to use Bash with command npm test -- denied has been denied.", true, "Error: Permission to use Bash");
+    ran("hooked", "npm test -- hooked", "PreToolUse:Bash hook error: [hook.sh]: API_KEY=abc not this one", true, "Error: PreToolUse:Bash hook error");
     ran("stopped", "npm run build", "The user doesn't want to proceed with this tool use. STOP what you are doing.", true, "User rejected tool use");
     ran("picture", "cat a.png", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], false, plain("data:image/png;base64,AAAA", { isImage: true }));
     ran("long", `cat > a.txt <<'END'\n${"x".repeat(20_000)}\nEND\nwc -c a.txt`, "cut by the program", false, plain(`first line\n${"长".repeat(9_000)}\nlast line`));
@@ -192,6 +194,8 @@ function turn(message) {
     ran("more-of-it", "npm run many", middle(`first line\n${"a".repeat(5_000)}`, `ne 7\n${"b".repeat(5_000)}\nline 31`, 20_011), true, "Error");
     // About 34,000 bytes, of which only the middle is Chinese; and about 20,000, whose end is there.
     ran("chinese-middle", "npm run mid", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}at step195 (src/list.ts:295:17) e`, 8_000), true, "Error");
+    ran("half-quoted", "npm run half", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}PASSWORD="correct horse batt`, 8_000), true, "Error");
+    ran("half-key", "npm run key", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}key sk-proj-AbC`, 8_000), true, "Error");
     ran("with-ticks", "npm run ticks", middle(`first line\n${"✓ a\n".repeat(1_250)}`, `rt9\n${"✓ b\n".repeat(1_250)}Tests: 3 failed`, 5_000), true, "Error");
     ran("one-line", "npm run one", middle(`first line\n${"a ".repeat(2_500)}API_KEY=se`, "cretsecret".repeat(500), 500), true, "Error");
     ran("chinese", "npm run zh", `Exit code 1\n${"长".repeat(10_000)}`, true, "Error");

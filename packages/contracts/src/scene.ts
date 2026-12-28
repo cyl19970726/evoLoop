@@ -77,7 +77,7 @@ export interface SceneCommand {
 }
 /** `terminal`: started from the owner's terminal, so not one of the agent's. */
 export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
-/** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
+/** The latest command that looks like a check and is over. Read from its exit code, never counted or guessed. */
 export interface SceneCheck {
   command: string;
   /** Null when the exit code is not the check's own (piped on, or `|| true`), or how it ended is not known. */

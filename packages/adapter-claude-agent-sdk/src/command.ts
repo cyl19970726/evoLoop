@@ -48,13 +48,14 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 /**
  * What a command that failed said. Claude Code keeps the first 30,000 bytes of it, then cuts the middle out of those, and names no file with the whole;
  * so where there was about that much, what comes last here may not be its end. The missing piece is counted in characters, of one to three bytes: with
- * three it may have been that much, and that is said; with one it surely was, and then the last line is there only in part.
+ * three it may have been that much, and that is said; with one it surely was, and then the last line is there only in part, and goes. It also goes where
+ * it may have been and ends in what may be half a credential.
  */
 function ofFailure(said: string): string | Parts {
   const cut = said.length >= 10_000 ? /\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n/.exec(said) : null;
   const first = cut ? said.slice(0, cut.index) : said, last = cut ? fromWholeLine(said.slice(cut.index + cut[0].length)) : said;
   const kept = Buffer.byteLength(said), gone = cut ? Number(cut[1]) : 0, more = kept + gone * 3 >= 29_000;
-  return cut || more ? { first: toWholeLine(first) || first, last: kept + gone >= 29_000 ? toWholeLine(last) : last, more } : said;
+  return cut || more ? { first: toWholeLine(first) || first, last: kept + gone >= 29_000 || more && /(?:\bsk-[\w-]*|=(?:"[^"\n]*|'[^'\n]*))$/.test(last) ? toWholeLine(last) : last, more } : said;
 }
 
 /**
@@ -67,9 +68,10 @@ export async function endOf(block: { is_error?: unknown; content?: unknown }, re
   if (block.is_error === true) {
     const code = /^Exit code (\d{1,3})(?:\n|$)/.exec(text), refused = /^<tool_use_error>([\s\S]*?)(?:<\/tool_use_error>)?$/.exec(text);
     if (code) return { state: "failed", exitCode: Number(code[1]), ...keptOutput(ofFailure(text.slice(code[0].length)), words) };
-    // Without a code it is Claude Code that speaks, not the command. What it tells the model when the owner pressed stop is of no use to a person.
+    // Without a code it is Claude Code that speaks, not the command: a rule, a hook or Claude Code itself kept it from running. Or the owner pressed
+    // stop, and what it then tells the model is of no use to a person.
     if (/^(?:The user doesn't want to |\[Request interrupted by user)/.test(text)) return { state: "interrupted", exitCode: null, output: null };
-    return { state: refused ? "declined" : "failed", exitCode: null, output: null, error: firstOf(words.redact(refused?.[1] ?? text), OUTPUT_HEAD_BYTES) };
+    return { state: "declined", exitCode: null, output: null, error: firstOf(words.redact(refused?.[1] ?? text), OUTPUT_HEAD_BYTES) };
   }
   const own = reported !== null && typeof reported === "object" ? reported as { stdout?: unknown; stderr?: unknown; interrupted?: unknown; isImage?: unknown; backgroundTaskId?: unknown; returnCodeInterpretation?: unknown; persistedOutputPath?: unknown } : null;
   const told = own?.isImage === true ? "" : own ? [own.stdout, own.stderr].filter(part => typeof part === "string" && part).join("\n") : text;

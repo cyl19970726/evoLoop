@@ -251,6 +251,18 @@ test("a check nobody knows the end of is the latest one all the same: what an ea
   w.said("item/completed", id, { id: "f", type: "commandExecution", command: "npm test", cwd: w.wt, status: "failed", exitCode: 1 }, own); await settled(); assert.equal(await passed(), false, "told late");
   await good("g"); w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), true, "nothing was left open");
 });
+test("one left running from before the latest check says nothing over it", async t => {
+  const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; return [command, passed]; };
+  const run = (turnId: string, item: string, command: string, end?: { status: string; exitCode: number | null }, begun = true) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
+    if (begun) w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
+  const over = (turnId: string) => w.state.scene.onTurn(projectId, own, turnId, false), stopped = { status: "interrupted", exitCode: null };
+  run("t1", "serve", "npm run build && npm run preview"); run("t1", "test", "npm test", { status: "failed", exitCode: 4 }); over("t1"); assert.deepEqual(await check(), ["npm test", false], "its Turn is over");
+  run("t2", "serve2", "npm run build && npm run preview"); run("t2", "test2", "npm test", { status: "completed", exitCode: 0 }); run("t2", "serve2", "npm run build && npm run preview", stopped, false); assert.deepEqual(await check(), ["npm test", true], "it was stopped");
+  run("t3", "serve3", "npm run build && npm run preview"); over("t3"); assert.deepEqual(await check(), ["npm run build", null], "it is the latest");
+  run("t4", "test4", "npm test", { status: "failed", exitCode: 1 }); run("t3", "serve3", "npm run build && npm run preview", stopped, false); assert.deepEqual(await check(), ["npm test", false], "it is told of a Turn later");
+  run("t5", "test5", "npm test", { status: "completed", exitCode: 0 }); run("t5", "lint5", "npm run lint"); over("t5"); assert.deepEqual(await check(), ["npm run lint", null], "one that began after it is the latest");
+  run("t6", "serve6", "npm run build && npm run preview"); run("t6", "ls6", "ls", { status: "completed", exitCode: 0 }); over("t6"); assert.deepEqual(await check(), ["npm run build", null], "what is no check does not come after it");
+});
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };
   const recorded = await world(t, undefined, { turnDiff: async () => ({ files: [file], truncated: false }), others: async (project, _session, dirs) => [{ projectId: project, sessionId: randomUUID(), cwd: dirs[0]! }] }), { body } = await recorded.get<SceneChanges>("changes", team);
