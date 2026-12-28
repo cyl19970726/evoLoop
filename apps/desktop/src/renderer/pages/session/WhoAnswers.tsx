@@ -10,6 +10,7 @@ import { ask, useResource, useSpace } from "../../data/hooks";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Depth, depthOf, Models } from "../agent/ModelMenu";
+import { useFloating } from "../scene/cover";
 import { effortSaid } from "../agent/who";
 import { useAskForDepths } from "./depths";
 
@@ -27,6 +28,8 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
   const unanswered = useRef<{ what: string; operationId: string } | null>(null), root = useRef<HTMLDivElement>(null);
   const box = useMemo(() => ({ get current() { return root.current?.closest("form")?.querySelector<HTMLTextAreaElement>("textarea[data-composer]") ?? null; } }), []);
   const back = useBackToBox(box);
+  // In a narrow window the preview is right above the box: its page steps aside for the menu.
+  const [open, setOpen] = useFloating();
 
   // What the next Turn gets; with nothing waiting, what answers now.
   const wanted = session.next ? { model: session.next.model, effort: session.next.effort } : { model: session.model, effort: session.effort ?? null };
@@ -73,7 +76,7 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
     <>
       {said && <p role={said.role} className="order-first w-full text-label">{said.words}</p>}
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
-        {!changeable ? written : <DropdownMenu>
+        {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
             <button type="button" disabled={asking} className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
               {written}

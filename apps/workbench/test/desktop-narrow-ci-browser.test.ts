@@ -124,6 +124,26 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === 3000), undefined, { timeout: 5_000 });
   });
 
+  await t.test("who answers is pressed while the preview is up: the page steps aside for the menu and comes back", async t => {
+    const models = ["示例模型", "小模型"].map((name, n) => ({ model: n ? "s" : "m", name, runtime: "claude", default: !n, efforts: ["low", "medium"], defaultEffort: "medium" }));
+    const resources = { ...own, "resource:ownOptions": read({ allowed: true, reason: null, repositories: [], models, terminal: false }),
+      "resource:ownSessions": read([{ ...session(1, "做个小店页面"), effort: null, next: null, modelProblem: null }]) };
+    const { page } = await open(t, dist, { chat: chat(), resources, sceneReads: { processes: listening([3000, 1]) } });
+    await page.setViewportSize({ width: 760, height: 640 });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
+    await tab(page, /预览/).click();
+    const asked = (name: string) => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).length, name);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show"), undefined, { timeout: 5_000 });
+    const before = await asked("preview.show");
+    assert.equal(await asked("preview.hide"), 0);
+    await page.getByRole("group", { name: "谁在答" }).getByRole("button").click();
+    await page.getByRole("menu").waitFor({ timeout: 5_000 });
+    assert.equal(await asked("preview.hide"), 1, "the page stays over the menu");
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "preview.show").length > count, before, { timeout: 5_000 });
+  });
+
   await t.test("narrowed and widened again, a page they typed in is still the one there", async t => {
     const { page, sent } = await entered(t, 1280, { tab: "preview" }, [], listening([3000, -30]));
     const before = Date.now() - 30_000;
