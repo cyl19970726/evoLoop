@@ -42,7 +42,7 @@ export function Plans({ plans, members, zone, now }: { plans: SubscriptionsToday
             <span className="whitespace-nowrap">{name}</span>
             <Bar parts={parts} elsewhere={elsewhere} />
             <span className="whitespace-nowrap text-right tabular-nums">{amount}</span>
-            <span className="col-start-4 hidden min-w-0 text-text-secondary @[570px]:flex">{most.length > 0 && <><span className="truncate" title={most.join("、")}>{most.join("、")}</span><span className="flex-none whitespace-pre">{/\w$/.test(most.at(-1)!) ? " 用得多" : "用得多"}</span></>}</span>
+            <span className="col-start-4 hidden min-w-0 overflow-hidden text-text-secondary @[570px]:flex">{most.length > 0 && <><span className="truncate" title={most.join("、")}>{most.join("、")}</span><span className="flex-none whitespace-pre">{/\w$/.test(most.at(-1)!) ? " 用得多" : "用得多"}</span></>}</span>
             {words ? <span title={hover ?? undefined} className={`col-start-5 flex items-center justify-self-end tabular-nums ${looks[look].ink}`}><span aria-hidden="true" className={`mr-2 size-[7px] flex-none rounded-full ${looks[look].dot}`} /><span><Broken words={words} /></span></span> : null}
           </li>
         ))}

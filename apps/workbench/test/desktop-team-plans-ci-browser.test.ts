@@ -102,7 +102,7 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
       const card = await box(rows(page)), cells = await rows(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(line => [...line.children].filter(one => one.getClientRects().length && (one.textContent || one.children.length)).map(one => { const { left, right } = one.getBoundingClientRect(); return { left, right, cut: one.scrollWidth > one.clientWidth + 1, who: one.textContent!.endsWith("用得多") }; })));
       for (const line of cells) for (const [n, { left, right, cut, who }] of line.entries()) { assert.ok(left >= card.left && right <= card.right && (!n || left >= line[n - 1]!.right), `${width}: ${JSON.stringify(line)}`); assert.ok(who || !cut, `${width}: ${JSON.stringify(line)}`); }
       const bar = await box(row(page, "ChatGPT").locator("[aria-hidden]").first()); assert.ok(bar.width >= 40, `${width}: the bar is ${bar.width}`);
-      const names = row(page, "ChatGPT").locator(".truncate"); assert.equal(await names.isVisible(), width >= 900, `${width}: where hardly a letter of them would be seen they are left out`);
+      const names = row(page, "ChatGPT").locator(".truncate"); assert.deepEqual([await names.isVisible(), await row(page, "ChatGPT").getByText("用得多").isVisible()], [width >= 900, width >= 900], `${width}: where hardly a letter of them would be seen they are left out`);
       if (width >= 1100) assert.equal(await names.evaluate((one: Element) => one.scrollWidth <= one.clientWidth), true, `${width}: two short names are read`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
