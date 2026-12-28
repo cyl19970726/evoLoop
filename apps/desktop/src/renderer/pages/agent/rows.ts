@@ -66,11 +66,8 @@ export function duration(ms: number): string {
   return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分` : `${hours} 小时`;
 }
 
-/** How long a command has been running, by the whole second, and whether that is long: from a minute on it is drawn as worth a look. */
-export function elapsed(since: string, now: number): { words: string; late: boolean } {
-  const ran = Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000);
-  return { words: duration(ran), late: ran >= 60_000 };
-}
+/** How long a command has been running, by the whole second. */
+export const elapsed = (since: string, now: number): string => duration(Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000));
 
 /** From the first step's start to the last one's end; without times, the sum of what they took. */
 export function spent(steps: readonly Step[]): number {
@@ -191,7 +188,7 @@ export type Row =
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
-  /** The one line at the bottom while it is busy. `since`: when the command it names began; null: no command, or not known. */
+  /** The one line at the bottom while it is busy, and once its last Turn is done. `since`: when the command it names began; null: no command, or not known. */
   | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
@@ -235,8 +232,9 @@ const same = (a: Row, b: Row): boolean => {
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
-  /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. */
-  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null): Row[] => {
+  /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. `rests`: nothing
+   * waits, neither words nor a question: once its last Turn is done the line stays, and says so. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null, rests = false): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
     // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
     const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
@@ -340,7 +338,8 @@ export function rowBuilder() {
       // What a Turn that has ended left marked as running is not what is being done.
       const over = new Set(segment?.turns.filter(turn => turn.state !== "running").map(turn => turn.id));
       push({ kind: "working", id: "working", ...doingNow(segment?.entries.filter(entry => !entry.turnId || !over.has(entry.turnId)) ?? []) }, null);
-    }
+    } else if (rests && last?.turnId && segment!.turns.some(turn => turn.id === last.turnId && turn.state === "completed" && !turn.failure))
+      push({ kind: "working", id: "working", state: "done", doing: "做完了", target: "", since: null }, null);
     // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
     // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
     const lined: Row[] = [];

@@ -11,7 +11,7 @@ export const timed = (step: Step): step is Step & { occurredAt: string } => step
 const inFront = () => document.hasFocus() && !document.documentElement.hasAttribute("data-away");
 
 /** Null: there is nothing to time, and no words come of it. */
-export function useElapsed(since: string | null): { words: string; late: boolean } {
+export function useElapsed(since: string | null): string {
   const { offline, held } = useChatActions();
   const [now, setNow] = useState(() => Date.now()), [counted, setCounted] = useState(since);
   // The line stands before there is anything to time: what it counts first is from now, not from when it came.
@@ -25,12 +25,12 @@ export function useElapsed(since: string | null): { words: string; late: boolean
     next();
     return () => clearTimeout(timer);
   }, [since, offline, held]);
-  return since ? elapsed(since, now) : { words: "", late: false };
+  return since ? elapsed(since, now) : "";
 }
 
 // Digits of one width, and room for the longest usual figure, so that nothing beside it moves as it counts.
 export const figure = "min-w-[5.5em] flex-none text-right text-caption tabular-nums";
 
 export function Elapsed({ since }: { since: string }) {
-  return <span className={`${figure} text-muted-foreground`}>{useElapsed(since).words}</span>;
+  return <span className={`${figure} text-muted-foreground`}>{useElapsed(since)}</span>;
 }
