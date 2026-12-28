@@ -640,6 +640,21 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
   await page.getByText("这个文件删掉了。").waitFor();
 });
 
+test("terminal: a command nobody knows the end of is not said to have failed or to be done, also where an earlier run of it was", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown>) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: "n1", ...more });
+  const page = await open(t, scene({ tab: "terminal" }, { processes: { ...processes, services: [], check: { command: "npm test", passed: null, staleSinceChange: false }, commands: [
+    one("a", "npm test", {}), one("b", "npm run lint", {}), one("c", "npm run build", { state: "failed", exitCode: 2 }), one("d", "npm run dev", { state: "running", exitCode: null }),
+    one("e", "npm test", { state: "failed", exitCode: null, unsure: true })] } }));
+  const left = page.getByRole("navigation", { name: "终端" }), said = async (name: RegExp) => (await left.getByRole("button", { name }).innerText()).split("\n").at(-1);
+  await left.getByRole("button", { name: /npm test/ }).waitFor();
+  assert.deepEqual([await said(/npm test/), await said(/npm run lint/), await said(/npm run build/), await said(/npm run dev/)], ["结果未确认", "跑完了", "没过", "在跑"]);
+  const dot = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => getComputedStyle([...button.querySelectorAll("span")].find(span => getComputedStyle(span).borderRadius !== "0px")!).backgroundColor);
+  assert.equal(new Set([await dot(/npm test/), await dot(/npm run lint/), await dot(/npm run build/), await dot(/npm run dev/)]).size, 4, "each has its own dot");
+  // Opened, its output says nothing of how it came out either.
+  await left.getByRole("button", { name: /npm test/ }).click();
+  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|跑完了/);
+});
+
 test("terminal: what the agent ran, its output to point at, 重跑, and one of the person's own that keeps its keys", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal" }));
   const left = page.getByRole("navigation", { name: "终端" });
