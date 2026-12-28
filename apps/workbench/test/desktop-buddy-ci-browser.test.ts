@@ -26,7 +26,10 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
   const is = async (page: any, mood: string, shot = mood) => {
     await page.locator(`.buddy[data-mood=${mood}]`).waitFor({ timeout: 3_000 });
     assert.equal(await page.locator(".buddy").count(), 1, `${mood}: one, and no other`);
-    if (shots) await page.screenshot({ path: `${shots}/${shot}.png` });
+    if (!shots) return;
+    // The page and the card have come into view.
+    await page.waitForFunction(() => document.getAnimations().every(item => String((item as CSSAnimation).animationName).startsWith("buddy-")), undefined, { timeout: 3_000 });
+    await page.screenshot({ path: `${shots}/${shot}.png` });
   };
 
   await t.test("think, work, asked, work, done: one line of one height, and nothing else on the page moves", async t => {
@@ -137,7 +140,8 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
   await t.test("less motion asked for: the same drawings and words, and no movement. The window away: it holds still", async t => {
     const { page } = await open(t, dist, { chat: busy() });
     await is(page, "think", "away");
-    const state = () => page.evaluate(() => [...new Set(document.getAnimations().map(item => item.playState))]);
+    // Of what goes on for good: the page coming into view is a change with an end, which nothing holds.
+    const state = () => page.evaluate(() => [...new Set(document.getAnimations().filter(item => "animationName" in item).map(item => item.playState))]);
     await page.evaluate(() => document.documentElement.setAttribute("data-away", ""));
     assert.deepEqual(await state(), ["paused"]);
     await page.evaluate(() => document.documentElement.removeAttribute("data-away"));
