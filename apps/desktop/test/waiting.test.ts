@@ -12,6 +12,7 @@ import type { ResourceTypes } from "../src/shared/resources";
 import type { TeamView } from "../src/shared/team";
 import { settledTasks, sinceStop, stateOfStop, stopWords, todayCount, type StopState } from "../src/shared/waiting";
 import { notFromHere } from "../src/renderer/pages/team/GoOn";
+import { standing as whyStands } from "../src/renderer/pages/today/Stopped";
 import { goalMap } from "./fixture/goal-map";
 import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
@@ -293,3 +294,10 @@ test("under it, where it cannot be set going from here, what it waits for: never
     [null, "模型额度用完了，它停着，要先等额度恢复。", null, "上一轮结果不明，要先核对。", null, null]);
   assert.deepEqual([says("outdated", null), says("unpermitted", "它停住了，要你点“让它接着做”。"), says(null, null, null), says(null, null)], ["服务版本旧，这里没法接着做，请先升级服务", "要统筹来点“接着做”。", "没读到原因", null]);
 });
+
+test("a stop whose record was read but not what can be done about it still says what broke it", () => {
+  // The engine cannot say whether words may go in, as with its login gone: the record's category is read all the same.
+  assert.equal(whyStands({ state: null, why: null, cause: "模型账号的登录失效了" }), "模型账号的登录失效了");
+  assert.equal(whyStands({ state: null, why: null, cause: null }), "没读到原因");
+});
+
