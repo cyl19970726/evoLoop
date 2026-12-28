@@ -82,7 +82,7 @@ test("no line once the turn has ended or nothing is at work; what an ended turn 
 const patch = (preview: string, more: Record<string, unknown> = {}) => tool("p", 1, { nativeKind: "commandExecution", preview, ...more });
 const whole = (body: string) => `apply_patch <<'EOF' *** Begin Patch ${body} *** End Patch EOF`;
 
-test("apply_patch says which file it changes, not that it runs a command", () => {
+test("apply_patch and nothing else says which file it changes, not that it runs a command", () => {
   const one = patch(whole("*** Update File: web/css/cat.css @@ -a +b"));
   assert.equal(stepKind(one), "edit");
   assert.equal(stepTarget(one), "cat.css");
@@ -90,26 +90,33 @@ test("apply_patch says which file it changes, not that it runs a command", () =>
   const three = patch(whole("*** Add File: cat.css +a *** Delete File: dog.css *** Update File: eel.css @@"));
   assert.equal(line([asked, three]), "正在改 cat.css 等 3 个");
   assert.equal(line([asked, patch("apply_patch '*** Begin Patch *** Add File: cat.css +a *** End Patch'")]), "正在改 cat.css");
+  assert.equal(line([asked, patch(whole("*** Update File: 设计 - 草稿.md @@ -a +b"))]), "正在改 设计 - 草稿.md");
+  // A header written inside an added line is not one.
+  assert.equal(line([asked, patch(whole("*** Add File: a.md +*** Update File: x.css"))]), "正在改 a.md");
+  assert.equal(line([asked, patch(whole("*** Delete File: dog.css"))]), "正在改 dog.css");
+  assert.equal(line([asked, patch(whole("@@ nothing to read here"))]), "正在改文件");
 });
 
-test("apply_patch cut off: the name read so far is told, a count that cannot be known is not", () => {
-  assert.equal(line([asked, patch("apply_patch <<'EOF' *** Begin Patch *** Update File: cat.css @@ -a +b…")]), "正在改 cat.css");
-  assert.equal(line([asked, patch("apply_patch <<'EOF' *** Begin Patch *** Add File: cat.css +a *** Update File: dog.c…")]), "正在改 cat.css 等几个");
-  assert.equal(line([asked, patch("apply_patch <<'EOF' *** Begin Patch *** Update File: apps/desk…")]), "正在改文件");
-  assert.equal(line([asked, patch("apply_patch <<'EOF' *** Begin Patch…")]), "正在改文件");
-});
-
-test("apply_patch written together with another command is a command that runs", () => {
-  const two = patch(`${whole("*** Update File: cat.css @@")} && npm test`);
-  assert.equal(stepKind(two), "command");
-  assert.match(line([asked, two])!, /^正在运行 apply_patch/);
-  assert.equal(stepKind(patch(`cd web && ${whole("*** Update File: cat.css @@")}`)), "command");
+test("anything that may be more than a patch is a command that runs", () => {
+  const done = whole("*** Update File: cat.css @@ -a +b");
+  for (const preview of [
+    `${done} && npm test`,
+    `cd web && ${done}`,
+    "apply_patch <<'EOF' && npm test *** Begin Patch *** Update File: cat.css @@ -a +b *** End Patch EOF",
+    "apply_patch < fix.patch && npm test",
+    'apply_patch "$P" && npm test',
+    `${done} npm test`,
+    `${done} && ${done}`,
+    // Cut off: what follows the patch, if anything, is not to be seen.
+    "apply_patch <<'PATCH' *** Begin Patch *** Update File: web/cat.css @@ -.cat { color: red; width: 10px; } +.cat…",
+  ]) {
+    assert.equal(stepKind(patch(preview)), "command", preview);
+    assert.match(line([asked, patch(preview)])!, /^正在运行 /, preview);
+  }
 });
 
 test("a fold of steps that have ended says it changed files", () => {
   const done = { state: "completed", exitCode: 0, durationMs: 1000 };
   assert.equal(groupSummary([patch(whole("*** Update File: cat.css @@"), done)], true).words, "改了 1 个文件");
   assert.equal(groupSummary([patch(whole("*** Add File: a +a *** Add File: b +b"), done)], true).words, "改了 2 个文件");
-  // Cut off, there may be more than are seen: no number is given.
-  assert.equal(groupSummary([patch("apply_patch <<'EOF' *** Begin Patch *** Update File: cat.css @@ -a…", done)], true).words, "改了文件");
 });

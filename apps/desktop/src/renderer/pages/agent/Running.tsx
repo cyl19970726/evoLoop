@@ -13,7 +13,9 @@ const inFront = () => document.hasFocus() && !document.documentElement.hasAttrib
 /** Null: there is nothing to time, and no words come of it. */
 export function useElapsed(since: string | null): { words: string; late: boolean } {
   const { offline, held } = useChatActions();
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now()), [counted, setCounted] = useState(since);
+  // The line stands before there is anything to time: what it counts first is from now, not from when it came.
+  if (counted !== since) { setCounted(since); setNow(Date.now()); }
   useEffect(() => {
     if (!since || offline || held) return;
     let timer: number;

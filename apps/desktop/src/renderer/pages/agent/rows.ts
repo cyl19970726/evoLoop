@@ -27,28 +27,26 @@ export function stepKind(step: Step): StepKind {
 const isCommand = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(step.name);
 
 /**
- * A change written as a command: `apply_patch` first on the line the service gives of it, which is cut off with "…" where it is long. Null: not
- * one, or one written together with another command, which is a command like any other. `name`: the first file read whole; `count`: the files
- * seen, which where the line is `cut` may not be all.
+ * A change written as a command: `apply_patch` and nothing else, the patch whole on the line the service gives of it. A line cut off with "…"
+ * cannot be told from a patch followed by another command (the engine itself records a patch on its own as a change of files, so those are what
+ * come this way), and is a command like any other; so is one with anything before, between or after. Returns the files named.
  */
-function patched(step: Step): { name: string | null; count: number; cut: boolean } | null {
+function patched(step: Step): string[] | null {
   if (step.kind !== "tool" || !isCommand(step)) return null;
-  const line = step.preview ?? "";
-  if (!/^apply_patch\s+(?=['"<]|\*\*\*)/.test(line)) return null;
-  // After the patch, nothing but the word or the quote that closes it.
-  const end = line.indexOf("*** End Patch");
-  if (end >= 0 && !/^\s*(\w+|['"])?\s*…?$/.test(line.slice(end + "*** End Patch".length))) return null;
-  const headers = [...line.matchAll(/\*\*\* (?:Update|Add|Delete) File: (?:(\S+)(?= @@| \*\*\*| [+-]| …|$))?/g)];
-  const path = headers.map(header => header[1]).find(found => found && !found.endsWith("…"));
-  return { name: path ? path.slice(path.lastIndexOf("/") + 1) : null, count: headers.length, cut: line.endsWith("…") };
+  const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/
+    .exec(step.preview ?? "");
+  if (!whole) return null;
+  // A header begins a line, which here is after a space: one written inside an added line follows its "+".
+  const headers = whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g);
+  return [...headers].map(header => { const path = (header[1] ?? header[2] ?? header[3])!; return path.slice(path.lastIndexOf("/") + 1); });
 }
 export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查", command: "运行", edit: "改", web: "搜网页", tool: "调用", thought: "想" };
 
 /** What the step worked on. */
 export function stepTarget(step: Step): string {
   if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
-  const patch = patched(step);
-  if (patch) return !patch.name ? "文件" : patch.count < 2 ? patch.name : `${patch.name} 等${patch.cut ? "几" : ` ${patch.count} `}个`;
+  const files = patched(step);
+  if (files) return files.length > 1 ? `${files[0]} 等 ${files.length} 个` : files[0] ?? "文件";
   const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
@@ -87,24 +85,19 @@ export function spent(steps: readonly Step[]): number {
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
 export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
-  let files = 0, failures = 0, uncounted = false;
+  let files = 0, failures = 0;
   for (const step of steps) {
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
     if (failed(step)) failures += 1;
-    if (kind === "edit" && step.kind === "tool") {
-      const patch = patched(step);
-      if (patch?.cut) uncounted = true;
-      else files += patch ? patch.count || 1 : step.changeTotals?.files ?? 1;
-    }
+    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
   add("read", n => `读了 ${n} 个文件`);
   add("search", n => `查了 ${n} 次`);
   add("command", n => `跑了 ${n} 条命令`);
-  if (uncounted) parts.push("改了文件");
-  else if (files) parts.push(`改了 ${files} 个文件`);
+  if (files) parts.push(`改了 ${files} 个文件`);
   add("web", n => `搜了 ${n} 次网页`);
   add("tool", n => `用了 ${n} 次工具`);
   if (!parts.length) parts.push(`想了 ${count.get("thought") ?? 0} 次`);
@@ -220,8 +213,8 @@ const silent = (entry: WorkspaceEntry): boolean =>
 export function doingNow(entries: readonly WorkspaceEntry[]): { doing: string; target: string; since: string | null } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
   if (!at || !isStep(at)) return { doing: at ? "正在回答" : "正在处理", target: "", since: null };
-  const patch = patched(at), kind = stepKind(at);
-  if (patch && !patch.name) return { doing: "正在改文件", target: "", since: null };
+  const kind = stepKind(at);
+  if (patched(at)?.length === 0) return { doing: "正在改文件", target: "", since: null };
   return { doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
 }
 
@@ -340,7 +333,7 @@ export function rowBuilder() {
     const segment = segments.at(-1), last = segment?.entries.at(-1);
     // Not after a Turn that has ended: the state of the Session can be a moment behind.
     const settled = !!last && !(last.kind === "message" && last.role === "input") && segment!.turns.some(turn => turn.id === last.turnId && turn.state !== "running");
-    if (working && (!settled || segment!.turns.at(-1)?.state === "running")) {
+    if (working && (!settled || segment!.turns.some(turn => turn.state === "running"))) {
       // What a Turn that has ended left marked as running is not what is being done.
       const over = new Set(segment?.turns.filter(turn => turn.state !== "running").map(turn => turn.id));
       push({ kind: "working", id: "working", ...doingNow(segment?.entries.filter(entry => !entry.turnId || !over.has(entry.turnId)) ?? []) }, null);
