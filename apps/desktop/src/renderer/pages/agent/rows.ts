@@ -194,8 +194,9 @@ export type Row =
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
   /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
-   * `changed`: how many files the Turn changed. */
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number }
+   * `changed`: how many files the Turn changed. `tries`: how many times these words were sent to the model so far; null: not known. `again`: the saved
+   * message the service sends again by itself, null for none; `retryAt`: when, null: not said. */
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number; tries: number | null; again: string | null; retryAt: string | null }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -210,6 +211,8 @@ const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" |
  * its own), a wait, a record no page can draw, and the marker that a Turn stopped (the card for the Turn says that).
  */
 const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Turn interrupted"]);
+/** The saved message whose words began this Turn. One the model had no room for is sent again as it is, and each try is a Turn. */
+const wordsOf = (turn: WorkspaceTurn): string | null => turn.origin?.kind === "message" ? turn.origin.id : null;
 const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
 /** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
 const silent = (entry: WorkspaceEntry): boolean =>
@@ -269,11 +272,18 @@ export function rowBuilder() {
     const parted = (from: string | null | undefined, to: string | null) => !!from && !!to && answered.some(at => Date.parse(from) <= at && at < Date.parse(to));
     // Where the row of each message stands.
     const sent = new Map<string, number>();
+    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
+    // Of the tries of one message, the last one that broke: only that one has a card.
+    const cards = new Map<string, WorkspaceTurn>();
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
       if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
+      for (const turn of segment.turns) {
+        const words = badly(turn) && wordsOf(turn), known = words && cards.get(words);
+        if (words && !(known && (known.startedAt ?? "") > (turn.startedAt ?? ""))) cards.set(words, turn);
+      }
       const lastOf = new Map<string, number>();
       segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
       let group: Step[] = [];
@@ -319,21 +329,31 @@ export function rowBuilder() {
         }
         if (entry.turnId && lastOf.get(entry.turnId) === index) {
           const turn = turns.get(entry.turnId);
-          if (turn && badly(turn)) {
-            flush();
+          const from = turn ? wordsOf(turn) : null;
+          if (turn && badly(turn)) flush();
+          if (turn && badly(turn) && !(from && cards.get(from) !== turn)) {
+            const words = from ? segment.entries.findLast((item): item is WorkspaceMessage => item.id === `message:${from}` && item.kind === "message") : undefined;
+            const again = words?.state === "pending" && words.blockedCode === "RATE_LIMITED", begun = words?.sentAt ?? words?.occurredAt;
+            // Counted only where nothing of it can be further up.
+            const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from).length : null;
             const its = segment.entries.filter(item => item.turnId === turn.id), done = its.filter(item => item.kind === "tool"), last = done.at(-1) ?? null;
-            const words = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
+            const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
             // A step left open is what was cut off, also where it went on talking meanwhile.
             const at = last && unfinished(last) ? last : its.findLast(item => item.kind === "tool" || item.kind === "reasoning" || item.kind === "message" && item.role === "assistant") ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
-              said: lastWords(words.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
+              said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done),
+              tries, again: again ? from : null, retryAt: again ? words.retryAt ?? null : null }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });
       flush();
     }
+    // Words back in the queue stand at the end where the record does not name their tries: the card of the last one goes under them.
+    for (const [words, turn] of cards) {
+      const from = rows.findIndex(row => row.id === `failure:${turn.id}`), to = from < 0 ? -1 : rows.findIndex(row => row.id === `message:${words}`);
+      if (to > from) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
+    }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
-    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
     for (const receipt of receipts) {
       const at = Date.parse(receipt.at);
       if (since !== null && at < Date.parse(since)) continue;

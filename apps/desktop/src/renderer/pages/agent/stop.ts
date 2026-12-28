@@ -40,13 +40,17 @@ export interface Facts {
   /** Saying "go on" can help; when it cannot, `next` says what would. */
   retry: boolean;
   next: string;
+  /** How many times the same words were tried; null: not known. */
+  tries: number | null;
+  /** The service sends them again by itself: when, in words, or "" where that is not known or has just passed. Null: it does not. */
+  again: string | null;
 }
 
 /** Out of quota the button comes back by itself, once the service says it is there again. */
 const paused = { quota: { title: "额度用完了", line: "充值，或者等额度恢复。恢复了，这里会出现“接着做”" }, login: { title: "登录失效", line: null } } as const;
 
-export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next }: Facts): Card {
-  const title = cause ?? "停住了";
+export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next, tries, again }: Facts): Card {
+  const title = cause ?? "停住了", all = tries && tries > 1 ? `试了 ${tries} 次都没成` : null;
   if (state === "released") return { mark: "red", title, button: null, line: "可以接着做了，正在按顺序送出。" };
   if (state === "resuming") return { mark: "spin", title: "正在接上", button: null, line: null };
   // Their own stop: the card stays as it was while why it is held is read.
@@ -54,9 +58,11 @@ export function stopCard({ state, reading, cause, service, pausedFor, own, retry
   if (state !== null && !theirs && reading === "reading") return { mark: "spin", title: "", button: null, line: null };
   if (theirs) return { mark: "amber", title: "你让它停下了", button: "say", line: null };
   // Nothing is known of what holds it: only why it stopped.
-  if (reading === "late") return { mark: "red", title, button: null, line: null };
-  if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: retry ? null : next };
-  if (state === "ready") return { mark: "red", title, button: "release", line: null };
+  if (reading === "late") return { mark: "red", title, button: null, line: all };
+  // Nothing to press: said once more, the words would be there twice.
+  if (state === null && again !== null) return { mark: "red", title, button: null, line: [tries ? `第 ${tries} 次没成` : "", again].filter(Boolean).join("，") || null };
+  if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: retry ? all : next };
+  if (state === "ready") return { mark: "red", title, button: "release", line: all };
   if (state === "provider") return { mark: "red", button: null, ...pausedFor ? paused[pausedFor] : { title: "模型暂停了", line: null } };
   if (state === "stuck") return { mark: "red", title, button: null, line: "上一步可能做了一半，要先核对" };
   if (state === "outdated") return { mark: "red", title, button: { off: "服务版本旧，要先升级" }, line: null };
