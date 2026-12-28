@@ -220,6 +220,10 @@ export function rowBuilder() {
       // The same file changed in two Turns would be counted twice, so the files are only counted for one.
       push({ kind: "task", id: `task:${taskId}`, taskId, files: sum?.turns === 1 ? sum.files : null, added: sum?.added ?? null, removed: sum?.removed ?? null }, at);
     };
+    // When a question was answered: what was done before stands above its card, what was done after under it, so the steps part there.
+    const answered = receipts.filter(receipt => !receipt.withdrawn).map(receipt => Date.parse(receipt.at));
+    const parted = (from: string | null | undefined, to: string | null) => !!from && !!to && answered.some(at => Date.parse(from) <= at && at < Date.parse(to));
+    const sent = new Set<string>();
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
@@ -248,14 +252,20 @@ export function rowBuilder() {
         const input = entry.kind === "message" && entry.role === "input";
         if (brings && !input) { flush(); card(taskId!, entry.occurredAt); }
         if (isStep(entry)) {
-          if (group.length && group[0]!.turnId !== entry.turnId) flush();
+          if (group.length && (group[0]!.turnId !== entry.turnId || parted(group.findLast(step => step.occurredAt)?.occurredAt, entry.occurredAt))) flush();
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
           const spoke = entry.occurredAt ?? (entry.turnId ? turns.get(entry.turnId)?.startedAt : null) ?? null;
           // Saved and not picked up yet is not queued: that takes a reason from the service, or a Turn that was running when the words came.
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, at: spoke, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
-            waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
+          if (entry.kind === "message" && entry.role === "input") {
+            // A message the service tries again comes back with every try: it is drawn once, and the later tries stand under it. It carries its
+            // own identity; words put into a Turn name the same message as their origin and are not it.
+            const again = entry.id.startsWith("message:") && sent.has(entry.id);
+            sent.add(entry.id);
+            if (!again) push({ kind: "input", id: entry.id, sessionKey, entry, at: spoke, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
+              waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
+          }
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
