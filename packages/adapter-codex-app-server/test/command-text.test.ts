@@ -105,9 +105,9 @@ test("a preview that is not the command itself comes with how it starts, so that
   // A path told by its last name, a credential, spaces that are not told, and what is cut off.
   for (const [command, wanted] of [["cat /example/private/notes.md", "cat notes.md\n…"], ["cd /example/private/web && npm test", "cd web && npm test\n…"], ["GH_TOKEN=abc ./deploy.sh", "[redacted] ./deploy.sh\n…"],
     ["echo 'a  b'", "echo 'a b'\n…"], [`rm -rf ${"a".repeat(200)}`, `rm -rf ${"a".repeat(103)}\n…`]] as const) for (const said of [command, engine(command)]) assert.equal(starts(said), wanted, said);
-  // Run in a directory below the Session's, it is another command where a terminal opens.
+  // Run in another directory than the Session's, it is another command where a terminal opens.
   const below = (cwd?: string) => { const entry = mapWorkspaceItem({ id: "command", type: "commandExecution", command: "rm -rf dist", cwd }, "turn", binding, "now"); return entry?.kind === "tool" ? [entry.preview, entry.commandStart] : assert.fail("expected a tool"); };
-  assert.deepEqual([below(), below("/project"), below("/other/name/of/it"), below("/project/web")], [["rm -rf dist", undefined], ["rm -rf dist", undefined], ["rm -rf dist", undefined], ["rm -rf dist", "rm -rf dist\n…"]]);
+  assert.deepEqual([below(), below("/project"), below("/project/"), below("/project/web"), below("/other")], [["rm -rf dist", undefined], ["rm -rf dist", undefined], ["rm -rf dist", undefined], ["rm -rf dist", "rm -rf dist\n…"], ["rm -rf dist", "rm -rf dist\n…"]]);
 });
 
 test("a line nobody would write is read in no time", () => {

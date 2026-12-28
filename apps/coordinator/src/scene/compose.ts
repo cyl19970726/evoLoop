@@ -81,10 +81,11 @@ export function followRuntimes(scene: SceneService, runner: {
         else if (item.status === "declined") scene.onCommandEnded(projectId, sessionId, item.id);
         else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id);
       }
-      // A patch with another command on its line: the engine tells the command only.
+      // A patch with another command on its line: the engine tells the command only. When it changed the files is not known, only that it was before the
+      // command ended: whose they are is told by the time of the step, or what the owner wrote while the command ran on would be taken for the agent's.
       if (done && item.type === "commandExecution" && item.status !== "declined" && typeof item.command === "string" && typeof item.cwd === "string" && typeof turnId === "string") {
         const paths = (patchesOf(item.command, typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : null, item.cwd)?.changes ?? []).flatMap(change => [change.path, change.kind.move_path]).filter(path => !!path) as string[];
-        if (paths.length) { scene.onFiles(projectId, sessionId, turnId, paths); scene.onFilesAt(projectId, sessionId, turnId, paths); }
+        if (paths.length) scene.onFilesAt(projectId, sessionId, turnId, paths, typeof item.id === "string" ? item.id : undefined);
       }
       if (done && item.type === "fileChange" && typeof turnId === "string" && Array.isArray(item.changes)) {
         const paths = (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string");

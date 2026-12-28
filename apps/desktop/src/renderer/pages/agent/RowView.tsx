@@ -28,7 +28,7 @@ import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
-import { duration, failed, groupSummary, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -215,8 +215,7 @@ function mark(step: Step) {
 function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const { toggle, readDetail } = useChatActions();
   const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning", openFile = useContext(OpenFile);
-  // A command that changed files too is told by its own line, and opens to what it printed.
-  const files = step.kind === "tool" && kind !== "command" ? step.files : undefined, trouble = patchTrouble(step);
+  const files = listedFiles(step), trouble = patchTrouble(step);
   const openable = thought || !!files?.length || step.kind === "tool" && step.detailAvailable;
   const onToggle = () => {
     if (!row.open && step.kind === "tool" && !files?.length && !row.detail) readDetail(row.sessionKey, step);

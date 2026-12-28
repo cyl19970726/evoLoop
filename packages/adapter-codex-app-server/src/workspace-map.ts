@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { relative, resolve, isAbsolute, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
@@ -25,8 +26,11 @@ const path=(v:unknown,cwd:string):string|null=>{
   if(rel.split(sep).some(part=>/^(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|.*(?:secret|token|credential|private.?key|auth.?key).*)$/i.test(part)))return null;
   return rel;
 };
-/** One directory inside another. The same one under two names is not told apart from one elsewhere, and is not taken for this. */
-const below=(dir:string,other:string):boolean=>{const rel=relative(dir,resolve(dir,other));return !!rel&&rel!=='..'&&!rel.startsWith('..'+sep)&&!isAbsolute(rel);};
+/** Another directory than this one, which may go by two names. */
+const elsewhere=(dir:string,other:string):boolean=>{
+  const real=(at:string):string=>{try{return realpathSync(at);}catch{return at;}};
+  const at=resolve(dir,other);return at!==resolve(dir)&&real(at)!==real(dir);
+};
 const author=(kind:'native'|'session',binding:RuntimeBinding)=>({kind,id:kind==='session'?binding.sessionId:null,label:kind==='session'?'Agent':'Native input'} as const);
 const marker=/^\[evoloop-(run|message)-operation:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\n/;
 function inputReference(value:unknown):WorkspaceMessage['inputReference']|undefined{
@@ -231,7 +235,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const patches=item.type==='commandExecution'&&['completed','failed'].includes(state(item.status))
       ?patchesOf(str(item.command)??'',str(item.aggregatedOutput),resolve(binding.cwd,str(item.cwd)??'')):null;
     const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):patches?.changes.length?mapFileChanges(patches.changes,binding.cwd,detail):null;
-    const command=item.type==='commandExecution'?commandPreview(item.command,str(item.cwd)!==null&&below(binding.cwd,item.cwd as string)):null;
+    const command=item.type==='commandExecution'?commandPreview(item.command,str(item.cwd)!==null&&elsewhere(binding.cwd,item.cwd as string)):null;
     const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'

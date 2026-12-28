@@ -49,6 +49,13 @@ test("a patch written as a command, with another command after it, tells the tre
   ran(`Success. Updated the following files:\nM ${join(w.one, "a.txt")}\n`); assert.equal(await w.at(), w.one);
 });
 
+test("a patch in a command that ran on: what was told of other files meanwhile may be later, and stands", async t => {
+  const w = await seat(t), id = w.turn(), command = `apply_patch <<'E'\n*** Begin Patch\n*** Update File: ${join(w.one, "a.txt")}\n@@\n-a\n+b\n*** End Patch\nE\nnpm run dev`;
+  const item = { type: "commandExecution", command, cwd: w.wt }, over = { status: "completed", exitCode: 0, aggregatedOutput: `Success. Updated the following files:\nM ${join(w.one, "a.txt")}\n` };
+  w.said("item/started", id, { ...item, id: "long" }); w.patch([join(w.two, "a.txt")]); w.said("item/completed", id, { ...item, ...over, id: "long" }); assert.equal(await w.at(), w.two);
+  w.said("item/started", id, { ...item, id: "next" }); w.said("item/completed", id, { ...item, ...over, id: "next" }); assert.equal(await w.at(), w.one, "nothing was told since this one began");
+});
+
 test("a file opened from the tree is read in the directory the tree is of; what is not there is not looked for elsewhere", async t => {
   const w = await seat(t), media = new SessionMediaService({ uow: { read: async (_p: string, work: (r: object) => unknown) => work({ getRuntimeSession: async (id: string) => ({ id, projectId, cwd: w.wt }) }) }, canWrite: () => true,
     directory: (project: string, session: string, cwd: string) => w.state.scene.directory(project, session, cwd) } as unknown as MediaServiceDeps);

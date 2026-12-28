@@ -42,6 +42,7 @@ test("each kind of change is counted, a patch alone and several on one line too"
   // The first piece may stand without its `@@`, and a line put in may look like a header.
   assert.deepEqual(changed(`${patch(update("a.txt", " one\n-two\n+*** Update File: x\n@@\n+end\n*** End of File"))}ls`, went("M a.txt"))[0], ["update a.txt +2 -1"]);
   assert.deepEqual(changed(`${patch(update("a.txt"))}ls`, went("M a.txt").replaceAll("\n", "\r\n"))[0], ["update a.txt +2 -1"], "from a terminal");
+  assert.deepEqual(changed(`printf working; ${patch(update("a.txt"))}ls`, `working${went("M a.txt")}`)[0], ["update a.txt +2 -1"], "what came before it ended without a new line");
 });
 
 test("a name is that of the directory the patch ran in; where that is not sure the file is counted, not named", () => {
@@ -50,12 +51,33 @@ test("a name is that of the directory the patch ran in; where that is not sure t
   assert.deepEqual(ran("cd 'my web'\ncd src; "), ["update my web/src/cat.css +2 -1"]);
   assert.deepEqual(ran("", { cwd: "/project/web" }), ["update web/cat.css +2 -1"]);
   assert.deepEqual(ran("(cd web && ls); "), ["update cat.css +2 -1"]);
-  for (const before of ['cd "$WHERE" && ', "cd - && ", "cd ~/x && ", "pushd web\n", "cd\n", "cd /elsewhere && "]) assert.deepEqual(ran(before), ["update null +2 -1"], before);
+  assert.deepEqual(ran("cd web && cd src && "), ["update web/src/cat.css +2 -1"]);
+  // It went there only if what stands before it went well: known when the patch, too, only ran then.
+  assert.deepEqual(ran("[ -d web ] && cd web && "), ["update web/cat.css +2 -1"]);
+  for (const before of ['cd "$WHERE" && ', "cd - && ", "cd ~/x && ", "pushd web\n", "cd\n", "cd /elsewhere && ", "[ -d web ] && cd web\n", "[ -d web ] && cd web && ls; ", "ls || cd web; "]) assert.deepEqual(ran(before), ["update null +2 -1"], before);
+  // In a pipe or in the background it moves only itself.
+  for (const before of ["cd web | cat; ", "cd web & ", "ls | cd web; "]) assert.deepEqual(ran(before), ["update cat.css +2 -1"], before);
+  // The shell says that it did not go; the patch was then made where it stood.
+  for (const said of ["zsh:cd:1: no such file or directory: web\n", "/bin/bash: line 1: cd: web: No such file or directory\n"]) assert.deepEqual(changed(`cd web\n${patch(update("cat.css"))}ls`, said + went("M cat.css"))[0], ["update null +2 -1"], said);
+});
+
+test("a report counts for the patch with the same files, and one file is one, however often it is named", () => {
+  // The first did not go in; what stands there is the second's.
+  assert.deepEqual(changed(`${patch(update("a.txt"))}${patch(update("a.txt") + update("b.txt"))}ls`, lost("a.txt") + went("M a.txt", "M b.txt")), [["update a.txt +2 -1", "update b.txt +2 -1"], "2 +4 -2", "incomplete"]);
+  assert.deepEqual(changed(`${patch(update("a.txt") + update("a.txt", "@@\n-x\n+y"))}ls`, went("M a.txt", "M a.txt")), [["update a.txt +3 -2"], "1 +3 -2", null]);
+  assert.deepEqual(changed(`${patch(update("a.txt"))}${patch(update("a.txt"))}ls`, went("M a.txt") + went("M a.txt")), [["update a.txt +4 -2"], "1 +4 -2", null]);
+  assert.deepEqual(changed(`${patch("*** Delete File: a.txt\n*** Add File: a.txt\n+one\n+two\n")}ls`, went("A a.txt", "D a.txt")), [["update a.txt +2 -0"], "1 +2 -0", null], "written anew");
+  assert.deepEqual(changed(`${patch("*** Add File: a.txt\n+one\n")}${patch(update("a.txt"))}ls`, went("A a.txt") + went("M a.txt")), [["update a.txt +3 -1"], "1 +3 -1", null]);
+  assert.deepEqual(changed(`${patch("*** Update File: a.txt\n*** Move to: b.txt\n@@\n-y\n+z\n")}${patch(update("b.txt"))}ls`, went("M b.txt") + went("M b.txt")), [["update a.txt > b.txt +3 -2"], "1 +3 -2", null]);
+  assert.deepEqual(changed(`${patch(update("a.txt"))}${patch("*** Delete File: a.txt\n")}ls`, went("M a.txt") + went("D a.txt")), [["delete a.txt +0 -0"], "1 +0 -0", null]);
+  // Where the names are not sure, two of the same are not known to be one.
+  assert.deepEqual(changed(`cd "$A"; ${patch(update("a.txt"))}cd "$B"; ${patch(update("a.txt"))}ls`, went("M a.txt") + went("M a.txt"))[1], "2 +4 -2");
 });
 
 test("a patch that did not go in changed nothing, and that is said, however the command after it ended", () => {
   assert.deepEqual(changed(`${patch(update("a.txt"))}npm test`, `${lost("a.txt")}ok\n`), [null, null, "failed"]);
   assert.deepEqual(changed(`${patch(update("a.txt"), " && npm test")}`, lost("a.txt"), { status: "failed", exitCode: 1 }), [null, null, "failed"]);
+  assert.deepEqual(changed(`${patch(update("a.txt"), " 2>&1")}ls`, lost("a.txt")), [null, null, "failed"], "its words are still there");
   assert.deepEqual(changed(`cat log\n${patch(update("a.txt"))}`, `${went("M other.txt")}${lost("a.txt")}`), [null, null, "failed"], "the words of another one are not its own");
   // Stopped half-way, the files before are changed already, and nothing says which.
   assert.deepEqual(changed(`${patch(`*** Add File: new.txt\n+x\n${update("a.txt")}`)}ls`, lost("a.txt")), [null, null, "incomplete"]);
@@ -71,6 +93,10 @@ test("where it cannot be known nothing is said", () => {
   assert.deepEqual(changed(line, lost("a.txt"), { status: "declined", exitCode: null }), nothing, "not allowed: it did not run");
   for (const output of [null, "", "x\n".repeat(200_000)]) assert.deepEqual(changed(line, output), nothing);
   assert.deepEqual(changed(`${patch(update("a.txt"), " >/dev/null 2>&1")}ls`, "a.txt\n"), nothing, "its words went elsewhere");
+  for (const gap of ["…1234 tokens truncated…", "… 20 chars truncated …"]) assert.deepEqual(changed(line, `one\n${gap}\nok\n`), nothing, "a piece is missing");
+  // The shell fills the name in, and the report has it filled in.
+  assert.deepEqual(changed(`${patch(update("$D/a.txt")).replace("'PATCH'", "PATCH")}ls`, went("M web/a.txt")), nothing);
+  assert.deepEqual(changed(`${patch(update("$D/a.txt"))}ls`, lost("$D/a.txt")), [null, null, "failed"], "nothing is filled in between quotes");
   for (const other of ["npm test", "cat <<'E'\n*** Begin Patch\n*** Update File: a.txt\n*** End Patch\nE", `echo "${patch(update("a.txt"))}"`]) assert.deepEqual(changed(other, went("M a.txt")), nothing, other);
 });
 

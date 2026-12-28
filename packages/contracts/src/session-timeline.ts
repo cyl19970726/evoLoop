@@ -119,7 +119,7 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   preview?: string;
   /**
    * How the command starts as it was written, for the same readers and only when `preview` is not the command itself: it leaves out a text given to it, makes one line of several, is cut, tells
-   * a path by its last name, or the command ran in a directory below the Session's. Tells two such commands apart; never one line, so it is not offered to be run again.
+   * a path by its last name, or the command ran in another directory than the Session's. Tells two such commands apart; never one line, so it is not offered to be run again.
    */
   commandStart?: string;
   state: WorkspaceState;

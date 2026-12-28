@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { brokeOn, duration, elapsed, groupSummary, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
@@ -40,6 +40,10 @@ test("a command that patched files before it went on: it stays a command, and th
   assert.deepEqual(groupSummary([mixed, alone], true).words, "跑了 1 条命令，改了 2 个文件");
   assert.equal(stepTarget(mixed), "lsof -ti :8080");
   assert.deepEqual([patchTrouble({ ...mixed, patch: "failed" } as Step), patchTrouble({ ...mixed, patch: "incomplete" } as Step), patchTrouble(mixed)], ["补丁没打上", "补丁没全打上", null]);
+  // It opens to what it printed, also when a patch is all there is to it: why that did not go in stands there.
+  assert.deepEqual([listedFiles(mixed), listedFiles(alone), listedFiles({ ...alone, nativeKind: "fileChange", name: "File change" } as Step)?.length], [undefined, undefined, 1]);
+  const lost = (patch: "failed" | "incomplete", preview = "apply_patch a.ts") => ran("b", 3, "Command", { nativeKind: "commandExecution", preview, patch });
+  assert.deepEqual([[lost("failed")], [lost("incomplete")], [lost("failed"), alone], [lost("failed", "npm test")]].map(steps => groupSummary(steps, true).words), ["补丁没打上", "补丁没全打上", "改了 1 个文件", "跑了 1 条命令"]);
 });
 
 test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
