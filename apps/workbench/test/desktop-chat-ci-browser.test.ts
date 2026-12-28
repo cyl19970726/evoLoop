@@ -364,12 +364,16 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
   });
 
   await t.test("today: a stop nobody here can end, or whose reason is not read, draws no tick and says how many are stopped", async t => {
-    for (const [recovery, said] of [
+    // A chat whose last turn says nothing of why.
+    const silent = chatOf([words("q", "看一下")], [turn()], { session: "blocked" });
+    for (const [recovery, said, chat] of [
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", canRelease: false } }, "模型服务一时没有容量，它暂停着，会自动恢复。"],
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法接着做，请先升级服务"],
-      [{ gate: gate("blocked"), hold: null, unread: true }, "没读到原因"],
+      // The service's record says nothing, the chat does: the same words as at the head of the chat.
+      [{ gate: gate("blocked"), hold: null, unread: true }, "连不上模型"],
+      [{ gate: gate("blocked"), hold: null, unread: true }, "没读到原因", silent],
     ] as const) {
-      const { page } = await open(t, dist, stoppedDay(recovery));
+      const { page } = await open(t, dist, { ...stoppedDay(recovery), ...chat && { chat } });
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
       // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
@@ -862,7 +866,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
-      await page.getByText("没读到原因").waitFor({ timeout: 3_000 });
+      // What holds it is not read now; why its last turn broke off is in the chat.
+      await page.getByText("连不上模型", { exact: true }).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
       assert.match(await page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
       // Read now, and nothing holds it any more.
