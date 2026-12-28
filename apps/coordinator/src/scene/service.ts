@@ -234,7 +234,7 @@ export class SceneService implements TurnStarts {
       this.look(projectId, sessionId, cwd, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
       const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
-      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
         const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);
@@ -258,13 +258,15 @@ export class SceneService implements TurnStarts {
     });
   }
   async tree(principal: Principal, projectId: string, sessionId: string, path: string): Promise<SceneTree> {
-    const { cwd } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
-    if (!place) return listTree(cwd, path, null);
+    const { cwd, own } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
+    // Where it works is said for a Session of one's own alone, with the top of its tree.
+    const root = path === "" && (own || this.mine(projectId, sessionId)) ? { root: cwd } : {};
+    if (!place) return { ...await listTree(cwd, path, null), ...root };
     const changed = await place.shadow.look(async view => {
       const now = await view.snapshot(); this.look(projectId, sessionId, cwd, place, now);
       return new Map((await view.changes(await this.headTree(place, now), now.tree)).map(c => [c.path, !c.before ? "added" : !c.after ? "deleted" : "modified"] as [string, SceneTreeEntry["change"]]));
     });
-    return listTree(cwd, path, changed);
+    return { ...await listTree(cwd, path, changed), ...root };
   }
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.shared(projectId, sessionId, cwd);

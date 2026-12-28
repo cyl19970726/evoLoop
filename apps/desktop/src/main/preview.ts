@@ -5,8 +5,10 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, noPreview, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
+import { toLoad, watchLoading, watchTyping } from "./preview-page";
+import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 
@@ -93,8 +95,8 @@ export class Previews implements PreviewHost {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
       view.setVisible(true);
-      // One whose view was given up is opened where it was.
-      if (entry.asked !== port) this.load(entry, port, entry.asked === null && entry.state.port === port ? entry.state.path : "/");
+      const path = toLoad(entry.asked, entry.state, port);
+      if (path === null) entry.asked = port; else this.load(entry, port, path);
       this.trim();
     }).catch(() => this.tell(entry, { state: "failed", message: "预览没有开起来。" }));
   }
@@ -105,18 +107,25 @@ export class Previews implements PreviewHost {
   private away(entry: Entry): void { entry.shown = false; entry.turn++; entry.view?.setVisible(false); }
   hideAll(): void { for (const entry of this.entries.values()) this.away(entry); }
 
-  go(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): void {
+  go(spaceId: string, sessionId: string, { port, path, keep }: { port: number; path: string; keep?: boolean }): void {
     const entry = this.entry(spaceId, sessionId);
+    // Taken as asked for, or the next `show` would take the port for a new one and load its first page.
+    if (keep && entry.view && alreadyThere(entry.state, port, path)) { entry.asked = port; return; }
     void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
+  }
+  probe(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): Promise<boolean> {
+    return answersPage(() => this.deps.tunnel(spaceId, sessionId, port), port, path);
   }
   back(spaceId: string, sessionId: string): void {
     const history = this.found(spaceId, sessionId)?.view?.webContents.navigationHistory;
     // Not onto the empty page the view started with.
     if (history?.canGoBack() && local(history.getEntryAtIndex(history.getActiveIndex() - 1)?.url ?? "")) history.goBack();
   }
-  reload(spaceId: string, sessionId: string): void {
+  reload(spaceId: string, sessionId: string, { itself }: { itself?: boolean } = {}): void {
     const entry = this.found(spaceId, sessionId);
     if (!entry || entry.state.port === null) return;
+    // By itself only a page that is there and answers is read: one that hangs is ended for being read only when the person asks (below).
+    if (itself) { if (entry.state.state === "ready" && entry.state.message !== stuckPage) entry.view?.webContents.reload(); return; }
     void this.revive(entry).then(async revived => {
       if (revived) return;
       const had = !!entry.view, { view } = await this.make(entry), { port, path, state } = entry.state;
@@ -208,6 +217,8 @@ export class Previews implements PreviewHost {
     }
     entry.proxy?.close();
     entry.proxy = null; entry.made = null; entry.asked = null;
+    // What was typed went with the page. The view's own word that it went is no longer taken.
+    if (entry.state.typedAt !== null) this.tell(entry, { typedAt: null });
   }
   private trim(): void {
     const idle = [...this.entries].filter(([, entry]) => entry.view && !entry.shown).sort(([, a], [, b]) => a.used - b.used);
@@ -222,7 +233,8 @@ export class Previews implements PreviewHost {
       // Connections kept from the view before go to a proxy that is gone.
       await partition.closeAllConnections();
       await partition.setProxy({ proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-      const view = new WebContentsView({ webPreferences: shutPreferences(partition) });
+      // A page that comes does not take the cursor from what is being typed beside it: it opens by itself at times.
+      const view = new WebContentsView({ webPreferences: { ...shutPreferences(partition), focusOnNavigation: false } });
       view.setVisible(false);
       view.setBackgroundColor("#ffffff");
       this.wire(entry, view, proxy);
@@ -241,6 +253,9 @@ export class Previews implements PreviewHost {
     const contents = view.webContents;
     const say = (more: Partial<PreviewState>) => { if (entry.view === view) this.tell(entry, more); };
     shutContents(contents);
+    // Ahead of what says where the page is: the new address is not told with what was typed into the old one.
+    watchTyping(contents, say);
+    const loading = watchLoading(contents);
     contents.on("login", (event, _details, auth, callback) => {
       if (!auth.isProxy || auth.host !== "127.0.0.1" || auth.port !== proxy.port) return;
       event.preventDefault();
@@ -252,9 +267,8 @@ export class Previews implements PreviewHost {
     contents.on("will-redirect", event => { if (event.isMainFrame && !local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.setWindowOpenHandler(({ url }) => { if (local(url)) void contents.loadURL(url).catch(() => undefined); else stay(url); return { action: "deny" }; });
     // Seen only when somebody clicks or types into it. It is said, and left alone: it may be busy and come back.
-    const stuck = "页面没有响应。点刷新会停掉它重开。";
-    contents.on("unresponsive", () => say({ message: stuck }));
-    contents.on("responsive", () => { if (entry.state.message === stuck) say({ message: null }); });
+    contents.on("unresponsive", () => say({ message: stuckPage }));
+    contents.on("responsive", () => { if (entry.state.message === stuckPage) say({ message: null }); });
     // The empty page the view started with is taken out of its history: the page's own "back" would land on it, and nothing would bring it back.
     const forget = () => {
       const history = contents.navigationHistory;
@@ -266,26 +280,31 @@ export class Previews implements PreviewHost {
       entry.refusal = null;
       say({ state: "loading", message: null, external: null });
     });
+    /** Gone elsewhere after they had clicked or typed: it stands where they took it. */
+    const taken = (to: { port?: number; path?: string }) => entry.state.usedAt !== null && (to.port !== entry.state.port || to.path !== entry.state.path) ? { wandered: true } : {};
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
-      say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      say({ ...where(url), ...taken(where(url)), ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
-    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say(where(url)); });
-    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
+    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say({ ...where(url), ...taken(where(url)) }); });
+    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: loading() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
+    // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
+    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now() }); });
     contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
-    this.tell(entry, { port, path, state: "loading", message: null, external: null });
+    // Asked for anew: nothing has been done in it.
+    this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null, wandered: false });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
   }

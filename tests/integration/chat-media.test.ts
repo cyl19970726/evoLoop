@@ -68,7 +68,21 @@ const viewed = (f: { projectId: string; sessionId: string }, itemId: string, pat
 const reply = (f: { projectId: string; sessionId: string }, itemId: string, text: string, turnId = "turn-1") => ({
   method: "item/completed", projectId: f.projectId, sessionId: f.sessionId, threadId: "t", turnId,
   params: { threadId: "t", turnId, item: { id: itemId, type: "agentMessage", text } } });
+const drew = (f: { projectId: string; sessionId: string }, itemId: string, savedPath: string, turnId = "turn-1") => ({
+  method: "item/completed", projectId: f.projectId, sessionId: f.sessionId, threadId: "t", turnId,
+  params: { threadId: "t", turnId, item: { id: itemId, type: "imageGeneration", status: "completed", failure: null, savedPath } } });
 const refused = (code: string) => (e: unknown) => e instanceof DomainError && e.code === code;
+
+test("a picture the agent drew is kept under its own line, and naming it in the words after it does not say that it was not", async t => {
+  const f = await fixture(t), engine = await mkdtemp(join(tmpdir(), "engine-")), saved = join(engine, "drawn.png"), other = join(engine, "other.png");
+  t.after(() => rm(engine, { recursive: true, force: true }));
+  await writeFile(saved, png(640, 480)); await writeFile(other, png(64, 48));
+  f.media.onRuntimeEvent(drew(f, "drawn", saved));
+  f.media.onRuntimeEvent(reply(f, "said", `画好了，原图在 ${saved}，还有 ${other}`));
+  await f.media.idle();
+  const rows = await f.media.list(f.principal, f.projectId, f.sessionId);
+  assert.deepEqual(rows.map(x => [x.itemId, x.origin, x.state, x.name]).sort(), [["drawn", "viewed", "stored", "drawn.png"], ["said", "reply", "skipped", "other.png"]]);
+});
 
 test("three screenshots stay readable after their originals are deleted", async t => {
   const f = await fixture(t);
