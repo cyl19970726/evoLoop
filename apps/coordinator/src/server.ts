@@ -332,6 +332,8 @@ export async function buildServer(options: {
   projectTimeZone?: import("./project-time-zone.js").ProjectTimeZone;
   /** What runs on a timer of the computer (docs/architecture/outside-schedules.md); without it `routine-health` says nothing of it. */
   outsideSchedules?: Pick<import("./outside-schedules/service.js").OutsideSchedules, "read">;
+  /** How much of each subscription was used today (docs/architecture/subscriptions-today.md). */
+  subscriptions?: Pick<import("./subscriptions/service.js").Subscriptions, "read">;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -969,6 +971,10 @@ export async function buildServer(options: {
     // Somebody else's own Session is counted in the totals above, and not listed.
     const hidden = new Set(await ownSessions?.hidden(p.projectId!, overview.sessions.map(session => session.sessionId), principal.actorId));
     return hidden.size ? { ...overview, sessions: overview.sessions.filter(session => !hidden.has(session.sessionId)) } : overview;
+  });
+  app.get("/api/projects/:projectId/subscriptions/today", async request => {
+    if (!options.subscriptions) throw new DomainError("CAPABILITY_UNAVAILABLE", "The subscriptions are not read here");
+    return options.subscriptions.read(who(request.principal), z.uuid().parse(params(request.params).projectId));
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id/recovery", async request => {
     const p=params(request.params), principal=who(request.principal);
