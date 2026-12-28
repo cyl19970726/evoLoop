@@ -2,7 +2,7 @@
 // and nothing there is touched. Real git, no database.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -104,4 +104,11 @@ test("what git put aside before a merge that is not done is said; so is a confli
   assert.equal((await goOn(from, "new10")).missing, "那边合并以前先收起来的改动没带过来，还在原来那个会话的目录里。那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。");
   git(cwd, "merge", "--abort"); assert.equal(had(cwd, "staged"), "not committed"); git(cwd, "stash", "-q"); put(cwd, "staged", "another"); git(cwd, "commit", "-qam", "another"); assert.throws(() => git(cwd, "stash", "pop"));
   assert.equal((await goOn(from, "newer10")).missing, "那边有冲突没解完，文件带着冲突的记号过来了。");
+});
+
+test("a file git takes for changed as soon as it is checked out keeps nothing from being made; the index there is not written", async () => {
+  const from = there(), { cwd } = from; put(cwd, "crlf.txt", "one\r\ntwo\r\n"); git(cwd, "add", "-A"); git(cwd, "commit", "-qm", "as it came"); put(cwd, ".gitattributes", "*.txt text\n"); git(cwd, "add", ".gitattributes"); git(cwd, "commit", "-qm", "text from now on");
+  put(cwd, "kept", "changed"); utimesSync(join(cwd, "staged"), 1, 1); const index = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"), before = [readFileSync(index).toString("hex"), statSync(index).mtimeMs];
+  const commit = await carry(cwd, "new11", from.branch); assert.deepEqual([readFileSync(index).toString("hex"), statSync(index).mtimeMs], before); const here = await begin(from.repository, "new11", commit);
+  assert.deepEqual([had(here, "kept"), await notCarried(here)], ["changed", null]);
 });

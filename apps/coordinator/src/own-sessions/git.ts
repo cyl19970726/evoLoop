@@ -683,7 +683,7 @@ export async function carry(cwd: string, id: string, branch: string | null): Pro
     (await putAside(directory)).length ? "那边合并以前先收起来的改动没带过来，还在原来那个会话的目录里。" : "",
     // The files come along, half done; that it was a merge does not.
     ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"].some(under) ? "那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。"
-      : await line(cwd, ["diff", "--name-only", "--diff-filter=U"]) ? "那边有冲突没解完，文件带着冲突的记号过来了。" : ""].filter(Boolean);
+      : await line(cwd, ["ls-files", "--unmerged"]) ? "那边有冲突没解完，文件带着冲突的记号过来了。" : ""].filter(Boolean);
   const kept = await commitOf(cwd, state.tree, `what own session ${id} begins with\n\n${JSON.stringify({ inner, notes })}`);
   await git(cwd, ["update-ref", `${CARRIED}/${id}`, kept]);
   return line(cwd, ["rev-parse", `${kept}^`]);
@@ -696,7 +696,8 @@ const left = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", 
 export async function layOut(cwd: string, id: string): Promise<void> {
   const kept = await line(cwd, ["for-each-ref", "--format=%(objectname)", `${CARRIED}/${id}`]);
   if (!kept) return;
-  await git(cwd, ["read-tree", "-m", "-u", "HEAD", kept], { timeoutMs: 600_000 });
+  // Not `-m`: to git a file can be changed as soon as it is checked out, its line endings for one, and that would refuse the whole of it.
+  await git(cwd, ["read-tree", "--reset", "-u", "HEAD", kept], { timeoutMs: 600_000 });
   await git(cwd, ["reset", "--quiet"], { timeoutMs: 120_000 });
   const { inner, notes } = JSON.parse(await line(cwd, ["log", "-1", "--format=%b", kept])) as { inner: string[]; notes: string[] };
   const differ = async () => (await changedBetween(cwd, kept, (await workingState(cwd)).tree)).filter(name => !inner.includes(name));
