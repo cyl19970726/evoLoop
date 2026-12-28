@@ -34,7 +34,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions } });
     const mine = page.getByRole("navigation", { name: "我的会话" });
     assert.deepEqual(await mine.getByRole("button").allInnerTexts().then((list: string[]) => list.map(item => item.replace(/\s+/g, " ").trim())),
-      ["导出退款记录 等你", "登录页修一下 运行中", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天"]);
+      ["导出退款记录 等你", "登录页修一下 运行中", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天", "先留着 1 个"]);
     await page.getByRole("button", { name: /^新会话/ }).click();
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await mine.getByRole("button", { name: /登录页修一下/ }).click();
@@ -50,6 +50,33 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.keyboard.press("Meta+n");
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: "开一个会话" }).click();
+  });
+
+  // Where those put aside are found (canvas board 127).
+  await t.test("those put aside are one line under the rest, shut until pressed, and stay as left", async t => {
+    const one = session(5, "核对口径"), aside = session(6, "先放下的", { state: "kept" });
+    const given = (places?: Record<string, string>) => ({ chat: chat(), clock: "2026-01-01T09:00:00Z", ...(places ? { places } : {}),
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([one, aside]) } });
+    const mineIn = (page: any) => {
+      const mine = page.getByRole("navigation", { name: "我的会话" });
+      return { row: (name: RegExp) => mine.getByRole("button", { name }), says: (name: RegExp) => mine.getByRole("button", { name }).waitFor({ timeout: 5_000 }) };
+    };
+    const { page } = await open(t, dist, given());
+    const { row, says } = mineIn(page);
+    await says(/先留着 1 个/);
+    assert.equal(await row(/先留着 1 个/).getAttribute("aria-expanded"), "false");
+    assert.equal(await row(/先放下的/).count(), 0);
+    await row(/先留着 1 个/).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "place.write" && item[1].page === "side" && item[1].text === '{"keptOpen":true}'), undefined, { timeout: 5_000 });
+    await row(/先放下的 昨天/).click();
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    // Gone on with, it stands with the rest, and the line goes with the last of them.
+    await push(page, "resource:ownSessions", read([one, { ...aside, state: "open", version: 2 }]));
+    await row(/先留着/).waitFor({ state: "detached", timeout: 5_000 });
+    await says(/先放下的 昨天/);
+
+    const shown = await open(t, dist, given({ side: JSON.stringify({ keptOpen: true }) }));
+    await mineIn(shown.page).says(/先放下的 昨天/);
   });
 
   await t.test("with no connection, what was allowed is still there to be read", async t => {
