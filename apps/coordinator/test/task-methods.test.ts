@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BasisSet, RuntimeRunRecord, TaskRevision } from "@evoloop/contracts";
 import { buildLightweightInput } from "../src/runtime/lightweight-input.js";
-import type { RuleNow, WorkRule } from "@evoloop/contracts/work-rules";
+import type { GivenPage, RuleNow, WorkRule } from "@evoloop/contracts/work-rules";
 import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
 import { acceptorMethodGuidance, acceptorPrototypeGuidance, methodReadCommand, parseMethodSkill, prototypePageLines, readsPrototypePage, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
 
@@ -78,7 +78,7 @@ test("a page that the project keeps as a document is read there once somebody ag
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const documentId = randomUUID(), revisionId = randomUUID(), text = methodSkill("照画稿改界面", "approved").replace("  title:", "  parts: PR\n  title:");
   let found: RuleNow = { state: "not_agreed" }, rules = async (): Promise<WorkRule[]> => [{ name: "method-sample", documentId, members: "all", asks: "user" }];
-  const asked: unknown[] = [], source = taskMethodSource(root, { of: projectId => projectId === project ? rules() : Promise.resolve([]), read: async (...of) => { asked.push(of); return found; } });
+  const asked: unknown[] = [], source = taskMethodSource(root, { of: projectId => projectId === project ? rules() : Promise.resolve([]), read: async (...of) => { asked.push(of); return found; }, version: async () => null });
   const title = async (of = project) => (await source.describe("method-sample", of))?.title;
   // Not agreed to yet, or taken down again: as before it was there.
   assert.equal(await title(), "照原型改界面");
@@ -101,6 +101,23 @@ test("a page that the project keeps as a document is read there once somebody ag
   // Wrong is not off: nobody is told that there is no such page.
   rules = async () => { throw new ConfigurationSectionClosed("workRules"); };
   for (const ask of [() => source.describe("method-sample", project), () => source.forHandoff("method-sample", project), () => source.list(project)]) await assert.rejects(ask, ConfigurationSectionClosed);
+});
+
+test("what a Run was given is what it and whoever checks it read, though the page changed since", async t => {
+  const root = sourceRepo({ "method-sample": methodSkill("照原型改界面") }), other = methodSkill("改过的");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const documentId = randomUUID(), before = randomUUID(), texts = new Map<string, string>([[before, methodSkill("先前的一版")]]);
+  const now: RuleNow = { state: "in_force", documentId, revisionId: randomUUID(), contentHash: hash(other), body: other, agreedBy: "owner", agreedAt: "2026-12-28T02:00:00.000Z" };
+  const source = taskMethodSource(root, { of: async () => [{ name: "method-sample", documentId, members: "all", asks: "user" }], read: async () => now,
+    version: async (_, id, revisionId) => { const body = id === documentId && texts.get(revisionId); return body ? { body, contentHash: hash(body), agreedBy: "owner", agreedAt: "2026-12-28T01:00:00.000Z" } : null; } });
+  const given = async (page: GivenPage) => { const got = await source.forHandoff("method-sample", project, page); return got!.state === "skill" ? got.method.title : got!.state; };
+  const code = (await taskMethodSource(root).describe("method-sample", project))!;
+  assert.equal(await given({ name: "method-sample", contentHash: hash(texts.get(before)!), document: { documentId, revisionId: before } }), "先前的一版");
+  assert.equal(await given({ name: "method-sample", contentHash: code.contentHash, commit: code.commit! }), "照原型改界面", "given before the project kept it as a document");
+  // Not to be read any more, or not that text: it is not silently another version.
+  assert.equal(await given({ name: "method-sample", contentHash: hash(other), document: { documentId, revisionId: before } }), "unreadable");
+  assert.equal(await given({ name: "method-sample", contentHash: code.contentHash, commit: "f".repeat(40) }), "unreadable");
+  assert.equal(await given({ name: "method-other", contentHash: code.contentHash, commit: code.commit! }), "改过的", "it was not given this page");
 });
 
 test("a page kept as a document is read at its version, by whoever does the work and by whoever checks it", () => {

@@ -20,3 +20,11 @@ export async function readRule(reader: Pick<Reader, "getDocument" | "getDocument
   if (!decision) return no("查不到是谁点的头");
   return { state: "in_force", documentId: document.id, revisionId: revision.id, contentHash: revision.contentHash, body: revision.body, agreedBy: decision.actorId, agreedAt: decision.createdAt };
 }
+
+/** One version as it was given out, whatever counts now; null: it cannot be read, or nobody ever agreed to it. */
+export async function readRuleVersion(reader: Pick<Reader, "getDocumentRevision" | "documentDecision">, documentId: string, revisionId: string, hash: (text: string) => string):
+  Promise<{ body: string; contentHash: string; agreedBy: string; agreedAt: string } | null> {
+  const revision = await reader.getDocumentRevision(documentId, revisionId), decision = revision && await reader.documentDecision(documentId, revisionId);
+  if (!revision || !decision || revision.id !== revisionId || revision.documentId !== documentId || revision.format !== "markdown" || revision.body === null || hash(revision.body) !== revision.contentHash) return null;
+  return { body: revision.body, contentHash: revision.contentHash, agreedBy: decision.actorId, agreedAt: decision.createdAt };
+}

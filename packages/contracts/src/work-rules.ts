@@ -18,3 +18,22 @@ export type RuleNow =
   | { state: "unreadable"; why: string };
 /** A rule as it is told to whoever lists the pages: whose version is in force, or why there is none. */
 export type RuleView = WorkRule & (Omit<Extract<RuleNow, { state: "in_force" }>, "body"> | Exclude<RuleNow, { state: "in_force" }>);
+
+/** One page as a Run was given it: a skill at a commit of the code, or a version of a document. */
+export type GivenPage = { name: string; contentHash: string } & ({ commit: string; document?: undefined } | { document: { documentId: string; revisionId: string }; commit?: undefined });
+
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const givenPage = new RegExp(`^([a-z0-9][a-z0-9-]{0,63}) (?:code ([0-9a-f]{40})|document (${uuid}) (${uuid})) ([0-9a-f]{64})$`);
+/**
+ * What a Run was given to read, as its record keeps it (`run.methodPages`): the first line is for people, the second is always written the same way and is the
+ * only one that is read back, by `givenPages`.
+ */
+export const givenPagesDetail = (pages: readonly (GivenPage & { title: string })[]): string =>
+  `这一轮读的手册页：${pages.map(page => `「${page.title.replace(/\s+/g, " ").slice(0, 100)}」`).join("、")}。\n${pages.map(({ name, commit, document, contentHash }) =>
+    `${name} ${document ? `document ${document.documentId} ${document.revisionId}` : `code ${commit}`} ${contentHash}`).join("; ")}`;
+/** Null: it cannot be told which versions those were, and nobody guesses. */
+export function givenPages(detail: string): GivenPage[] | null {
+  const lines = detail.split("\n"), found = lines.length === 2 ? lines[1]!.split("; ").map(text => givenPage.exec(text)) : [null];
+  return found.every(item => item !== null) ? found.map(([, name, commit, documentId, revisionId, contentHash]) =>
+    ({ name: name!, contentHash: contentHash!, ...(commit ? { commit } : { document: { documentId: documentId!, revisionId: revisionId! } }) })) : null;
+}

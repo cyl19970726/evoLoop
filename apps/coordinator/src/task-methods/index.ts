@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { NEW_TASK_METHOD, type TaskMethodInfo } from "@evoloop/contracts";
 import { namedKinds, type TaskPart } from "@evoloop/contracts/task-parts";
 import type { Reader } from "@evoloop/contracts/ports";
-import type { RuleNow, RuleView, WorkRule } from "@evoloop/contracts/work-rules";
+import type { GivenPage, RuleNow, RuleView, WorkRule } from "@evoloop/contracts/work-rules";
 import { INTERFACE_TASK_METHOD } from "@evoloop/core";
 import { configurationUnknown } from "../configuration-sections.js";
 import { currentSkillCommit, readFixedSkill } from "../session-preparation/skills.js";
@@ -36,7 +36,9 @@ export function parseMethodSkill(name: string, body: string): TaskMethodInfo | n
 }
 
 /** The rules a project keeps as documents: which ones, by the private configuration, and what one says now. `reader`: of the transaction the asker is in. */
-export interface RuleReading { of(projectId: string): Promise<WorkRule[]>; read(projectId: string, rule: WorkRule, reader?: Reader): Promise<RuleNow> }
+export interface RuleReading { of(projectId: string): Promise<WorkRule[]>; read(projectId: string, rule: WorkRule, reader?: Reader): Promise<RuleNow>;
+  /** One version as it was given out, whatever counts now; null: it cannot be read. */
+  version(projectId: string, documentId: string, revisionId: string): Promise<{ body: string; contentHash: string; agreedBy: string; agreedAt: string } | null> }
 
 /**
  * Reads method skills from the service's own source checkout at its current commit; a commit's answers never change, so they are kept. A page the project
@@ -74,6 +76,14 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
     known.set(key, reference);
     return reference;
   };
+  /** Exactly what was given out before. */
+  const given = async (projectId: string, { name, contentHash, commit, document }: GivenPage): Promise<TaskMethodReference | null> => {
+    const path = `.agents/skills/${name}/SKILL.md`;
+    const found = document ? await documents?.version(projectId, document.documentId, document.revisionId) : safeName.test(name) ? await readFixedSkill(root, path, commit!, contentHash) : null;
+    const info = found && found.contentHash === contentHash ? parseMethodSkill(name, found.body) : null;
+    if (!found || !info) return null;
+    return "agreedBy" in found ? { ...info, contentHash, document: { ...document!, agreedBy: found.agreedBy, agreedAt: found.agreedAt } } : { ...info, path, commit: commit!, contentHash };
+  };
   return {
     describe,
     /** Every rule the project keeps as a document, and what stands there now; without one, nothing. */
@@ -85,10 +95,11 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
       const found = await Promise.all(stdout.split("\n").filter(name => safeName.test(name) && !kept.has(name)).map(ofCode));
       return [...found, ...kept.values()].filter((value): value is TaskMethodReference => value !== null);
     },
-    async forHandoff(name: string | null | undefined, projectId: string): Promise<TaskMethodForHandoff | null> {
+    /** `was`: what the Run was given, where that is known; it is read again as it was, or not at all. */
+    async forHandoff(name: string | null | undefined, projectId: string, was?: GivenPage | null): Promise<TaskMethodForHandoff | null> {
       if (!name) return null;
       if (name === NEW_TASK_METHOD) return { state: "new" };
-      const method = await describe(name, projectId).catch(error => { if (configurationUnknown(error)) throw error; return null; });
+      const method = await (was?.name === name ? given(projectId, was) : describe(name, projectId)).catch(error => { if (configurationUnknown(error)) throw error; return null; });
       return method ? { state: "skill", method } : { state: "unreadable", name };
     },
   };
@@ -123,6 +134,10 @@ export function prototypePageLines(page: TaskMethodForHandoff, audience: "execut
   return `这件任务还改使用者看得到的页面，画稿这一样照「${page.method.title}」那一页${audience === "executor"
     ? "的“怎么做”：每一轮把画稿和做出来的并排比。" : "的“怎么验”：先读页面，再和画稿并排比。"}` + (read ? `\n${read}` : "");
 }
+
+/** This version of the page, as the record of a Run keeps it. */
+export const asGiven = ({ name, title, contentHash, commit, document }: TaskMethodReference): GivenPage & { title: string } =>
+  ({ name, title, contentHash, ...(document ? { document: { documentId: document.documentId, revisionId: document.revisionId } } : { commit }) });
 
 /**
  * What an acceptance handoff says about the method. The acceptor reads the same commit and hash the executor was given, through its

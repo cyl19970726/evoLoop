@@ -19,7 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { roleSkillReferences } from "./session-preparation/skills.js";
-import { readRule } from "@evoloop/core/work-rules";
+import { readRule, readRuleVersion } from "@evoloop/core/work-rules";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
 import { effectiveRoleRevisionId } from "./session-preparation/role-notices.js";
@@ -198,6 +198,7 @@ const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const methodSource = taskMethodSource(skillSourceRoot, {
   of: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).workRules.filter(rule => rule.projectId === projectId),
   read: (projectId, rule, reader) => reader ? readRule(reader, rule, text => hasher.hash(text)) : uow.read(projectId, own => readRule(own, rule, text => hasher.hash(text))),
+  version: (projectId, documentId, revisionId) => uow.read(projectId, own => readRuleVersion(own, documentId, revisionId, text => hasher.hash(text))),
 });
 pool.on("error", () => { /* Requests receive explicit unavailable responses; credentials are never logged. */ });
 // The pool stops listening to a connection it has lent out. The database going away in the middle of a transaction must fail that transaction, not end the process.
@@ -716,7 +717,7 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
         {kind:"task",id:run.taskId,revisionId:run.taskRevisionId});
     return {command: entry.command, actorId: entry.cliActorId};
   },
-  taskMethodForHandoff: (name, projectId) => methodSource.forHandoff(name, projectId),
+  taskMethodForHandoff: (name, projectId, was) => methodSource.forHandoff(name, projectId, was),
   roleContextForRun: async (session,run) => {
     if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.roleId))return null;
     const principal=(await currentIdentity()).find(value=>isProjectMember(value,run.projectId));
@@ -919,7 +920,7 @@ const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messag
     .find(x=>x.projectId===projectId)?.sessionId??null,
   qualify:async input => (await acceptanceCapabilityProblems(input))[0]??null,
   capabilities:acceptanceCapabilityProblems,
-  taskMethodForHandoff:(name,projectId)=>methodSource.forHandoff(name,projectId),
+  taskMethodForHandoff:(name,projectId,was)=>methodSource.forHandoff(name,projectId,was),
   boundRecipient:async (projectId,session)=>{
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,projectId,session.id,session.actorId,

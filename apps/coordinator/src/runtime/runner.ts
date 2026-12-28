@@ -11,7 +11,8 @@ import { nativeChildDiagnosticSchema, ownerOf, providerOfOwner, sessionProvider,
   type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";
 import { INTERFACE_TASK_METHOD, MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
-import { readsPrototypePage } from "../task-methods/index.js";
+import { asGiven, readsPrototypePage } from "../task-methods/index.js";
+import type { GivenPage } from "@evoloop/contracts/work-rules";
 import type { SessionProfileRecord } from "@evoloop/contracts/session-assignments";
 import type { RuntimeWorkflowService } from "@evoloop/core/runtime";
 import type { RuntimeGrant } from "../configuration.js";
@@ -221,7 +222,8 @@ export class RuntimeRunner {
     cliEntryForRun?(session: RuntimeSessionRecord | null, run: RuntimeRunRecord): Promise<CliBootstrap | null>;
     roleContextForRun?(session: RuntimeSessionRecord, run: RuntimeRunRecord): Promise<RoleContextReference | null>;
     /** The Task revision's method as a handoff states it; absent: handoffs say nothing about methods. */
-    taskMethodForHandoff?(name: string | null | undefined, projectId: string): Promise<import("../task-methods/index.js").TaskMethodForHandoff | null>;
+    /** `was`: the version of it that this Run was given before. */
+    taskMethodForHandoff?(name: string | null | undefined, projectId: string, was?: GivenPage | null): Promise<import("../task-methods/index.js").TaskMethodForHandoff | null>;
     readDocumentOriginal?: ReadDocumentOriginal;
     profileForSession?(principal: Principal, session: RuntimeSessionRecord): Promise<SessionProfileRecord | null>;
     readEvaluationMaterial?: ReadEvaluationMaterial;
@@ -1207,12 +1209,15 @@ export class RuntimeRunner {
     }
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
-    const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method, run.projectId) ?? null;
+    // A Run that is sent out again is given the same version of a page as the first time.
+    const was = this.deps.taskMethodForHandoff ? await this.deps.trusted.methodPages(run.projectId, run.id) : null, given = (name: string) => was?.find(page => page.name === name) ?? null;
+    const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method, run.projectId, given(fixed.revision.method ?? "")) ?? null;
     const proposal = current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null;
     const prototypePage = readsPrototypePage(fixed.revision.method, fixed.revision.visualEvidence?.affectsInterface, proposal?.parts)
-      ? await this.deps.taskMethodForHandoff?.(INTERFACE_TASK_METHOD, run.projectId) ?? null : null;
+      ? await this.deps.taskMethodForHandoff?.(INTERFACE_TASK_METHOD, run.projectId, given(INTERFACE_TASK_METHOD)) ?? null : null;
     const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext, proposal, taskMethod, prototypePage);
-    return { protocol: built.protocol, body: built.input, revision: fixed.revision, fixedRevisions };
+    return { protocol: built.protocol, body: built.input, revision: fixed.revision, fixedRevisions,
+      pages: was ? [] : [taskMethod, prototypePage].flatMap(page => page?.state === "skill" ? [asGiven(page.method)] : []) };
   }
 
   private async lightweightInput(principal: Principal, run: RuntimeRunRecord, session: RuntimeSessionRecord | null = null, takesImages = false) {
@@ -1222,7 +1227,7 @@ export class RuntimeRunner {
     // named for a runtime that takes no images, or that they could not be prepared. The hash of the whole is the input's identity; its two
     // parts are kept apart so a reviewed continuation can repeat the approved Task text exactly while saying truly what its pictures are now.
     const input = task.body + pictures.section;
-    return { protocol: task.protocol, input, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8"), images: pictures.paths,
+    return { protocol: task.protocol, input, pages: task.pages, contentHash: digest(input), byteLength: Buffer.byteLength(input, "utf8"), images: pictures.paths,
       parts: { bodyHash: digest(task.body), pictures: { hash: digest(pictures.section), kind: pictures.kind, count: pictures.count } } };
   }
 
@@ -1430,6 +1435,7 @@ export class RuntimeRunner {
       let images: string[] = [];
       let inputReceipt: { protocol: string; contentHash: string; byteLength: number } | undefined;
       let inputParts: PreTurnProof["inputParts"];
+      let pages: Awaited<ReturnType<RuntimeRunner["taskBody"]>>["pages"] = [];
       let sentInput: ContinuationInputChange | undefined;
       let sameTask = true;
       try {
@@ -1440,7 +1446,7 @@ export class RuntimeRunner {
           sameTask = !continuation || inputReceipt.contentHash === run.preTurnProof?.inputHash;
         } else {
           const prepared = await this.lightweightInput(principal, run, session, this.takesImages(binding));
-          input = prepared.input; images = prepared.images ?? []; inputParts = prepared.parts;
+          input = prepared.input; images = prepared.images ?? []; inputParts = prepared.parts; pages = prepared.pages;
           inputReceipt = { protocol: prepared.protocol, contentHash: prepared.contentHash, byteLength: prepared.byteLength };
           const proof = run.preTurnProof;
           if (continuation && proof) {
@@ -1472,7 +1478,7 @@ export class RuntimeRunner {
           if(!claimed)return false;
           run=claimed;
         }else{
-          try{await this.deps.trusted.beginDispatch(run.projectId, run.id, inputReceipt);}
+          try{await this.deps.trusted.beginDispatch(run.projectId, run.id, inputReceipt, pages);}
           catch(error){
             // A held provider starts nothing: the Run stays requested with nothing saved against it and is dispatched after the release.
             if(error instanceof DomainError&&error.code==="PROVIDER_HELD")return false;
