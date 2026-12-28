@@ -32,9 +32,9 @@ test("each mood is a drawing of its own, of one size, that a reader of screens p
 });
 
 test("beside the product's marks on one page every shading keeps its own name", () => {
-  const markup = renderToStaticMarkup(h("div", null, h(Logo, {}), h(Buddy, { mood: "think" }), h(Logo, { size: 16 })));
+  const markup = renderToStaticMarkup(h("div", null, h(Logo, {}), h(Buddy, { mood: "think" }), h(Logo, { size: 16 }), h(Buddy, { mood: "stop" })));
   const ids = [...markup.matchAll(/<linearGradient id="([^"]+)"/g)].map(match => match[1]!);
-  assert.equal(new Set(ids).size, 3, String(ids));
+  assert.equal(new Set(ids).size, 4, String(ids));
   for (const id of ids) { assert.match(id, /^[A-Za-z][A-Za-z0-9]*$/); assert.ok(markup.includes(`url(#${id})`), id); }
 });
 
