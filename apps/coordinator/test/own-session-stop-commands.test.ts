@@ -19,7 +19,8 @@ let number = 0;
 const command = (does: string) => {
   const file = at(`stop-${number += 1}.pids`);
   writeFileSync(at("command.sh"), `echo $$ >> '${file}'; ${does}`);
-  const all = () => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
+  // Only what is written to its end: the file is there, and empty, before its first line is.
+  const all = () => existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map(Number) : [];
   return { all, nth: async (n: number) => {
     const pid = (await until("the command runs", async () => all(), value => value.length >= n))[n - 1]!, one = { pid, start: startOf(pid) };
     assert.notEqual(one.start, "", "the command is there"); begun.push(one); return one;
