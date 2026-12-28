@@ -1016,6 +1016,7 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.locator("main header h1", { hasText: "首页换成冬天的花" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   // Come back to from a Task opened out of the folded pile, the pile is open again.
+  await fold.click();
   await rest.getByRole("button", { name: "订单导出成表格" }).click();
   await page.locator("main header h1", { hasText: "订单导出成表格" }).waitFor({ timeout: 5_000 });
   await toToday(page);
