@@ -59,6 +59,13 @@ test("what lies between two squads: handed on by one, for the other to take up",
   assert.equal(squadsAt(two, written)("r"), "a"); assert.equal(squadsAt(two, { ...written, squads: [squad("a", "甲组", null, ["x"])] })("r"), null, "one of them is in none");
 });
 
+test("the second that is written down for one line of the list: what is with them is of the squad they are written down in", () => {
+  const line = (name: string, sessionId: string) => ({ name, roleId: "r", actorId: `as-${name}`, sessionId }), seated = member("x", { roleId: "r", chat: { seatId: "seat" }, sessionIds: ["s-x"] });
+  const written = (...squads: TeamFile["squads"]): TeamFile => ({ sender: null, lines: [], leadersHear: null, members: [line("x", "s-x"), line("y", "s-y")], squads }), at = squadsAt([seated], written(squad("a", "甲组", null, ["x"]), squad("b", "乙组", "y", ["y"])));
+  assert.deepEqual(["s-x", "as-x", "r", "s-y", "as-y", "s-z"].map(at), ["a", "a", "a", "b", "b", null]);
+  assert.equal(squadsAt([seated], written(squad("a", "甲组", null, ["x"])))("s-y"), null);
+});
+
 test("how much each squad is at, how much waits for it to be taken up, and what is with it and not being done", () => {
   const at = squadsAt(members, file()), all = [item("1", { by: "s-a1", going: true, waits: "work" }), item("2", { by: "role-a2", going: true, waits: "try", step: "试" }), item("3", { by: "s-a3" }), item("4", { step: "试", by: "s-b1", waits: "try", yours: true }),
     item("5", { by: "s-b1", waits: "work", going: true, stop: { id: "x", memberId: "b1", since: null } }), item("6", { by: null, waits: "assign" }), item("7", { by: null, from: "s-b1", has: "s-b1", waits: "task" }), item("8", { by: LEAD, waits: "close" }),

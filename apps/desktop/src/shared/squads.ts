@@ -36,11 +36,16 @@ export function betweenSquads(all: readonly Pick<Heard, "from" | "to">[], of: Re
 
 /** The squad of whoever a Task names: by a Session, a role or what they sign with. Null: nobody of a squad, or it cannot be told which squad. */
 export function squadsAt(members: readonly TeamMember[], file: TeamFile): (id: string | null) => string | null {
-  const of = squadOf(members, file), signs = signers(members, file);
+  const of = squadOf(members, file), signs = signers(members, file), seated = seatsOf(members, file);
+  // Written down, and with no line in the list: of the squad they are written down in.
+  const besides = (id: string): string | null => {
+    const written = file.members.filter(one => one.sessionId === id || one.actorId === id); if (written.some(one => seated.has(one.name))) return null;
+    const [one, ...more] = new Set(written.map(({ name }) => file.squads.find(squad => squad.lead === name || squad.members.includes(name))?.name ?? null)); return more.length ? null : one ?? null;
+  };
   return id => {
     if (!id) return null;
     const seats = members.filter(member => member.sessionIds.includes(id)), found = seats.length ? seats : members.filter(member => member.roleId === id), signed = signs.get(id);
-    const [one, ...more] = new Set(found.length ? found.map(member => of.get(member.id) ?? null) : [signed ? of.get(signed) ?? null : null]);
+    const [one, ...more] = new Set(found.length ? found.map(member => of.get(member.id) ?? null) : [signed ? of.get(signed) ?? null : besides(id)]);
     return more.length ? null : one ?? null;
   };
 }
