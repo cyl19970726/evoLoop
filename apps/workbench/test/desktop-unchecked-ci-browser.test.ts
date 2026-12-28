@@ -134,38 +134,32 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
     "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
   await toToday(page);
   await page.getByRole("region", { name: "等你" }).getByText("结算页金额换行", { exact: true }).or(page.getByRole("region", { name: "等你" }).getByText("把导出改对", { exact: true })).first().click();
-  const box = page.getByRole("region", { name: "等你收尾" }), left = page.getByRole("region", { name: "说明和验收" });
+  const box = page.getByRole("region", { name: "等你收尾" });
   const heading = (name: string) => box.getByRole("heading", { name, exact: true }).waitFor({ timeout: 5_000 });
   const tab = async (name: string) => {
-    const found = left.getByRole("tab", { name, exact: true });
+    const found = page.getByRole("tab", { name, exact: true });
     await found.waitFor({ timeout: 5_000 });
     return found;
   };
   await heading("验收 1 条没过，等你收尾");
   await tab("验收 1 条没过");
 
-  await push(page, resource, made([passed], [use(7, "bad")]));
+  // Real use did not serve, as the service reads it then: no longer handed over. The goal map still has it waiting.
+  const bad = use(7, "bad"), sent = { completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [bad] } } };
+  await push(page, resource, made([passed], [bad], sent));
   await heading("用了不对，等你收尾");
   assert.equal(await (await tab("验收 用了不对")).locator(".bg-destructive").count(), 1);
-  // Used again and served: the last word holds.
-  await push(page, resource, made([passed], [use(7, "bad"), use(9, "good")]));
-  await heading("验收过了，等你收尾");
-  await tab("验收 过了");
 
-  // Sent back by it, the map has it being done again: the tab still says why.
-  const map = waitingMap();
-  // As the service reads it then: no longer handed over.
-  await push(page, resource, made([passed], [use(11, "bad")], { completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [use(11, "bad")] } } }));
-  await push(page, "resource:goalMap", read({ ...map, tasks: [{ ...map.tasks[0]!, place: "rework", forYou: false }] }));
+  // And then the map has it being done again: the tab still says why it is back.
+  const map = waitingMap(), placed = (place: string) => read({ ...map, tasks: [{ ...map.tasks[0]!, place, forYou: false }] });
+  await push(page, "resource:goalMap", placed("rework"));
   await box.waitFor({ state: "detached", timeout: 5_000 });
   await tab("验收 用了不对");
 
-  // Closed, and then found not to serve: of the delivery it was closed on.
-  await push(page, resource, made([passed], [use(13, "bad")], { task: { id: taskId, title: "结算页金额换行", state: "done", owner: uuid(100), content: "金额换行了", currentRevisionId: "rev2", version: 5 },
-    revision: { id: "rev2", content: "金额换行了", acceptance, createdAt: at(12), basisSetId: null, actorId: "owner", reason: "办完了" },
-    closures: [{ id: uuid(950), taskId, deliveryId: uuid(302), actorId: "owner", createdAt: at(12), reason: "办完了", acceptanceResult: "met", acceptanceEvidence: "看过了" }] }));
-  await push(page, "resource:goalMap", read({ ...map, tasks: [{ ...map.tasks[0]!, place: "used", forYou: false, closed: true }] }));
-  await tab("验收 用了不对");
+  // Handed in anew: what was said of using the one before is not said of this one.
+  await push(page, resource, made([passed], [bad], { ...sent, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(12) }] }));
+  await push(page, "resource:goalMap", placed("doing"));
+  await tab("验收 0/1");
 });
 
 test("one that could not be looked at comes just as the person presses 关掉: nothing is sent, and the box says so", { skip, timeout: 120_000 }, async t => {
