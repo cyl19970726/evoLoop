@@ -220,3 +220,20 @@ test("a reason that asks for a press says only that it stands where there is not
   assert.equal(waitReason("SESSION_BLOCKED", "SESSION_BLOCKED: 会话停住了，要放行。话已经排队。", false), "它停着");
   assert.equal(asksToGoOn("会话停住了：上一轮结果不明，要先核对。"), false);
 });
+
+test("commands run after a question was answered stand under its card, those before it above", () => {
+  const entries = [said("q", 0, "input", "问我"), ran("before", 1), ran("after", 10)];
+  const rows = rowBuilder()([segment(entries)], closed, [{ id: "asked", at: at(5), question: "要哪一句？", answer: "下单送积分" }], false);
+  assert.deepEqual(ids(rows), ["q", "steps:before", "receipt:asked", "steps:after"]);
+});
+
+test("a message the service tries again is drawn once, the later tries under it; words put into a Turn are their own", () => {
+  const message = (turnId: string, second: number) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), origin: { kind: "message", id: "m1" } });
+  // Put into the second try: the service says it came with the message that began the Turn, under an identity of its own.
+  const put = { ...said("native:put", 12, "input", "快一点", "t2"), origin: { kind: "message", id: "m1" } };
+  const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };
+  const rows = rowBuilder()([segment([message("t1", 1), message("t2", 10), put],
+    [turn("t1", { state: "failed", failure }), turn("t2", { state: "failed", failure })])], closed, [], false);
+  assert.deepEqual(ids(rows), ["message:m1", "failure:t1", "native:put", "failure:t2"]);
+});
+
