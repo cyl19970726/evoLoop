@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect as dial } from "node:net";
 import { test, type TestContext } from "node:test";
-import { connect, databaseAway, mine, ok, origin, projectId, restart, rows, says, service, serviceLog, tell, tokens, until, used, wait, working } from "./own-session-harness.js";
+import { connect, databaseAway, ending, mine, ok, origin, projectId, restart, rows, says, service, serviceLog, tell, tokens, until, used, wait, working } from "./own-session-harness.js";
 
 const LOCK = 731209842, LOST = "写资格丢了", BACK = "写资格拿回来了";
 const holders = async () => (await rows<{ pid: number }>(`SELECT pid FROM pg_locks WHERE locktype='advisory' AND objid=${LOCK} AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`)).map(row => row.pid);
@@ -94,7 +94,7 @@ test("a question stays on its owner's list while the service cannot write, no an
 });
 
 for (const stuck of [false, true]) test(`somebody else became the writer: the service ends within 20 seconds${stuck ? ", also when something keeps it from stopping" : ""}, and writes nothing more`, async t => {
-  await working(); const other = await another(t), ended = once(service(), "exit") as Promise<[number | null]>;
+  await working(); const other = await another(t), ended = once(ending(), "exit") as Promise<[number | null]>;
   // A request that never gets to its end keeps the web server from closing.
   if (stuck) { const { port, hostname } = new URL(origin), half = dial(Number(port), hostname); half.on("error", () => {}); t.after(() => half.destroy()); await once(half, "connect"); half.write(`POST /api/commands HTTP/1.1\r\nhost: a\r\nauthorization: Bearer ${tokens.owner}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{`); await wait(100); }
   const since = Date.now(); await cut(); await other.has;
@@ -113,7 +113,7 @@ for (const stuck of [false, true]) test(`somebody else became the writer: the se
 
 test("told to stop while it is getting the lock back: it stops as usual, and nobody has the lock", async t => {
   await working(); const other = await another(t); await cut(); await other.has; await until("read only", health, status => status === 503); await wait(700);
-  const from = serviceLog().length, ended = once(service(), "exit") as Promise<[number | null, string | null]>, since = Date.now(); service().kill("SIGTERM");
+  const from = serviceLog().length, ended = once(ending(), "exit") as Promise<[number | null, string | null]>, since = Date.now(); service().kill("SIGTERM");
   assert.deepEqual((await Promise.race([ended, wait(12_000).then(() => { throw new Error(`still there:\n${serviceLog().slice(-1500)}`); })])), [0, null]); assert.ok(Date.now() - since < 10_000);
   assert.doesNotMatch(serviceLog().slice(from), /did not stop cleanly/); await other.end(); await until("free", holders, found => !found.length);
   await restart(); assert.equal(await health(), 200);

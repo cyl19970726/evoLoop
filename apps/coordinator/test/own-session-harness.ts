@@ -73,6 +73,7 @@ dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute
       env: { PATH: `${at("bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, HOME: home,
         EVOLOOP_DATABASE_URL: url.href, EVOLOOP_AUTH_FILE: at("tokens.json"), EVOLOOP_INTEGRATIONS_FILE: at("integrations.json"), EVOLOOP_BLOB_ROOT: at("blobs"), EVOLOOP_PORT: String(port) } });
     server.stdout!.on("data", chunk => { log += chunk; }); server.stderr!.on("data", chunk => { log += chunk; });
+    tellWhyItEnds(server);
     for (let tries = 0; !await fetch(`${origin}/health`).then(up, () => false); tries += 1) {
       assert.ok(server.exitCode === null && tries < 300, `the service did not start:\n${log.slice(-2000)}`);
       await wait(100);
@@ -95,17 +96,25 @@ dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute
     baseline: "无", expectedEffect: "有人承接。", costLimit: "无", trialDays: 14, reviewAtUtc: new Date(Date.now() + 14 * 864e5).toISOString(), exitCriteria: "两周后看。" } });
 });
 
+/** Those a test ended itself, by the ways below, or waits for to end. */
+const ended = new WeakSet<ChildProcess>();
+/** A service nobody here ended leaves only refused connections to the test that asked it: how it ended, and the last it said, is told where the test's own words go. */
+const tellWhyItEnds = (mine: ChildProcess) => void mine.once("exit", (code, signal) => {
+  if (ended.has(mine)) return;
+  // What it said last may still be on its way.
+  setTimeout(() => console.error(`The service ended, and no test ended it: exit code ${code}, signal ${signal}. The last it said:\n${log.trimEnd().split("\n").slice(-60).join("\n")}`), 200);
+});
 let boot: (up?: (health: Response) => boolean) => Promise<void>;
 const halt = async () => {
   if (!server || server.exitCode !== null) return;
   const gone = new Promise(done => server!.once("exit", done));
-  server.kill("SIGTERM"); await Promise.race([gone, wait(10_000)]);
+  ended.add(server); server.kill("SIGTERM"); await Promise.race([gone, wait(10_000)]);
   if (server.exitCode === null) server.kill("SIGKILL");
 };
 /** Killed where it stands, with no chance to put anything in order, and started again. */
 export const crash = async () => {
   const gone = new Promise(done => server!.once("exit", done));
-  server!.kill("SIGKILL"); await gone; await boot();
+  ended.add(server!); server!.kill("SIGKILL"); await gone; await boot();
 };
 /** Every connection to the database ends, and it takes no new one for this long: as when its server starts again. */
 export const databaseAway = async (ms: number, meanwhile: () => Promise<void> = async () => {}) => {
@@ -114,6 +123,8 @@ export const databaseAway = async (ms: number, meanwhile: () => Promise<void> = 
   finally { await admin(`ALTER DATABASE ${database} WITH ALLOW_CONNECTIONS true`); }
 };
 export const service = () => server!;
+/** The service, by a test that waits for it to end by itself. */
+export const ending = () => { ended.add(server!); return server!; };
 /** A connection of the test's own to the database the service runs on; whoever asks for it ends it. */
 export const connect = async () => { const client = new pg.Client({ connectionString: databaseUrl }); await client.connect(); return client; };
 /** The same service started again on what it has written so far, as after an upgrade. */
