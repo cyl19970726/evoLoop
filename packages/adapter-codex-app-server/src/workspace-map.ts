@@ -35,9 +35,9 @@ function inputReference(value:unknown):WorkspaceMessage['inputReference']|undefi
 }
 const itemKey=(threadId:string,turnId:string,itemId:string)=>`native:${threadId}:${turnId}:${itemId}`;
 const boundaryKey=(threadId:string,turnId:string,phase:'start'|'complete')=>`boundary:${threadId}:${turnId}:${phase}`;
-const base=(item:Record<string,unknown>,turnId:string,binding:RuntimeBinding,observedAt:string,at:unknown):Pick<WorkspaceEntry,'id'|'turnId'|'nativeItemId'|'nativeKind'|'author'|'origin'|'occurredAt'|'observedAt'|'freshness'|'truncated'|'order'>=>({
+const base=(item:Record<string,unknown>,turnId:string,binding:RuntimeBinding,observedAt:string,occurredAt:string|null):Pick<WorkspaceEntry,'id'|'turnId'|'nativeItemId'|'nativeKind'|'author'|'origin'|'occurredAt'|'observedAt'|'freshness'|'truncated'|'order'>=>({
   id:itemKey(binding.nativeThreadId,turnId,item.id as string),turnId,nativeItemId:item.id as string,nativeKind:item.type as string,
-  author:author(item.type==='userMessage'?'native':'session',binding),origin:null,occurredAt:iso(at,1)??iso(item.startedAtMs,1)??iso(item.completedAtMs,1),observedAt,freshness:'persisted',truncated:false,
+  author:author(item.type==='userMessage'?'native':'session',binding),origin:null,occurredAt,observedAt,freshness:'persisted',truncated:false,
   order:{kind:'native-item',key:itemKey(binding.nativeThreadId,turnId,item.id as string),position:null,generation:null},
 });
 const detailText=(v:unknown):string|null=>{if(typeof v==='string')return v;const o=obj(v);if(!o)return null;if(Array.isArray(o.content))return o.content.map(x=>str(obj(x)?.text)).filter((x):x is string=>x!==null).join('\n');return null;};
@@ -155,6 +155,12 @@ function workspaceDuration(item:Record<string,unknown>,timings?:{startedAtMs?:un
   const completed=positiveDuration(timings?.completedAtMs??item.completedAtMs);
   return positiveDuration(item.durationMs)??(started!==null&&completed!==null?positiveDuration(completed-started):null);
 }
+/** When it began. Told only by its end, it began as long before as it took: whoever shows it adds that time to this. */
+function beganAt(item:Record<string,unknown>,at:unknown,timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):string|null{
+  const ended=positiveDuration(timings?.completedAtMs??item.completedAtMs),took=positiveDuration(item.durationMs);
+  if(ended!==null&&took!==null&&took<ended&&(timings?.startedAtMs??item.startedAtMs)==null)return iso(ended-took,1);
+  return iso(at,1)??iso(item.startedAtMs,1)??iso(item.completedAtMs,1);
+}
 const toolDetail=(item:Record<string,unknown>):{input:string|null;output:string|null;error:string|null;resources:string[]}=>{
   switch(item.type){
     case 'commandExecution':return {input:str(item.command),output:str(item.aggregatedOutput),error:null,resources:[]};
@@ -179,7 +185,7 @@ function mapReasoning(item:Record<string,unknown>,b:ReturnType<typeof base>,deta
 export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false,
   timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):WorkspaceEntry|null{
   const item=obj(value);if(!item||typeof item.id!=='string'||!item.id||typeof item.type!=='string'||!turnId)return null;
-  const b=base(item,turnId,binding,observedAt,at);
+  const b=base(item,turnId,binding,observedAt,beganAt(item,at,timings));
   if(item.type==='hookPrompt')return null;
   if(item.type==='reasoning')return mapReasoning(item,b,detail);
   if(item.type==='userMessage'){
@@ -302,6 +308,9 @@ export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBi
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'output-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
   }
+  // The next piece of a summary: what `mapReasoning` puts between two of them once it is over.
+  if(method==='item/reasoning/summaryPartAdded'&&turnId&&typeof p.itemId==='string'&&typeof p.summaryIndex==='number'&&p.summaryIndex>0)
+    return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:'\n\n',source:'summary',truncated:false};
   if((method==='item/reasoning/summaryTextDelta'||method==='item/reasoning/textDelta')&&turnId&&typeof p.itemId==='string'&&typeof p.delta==='string'){
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:delta.value,
