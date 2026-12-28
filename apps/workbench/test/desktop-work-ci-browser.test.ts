@@ -288,8 +288,12 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
   });
 
   await t.test("a tab that grows after one was turned to leaves that one in sight, unless the person has since moved the row by hand", async t => {
-    const own = (files: number | null) => session({ work: work("to_merge"), changes: files === null ? null : { files } });
-    const { page } = await open(t, dist, scene(own(null), task({ deliveries: [delivery(1)] })));
+    const own = (files: number) => session({ work: work("to_merge"), changes: { files } });
+    const made = scene(own(2), task({ deliveries: [delivery(1)] }));
+    // A list of what is not committed that was cut short: the number on 改动 is then the service's own count.
+    const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
+    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
+    const { page } = await open(t, dist, made);
     await page.setViewportSize({ width: 900, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
