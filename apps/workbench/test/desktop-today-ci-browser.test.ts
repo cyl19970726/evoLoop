@@ -1501,7 +1501,8 @@ test("today: back from a Task opened in 正在做, its row is in sight, the list
   await page.waitForFunction((id: string) => document.activeElement?.getAttribute("data-doing") === id, last, { timeout: 5_000 });
 });
 
-test("today: while the system keychain keeps the client waiting, that is what is said, and there is nothing to try again", async t => {
+test("today: while the system keychain keeps the client waiting, that is what is said, and there is nothing to try again", { skip, timeout: 60_000 }, async t => {
+  const dist = await pages();
   const unread = { data: null, readAt: null, freshness: "checking", error: null };
   const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:decisions": unread } });
   await toToday(page);
