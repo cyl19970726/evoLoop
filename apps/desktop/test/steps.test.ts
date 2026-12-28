@@ -312,6 +312,20 @@ test("a Task in a Flow is sent back by the step that sent it back, whoever else 
 /** Whom it waits for, one of the team. */
 const it = { name: "独立体验", it: "它" };
 const known: Known = { map: new Map(), carded: new Map(), tried: new Set(), made: new Set(), away: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
+test("at a try the Task's page says who was asked, as the list does: whom the lead wrote of it does not stand in for them", () => {
+  const note = (item: LeaderWorkTask, detail: Facts, waitingOn: string) => {
+    const place = { id: "t1", place: "waiting_other", waitingOn, waitingTaskId: null, forYou: false } as GoalMapTask;
+    return stepsOf(detail, "me", id => id, null, place, null, "Asia/Shanghai", rowOf(item, place, false)).find(step => step.state === "now")!.note;
+  };
+  const by = (kind: string, id: string) => ({ kind, id, label: "" }), facts = whole({ deliveries: [made] });
+  assert.equal(note(row("awaiting_acceptance", { delivery: handed(), responsible: by("consumer", "role-try") }), facts, "统筹"), "等role-try");
+  // Who was asked is the one here, and cannot: it is for nobody. The service has whoever made it there, who is not to try their own.
+  const mine = whole({ deliveries: [made], proposal: { consumer: "me", acceptanceMode: "human_required" } });
+  assert.equal(note(row("awaiting_acceptance", { delivery: handed({ consumer: "me" }), responsible: by("role", "role-dev") }), mine, "开发"), "还没人试");
+  // What holds it from being tried is still waited for by name.
+  assert.equal(note(row("awaiting_acceptance", { delivery: handed(), responsible: by("publisher", "role-ops") }), facts, "值守"), "等值守");
+});
+
 const task = (id: string, item: LeaderWorkTask) => ({ id, title: id, at: standsAt(item) });
 const place = (id: string, more: Partial<GoalMapTask>): [string, GoalMapTask] => [id, { id, place: "doing", since: null, waitingOn: null, waitingTaskId: null, forYou: false, ...more } as GoalMapTask];
 
