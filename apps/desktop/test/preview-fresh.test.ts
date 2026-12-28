@@ -81,7 +81,7 @@ test("a Turn that only ran commands and is not the latest when it is seen to be 
   assert.equal(stale(kept.edits, { ...page, loadedAt: 50, usedAt: 160 }, false, fresh()), "mark", "what they typed during the first is still there");
 });
 
-const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null, message: null as string | null };
+const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null, typedAt: null as number | null, message: null as string | null };
 const edits = [{ at: 200, since: 150 }];
 const fresh = () => ({ reloaded: null as number | null, marked: null as number | null });
 
