@@ -30,6 +30,9 @@ export interface SessionExecutionProfile {
   /** Last positively confirmed native configuration, retained while a new target is pending/unknown. */
   activeRevisionId:string|null;
   activeModel?:string|null;activeReasoningEffort?:string|null;
+  /** Beside an active head: the other models this Session was configured with since its last Turn began, that Turn's own among them. Until the next Turn
+   * begins the native Thread may still name one of them. Absent when there is none. */
+  earlierModels?:string[];
   activationOperationId:string|null;attemptedAt:string|null;activationEvidence:string|null;
 }
 export interface SessionRecoveryGate {
@@ -82,7 +85,8 @@ export interface SessionRecoveryReader {
 export interface SessionRecoveryTransaction extends SessionRecoveryReader {
   lockRecoveryGate(sessionId:string):Promise<SessionRecoveryGate>;
   /** All callers are inside the existing project transaction; persistence rechecks CAS and native vacancy. */
-  /** `appliesNextTurn`: an effort-only revision the runtime cannot activate natively; it is active at once and rides on each later turn/start. */
+  /** `appliesNextTurn`: a revision of the model or the effort that the runtime takes with a Turn and in no other way: it is active at once and rides on
+   * each later turn/start. */
   adoptExecutionProfile(revision:ExecutionProfileRevision,expectedSessionVersion:number,options?:{appliesNextTurn?:boolean}):Promise<void>;
   beginExecutionProfileActivation(sessionId:string,revisionId:string,operationId:string):Promise<boolean>;
   settleExecutionProfileActivation(sessionId:string,revisionId:string,state:'active'|'unknown'|'rejected',evidence:string):Promise<void>;

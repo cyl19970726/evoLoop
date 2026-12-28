@@ -129,7 +129,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
             {unreadable && reread}
             {request && <Way icon={GitBranch} name={`${working ? "打断，" : ""}${session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"}`} side={under("pull_request") || <span className="font-mono">{session.branch}</span>} first disabled={off} blocked={blocked} onClick={() => void end("pull_request")} />}
             {!changes && <Way icon={X} name={working ? "打断并结束" : "结束会话"} side={under("plain")} first={!request} disabled={off} blocked={blocked} onClick={() => void end("plain")} />}
-            {keep("在“接着做”里")}
+            {keep("在左栏“先留着”里")}
             {changes && <Way icon={X} name={working ? "打断并丢掉这些改动" : "丢掉这些改动"} side={under("discard") || "会再问一次"} danger disabled={off} blocked={blocked} onClick={() => setDiscarding(true)} />}
           </div>
         </>}
