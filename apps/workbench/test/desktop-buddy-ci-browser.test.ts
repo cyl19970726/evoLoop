@@ -123,6 +123,14 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await is(page, "rest", "rest-after");
   });
 
+  await t.test("a Turn that said nothing got done after one that stopped: the stop stands, and it is not said to be done under it", async t => {
+    const tidied = { ...step(2), id: "tidied", nativeItemId: "tidied", turnId: "t2", kind: "notice", label: "Context compacted", body: "", nativeKind: "contextCompaction", state: "unknown", occurredAt: at(6) };
+    const before = (failedChat() as any).segments[0];
+    const { page } = await open(t, dist, { chat: chatOf([...before.entries, tidied], [...before.turns, turn({ id: "t2", startedAt: at(5), completedAt: at(6) })], { session: "idle" }) });
+    await is(page, "stop", "stop-then-tidied");
+    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+  });
+
   await t.test("what waits for the person is only known from before: not said to be done until the service has said that nothing does", async t => {
     const before = { ...asking(), freshness: "checking" };
     const { page } = await open(t, dist, { chat: done(), resources: { "resource:decisions": before } });
