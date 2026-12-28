@@ -211,6 +211,7 @@ type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId:
 const passing = /还在跑|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
 /** Said of a Turn that cannot be undone any more, not by waiting either. */
 const over = /已经提交过|换了分支|已经撤销了|退不回去|没有改文件|没有能退的|还没有跑过一轮/;
+const mayBeWorking = (activity: string | undefined): boolean => activity === "working" || activity === "unknown" || activity === "starting";
 /** What goes back, a line each: the two names of a file that was only renamed are one line, left or taken together. */
 function goingBack({ paths = [], moved = [] }: Offered): { label: string; names: string[] }[] {
   const to = new Map(moved.map(move => [move.from, move.to])), second = new Set(to.values());
@@ -264,7 +265,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const openBox = (of: Offered, tree: string) => { noAnswer.current = false; waited.current = false; looked.current = of.paths ?? []; setWanted(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...of, tree }); };
   const press = () => {
     if (undo && data?.tree) { setTrouble(null); setUnheard(false); setClosed(null); openBox(undo, data.tree); }
-    else if (withheld) { busyThen.current = own?.activity !== "idle" && own?.activity !== "blocked"; setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
+    else if (withheld) { busyThen.current = mayBeWorking(own?.activity); setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
   };
   const doUndo = async () => {
     if (!asked) return;
@@ -289,7 +290,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     if (!wanted) return;
     const working = own?.activity === "working", begun = working && !busyThen.current;
     // Only seen at rest is it over: a state that could not be told is no Turn's end.
-    if (working || own?.activity === "idle" || own?.activity === "blocked") busyThen.current = working;
+    if (working || !mayBeWorking(own?.activity)) busyThen.current = working;
     // Another Turn since: the press was about the one before.
     if (begun) return setWanted(false);
     if (undo && data?.tree) return openBox(undo, data.tree);
