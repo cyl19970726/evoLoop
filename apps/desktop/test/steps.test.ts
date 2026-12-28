@@ -530,7 +530,7 @@ test("who has it stands still, at another Task: that is said of it as 今天 say
   assert.deepEqual([of("actor-dev"), of("actor-person")], ["停住了", "等它回答"]);
   // With no team file nobody has an identity written: the one who stands still is known by its name, and is still said to.
   const dev = { id: "seat-dev", name: "开发", roleId: "role-dev", sessionIds: ["s-dev"] } as unknown as TeamMember;
-  const bare: Among = { actorId: "me", members: [dev], lead: undefined, signs: new Map(), onFile: { identities: new Set(), members: new Set() }, nameOf: () => null, calledSo: () => null, owned: null };
+  const bare: Among = { actorId: "me", members: [dev], lead: undefined, signs: new Map(), onFile: { identities: new Map(), members: new Set() }, nameOf: () => null, calledSo: () => null, owned: null };
   const unfiled = (id: string, called?: string, identity?: string | null) => stands(id) && meansOneOf(bare, [dev], called, identity, () => undefined);
   assert.equal(says(back, { stands: unfiled, ...map({ place: "waiting_other", waitingOn: "开发", waitingActorId: "actor-dev" }) }), "停住了");
   // It is waited for since it was asked, and too long as it was before.

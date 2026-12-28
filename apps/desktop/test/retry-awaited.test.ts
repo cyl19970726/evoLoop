@@ -50,10 +50,12 @@ test("when it is tried again is said on the way over it, and not once that time 
 
 const agent = (id: string, name: string, roleId: string) => ({ id, name, roleId, sessionIds: [`s-${id}`] }) as unknown as TeamMember;
 /** `written`: the identities of the team file and which of the team they are; `null`: the file is still being read. */
-const amongOf = (members: TeamMember[], written: Array<[string, string | null]> | null): Among => ({ actorId: "me", members, lead: undefined,
-  signs: new Map(written?.flatMap(([identity, id]) => id ? [[identity, id] as const] : []) ?? []),
-  onFile: written && { identities: new Set(written.map(([identity]) => identity)), members: new Set(written.flatMap(([, id]) => id ? [id] : [])) },
-  nameOf: () => null, calledSo: name => { const of = members.filter(each => each.name === name); return of.length === 1 ? of[0]! : null; }, owned: null });
+const amongOf = (members: TeamMember[], written: Array<[string, string | null]> | null): Among => {
+  const identities = written && new Map(written.map(([identity]) => [identity, new Set(written.flatMap(([each, id]) => each === identity && id ? [id] : []))] as const));
+  return { actorId: "me", members, lead: undefined, signs: new Map([...identities ?? []].flatMap(([identity, ids]) => ids.size === 1 ? [[identity, [...ids][0]!] as const] : [])),
+    onFile: identities && { identities, members: new Set([...identities.values()].flatMap(ids => [...ids])) },
+    nameOf: () => null, calledSo: name => { const of = members.filter(each => each.name === name); return of.length === 1 ? of[0]! : null; }, owned: null };
+};
 const shown = (found: ReturnType<typeof whoIs>) => found && [found.name, found.it];
 const open = agent("a", "小开", "dev"), check = agent("b", "小验", "try"), twin = agent("c", "小开", "ops");
 const filed = amongOf([open, check], [["actor-b", "b"], ["actor-human", null]]);
@@ -87,6 +89,14 @@ test("who of those that stand still the map means: by the identity, else as abov
   const bare = amongOf([open, check], []), two = amongOf([open, check, twin], []);
   assert.deepEqual([means(bare, open, "小开", "actor-a"), means(two, open, "小开", "actor-a"), means(bare, open, "小开", "me")], [true, false, false]);
   assert.deepEqual([means(filed, open, "开发"), means(filed, open, "小验"), means(filed, open), means(amongOf([open], null), open, "小开", "actor-person")], [true, false, true, true]);
+});
+
+test("an identity several of the team sign with says it is one of them, not which", () => {
+  const second = agent("d", "验收乙", "try"), shared = amongOf([open, check, second], [["act", "b"], ["act", "d"], ["actor-a", "a"]]);
+  const means = (of: TeamMember) => meansOneOf(shared, [of], "验收", "act", () => "验收");
+  assert.deepEqual([means(check), means(second), means(open)], [true, true, false]);
+  // Which of them is not told, so it goes by the name the map gives.
+  assert.deepEqual([shown(whoIs(shared, null, "验收", "act")), memberFor(shared, "role-gone", "act", "验收")], [["验收", "验收"], null]);
 });
 
 test("a try waits for whom the map gives the identity of", () => {
