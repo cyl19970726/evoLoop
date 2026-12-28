@@ -5,7 +5,7 @@ import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember, TeamView } from "../src/shared/team";
-import { memberFor, triedBy, whoIs, type Among } from "../src/shared/who";
+import { meansOneOf, memberFor, triedBy, whoIs, type Among } from "../src/shared/who";
 import { rereads, teamOf, withSessionState } from "../src/main/team";
 import { memberNow, triesAt } from "../src/renderer/shell/state";
 import { uuid } from "./fixture/service";
@@ -49,28 +49,52 @@ test("when it is tried again is said on the way over it, and not once that time 
 });
 
 const agent = (id: string, name: string, roleId: string) => ({ id, name, roleId, sessionIds: [`s-${id}`] }) as unknown as TeamMember;
-const members = [agent("a", "小开", "dev"), agent("b", "小验", "try")];
-const among: Among = { actorId: "me", members, lead: undefined, signs: new Map([["actor-b", "b"]]), nameOf: () => null, calledSo: name => members.find(each => each.name === name) ?? null, owned: null };
+/** `written`: the identities of the team file and which of the team they are; `null`: the file is still being read. */
+const amongOf = (members: TeamMember[], written: Array<[string, string | null]> | null): Among => ({ actorId: "me", members, lead: undefined,
+  signs: new Map(written?.flatMap(([identity, id]) => id ? [[identity, id] as const] : []) ?? []),
+  onFile: written && { identities: new Set(written.map(([identity]) => identity)), members: new Set(written.flatMap(([, id]) => id ? [id] : [])) },
+  nameOf: () => null, calledSo: name => { const of = members.filter(each => each.name === name); return of.length === 1 ? of[0]! : null; }, owned: null });
 const shown = (found: ReturnType<typeof whoIs>) => found && [found.name, found.it];
+const open = agent("a", "小开", "dev"), check = agent("b", "小验", "try"), twin = agent("c", "小开", "ops");
+const filed = amongOf([open, check], [["actor-b", "b"], ["actor-human", null]]);
 
-test("whom the map waits for is known by the identity it gives, not by a name two may go by", () => {
-  assert.deepEqual(shown(whoIs(among, null, "小林", "me")), ["你", "你"]);
-  assert.deepEqual(shown(whoIs(among, null, "别名", "actor-b")), ["小验", "它"]);
-  // A person who is called as one of the team is.
-  assert.deepEqual(shown(whoIs(among, null, "小开", "actor-person")), ["小开", "对方"]);
-  // Where the map gives none, by the name as before.
-  assert.deepEqual(shown(whoIs(among, null, "小开")), ["小开", "它"]);
-  assert.deepEqual(shown(whoIs(among, null, "小开", null)), ["小开", "它"]);
+test("an agent whose identity is written down is known by it, and a person of the same name is not taken for it", () => {
+  assert.deepEqual(shown(whoIs(filed, null, "小林", "me")), ["你", "你"]);
+  assert.deepEqual(shown(whoIs(filed, null, "别名", "actor-b")), ["小验", "它"]);
+  assert.deepEqual(shown(whoIs(filed, null, "小验", "actor-person")), ["小验", "小验"]);
+  // Written down and not in the list, as a person is: by name, whoever is called so.
+  assert.deepEqual(shown(whoIs(filed, null, "小开", "actor-human")), ["小开", "小开"]);
   // Who has it by the row is who has it, whatever else is said of whom it waits for.
-  assert.deepEqual(shown(whoIs(among, "s-a", "别名", "actor-b")), ["小开", "它"]);
+  assert.deepEqual(shown(whoIs(filed, "s-a", "别名", "actor-b")), ["小开", "它"]);
+});
+
+test("one whose identity is not written is known by a name only one such goes by", () => {
+  assert.deepEqual(shown(whoIs(filed, null, "小开", "actor-a")), ["小开", "它"]);
+  assert.deepEqual(shown(whoIs(amongOf([open, check, twin], []), null, "小开", "actor-a")), ["小开", "小开"]);
+});
+
+test("while the team file is being read, and where the map gives no identity, names are compared as before", () => {
+  const reading = amongOf([open, check], null);
+  assert.deepEqual(shown(whoIs(reading, null, "小验", "actor-person")), ["小验", "它"]);
+  assert.deepEqual([shown(whoIs(filed, null, "小验")), shown(whoIs(filed, null, "小验", null))], [["小验", "它"], ["小验", "它"]]);
+});
+
+test("who of those that stand still the map means: by the identity, else as above", () => {
+  const title = (roleId: string) => roleId === "dev" ? "开发" : undefined;
+  const means = (among: Among, of: TeamMember, called?: string, identity?: string | null) => meansOneOf(among, [of], called, identity, title);
+  assert.deepEqual([means(filed, check, "别名", "actor-b"), means(filed, check, "小验", "actor-person"), means(filed, open, "小开", "actor-a")], [true, false, true]);
+  // No team file: nobody has an identity written.
+  const bare = amongOf([open, check], []), two = amongOf([open, check, twin], []);
+  assert.deepEqual([means(bare, open, "小开", "actor-a"), means(two, open, "小开", "actor-a"), means(bare, open, "小开", "me")], [true, false, false]);
+  assert.deepEqual([means(filed, open, "开发"), means(filed, open, "小验"), means(filed, open), means(amongOf([open], null), open, "小开", "actor-person")], [true, false, true, true]);
 });
 
 test("a try waits for whom the map gives the identity of", () => {
   const place = (waitingActorId: string | null) => ({ place: "waiting_other", waitingActorId }) as GoalMapTask;
-  const who = (waitingActorId: string | null, heard: string) => shown(triedBy(among, { by: "role-gone", from: "s-a" }, place(waitingActorId), heard));
-  assert.deepEqual([who("actor-b", "别名"), who("actor-person", "小验"), who(null, "小验")], [["小验", "它"], ["小验", "对方"], ["小验", "它"]]);
-  assert.equal(triedBy(among, { by: "me", from: "s-a" }, place("actor-b"), "别名")?.name, "小验", "the row has the one here, the map the one asked");
-  assert.deepEqual([memberFor(among, "role-gone", "actor-b", "小开")?.id, memberFor(among, "role-gone", "actor-person", "小开") ?? null, memberFor(among, "role-gone", null, "小开")?.id], ["b", null, "a"]);
+  const who = (waitingActorId: string | null, heard: string) => shown(triedBy(filed, { by: "role-gone", from: "s-a" }, place(waitingActorId), heard));
+  assert.deepEqual([who("actor-b", "别名"), who("actor-person", "小验"), who(null, "小验")], [["小验", "它"], ["小验", "小验"], ["小验", "它"]]);
+  assert.equal(triedBy(filed, { by: "me", from: "s-a" }, place("actor-b"), "别名")?.name, "小验", "the row has the one here, the map the one asked");
+  assert.deepEqual([memberFor(filed, "role-gone", "actor-b", "小开")?.id, memberFor(filed, "role-gone", "actor-person", "小验")?.id, memberFor(filed, "role-gone", null, "小开")?.id], ["b", undefined, "a"]);
 });
 
 test("read from the service: the time comes with the seat, goes when the state changes, and the list is read again", async t => {
@@ -108,6 +132,7 @@ test("closed before the list is read again: it is read once the client is back",
   await team.until(() => one(team)?.state === "idle", "at rest");
   first.stop();
   from.hold.delete("/seats"); let_go();
-  const again = see<TeamView>(client(t, dir), spaceId, { name: "team" });
+  const back = client(t, dir), again = see<TeamView>(back, spaceId, { name: "team" });
+  await back.start();
   await again.until(() => one(again)?.retryAt === retryAt, "read once back");
 });
