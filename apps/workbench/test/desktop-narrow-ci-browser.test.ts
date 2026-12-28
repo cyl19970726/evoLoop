@@ -259,6 +259,29 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await typed(page), "pwd");
   });
 
+  await t.test("widened while words are written, pressing for the shell still gets it: the tab already up, a key on a button", async t => {
+    const { page } = await reading(t, 760, { tab: "terminal" });
+    await box(page).click();
+    await page.keyboard.type("先写");
+    await resize(page, 1280);
+    await page.locator("textarea.xterm-helper-textarea").waitFor({ state: "attached", timeout: 5_000 });
+    // The tab that is up already.
+    await tab(page, "终端").click();
+    await inShell(page);
+    await page.keyboard.type("ls");
+    assert.equal(await typed(page), "ls");
+    // Its own entry of the list, after the cursor has gone back to the box.
+    await box(page).click();
+    await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /zsh/ }).click();
+    await inShell(page);
+    // And by the keyboard alone, onto a terminal not up yet.
+    const other = await reading(t, 760, { tab: "changes" });
+    await resize(other.page, 1280);
+    await tab(other.page, "终端").focus();
+    await other.page.keyboard.press("Enter");
+    await inShell(other.page);
+  });
+
   await t.test("a right side that filled the page, left for 对话 while narrow, comes back as two sides", async t => {
     const { page } = await reading(t, 1100, { wide: true });
     await resize(page, 760);
