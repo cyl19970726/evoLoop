@@ -880,6 +880,11 @@ test('words the service had no room for wait where they were said, with when the
       // What brought the Turn is said of the Turn as well: by that the tries of the same words are known to be one.
       const origin=page.turns.find(turn=>turn.id==='turn-message')?.origin;
       assert.equal(origin?.kind==='message'&&origin.id,id(10));
+      // The same of words that never got a Turn, which wait at the end.
+      Object.assign(h.messages[1]!,{state:'queued',retryAt:again,blockedReason:h.messages[0]!.blockedReason});
+      const last=(await h.service.page(reader,project,key,{limit:25})).pending.find(entry=>entry.id===`message:${id(11)}`);
+      assert.ok(last&&last.kind==='message');
+      assert.equal(last.retryAt,readOnly?undefined:again);assert.match(last.blockedReason??'',readOnly?/只能看/:/自动重发/);
     }finally{h.service.close()}
   }
 });
@@ -925,6 +930,8 @@ test('a queued message carries its waiting reason and the code that leads it',()
   assert.match(waiting.blockedReason??'',/尚未就绪/);
   assert.equal(messageEntry({...pg(3,'queued','sender'),blockedReason:'DAILY_BUDGET_EXHAUSTED：今日普通结果通知已暂停'}).blockedCode,'DAILY_BUDGET_EXHAUSTED');
   assert.equal(messageEntry({...pg(4,'queued','sender'),blockedReason:'free text without a code'}).blockedCode,null);
+  for(const state of ['processing','failed','cancelled'] as const)
+    assert.equal('retryAt' in messageEntry({...pg(5,state,'sender'),retryAt:'2026-07-23T00:05:00.000Z'}),false,`${state}: it waits for no time any more`);
   assert.equal('blockedCode' in messageEntry(pg(5,'queued','sender')),false);
 });
 

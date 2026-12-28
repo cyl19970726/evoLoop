@@ -90,6 +90,7 @@ test("nothing holds it and the Turn did not get done: go on beside the reason, o
   // No more tries: how many there were, and the button.
   for (const state of [null, "ready"] as const) assert.deepEqual([stopCard(facts({ ...full, state, tries: 13 })).line, stopCard(facts({ ...full, state, tries: 13 })).button], ["试了 13 次都没成", state ? "release" : "say"]);
   assert.equal(stopCard(facts({ ...full, tries: 1 })).line, null, "once is what the title says");
+  assert.equal(stopCard(facts({ ...full, state: "unreleasable", reading: "late", tries: 13 })).line, "试了 13 次都没成", "nor is it lost where what holds it was not read");
   assert.deepEqual(stopCard(facts({ state: "released" })), { mark: "red", title: "连不上模型", button: null, line: "可以接着做了，正在按顺序送出。" });
 });
 

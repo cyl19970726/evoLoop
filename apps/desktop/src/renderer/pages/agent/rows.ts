@@ -202,7 +202,7 @@ export type Row =
   /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
    * `changed`: how many files the Turn changed. `tries`: how many times these words were sent to the model so far; null: not known. `again`: the saved
    * message the service sends again by itself, null for none; `retryAt`: when, null: not said. */
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number; tries: number | null; again: string | null; retryAt: string | null }
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number; tries: number | null; again: string | null; retryAt: string | null; done: boolean }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -288,12 +288,12 @@ export function rowBuilder() {
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
       if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
-      for (const turn of segment.turns) {
-        const words = badly(turn) && wordsOf(turn), known = words && cards.get(words);
-        if (words && !(known && (known.startedAt ?? "") > (turn.startedAt ?? ""))) cards.set(words, turn);
-      }
       const lastOf = new Map<string, number>();
       segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
+      for (const turn of segment.turns) {
+        const words = badly(turn) && lastOf.has(turn.id) && wordsOf(turn), known = words && cards.get(words);
+        if (words && !(known && (known.startedAt ?? "") > (turn.startedAt ?? ""))) cards.set(words, turn);
+      }
       let group: Step[] = [];
       const flush = () => {
         const first = group[0];
@@ -343,17 +343,19 @@ export function rowBuilder() {
           if (turn && badly(turn)) flush();
           if (turn && badly(turn) && !(from && cards.get(from) !== turn)) {
             const words = from ? segment.entries.findLast((item): item is WorkspaceMessage => item.id === `message:${from}` && item.kind === "message") : undefined;
-            const again = words?.state === "pending" && words.blockedCode === "RATE_LIMITED", begun = words?.sentAt ?? words?.occurredAt;
+            // Back in the queue they go again by themselves, whatever they wait for by now; when, is told only while it is the provider they wait for.
+            const again = words?.state === "pending", limited = again && words.blockedCode === "RATE_LIMITED", begun = words?.sentAt ?? words?.occurredAt;
             // Counted only where nothing of it can be further up.
-            const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from).length : null;
-            const its = segment.entries.filter(item => item.turnId === turn.id), done = its.filter(item => item.kind === "tool"), last = done.at(-1) ?? null;
+            const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from && badly(item)).length : null;
+            const done = !!from && segment.turns.some(item => wordsOf(item) === from && item.state === "completed" && !badly(item) && (item.startedAt ?? "") > (turn.startedAt ?? ""));
+            const its = segment.entries.filter(item => item.turnId === turn.id), tools = its.filter(item => item.kind === "tool"), last = tools.at(-1) ?? null;
             const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
             // A command left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
             const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(did) ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
-              said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done),
-              tries, again: again ? from : null, retryAt: again ? words.retryAt ?? null : null }, turn.completedAt ?? entry.occurredAt);
+              said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
+              tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });

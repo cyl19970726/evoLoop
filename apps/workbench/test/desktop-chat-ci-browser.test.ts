@@ -1188,6 +1188,14 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.deepEqual([await before.count(), await goes.count()], [0, 3], "those before it go first");
   });
 
+  await t.test("where it is a Task's run that is being stopped no words let it go on: the button on the card will", async t => {
+    const run = turn({ state: "running", completedAt: null, origin: { kind: "run", id: uuid(80), taskId: uuid(81) } });
+    const { page } = await open(t, dist, { chat: chatOf([step(1), { ...words(`message:${uuid(70)}`, "顺便看下日志"), state: "pending", turnId: null, occurredAt: at(20), blockedCode: "SESSION_BUSY", blockedReason: "x" }], [run], { session: "working" }) });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    await page.getByText("先排着，停好点“接着做”才送", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("你再说一句就送").count(), 0);
+  });
+
   await t.test("without the right to decide on the Session there is no button", async t => {
     const { page } = await open(t, dist, { chat: working(), resources: { "resource:me": read({ mayRelease: false, mayMessage: true }) } });
     await page.getByRole("button", { name: "发送" }).waitFor({ timeout: 5_000 });

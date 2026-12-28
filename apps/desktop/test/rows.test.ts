@@ -303,17 +303,28 @@ test("words the model had no room for: one card under them, which try it was and
   const steps = (count: number) => Array.from({ length: count }, (_, n) => ran(`s${n + 1}`, n * 10 + 2, "Command", {}, `t${n + 1}`));
   const card = (entries: WorkspaceEntry[], turns: WorkspaceTurn[], more = false) => {
     const rows = rowBuilder()([segment(entries, turns)], closed, [], false, more), row = rows.find(item => item.kind === "failure");
-    return { rows: ids(rows).filter(id => !id.startsWith("steps:")), card: row?.kind === "failure" ? [row.turn.id, row.tries, row.again, row.retryAt] : null };
+    return { rows: ids(rows).filter(id => !id.startsWith("steps:")), card: row?.kind === "failure" ? [row.turn.id, row.tries, row.again, row.retryAt] : null, stands: lastStop(rows) !== null };
   };
   const waits = { state: "pending", blockedCode: "RATE_LIMITED", blockedReason: "RATE_LIMITED: 模型服务暂时没有容量。", retryAt: at(90) };
-  assert.deepEqual(card([words(waits), ...steps(3)], tried(3)), { rows: ["message:m1", "failure:t3"], card: ["t3", 3, "m1", at(90)] });
+  assert.deepEqual(card([words(waits), ...steps(3)], tried(3)), { rows: ["message:m1", "failure:t3"], card: ["t3", 3, "m1", at(90)], stands: true });
+  // Whatever order the record gives its Turns in.
+  assert.deepEqual(card([words(waits), ...steps(3)], tried(3).reverse()).card, ["t3", 3, "m1", at(90)]);
   // Back in the queue they stand at the end, where the record gives them no Turn: the card goes under them all the same, and above words said after.
   const later = { ...said("message:m2", 50, "input", "还有一件"), turnId: null, state: "pending" } as unknown as WorkspaceEntry;
   assert.deepEqual(card([...steps(2), words({ ...waits, turnId: null }), later], tried(2)).rows, ["message:m1", "failure:t2", "message:m2"]);
+  // What was answered between two of them still stands where it was answered.
+  const receipts = [{ id: "r", at: at(5), question: "放哪里", answer: "上面" }];
+  assert.deepEqual(ids(rowBuilder()([segment([...steps(1), words({ ...waits, turnId: null }), later], [turn("t1", { ...tried(1)[0], completedAt: at(9) })])], closed, receipts, false)), ["steps:s1", "message:m1", "receipt:r", "failure:t1", "message:m2"]);
   // Tried for the last time, nothing sends them again.
   assert.deepEqual(card([words({ state: "failed" }), ...steps(13)], tried(13)).card, ["t13", 13, null, null]);
-  // They wait for something else: that is not this.
-  assert.deepEqual(card([words({ state: "pending", blockedCode: "SESSION_BUSY" }), ...steps(1)], tried(1)).card, ["t1", 1, null, null]);
+  // By now they wait for something else, or for nothing: they still go by themselves, and when is not told.
+  for (const blockedCode of ["DRAINING", "SESSION_BUSY", undefined]) assert.deepEqual(card([words({ state: "pending", blockedCode, retryAt: at(90) }), ...steps(2)], tried(2)).card, ["t2", 2, "m1", null], blockedCode);
+  // A later try had no step and broke: the card stays with the one that can be drawn, and counts it.
+  assert.deepEqual(card([words(waits), ...steps(2)], tried(3)).card, ["t2", 3, "m1", at(90)]);
+  // A later try got done, with nothing to show: it stands still no more, and that one is not among those that came to nothing.
+  const got = card([words({ state: "completed" }), ...steps(1)], [...tried(1), turn("t2", { origin, startedAt: at(11) })]);
+  assert.deepEqual([got.card, got.stands], [["t1", 1, null, null], false]);
+  assert.equal(card([words({ state: "failed" }), ...steps(1)], [turn("t0", { origin, startedAt: at(0) }), ...tried(1)]).stands, true, "one before it does not");
   // Some of it may be further up and not read: it is not counted.
   assert.equal(card([words(waits), ...steps(3)], tried(3), true).card?.[1], null);
   assert.equal(card([{ ...said("old", 0, "assistant", "早先的", "t0") }, words(waits), ...steps(3)], [turn("t0"), ...tried(3)], true).card?.[1], 3);
@@ -326,9 +337,9 @@ test("while it is being stopped: words from before the press wait for others of 
   const me = "me", pending = (id: string, by = me) => ({ ...said(`message:${id}`, 5, "input", "话"), turnId: null, state: "pending", author: { kind: "actor", id: by, label: by } }) as unknown as WorkspaceEntry;
   const rowsOf = (entries: WorkspaceEntry[]) => rowBuilder()([segment(entries)], closed, [], true);
   const sent = (messageId: string, state: string, other = false) => ({ messageId, state, other });
-  const before = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me));
-  assert.deepEqual([...before], ["a", "b"]);
-  const says = (entries: WorkspaceEntry[], outgoing: Array<ReturnType<typeof sent>>) => whileStopping(before, ownWaiting(rowsOf(entries), outgoing, me));
+  const waited = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me));
+  assert.deepEqual([...waited], ["a", "b"]);
+  const says = (entries: WorkspaceEntry[], outgoing: Array<ReturnType<typeof sent>>, run = false) => whileStopping({ waited, run }, ownWaiting(rowsOf(entries), outgoing, me));
   assert.equal(says([pending("a")], [sent("b", "waiting")]), "先排着，你再说一句就送");
   // The one that was on its way is in the record now: it is not a new one.
   assert.equal(says([pending("a"), pending("b")], []), "先排着，你再说一句就送");
@@ -336,6 +347,8 @@ test("while it is being stopped: words from before the press wait for others of 
   assert.equal(says([pending("a")], [sent("c", "refused")]), "先排着，你再说一句就送", "one that was not taken neither");
   for (const state of ["sending", "waiting"]) assert.equal(says([pending("a")], [sent("c", state)]), "停好就送", state);
   assert.equal(says([pending("a"), pending("c")], []), "停好就送");
+  // A Task's run: no words let that go on, said before or after.
+  for (const entries of [[pending("a")], [pending("a"), pending("c")]]) assert.equal(says(entries, [], true), "先排着，停好点“接着做”才送");
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {

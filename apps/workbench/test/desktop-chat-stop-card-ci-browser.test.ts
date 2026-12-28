@@ -297,6 +297,11 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     // That time has passed, and nothing is heard of it yet: when is not said any more.
     await pass(page, 3 * 60_000 + 1_000);
     await card(page).getByText("第 2 次没成", { exact: true }).waitFor({ timeout: 3_000 });
+    // They wait for the service now, and go by themselves all the same: said on their line, and nothing to press.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(tries(2, { state: "pending", blockedCode: "DRAINING", blockedReason: "DRAINING: 服务正在收尾，稍后送到。" })) });
+    await page.getByText(/正在收尾/).first().waitFor({ state: "attached", timeout: 3_000 });
+    assert.equal(await card(page).getByText("第 2 次没成", { exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(tries(13, { state: "failed", failureReason: "rate_limited: 没有容量" }, "blocked")) });
     await push(page, recoveryKey, read({ ...held({}), gate: { ...gate("blocked"), failureCategory: "rate_limited" } }));
     await inCard(page);
