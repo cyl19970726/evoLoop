@@ -12,6 +12,7 @@ import { canonicalTaskInputJson, taskInputSignature } from "../task-input.js";
 import { sessionRuntimeProvider } from "../roles/runtime.js";
 import { RoleRuleError } from "../roles/index.js";
 import { assertRunReserveAvailable, taskDispatchConflict } from "../task-dispatch-guard.js";
+import { wrongRole } from "../wrong-role.js";
 
 import { KNOWN_REASONING_EFFORTS } from "../session-recovery.js";
 
@@ -216,7 +217,7 @@ export async function reserveRuntime({ tx, command, principal, now, nextId, hash
   if ((await tx.listRuntimeRuns(task.id)).some(run => ["requested", "dispatching", "running", "unknown"].includes(run.state))) {
     throw new DomainError("TASK_BUSY", "an earlier run for this task is still active or unresolved");
   }
-  if (task.owner !== session.roleId) throw new DomainError("ROLE_MISMATCH", "task owner does not match session role");
+  if (task.owner !== session.roleId) throw await wrongRole(tx, task, session.roleId);
   if ((await tx.listImpacts(task.id)).some(item => item.state === "pending")) {
     throw new DomainError("PENDING_BASIS_REVIEW", "review pending basis impacts before dispatch");
   }
