@@ -21,8 +21,8 @@ test("where it stopped: which kind of step and the file's name, never a command 
   assert.equal(says(tool({ name: "Web search", nativeKind: "webSearch", summary: "Web search: 花", preview: "花" })), "停在搜网页");
   assert.equal(says(tool({ name: "docs/find", nativeKind: "mcpToolCall", summary: "docs/find", preview: "docs/find" })), "停在用一个工具，没用完");
   // Stopped while it ran, a command is written down as one that failed: with no code, one below nothing, or that of a signal. A code of its own is its own.
-  for (const exitCode of [null, -1, 137, 143]) assert.equal(says(tool({ state: "failed", exitCode })), "停在跑一条命令，没跑完", `${exitCode}`);
-  for (const exitCode of [1, 2, 127]) assert.equal(says(tool({ state: "failed", exitCode })), "停在跑一条命令，没成", `${exitCode}`);
+  for (const exitCode of [null, -1, 130, 137, 143]) assert.equal(says(tool({ state: "failed", exitCode })), "停在跑一条命令，没跑完", `${exitCode}`);
+  for (const exitCode of [1, 2, 127, 129, 255]) assert.equal(says(tool({ state: "failed", exitCode })), "停在跑一条命令，没成", `${exitCode}`);
   assert.equal(says(tool({ state: "declined" })), "停在跑一条命令，没成", "one that was refused never ran");
   assert.equal(says(tool({ name: "docs/find", nativeKind: "mcpToolCall", state: "failed" })), "停在用一个工具，没成");
   assert.equal(says(tool({ name: "File change", nativeKind: "fileChange", files: [{ path: "a/old.css", movedTo: "a/new.css", kind: "update", added: 0, removed: 0 }] })), "停在改 new.css，可能只改了一半");

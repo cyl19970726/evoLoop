@@ -55,7 +55,7 @@ const paused = (what: "quota" | "login" | undefined, returns: boolean) => what =
 export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next, returns, tries, again }: Facts): Card {
   // Their own stop is no mishap, also where it takes more than words to go on.
   const title = cause ?? "停住了", mark = own ? "amber" : "red", all = tries && tries > 1 ? `试了 ${tries} 次都没成` : null;
-  if (state === "released") return { mark: "red", title, button: null, line: "可以接着做了，正在按顺序送出。" };
+  if (state === "released") return { mark, title, button: null, line: "可以接着做了，正在按顺序送出。" };
   if (state === "resuming") return { mark: "spin", title: "正在接上", button: null, line: null };
   // Their own stop: the card stays as it was while why it is held is read.
   const theirs = state === "words" || own && (state === null || state === "unread");
