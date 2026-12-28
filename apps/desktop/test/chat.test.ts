@@ -667,13 +667,13 @@ test("a figure says nothing of where a page goes: it can come long before the wo
 });
 
 test("two tries of one message carry one id: what a patch by id cannot say is sent whole", () => {
-  const first = answer("message:m1", "t1", "看一下导出"), second = answer("message:m1", "t2", "看一下导出"), said = answer("a", "t2", "好");
+  const tried = (turnId: string) => answer("m", turnId, "看一下导出", { id: "message:m1" });
+  const first = tried("t1"), second = tried("t2"), reply = answer("a", "t2", "好");
   // By id the second would be written over the first, and a change to the first over the second.
   assert.equal(entryPatches(sessionKey, [first], [first, second]), null);
   assert.equal(entryPatches(sessionKey, [first, second], [{ ...first }, second]), null);
   // What is put in front of the first one would be put in front of the second.
-  assert.equal(entryPatches(sessionKey, [said, first, second], [said, answer("b", "t1", "嗯"), first, second]), null);
+  assert.equal(entryPatches(sessionKey, [reply, first, second], [reply, answer("b", "t1", "嗯"), first, second]), null);
   // What is written after them still travels alone.
-  assert.equal(entryPatches(sessionKey, [first, second, said], [first, second, { ...said, body: "好的" } as WorkspaceEntry])?.[0]?.op, "text");
+  assert.equal(entryPatches(sessionKey, [first, second, reply], [first, second, { ...reply, body: "好的" } as WorkspaceEntry])?.[0]?.op, "text");
 });
-
