@@ -29,13 +29,13 @@ function flowText(steps: Parameters<typeof flowStepText>[0][]): string {
  * had dealt with the matter, once that leader passes it on after all.
  */
 const CANDIDATES = `
-  SELECT n.*, i.item_state, i.item_read_before, i.item_version, i.eligible_at,
+  SELECT n.*, t.title AS task_title, i.item_state, i.item_read_before, i.item_version, i.eligible_at,
     CASE WHEN n.kind='observation_used' THEN (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'verdict',s.accepts_verdict,'state',s.state,'actorId',s.actor_id,'unchecked',s.unchecked) ORDER BY s.ord)
       FROM consumer_observation o CROSS JOIN LATERAL flow_delivery_steps(o.project_id,o.delivery_id) s
       WHERE o.project_id=n.project_id AND o.observation_id=n.source_event_id AND s.required) END AS flow_steps,
     ${raisedSql} AS raised,
     EXTRACT(EPOCH FROM (now() - COALESCE(i.eligible_at, n.occurred_at))) AS waited_seconds
-  FROM leader_result_notice n
+  FROM leader_result_notice n JOIN task t ON t.project_id=n.project_id AND t.task_id=n.task_id
   LEFT JOIN LATERAL (
     SELECT x.state AS item_state, x.read_before AS item_read_before, x.version AS item_version,
       CASE WHEN x.state='handled' THEN x.defer_until ELSE x.updated_at END AS eligible_at,
@@ -53,7 +53,7 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
   async listLeaderNoticeCandidates(limit: number, offset = 0): Promise<LeaderNoticeCandidate[]> {
     const r = await this.client.query(`${CANDIDATES} ORDER BY (n.level='immediate') DESC, COALESCE(i.eligible_at,n.occurred_at), n.notice_id LIMIT $2 OFFSET $3`, [this.projectId, limit, offset]);
     return r.rows.map(row => ({ noticeId: row.notice_id, kind: row.kind, level: row.level === "immediate" ? "immediate" as const : "digest" as const, sourceEventId: row.source_event_id, taskId: row.task_id,
-      taskRevisionId: row.task_revision_id, sourceRef: row.source_ref, occurredAt: iso(row.occurred_at)!, sourceActorId: row.source_actor_id,
+      taskRevisionId: row.task_revision_id, taskTitle: row.task_title, sourceRef: row.source_ref, occurredAt: iso(row.occurred_at)!, sourceActorId: row.source_actor_id,
       sourceSessionId: row.source_session_id, state: row.state, readBefore: row.item_read_before === true, version: row.item_version ?? 0,
       waitedSeconds: Number(row.waited_seconds), ...(row.flow_steps ? { flowText: flowText(row.flow_steps) } : {}), ...(row.raised ? { raised: raisedOf(row.source_ref, row.raised) } : {}) }));
   }

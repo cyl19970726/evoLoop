@@ -172,6 +172,7 @@ test("notices wait for the debounce; a running Leader Turn collects them; then o
   assert.equal(attempts.length, 1); assert.equal(attempts[0].method, "new_turn"); assert.ok(attempts[0].message_id && !attempts[0].direct_input_id);
   const message = (await pool.query("SELECT content,state FROM session_message WHERE message_id=$1", [attempts[0].message_id])).rows[0];
   assert.equal(message.state, "queued"); assert.match(message.content, /Leader 通知包/);
+  for (const name of ["Packet A", "Packet B", "Packet C"]) assert.ok(message.content.includes(`“${name}”，通知 `), `the Leader reads which Task it is: ${name}`);
   assert.ok(Buffer.byteLength(message.content, "utf8") <= 8192);
   assert.equal(Buffer.byteLength(message.content, "utf8"), packet.byte_count);
   await noticePump.tick();

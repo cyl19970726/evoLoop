@@ -113,6 +113,11 @@ function raisedLine(item:LeaderNoticeCandidate,squads:readonly LedSquad[]):strin
   const said=words===null?"":`；组长${why==="raised"?"说":"上次写的"}：${words.length>300?`${words.slice(0,300)}……（全文在通知包 ${item.raised!.packetId}）`:words}`;
   return `${label}${what}：${noticeLabel[kind]}，报上来时已过 ${span(occurredAt,item.occurredAt)}；原通知 ${item.sourceEventId}${said}`;
 }
+/** What the Task is called, as a name: on one line, inside its quotes, 40 characters at most. */
+function taskName(title:string):string{
+  const name=[...title.replace(/[\s\p{Cc}]+/gu," ").trim().replace(/“/g,"‘").replace(/”/g,"’")];
+  return `“${name.length>40?`${name.slice(0,39).join("")}…`:name.join("")}”`;
+}
 export function packetContent(projectId:string, packetId:string, items:Array<LeaderNoticeCandidate & {readBefore:boolean}>, squads:readonly LedSquad[]=[], to:LedSquad|null=null):string{
   const head=to?`${squadLabel(to.squad)}组长通知包 ${packetId}（${items.length} 项），都是你们组任务上的事，先到你这里。每一项是一条历史来源事件，可能已被后续情况取代：先读当前 Task、固定来源和已有安排，再定下一步。`+
     `\n处理方式：读 get /api/projects/${projectId}/leader-notice-packets/${packetId} 取得每项的版本，再用 command run 提交 leader.notice.handle（packetId=${packetId}、noticeId、expectedVersion、disposition=handled 或 deferred，deferred 要写 notBefore）。你定不了的，提交 leader.notice.raise（packetId、noticeId、expectedVersion、reason），马上到统筹。不处理也不动这件任务，到时候会报给统筹。`
@@ -121,8 +126,8 @@ export function packetContent(projectId:string, packetId:string, items:Array<Lea
   const mark=(item:{readBefore:boolean})=>item.readBefore?"（上一轮已读到过）":"";
   // Three renderings of one item, richest first: full, a summary line, and the id alone. Every item has at least its id; the "read before" mark is never dropped.
   const forms=items.map((item,index)=>[
-    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}${item.raised?`\n   ${raisedLine(item,squads)}`:""}`,
-    `${index+1}. ${item.kind} 通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
+    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] ${taskName(item.taskTitle)}，通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}${item.raised?`\n   ${raisedLine(item,squads)}`:""}`,
+    `${index+1}. ${item.kind} ${taskName(item.taskTitle)}，通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
     `${index+1}. 通知 ${item.noticeId}${mark(item)}（仅编号，详情读通知）`]);
   const size=(text:string)=>Buffer.byteLength(text,"utf8")+1;
   const chosen=forms.map(form=>form[2]!);

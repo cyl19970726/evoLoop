@@ -50,7 +50,7 @@ export interface LeaderNoticePacketItem {
 }
 /** A notice that can go into the next packet, with how long it has waited by the database clock. */
 export interface LeaderNoticeCandidate {
-  noticeId: string; kind: LeaderNoticeKind; /** immediate notices are first in line and do not wait for the debounce */ level: "immediate" | "digest"; sourceEventId: string; taskId: string; taskRevisionId: string; sourceRef: string; occurredAt: string;
+  noticeId: string; kind: LeaderNoticeKind; /** immediate notices are first in line and do not wait for the debounce */ level: "immediate" | "digest"; sourceEventId: string; taskId: string; taskRevisionId: string; /** What the Task is called now. */ taskTitle: string; sourceRef: string; occurredAt: string;
   sourceActorId: string | null; sourceSessionId: string | null; state: "pending" | "linked"; readBefore: boolean; waitedSeconds: number; version: number;
   /** Where the observed Delivery stands in the Task's Flow now, in words: which steps it still waits for, or that it can be closed. Absent without a Flow. */
   flowText?: string;

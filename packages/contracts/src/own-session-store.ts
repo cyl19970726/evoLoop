@@ -8,14 +8,17 @@ import type { RuntimeProvider } from "./runtime.js";
  * work, or lists the team's Sessions, leaves those with this scope out.
  */
 export const ownSessionScope = (id: string) => `own-session:${id}`;
-/** What the service writes on a Task that such a Session is doing. The work list knows its own words by them: anybody else's stay as they are. */
-export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
+/**
+ * What the service writes on a Task that such a Session is doing, in its description too, which stays as it is when the Leader gives the Task to somebody else:
+ * so it has to be true then as well. The work list knows its own words by them: anybody else's stay as they are.
+ */
+export const ownSessionIsDoingIt = "要是没有另外派人，就由使用者自己开的会话做，不用再找人：检查过了由服务交付，再派给写明的验收人。";
 /** The same once the Session does not go on: the Leader is told why. */
 export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给统筹，等统筹定。";
 /** The same once its pull request was merged with nothing handed in that holds: nobody is at it any more. The Leader is told first, where he can be. */
 export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等统筹收。";
-/** The last two as they were written before they called the Leader 统筹, as every page does: those still stand on Tasks. */
-const written: ReadonlyMap<string, string> = new Map([["会话接着做不下去，原因由服务发给组长，等组长定。", ownSessionIsStuck], ["PR 已经合了，任务还没交付好，等组长收。", ownSessionWasMerged]]);
+/** As they were written before: the first when it said so of every Task, the last two before they called the Leader 统筹, as every page does. Those still stand on Tasks. */
+const written: ReadonlyMap<string, string> = new Map([["做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。", ownSessionIsDoingIt], ["会话接着做不下去，原因由服务发给组长，等组长定。", ownSessionIsStuck], ["PR 已经合了，任务还没交付好，等组长收。", ownSessionWasMerged]]);
 /** What is written on a Task, the service's own words as they are now. Whoever compares it with one of these asks here first, and so does the desktop client where it shows it. */
 export const ownSessionSaid = (words: string): string => written.get(words) ?? words;
 /** That it was merged, in every wording it was ever written on a Task. */
