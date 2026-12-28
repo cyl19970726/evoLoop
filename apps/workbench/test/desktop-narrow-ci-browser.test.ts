@@ -185,7 +185,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     }, JSON.stringify({ open: true, wide: false, tab: "changes", pointed: null, ...kept }));
     await page.setViewportSize({ width, height: 640 });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
-    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ state: "attached", timeout: 5_000 });
+    await page.getByRole("heading", { name: "做个小店页面", includeHidden: true }).waitFor({ state: "attached", timeout: 5_000 });
     await settle(page);
     return opened;
   }
@@ -243,7 +243,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
   await t.test("a right side that filled the page, left for 对话 while narrow, comes back as two sides", async t => {
     const { page } = await reading(t, 1100, { wide: true });
     await resize(page, 760);
-    await tab(page, "改动", true).waitFor({ timeout: 5_000 });
+    await tab(page, /改动/, true).waitFor({ timeout: 5_000 });
     await tab(page, "对话").click();
     await box(page).click();
     await page.keyboard.type("接着");
@@ -264,7 +264,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await settle(page);
     await page.waitForTimeout(300);
     const top = (await rect(para)).y;
-    await tab(page, "改动").click();
+    await tab(page, /改动/).click();
     await settle(page);
     await tab(page, /对话/).click();
     await settle(page);
