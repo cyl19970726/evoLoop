@@ -243,12 +243,12 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   });
 
   await t.test("a dot says which of three it is: not to be used, not known to be there, or not spoken of; so does the skill opened, and one opened beside the table", async t => {
-    const scene = itsAbilities(), key = "resource:roleSkills", { data } = scene.resources[key] as { data: { items: object[] } }, says: Record<number, object[]> = { 5: [{ name: "shop-lookup", source: null, state: "off" }, { name: "pdf", source: null, state: "unsure" }], 6: [{ name: "pdf", source: "builtin", state: "off" }, { name: "xlsx", source: null, state: "off" }] };
+    const scene = itsAbilities(), key = "resource:roleSkills", { data } = scene.resources[key] as { data: { items: object[] } }, says: Record<number, object[]> = { 5: [{ name: "shop-lookup", source: null, state: "off" }, { name: "pdf", source: null, state: "unsure" }], 6: [{ name: "pdf", source: "builtin", state: "off" }, { name: "xlsx", source: null, state: "off" }, { name: "shop-lookup", source: "personal", state: "off" }], 3: [{ name: "shop-lookup", source: "evoloop", state: "there" }] };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [key]: read({ ...data, items: data.items.map((item, n) => ({ ...item, mentioned: says[n] ?? [] })) }) } }); await page.setViewportSize({ width: 1440, height: 900 });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.deepEqual((await table(page).getByRole("columnheader").allInnerTexts()).slice(7), ["evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "pdf", "干活缺什么"], "nobody was given xlsx");
     const skills = async (name: string) => (await said(page, name)).slice(5), legend = page.getByRole("list", { name: "记号" }).getByRole("listitem").last();
-    assert.deepEqual(await skills("开发甲"), ["还没试", "写明不用", "没说要不要用", "没说要不要用", "说不准有没有"]); assert.deepEqual(await skills("开发乙"), ["还没试", "没说要不要用", "没说要不要用", "没说要不要用", "写明不用"]);
+    assert.deepEqual(await skills("开发甲"), ["还没试", "写明不用", "没说要不要用", "没说要不要用", "说不准有没有"]); assert.deepEqual(await skills("开发乙"), ["还没试", "没说要不要用", "没说要不要用", "没说要不要用", "写明不用"], "nor to use shop-lookup from a place where nobody has it from");
     assert.equal(await legend.innerText(), "没说要不要用；说不准有没有；写明不用");
     // Beside it, what was given to it; not what it is to do without.
     await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); const beside = page.getByRole("region", { name: "会什么", exact: true }); await beside.getByText("pdf").waitFor({ timeout: 5_000 });
@@ -302,8 +302,12 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }), beside = page.getByRole("region", { name: "会什么", exact: true }), keys = ["resource:roleSkills", "resource:roleSettings", `resource:roleTrials:${uuid(106)}`];
     await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     for (const key of keys) await push(page, key, failed); await row(page, "开发乙").getByText("没读到").first().waitFor({ timeout: 3_000 }); for (const key of keys) await push(page, key, waiting);
-    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await beside.waitFor({ timeout: 800 });
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await beside.waitFor({ timeout: 3_000 });
     assert.deepEqual(await beside.getByRole("status").allInnerTexts(), ["试过什么没读到", "带着哪些 Skill 没读到", "要用什么没读到"]);
+    // Only what the service holds of it now: what it was tried at is told all the same.
+    const scene = itsAbilities(), standing = `resource:roleStanding:${uuid(106)}`; await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 });
+    for (const key of keys) await push(page, key, scene.resources[key]); await push(page, standing, failed); await row(page, "开发乙").getByRole("img", { name: /^试过，不会/ }).waitFor({ timeout: 3_000 }); await push(page, standing, waiting);
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await beside.getByText("打开页面").waitFor({ timeout: 3_000 }); assert.equal(await beside.getByRole("status").count(), 0);
   });
 
   await t.test("nothing of one is read yet, and it takes long: that is said beside the table too", async t => {

@@ -7,6 +7,9 @@ const came = (capability: string, outcome: string, day: string, reason = "") => 
 const opus = { provider: "claude", model: "opus" } as const;
 const trial = (...results: CapabilityTrial["results"]) => ({ ...opus, results });
 const skill = (name: string, description: string | null = null) => ({ name, description });
+type Named = NonNullable<NonNullable<RoleFacts["skills"]>["mentioned"]>[number];
+/** As `source:name`, the source left out where the settings do not say it. */
+const named = (state: Named["state"], ...all: string[]) => all.map((one): Named => { const [name, source = null] = one.split(":").reverse(); return { name: name!, source: source as Named["source"], state }; });
 const now = Date.parse("2026-01-02T12:00:00.000Z");
 /** What the service still holds that it cannot do, with what it runs on. */
 const stands = (...lacks: string[]): RoleStanding => ({ ...opus, lacks: lacks.map(capability => ({ capability, until: null })) as RoleStanding["lacks"] });
@@ -55,8 +58,8 @@ test("a skill is a column of its own: with one that has it nobody has tried it, 
 
 test("of a skill that one has not, what its settings say: not to be used, not known to be there, or nothing", () => {
   const of = table({
-    a: facts({ skills: { skills: [skill("reply"), skill("refund")], missing: ["gone"], mentioned: [{ name: "refund", state: "off" }, { name: "reply", state: "there" }, { name: "refund", state: "there" }, { name: "gone", state: "missing" }, { name: "docx", state: "off" }, { name: "docx", state: "unsure" }, { name: "pdf", state: "unsure" }] } }),
-    b: facts({ skills: { skills: [], missing: [], mentioned: [{ name: "refund", state: "off" }, { name: "reply", state: "unsure" }, { name: "xlsx", state: "off" }] } }),
+    a: facts({ skills: { skills: [skill("reply"), skill("refund")], missing: ["gone"], mentioned: [...named("off", "personal:refund", "personal:docx"), ...named("there", "evoloop:reply", "project:refund"), ...named("missing", "personal:gone"), ...named("unsure", "docx", "pdf")] } }),
+    b: facts({ skills: { skills: [], missing: [], mentioned: [...named("off", "refund", "xlsx"), ...named("unsure", "reply")] } }),
     c: facts({ skills: { skills: [], missing: [], mentioned: [] } }),
   });
   assert.deepEqual(marks(of, "a"), { refund: "untried", reply: "untried", docx: "unsure", gone: "missing", pdf: "unsure" }, "given from one place and not from another, it is given");
@@ -67,8 +70,16 @@ test("of a skill that one has not, what its settings say: not to be used, not kn
   assert.deepEqual(marks(table({ a: facts({ skills: { skills: [skill("reply")], missing: [] } }), b: facts() }), "b"), { reply: null });
 });
 
+test("one that is not to be used from one place only may be used from another: the column is of all the places it was given from", () => {
+  const b = (given: Named[], ...off: string[]) => marks(table({ a: facts({ skills: { skills: given.filter(({ state }) => state === "there").map(({ name }) => skill(name)), missing: [], mentioned: given } }), b: facts({ skills: { skills: [], missing: [], mentioned: named("off", ...off) } }) }), "b")["lookup"];
+  const project = named("there", "project:lookup"), both = named("there", "project:lookup", "personal:lookup"), engine = named("unsure", "lookup");
+  assert.deepEqual([b(project, "personal:lookup"), b(project, "project:lookup"), b(project, "lookup")], [null, "off", "off"], "it takes the one of the project, as everybody does");
+  assert.deepEqual([b(both, "personal:lookup"), b(both, "personal:lookup", "project:lookup"), b(both, "lookup")], [null, "off", "off"]);
+  assert.deepEqual([b(engine, "builtin:lookup"), b(engine, "personal:lookup"), b(engine, "lookup")], ["off", null, "off"], "named without a place and not found, it can only come with the engine");
+});
+
 test("that nothing is lacking is not said of one that was given a skill which may not be there", () => {
-  const lacks = (state: "unsure" | "off") => table({ a: facts({ trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"], skills: { skills: [], missing: [], mentioned: [{ name: "pdf", state }] } }) }).rows[0]!.lacks;
+  const lacks = (state: "unsure" | "off") => table({ a: facts({ trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"], skills: { skills: [], missing: [], mentioned: named(state, "pdf") } }) }).rows[0]!.lacks;
   assert.deepEqual([lacks("unsure"), lacks("off")], [null, []]);
 });
 

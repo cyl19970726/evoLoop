@@ -6,7 +6,7 @@
  */
 import type { Capability, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
-import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
+import type { SkillSource, TeamSkillsView } from "@evoloop/contracts/role-skills";
 import { sameRuntime, triedOf, type Tried } from "./person";
 import type { TeamMember } from "./team";
 
@@ -21,7 +21,7 @@ export interface RoleFacts {
   trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">> | null;
   skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }>;
     /** Every skill its settings name. Absent: an older service, which does not tell those it is not to use, nor those that may not be there. */
-    mentioned?: ReadonlyArray<{ name: string; state: "there" | "missing" | "unsure" | "off" }> } | null | /** This service has no word on them. */ undefined;
+    mentioned?: ReadonlyArray<{ name: string; /** Null: its settings do not say from where. */ source: SkillSource | null; state: "there" | "missing" | "unsure" | "off" }> } | null | /** This service has no word on them. */ undefined;
   /** What it needs, as its settings say; none where none is written. */
   needs: readonly Capability[] | null;
   /** Read only where `asksStanding`. */
@@ -45,7 +45,7 @@ export function judgedOf(member: Pick<TeamMember, "runtime">, trials: Trials, st
 /**
  * `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed, or it is not known whether that still holds.
  * `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. With a day (`at`): it did not come out then, which counts no more.
- * Of a skill only: `unsure`, given to it, and it cannot be told whether it is there; `off`, written down as not to be used.
+ * Of a skill only: `unsure`, given to it, and it cannot be told whether it is there; `off`, written down as not to be used, from wherever others were given it.
  */
 export type Mark = "can" | "missing" | "cannot" | "untried" | "unsure" | "off";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
@@ -80,16 +80,22 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
     if (skills) {
       for (const { name } of skills.skills) cells.set(`skill:${name}`, { mark: "untried" });
       for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing", why: lostWords });
-      // The same name may be given from one place and not from another: then it is given.
-      for (const mark of ["unsure", "off"] as const) for (const { name, state } of skills.mentioned ?? []) if (state === mark && !cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark });
+      for (const { name, state } of skills.mentioned ?? []) if (state === "unsure" && !cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "unsure" });
     }
     return { id: member.id, facts, cells };
   });
+  // The column of a skill is of all the places it was given from. One that is not to use it from one of them may use that of another, as what its work
+  // directory has: nothing is said of that. One that nobody was given is no column. Named without a place and not found, it can only come with the engine.
+  const from = new Map<string, Set<SkillSource>>();
+  for (const { facts } of each) for (const { name, source, state } of facts.skills?.mentioned ?? []) if (state !== "off") from.set(name, new Set(from.get(name)).add(source ?? "builtin"));
+  for (const { facts, cells } of each) for (const [name, places] of from) {
+    const off = (facts.skills?.mentioned ?? []).filter(one => one.state === "off" && one.name === name).map(({ source }) => source);
+    if (!cells.has(`skill:${name}`) && (off.includes(null) || [...places].every(place => off.includes(place)))) cells.set(`skill:${name}`, { mark: "off" });
+  }
 
   const about = new Map(each.flatMap(({ facts }) => (facts.skills?.skills ?? []).map(skill => [skill.name, skill.description] as const)).reverse().sort((a, b) => Number(!!a[1]) - Number(!!b[1])));
   const had = (key: string) => each.filter(({ cells }) => cells.get(key)?.mark === "untried").length;
-  // One that is only not to be used was given to nobody: it is no column.
-  const names = [...new Set(each.flatMap(({ cells }) => [...cells].flatMap(([key, { mark }]) => key.startsWith("skill:") && mark !== "off" ? [key] : [])))].map(key => key.slice("skill:".length))
+  const names = [...new Set(each.flatMap(({ cells }) => [...cells.keys()]).filter(key => key.startsWith("skill:")))].map(key => key.slice("skill:".length))
     .sort((a, b) => had(`skill:${b}`) - had(`skill:${a}`) || a.localeCompare(b));
   const whole = each.every(({ facts }) => facts.trials);
   const columns: Column[] = [
