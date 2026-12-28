@@ -167,6 +167,57 @@ function turn(message) {
     result({ subtype: "success", is_error: false, result: `done: ${text.slice(0, 60)}`, terminal_reason: "completed" });
     return;
   }
+  if (mode === "commands") {
+    // As the real program says it (0.3.319, tried 2026-12-29): no exit code of its own; a failure begins its text with one, `grep` that found nothing is no failure and does not say 1.
+    const said = (id, content, isError, reported) => out({ type: "user", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] }, tool_use_result: reported });
+    const ran = (id, command, content, isError, reported) => { assistant([{ type: "tool_use", id, name: "Bash", input: { command, description: "x" } }]); said(id, content, isError, reported); };
+    const plain = (stdout, more = {}) => ({ stdout, stderr: "", interrupted: false, isImage: false, noOutputExpected: false, ...more });
+    const notice = (id, status, summary, file = "") => out({ type: "system", subtype: "task_notification", task_id: `task-${id}`, tool_use_id: id, status, summary, output_file: file, uuid: randomUUID(), session_id: sessionId });
+    ran("passed", "API_TOKEN=abc123 npm test", "ok\nPASSWORD=hunter2 done", false, plain("ok\nPASSWORD=hunter2 done"));
+    ran("broke", "npm run lint", "Exit code 2\nsrc/a.ts: Exit code 9", true, "Error: Exit code 2\nsrc/a.ts: Exit code 9");
+    ran("silent", "exit 7", "Exit code 7", true, "Error: Exit code 7");
+    ran("nothing", "echo a | grep b", "(Bash completed with no output)", false, plain("", { returnCodeInterpretation: "No matches found" }));
+    ran("refused", "sleep 600", "<tool_use_error>Blocked: sleep 600</tool_use_error>", true, "Error: Blocked: sleep 600");
+    ran("denied", "npm test -- denied", "Permission to use Bash with command npm test -- denied has been denied.", true, "Error: Permission to use Bash");
+    ran("hooked", "npm test -- hooked", "PreToolUse:Bash hook error: [hook.sh]: API_KEY=abc not this one", true, "Error: PreToolUse:Bash hook error");
+    ran("aborted", "npm run aborted", "<error>Command was aborted before completion</error>", true, plain("", { interrupted: true }));
+    ran("stopped", "npm run build", "The user doesn't want to proceed with this tool use. STOP what you are doing.", true, "User rejected tool use");
+    ran("picture", "cat a.png", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], false, plain("data:image/png;base64,AAAA", { isImage: true }));
+    ran("long", `cat > a.txt <<'END'\n${"x".repeat(20_000)}\nEND\nwc -c a.txt`, "cut by the program", false, plain(`first line\n${"长".repeat(9_000)}\nlast line`));
+    // Longer still: what is reported stops somewhere, the whole is in a file.
+    writeFileSync(`${process.cwd()}/huge.txt`, `first line\n${"长\n".repeat(30_000)}API_KEY=abc last line\n`);
+    ran("huge", "npm run huge", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/huge.txt`, persistedOutputSize: 120_000 }));
+    ran("lost", "npm run lost", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/none.txt`, persistedOutputSize: 120_000 }));
+    // Of a failure it keeps the first 30,000 bytes, cuts the middle out of those, and says nowhere that there was more.
+    const middle = (first, last, gone) => `Exit code 1\n${first}\n\n... [${gone} characters truncated] ...\n\n${last}`;
+    ran("short-of-it", "npm run some", middle(`first line\n${"a".repeat(5_000)}\nAPI_KEY=se`, `cretsecret\nline 9\n${"b".repeat(5_000)}\n3 failed`, 500), true, "Error");
+    ran("more-of-it", "npm run many", middle(`first line\n${"a".repeat(5_000)}`, `ne 7\n${"b".repeat(5_000)}\nline 31`, 20_011), true, "Error");
+    // About 34,000 bytes, of which only the middle is Chinese; and about 20,000, whose end is there.
+    ran("chinese-middle", "npm run mid", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}at step195 (src/list.ts:295:17) e`, 8_000), true, "Error");
+    ran("half-quoted", "npm run half", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}PASSWORD="correct horse batt`, 8_000), true, "Error");
+    ran("half-key", "npm run key", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}key sk-proj-AbC`, 8_000), true, "Error");
+    ran("with-ticks", "npm run ticks", middle(`first line\n${"✓ a\n".repeat(1_250)}`, `rt9\n${"✓ b\n".repeat(1_250)}Tests: 3 failed`, 5_000), true, "Error");
+    ran("one-line", "npm run one", middle(`first line\n${"a ".repeat(2_500)}API_KEY=se`, "cretsecret".repeat(500), 500), true, "Error");
+    ran("chinese", "npm run zh", `Exit code 1\n${"长".repeat(10_000)}`, true, "Error");
+    // Two at once: the second waits for the first.
+    assistant([{ type: "tool_use", id: "ahead", name: "Bash", input: { command: "sleep 3" } }, { type: "tool_use", id: "behind", name: "Bash", input: { command: "date" } }]);
+    said("ahead", "", false, plain("")); said("behind", "now", false, plain("now"));
+    // A notice may also come before the result of one that was only slow: that is not the end of it.
+    assistant([{ type: "tool_use", id: "slow", name: "Bash", input: { command: "sleep 3" } }]); notice("slow", "completed", "x"); said("slow", "slept", false, plain("slept"));
+    assistant([{ type: "tool_use", id: "wrong", name: "Bash", input: { cmd: "echo x" } }]); said("wrong", "<tool_use_error>InputValidationError</tool_use_error>", true, "InputValidationError");
+    ran("served", "npm run dev", "Command running in background with ID: 1", false, plain("", { backgroundTaskId: "1" }));
+    ran("left", "npm run watch", "Command running in background with ID: 3", false, plain("", { backgroundTaskId: "3" })); notice("left", "stopped", 'Background command "x" was stopped');
+    // Over before it is said to be in the background; and the program writes a line of its own to the file.
+    writeFileSync(`${process.cwd()}/early.output`, "one\ntwo\n[exited with code 0]\n");
+    assistant([{ type: "tool_use", id: "early", name: "Bash", input: { command: "npm run quick" } }]); notice("early", "completed", 'Background command "x" completed (exit code 0)', `${process.cwd()}/early.output`);
+    said("early", "one", false, plain("one", { backgroundTaskId: "4", timedOutAfterMs: 1000 }));
+    ran("tested", "npm run all", "one\nCommand did not complete within its 120s timeout and was moved to the background", false, plain("one", { backgroundTaskId: "2", timedOutAfterMs: 120000 }));
+    writeFileSync(`${process.cwd()}/tested.output`, "one\nAPI_KEY=abc two\n");
+    notice("tested", "failed", 'Background command "exit code 3" failed with exit code 4', `${process.cwd()}/tested.output`);
+    result({ subtype: "success", result: "Done.", terminal_reason: "completed" });
+    return;
+  }
   if (mode === "thinking") {
     // Like a real Turn with summarized thinking: readable thinking, an omitted (empty) block and a redacted one.
     // The cumulative thinking total grows by 40 per Turn and is reported per model, like the CLI's modelUsage.

@@ -14,7 +14,7 @@ import { mapWorkItem } from "./work-trace.js";
 import { mapWorkspaceEvent } from "./workspace-map.js";
 import { WorkspaceHistoryReader } from "./workspace-read.js";
 import { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
-export { redactSecrets } from "./workspace-map.js";
+export { commandPreview, redactSecrets } from "./workspace-map.js";
 export { unknownModel } from "./unknown-model.js";
 export { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
 

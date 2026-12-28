@@ -60,7 +60,7 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
-function commandPreview(value:unknown):{preview:string;commandStart?:string}{
+export function commandPreview(value:unknown):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;

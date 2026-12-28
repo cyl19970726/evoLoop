@@ -304,8 +304,8 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
       <nav aria-label="终端" className="w-[176px] flex-none overflow-y-auto border-r border-border px-2 pb-2">
         {caption("它开的")}
         {commands.map(item => <Entry key={item.entryId} on={command?.command === item.command} name={item.command}
-          dot={item.state === "running" ? "bg-running" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
-          note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
+          dot={item.state === "running" ? "bg-running" : item.unsure ? "bg-line-strong" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
+          note={item.state === "running" ? "在跑" : item.unsure ? "结果未确认" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
         {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
         {!commands.length && !services.length && (read.data || read.error ? <p className="px-2.5 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2.5" />)}
         {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
