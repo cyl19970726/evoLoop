@@ -414,6 +414,30 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await whoSays(page), "Claude Code 小模型 低");
   });
 
+  await t.test("who can be pressed keeps inside the box however narrow it is, and clear of the send button", async t => {
+    const next = { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null };
+    for (const activity of ["idle", "working"]) {
+      const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable({ activity, next })) });
+      await enter(page, "核对口径");
+      await opener(page).waitFor({ timeout: 5_000 });
+      const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+      for (const wanted of [700, 476, 400, 320, 285, 250]) {
+        await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
+        assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `${activity} at ${wanted} something is wider than the box`);
+        const spilled = await opener(page).evaluate((button: HTMLElement) => {
+          const edge = button.getBoundingClientRect();
+          return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return !at.width || at.left < edge.left - 0.5 || at.right > edge.right + 0.5 || at.bottom > edge.bottom + 0.5; }).map(part => part.textContent);
+        });
+        assert.deepEqual(spilled, [], `${activity} at ${wanted} out of what is pressed`);
+        const inner = (await form.locator('[class~="@container"]').boundingBox())!, who = (await opener(page).boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!;
+        assert.ok(who.x >= inner.x && who.x + who.width <= inner.x + inner.width, `${activity} at ${wanted} it is out of the box`);
+        assert.ok(who.x + who.width <= send.x + 0.5 || who.y + who.height <= send.y + 0.5, `${activity} at ${wanted} it lies over the send button`);
+        // With room it is one line.
+        if (wanted >= 700) assert.equal(who.height, 30, `${activity} at ${wanted} folded`);
+      }
+    }
+  });
+
   await t.test("a step picked goes with the model in use; a change the service did not make is said in its words and nothing else moves", async t => {
     const one = changeable({ effort: "high" });
     const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
