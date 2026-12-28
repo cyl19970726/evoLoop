@@ -28,7 +28,7 @@ export function useWho(listed: readonly TeamMember[], wanted = true) {
   };
   const fromOf = (from: string | null): string | null => sessionOf(signerOf(from)) ?? from;
   const among: Among = { actorId, members, lead, signs, nameOf, calledSo, owned };
-  return { among, signs, nameOf, members, lead, heardOf, calledSo, byOf, fromOf };
+  return { among, signs, alone, nameOf, members, lead, heardOf, calledSo, byOf, fromOf };
 }
 
 /**

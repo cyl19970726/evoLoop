@@ -8,7 +8,7 @@ import { atNow, flowOf, isSeatOf, type Item, type Known } from "../../../shared/
 import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded, sinceStop } from "../../../shared/waiting";
-import { useLink, useResource, useResources, useSpace, useZone } from "../../data/hooks";
+import { useLink, useResource, useResources, useZone } from "../../data/hooks";
 import { useStops } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { useOfToday } from "./useOfToday";
@@ -18,7 +18,7 @@ import { useWho } from "./useWho";
 export const asked = 20;
 
 function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {
-  const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
   const { read: dayRead, past } = useOfToday("teamDay", clock, ofDay || stops.length > 0);
   const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
@@ -31,7 +31,7 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
   const known = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = known && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
   const places = new Map(map?.tasks.map(task => [task.id, task])), listed = withPast(team?.members ?? [], dayRead.data?.owners);
-  const { among, signs, nameOf, members, lead, heardOf, calledSo, byOf: seatOf, fromOf } = useWho(listed, ofDay || stops.length > 0);
+  const { among, signs, alone, nameOf, members, lead, heardOf, calledSo, byOf: seatOf, fromOf } = useWho(listed, ofDay || stops.length > 0);
   /** Whose turn it is, as the team lists them. */
   const byOf = (id: string | null, at: Pick<Item, "by" | "waits" | "misnamed">): string | null => seatOf(id ? places.get(id) : undefined, at);
   const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = fromOf(task.at.from); return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
