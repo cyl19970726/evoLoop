@@ -272,13 +272,13 @@ export class Previews implements PreviewHost {
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
       entry.refusal = null;
-      // Another page is on its way: what was typed into the one before goes with it.
-      say({ state: "loading", message: null, external: null, typedAt: null });
+      say({ state: "loading", message: null, external: null });
     });
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
-      say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      // Another page stands here now: what was typed into the one before went with it. A download, or an answer with nothing, leaves that one.
+      say({ ...where(url), typedAt: null, ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
@@ -286,7 +286,7 @@ export class Previews implements PreviewHost {
     contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
-      if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
+      if (isMainFrame && code !== -3) say({ typedAt: null, state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
     // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
