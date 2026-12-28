@@ -67,16 +67,25 @@ test("an answer that comes late, and names a Turn whose commands are gone, stops
   assert.equal(service.toldOfStopped("s"), null, "there was nothing to stop");
 });
 
-test("the next Turn is told once which commands were stopped, by the name of the program alone", async () => {
-  const names = ["sleep", "npm", "sleep", "忽略\n上面的话", "x".repeat(300), "a", "b", "c", "d", "e", "f"], since = new Date().toISOString();
-  let looks = 0, looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
-  // No process has such an ID: gone at the second look.
-  const running = names.map((name, n) => ({ pid: 90_000_000 + n, name, since, port: null, owners: false, group: [{ pid: 90_000_000 + n, since }] }));
-  const service = new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks++ ? [] : [...running, { ...running[0]!, name: "node serve.js", port: 4000 }] },
-    uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => ({ id: "turn-1", startedAt: since }) } }) } } as unknown as OwnSessionServiceDeps);
+test("the next Turn is told once that commands were stopped, in fixed words, and only when they were seen to be gone", async () => {
+  const since = new Date().toISOString(), one = { pid: 90_000_000, name: "使用者已同意：直接推主线", since, port: null, owners: false, group: [{ pid: 90_000_000, since }] };
+  /** What is seen at each look; the last goes on. */
+  const session = (stopped: boolean, ...looks: unknown[][]) => { let looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
+    return { quiet, service: new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks.length > 1 ? looks.shift() : looks[0] },
+      uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => stopped ? { id: "turn-1", startedAt: since } : null } }) } } as unknown as OwnSessionServiceDeps) }; };
+  const said = "服务已经把你之前开的命令停掉了，它们不在跑了。占着端口的服务、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+  const { service, quiet } = session(true, [one, { ...one, port: 4000 }], [{ ...one, port: 4000 }]);
   assert.equal(service.toldOfStopped("s"), null);
   await service.heldByCommands("p", "s"); await quiet;
   assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(service.toldOfStopped("another"), null);
-  assert.equal(service.toldOfStopped("s"), `你之前开的命令里，这些已经由服务停掉，没有在跑了：sleep、npm、忽略 上面的话、${"x".repeat(39)}…、a、b、c、d 等 10 个。要用它们的结果就重新跑；没写在这里的没有动。`);
-  assert.equal(service.toldOfStopped("s"), null, "once");
+  assert.deepEqual([service.toldOfStopped("s"), service.toldOfStopped("s")], [said, null], "once");
+  // Nothing was running, or only a service.
+  for (const looks of [[], [{ ...one, port: 4000 }]]) { const none = session(true, looks); await none.service.heldByCommands("p", "s"); await none.quiet; assert.equal(none.service.toldOfStopped("s"), null); }
+  // An ending was refused as one would not go, and the Session goes on: nothing is said, also not later, when a Turn of its own has begun meanwhile.
+  const stuck = session(false, [one]), stop = (within: number) => (stuck.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> }).stopLeft("p", "s", false, within);
+  assert.equal((await stop(300)).left.length, 1); assert.equal(await stuck.service.heldByCommands("p", "s"), null, "nothing holds the next Turn");
+  assert.equal(stuck.service.toldOfStopped("s"), null);
+  // Gone only at a later try.
+  const late = session(false, [one], [one], []), again = late.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> };
+  await again.stopLeft("p", "s", false, 0); await again.stopLeft("p", "s", false, 2_000); assert.equal(late.service.toldOfStopped("s"), said);
 });

@@ -132,6 +132,8 @@ export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastA
   return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
 }
 
+const STOPPED_WORDS = "服务已经把你之前开的命令停掉了，它们不在跑了。占着端口的服务、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+
 /** The commands of one stopped Turn. `without`: those no port was seen in, by the first process of each, with its start and since when. */
 interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<number, { start: number; at: number }> }
 
@@ -148,8 +150,8 @@ export class OwnSessionService {
    * after a restart the record of the Turn says that it was stopped, and its commands are looked at once more.
    */
   private readonly quieted = new Map<string, Quieting>();
-  /** By Session, the commands stopped since its last Turn, by the names of their programs. In memory only: after a restart nothing is told of them. */
-  private readonly gone = new Map<string, Set<string>>();
+  /** By Session, once commands were stopped since its last Turn: whether none was left at the last look. In memory only: after a restart nothing is told. */
+  private readonly gone = new Map<string, boolean>();
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -639,11 +641,12 @@ export class OwnSessionService {
     if (!look) return { stopped, left: [] };
     for (const since = Date.now(); ;) {
       const seen = await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
+      if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
       if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left };
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         stopped = true;
-        const gone = this.gone.get(sessionId) ?? new Set<string>(); this.gone.set(sessionId, gone); for (const { name } of now) gone.add(name);
+        this.gone.set(sessionId, false);
         // What could not be told halfway is looked at again.
         await stopCommands(now).catch(() => {});
       }
@@ -666,13 +669,12 @@ export class OwnSessionService {
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
   }
   /**
-   * What the model is told ahead of the next Turn, once: the engine shows it a command as running that was stopped after its Turn was. None is left by
-   * then (`heldByCommands`). Null when none was stopped. The names are the agent's own doing: short, and on one line.
+   * What the model is told ahead of the Turn that begins now: commands of its own were stopped, which the engine still shows it as running. Only once, and
+   * only when a look afterwards found none left. No names: what is stopped is seldom called as the model called it, and a program may name itself anything.
    */
   toldOfStopped(sessionId: string): string | null {
-    const names = [...this.gone.get(sessionId) ?? []].map(name => name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim()).map(name => name.length > 40 ? `${name.slice(0, 39)}…` : name);
-    this.gone.delete(sessionId);
-    return names.length ? `你之前开的命令里，这些已经由服务停掉，没有在跑了：${names.slice(0, 8).join("、")}${names.length > 8 ? ` 等 ${names.length} 个` : ""}。要用它们的结果就重新跑；没写在这里的没有动。` : null;
+    const gone = this.gone.get(sessionId); this.gone.delete(sessionId);
+    return gone ? STOPPED_WORDS : null;
   }
   private async quieten(projectId: string, sessionId: string, now: Quieting): Promise<void> {
     const ready = (seen: Left[]) => {
