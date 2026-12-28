@@ -75,7 +75,11 @@ test("stopped: its own command is gone, a service on a port and another Session'
 });
 
 test("a Session without a repository: its command is stopped as well, and its service on a port goes on", async () => {
-  const service = command(server), session = await open("留个命令", "talk"), served = await service.nth(1);
+  const session = await open("你好", "talk"); await over(session.id);
+  // The stand-in runs commands only where git answers; the Session has no repository all the same.
+  const [{ cwd }] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [session.id]) as [{ cwd: string }];
+  execFileSync("git", ["init", "-q", cwd]);
+  const service = command(server); await say(session, "留个命令"); const served = await service.nth(1);
   await over(session.id);
   const own = command("exec sleep 600"); await say(session, "跑脚本");
   const first = await own.nth(1);
