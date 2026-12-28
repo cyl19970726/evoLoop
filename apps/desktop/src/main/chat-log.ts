@@ -43,6 +43,22 @@ function newerTurn(before: WorkspaceTurn, after: WorkspaceTurn): WorkspaceTurn {
  * One Session's conversation in memory: the native record in its own order, what the event stream adds to it, and the saved messages that belong
  * to no native item. It holds one unbroken stretch that ends now; `older` says whether there is more above it.
  */
+/**
+ * A Turn's entries stand together, where the Turn began. The engine writes a command down when it ends, so one that ran on after a stop comes in the
+ * record after what was said since; it is of the Turn that was stopped, and is shown there. What is of no Turn, and a figure, stays with what it follows.
+ */
+function byTurn(entries: readonly WorkspaceEntry[]): WorkspaceEntry[] {
+  const groups: WorkspaceEntry[][] = [], turns = new Map<string, WorkspaceEntry[]>();
+  for (const entry of entries) {
+    const turnId = figure(entry) ? null : entry.turnId, group = turnId ? turns.get(turnId) : groups.at(-1);
+    if (group) { group.push(entry); continue; }
+    const begun = [entry];
+    groups.push(begun);
+    if (turnId) turns.set(turnId, begun);
+  }
+  return groups.flat();
+}
+
 export class ChatLog {
   native: WorkspaceEntry[] = [];
   readonly saved = new Map<string, WorkspaceMessage>();
@@ -217,20 +233,21 @@ export class ChatLog {
   // ---- In the order of the screen ---------------------------------------------------------------------------------------------------
 
   /**
-   * Native entries in their own order; each saved message where its Turn begins, or by its time. What no agent has read yet is last. `more`: there is
+   * Native entries Turn by Turn; each saved message where its Turn begins, or by its time. What no agent has read yet is last. `more`: there is
    * more above, so a message from before this stretch is left out until its place is here. `own`: shown apart, as sent and not read yet.
    */
   arranged(more: boolean, own: ReadonlySet<string>): WorkspaceEntry[] {
-    if (!this.saved.size) return [...this.native];
+    const native = byTurn(this.native);
+    if (!this.saved.size) return native;
     const first = new Map<string, number>(), times: string[] = [];
     let latest = "";
-    this.native.forEach((entry, index) => {
+    native.forEach((entry, index) => {
       if (entry.turnId && !first.has(entry.turnId)) first.set(entry.turnId, index);
       const at = entry.occurredAt ?? (entry.turnId ? this.turns.get(entry.turnId)?.startedAt : null) ?? "";
       if (at > latest) latest = at;
       times.push(latest);
     });
-    const start = this.native.findIndex((_, index) => times[index] !== ""), windowStart = start < 0 ? "" : times[start]!;
+    const start = native.findIndex((_, index) => times[index] !== ""), windowStart = start < 0 ? "" : times[start]!;
     /** The first native entry later than `at`. */
     const after = (at: string): number => { let low = 0, high = times.length; while (low < high) { const middle = (low + high) >> 1; if (times[middle]! > at) high = middle; else low = middle + 1; } return low; };
     const before = new Map<number, WorkspaceEntry[]>(), last: WorkspaceEntry[] = [], instead = new Map<number, WorkspaceEntry>();
@@ -242,15 +259,15 @@ export class ChatLog {
       if (more && (message.turnId ? turnAt === undefined && at < windowStart : at < windowStart)) continue;
       // Said into a running Turn by this person: the record has it as an input it cannot name yet.
       if (turnAt !== undefined && message.clientId === id) {
-        const index = this.native.findIndex((entry, position) => position >= turnAt && entry.turnId === message.turnId && unresolved(entry) && !instead.has(position));
+        const index = native.findIndex((entry, position) => position >= turnAt && entry.turnId === message.turnId && unresolved(entry) && !instead.has(position));
         if (index >= 0) { instead.set(index, message); continue; }
       }
       const index = turnAt !== undefined && message.clientId !== id ? turnAt : after(at), list = before.get(index);
       if (list) list.push(message); else before.set(index, [message]);
     }
     const result: WorkspaceEntry[] = [];
-    this.native.forEach((entry, index) => { const list = before.get(index); if (list) result.push(...list); result.push(instead.get(index) ?? entry); });
-    return [...result, ...before.get(this.native.length) ?? [], ...last];
+    native.forEach((entry, index) => { const list = before.get(index); if (list) result.push(...list); result.push(instead.get(index) ?? entry); });
+    return [...result, ...before.get(native.length) ?? [], ...last];
   }
   /** The time of the oldest native entry here that has one. */
   oldestAt(): string | null {

@@ -35,3 +35,11 @@ export function placesInLine(view: Pick<ChatView, "segments" | "outgoing" | "old
 
 /** What the line of a message that waits begins with. */
 export const inLine = (place: number | null | undefined): string => place ? `排第 ${place}` : "排着";
+const behind = new Set(["SESSION_BUSY", "SESSION_INPUT_BUSY"]);
+/**
+ * A waiting line: its place, and why, where something besides the Turn before holds the words up. Behind that Turn only it says its place alone,
+ * and the reason is `unsaid`: for pointing at, and for a reader of the screen.
+ */
+export function waitLine(place: number | null | undefined, code: string | null | undefined, why: string): { said: string; unsaid: string } {
+  return why && !behind.has(code ?? "") ? { said: `${inLine(place)}：${why}`, unsaid: "" } : { said: inLine(place), unsaid: why };
+}
