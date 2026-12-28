@@ -1496,6 +1496,8 @@ const pagesApp = pagesPort !== null ? buildPagesServer(publishedPages, process.e
 let shuttingDown: Promise<void> | null = null, poolEnding: Promise<void> | null = null, enginesStopping: Promise<void> | null = null;
 const endPool = () => poolEnding ??= pool.end();
 const stopEngines = () => enginesStopping ??= runner ? runner.stop() : Promise.resolve();
+/** How long the message in hand may take to be written down once the engine is gone. */
+const LAST_WORDS_MS = 3_000;
 /** Asked for twice, there is one: whoever ends the process after it must not cut the first one off half way. */
 const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
@@ -1545,6 +1547,8 @@ async function putInOrder() {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
     await stopEngines();
+    // The engine is gone, and words in hand are known not to have been sent: without the writer that could not be written down, and a person would have to settle them.
+    await messagePump?.settled(LAST_WORDS_MS);
     try { await lease.release(); } finally { await endPool(); }
   }
 }

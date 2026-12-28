@@ -130,6 +130,21 @@ test('once it is stopped no more words are taken up: they stay in the queue as t
   assert.deepEqual([given,begun,sent,failed],[1,1,1,0]);
 });
 
+test('what became of the words in hand is written down before the writer is let go, and no others are looked at',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued'),after=message(randomUUID(),randomUUID(),'queued'),written:string[]=[];let looked=0,cut:(error:Error)=>void=()=>{},slow=0;
+  const service={pending:async()=>[m,after],session:async(_p:string,id:string)=>{looked++;return session(id);},processing:async()=>null,preflightDispatch:async()=>{},noteBlocked:async()=>{},
+    beginDispatch:async()=>({operationId:randomUUID()}),failBeforeStart:async()=>{await new Promise(done=>setTimeout(done,slow));written.push('not sent');}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>({available:true,reason:'ready',fingerprint:'a'.repeat(64)}),
+    startConversationTurn:()=>new Promise<never>((_done,fail)=>{cut=fail;}),listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,canWrite:()=>true,pollIntervalMs:60_000,onError:e=>{throw e;}});
+  const inHand=async()=>{pump.start();while(!looked)await new Promise(done=>setTimeout(done,1));await new Promise(done=>setTimeout(done,5));pump.stop();};
+  slow=20;await inHand();void pump.nudge();cut(new RuntimeProtocolError('turn/start not sent (App Server not ready)'));
+  await pump.settled(5_000);assert.deepEqual([written,looked],[['not sent'],1]);
+  // One that takes longer does not hold the stop up; and with nothing in hand there is nothing to wait for.
+  looked=0;await inHand();const from=Date.now();await pump.settled(30);assert.ok(Date.now()-from<1_000);assert.equal(written.length,1);
+  cut(new RuntimeProtocolError('turn/start not sent (App Server not ready)'));await pump.settled(5_000);assert.equal(written.length,2);await pump.settled(5_000);
+});
+
 test('an ordinary message yields to the shared Session steer lock without closing recovery',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'queued'),lock=new SessionSteerLock();
   let dispatches=0,starts=0,unknown=0,failed=0;const notes:Array<string|null>=[];
