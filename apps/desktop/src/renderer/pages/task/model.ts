@@ -7,7 +7,7 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
-import { leftToLead, undoneWords, type OfRow } from "../../../shared/steps";
+import { leftToLead, nobodyTries, undoneWords, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
 import { placeOf } from "../goals/look";
 
@@ -242,7 +242,8 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
   revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone, /** What its row in the list says; null: not read. */ row: OfRow | null = null,
-  /** How long what was handed in has been merged, once that is a day and known: "合了 3 天". */ merged: string | null = null): Step[] {
+  /** How long what was handed in has been merged, once that is a day and known: "合了 3 天". */ merged: string | null = null,
+  /** Who 协作 says it waits for to be tried (`triedOf`); null: nobody. Absent: it does not wait for a try, or that is not read. */ awaited?: string | null): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail);
   const steps: Step[] = [];
@@ -303,7 +304,9 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   }
   // Waiting for somebody, as the list says it: the step it is at says for whom.
   const at = steps.find(step => step.state === "now");
-  if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) Object.assign(at, { note: `等${standing.waitingOn}`, tone: "idle" });
+  // At a try it is whom 协作 says it waits for: whom the lead wrote of it, in a note, does not stand in for who was asked.
+  if (at?.name === "试" && awaited !== undefined && phase !== "review" && !waiting && standing?.place !== "waiting_you") Object.assign(at, { note: awaited ? `等${awaited}` : nobodyTries, tone: "idle" });
+  else if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) Object.assign(at, { note: `等${standing.waitingOn}`, tone: "idle" });
   if (at && standing?.place === "waiting_you" && at.tone !== "yours" && !waiting) Object.assign(at, { note: "等你", tone: "yours" });
   const use = steps.find(step => step.name === "真用过" && step.state === "now");
   if (use && unused) Object.assign(use, { note: `${use.note}，${unused}`, since: null });

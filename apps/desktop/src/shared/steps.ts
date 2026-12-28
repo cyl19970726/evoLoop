@@ -160,6 +160,7 @@ export function standsAt(row: Row): StandsAt {
 const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean): StepName => begun && held ? "做" : step;
 /** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also while it is made again. */
 export interface OfRow { unasked: boolean; back: boolean }
+export const nobodyTries = "还没人试";
 /** `stands`: somebody stands still in it. */
 export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stands: boolean): OfRow {
   const at = standsAt(row);

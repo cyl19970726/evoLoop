@@ -27,6 +27,10 @@ export const sessionId = uuid(200), sessionKey = `owned:${sessionId}`, taskId = 
 export const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 8, minute)).toISOString();
 
 export const read = (data: unknown) => ({ data, readAt: at(59), freshness: "current", error: null });
+/** A row of the open work as the main process has it: being made, by whom. */
+export const inHand = (by: string | null, more: object = {}) => ({ step: "做", waits: "work", since: at(2), by, from: null, back: false, ...more });
+/** The open work as the main process gives it: every row says where it stands. One given without is being made by its role. */
+export const openWork = (tasks: ReadonlyArray<{ owner?: string | null; at?: object }>, more = false) => read({ tasks: tasks.map(task => ({ at: inHand(task.owner ?? null), ...task })), more });
 
 export const step = (n: number, turnId = "t1") => ({ id: `s${n}`, turnId, nativeItemId: `n${n}`, kind: "tool", name: "Command", summary: "Command", preview: `step ${n}`, state: "completed", exitCode: 0, durationMs: 1000, occurredAt: at(1), origin: null });
 

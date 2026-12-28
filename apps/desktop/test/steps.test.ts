@@ -8,6 +8,7 @@ import { atNow, flowOf, rowOf, tasksIn, toTakeUp, LEAD, longWait, standsAt, type
 import { withPast } from "../src/shared/team-day";
 import { carded as cardsOf, stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
+import { triedBy } from "../src/shared/who";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
 import { withBack, type GoalMap } from "../src/shared/goal-map";
@@ -312,6 +313,23 @@ test("a Task in a Flow is sent back by the step that sent it back, whoever else 
 /** Whom it waits for, one of the team. */
 const it = { name: "独立体验", it: "它" };
 const known: Known = { map: new Map(), carded: new Map(), tried: new Set(), made: new Set(), away: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
+test("at a try the Task's page says whom 协作 says it waits for, not whom the lead wrote of it", () => {
+  const place = { id: "t1", place: "waiting_other", waitingOn: "统筹", waitingTaskId: null, forYou: false } as GoalMapTask;
+  const note = (tried?: string | null) => stepsOf(whole({ deliveries: [made] }), "me", id => id, null, place, null, "Asia/Shanghai", null, null, tried).find(step => step.state === "now")!.note;
+  assert.deepEqual([note("开发乙"), note(null), note(undefined)], ["等开发乙", "还没人试", "等统筹"]);
+});
+
+test("whom a try waits for: one of the team by their name, a role of two seats as the map calls it, and nobody where it is who made it", () => {
+  const member = (id: string, name: string, roleId: string) => ({ id, name, roleId, sessionIds: [`s-${id}`] }) as unknown as TeamMember;
+  const members = [member("a", "开发甲", "dev"), member("b", "验收甲", "try"), member("c", "验收乙", "try")];
+  const among = { actorId: "me", members, lead: undefined, signs: new Map<string, string>(), nameOf: () => null, calledSo: (name: string | null | undefined) => members.find(each => each.name === name) ?? null, owned: null };
+  const who = (by: string | null, heard: string | null = null) => { const found = triedBy(among, { by, from: "s-a" }, { place: "waiting_other" }, heard); return found && (found.name ?? found.it); };
+  assert.equal(who("s-b", "统筹"), "验收甲");
+  assert.deepEqual([who("try", "独立体验"), who("try")], ["独立体验", "对方"]);
+  // Who made it, by their role or as the map has them where whoever was asked cannot; and the one here, who cannot.
+  assert.deepEqual([who("dev", "开发"), who("outsider", "开发甲"), who("me"), who(null)], [null, null, null, null]);
+});
+
 const task = (id: string, item: LeaderWorkTask) => ({ id, title: id, at: standsAt(item) });
 const place = (id: string, more: Partial<GoalMapTask>): [string, GoalMapTask] => [id, { id, place: "doing", since: null, waitingOn: null, waitingTaskId: null, forYou: false, ...more } as GoalMapTask];
 

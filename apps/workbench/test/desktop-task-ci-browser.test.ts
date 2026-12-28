@@ -1637,6 +1637,26 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     assert.equal(await two(page).count(), 0);
   });
 
+  await t.test("waiting to be tried, it names whom 协作 names, though the map has the lead there from a note of theirs", async t => {
+    const tester = uuid(104), its = uuid(204);
+    const work = (consumer: string) => read({ kind: "task", taskId, title: state.title, currentRevisionId: "rev", taskState: "in_progress", owner: uuid(100), phase: "awaiting_acceptance",
+      responsible: { kind: "consumer", id: consumer, label: "" }, assignment: { state: "accepted", targetKind: "owned", targetId: sessionId, recipientActorId: null },
+      delivery: { deliveryId: delivery.id, taskRevisionId: "rev", technicalResult: "passed", consumer, observationResult: null, observationActorId: null }, dependencies: [], pendingImpactCount: 0,
+      queueHold: null, latestRun: null, sentBack: false, timing: { current: { stage: "awaiting_acceptance", startedAt: at(3), endedAt: null, source: null, waitingFor: { kind: "consumer", id: consumer }, elapsedMs: null }, rounds: [] } });
+    const scene_ = spread(made({ proposal: { ...proposal, consumer: tester } }), { place: "waiting_other", waitingOn: "统筹" });
+    const seat = (id: string, name: string, roleId: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state: "idle", sessionIds: [session] });
+    scene_.resources!["resource:team"] = read({ members: [seat("m1", "开发甲", uuid(100), sessionId), seat("m2", "统筹", uuid(101), uuid(201)), seat("m3", "验收甲", tester, its)] });
+    scene_.resources![`resource:taskWork:${taskId}`] = work(tester);
+    const { page } = await open(t, dist, scene_);
+    await toTask(page); await open_(page);
+    await beside(page, "走到哪").getByText("等验收甲").waitFor({ timeout: 5_000 });
+    await beside(page, "轮到谁").getByText("验收甲").waitFor({ timeout: 5_000 });
+    // Asked of who made it, it is for nobody.
+    await push(page, `resource:taskWork:${taskId}`, work(uuid(100)));
+    await beside(page, "走到哪").getByText("还没人试").waitFor({ timeout: 5_000 });
+    assert.equal(await beside(page, "轮到谁").count(), 0);
+  });
+
   await t.test("passed this time with nothing said: what failed the time before is not set under its row", async t => {
     const again = { ...delivery, id: uuid(402), createdAt: at(5) };
     const tried = (of: string, minute: number, result: "passed" | "failed", more: Record<string, string> = {}) => ({ id: uuid(500 + minute), deliveryId: of, observer: "owner", actorId: "owner",
