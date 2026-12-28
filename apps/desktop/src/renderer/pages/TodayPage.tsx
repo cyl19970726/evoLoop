@@ -30,6 +30,7 @@ import { newest } from "./task/model";
 import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList, type Stuck } from "./today/Stopped";
+import { useHeld } from "./team/useFlow";
 import { useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
@@ -155,8 +156,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // One whose Turn asked the person something waits for them: it stands under 等你 with its question, once.
   const asking = new Set(open ? askedNow(open).map(question => question.sessionId) : []);
   const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
-  // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
-  const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
+  // What stands with somebody who is stopped is not being done, whatever the Task says.
+  const held = useHeld(now);
   // An agent whose Task waits for the person is not also listed as being at something.
   // One whose Task went live is at something else now: it is listed as that.
   const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
@@ -168,7 +169,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
   const doing = underWay.filter(task => {
     const at = placed.get(task.id);
-    return !asCard.has(task.id) && !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
+    return !asCard.has(task.id) && !held.has(task.id) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
   }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
@@ -314,7 +315,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={doingWhole && doing && doing === underWay.length + others.length ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} held={held} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

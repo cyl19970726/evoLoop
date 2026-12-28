@@ -3,13 +3,11 @@ import type { ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
-import { useResources } from "../../data/hooks";
 import { maybeStuck, stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
 import { colourOf, placeOf } from "../goals/look";
 import { standingOf } from "../task/model";
-import { named } from "../task/side";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
 
@@ -35,50 +33,33 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-/**
- * Whether what a Task waits for is surely not its maker. 「等别人」 covers their own too (a Run nobody heard the end of, a basis to look over, an answer
- * to take up), and the goal map then names the maker's role, or the maker. So: another Task is waited for, or a name that is neither of the two.
- */
-function outOfHands(standing: GoalMap["tasks"][number], maker: string | undefined, role: string | undefined): boolean {
-  if (standing.place === "waiting_you" || standing.place === "handed_over") return true;
-  if (standing.place !== "waiting_other") return false;
-  return !!standing.waitingTaskId || !!standing.waitingOn && !!role && standing.waitingOn !== role && standing.waitingOn !== maker;
-}
-
-export function Doing({ tasks, details, map, others, asked, stuck: circling, offline, now, memberOfRole, stoppedRole, onOpenAgent, onOpenTask, onSeen }: {
+export function Doing({ tasks, details, map, others, asked, stuck: circling, offline, now, memberOfRole, held, onOpenAgent, onOpenTask, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
-  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
+  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>; onOpenAgent: (memberId: string) => void;
 }) {
-  // A role's title is what the goal map writes for a Task that waits for that role: read for the roles that stand still.
-  const roles = useResources("role", [...new Set(tasks.flatMap(task => task.owner && stoppedRole(task.owner) ? [task.owner] : []))]);
   return (
     <ul className={box}>
       {tasks.map(task => {
-        const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
+        // Stopped with somebody, it is them it is with; else the one of its role.
+        const detail = details.get(task.id), still = held.has(task.id), member = still ? held.get(task.id) ?? undefined : task.owner ? memberOfRole(task.owner) : undefined;
         // What the goal map says of it, unless the record read of the Task is newer than the map.
         const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
         const facts = detail ? taskFacts(detail, standing) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
-        // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
-        const still = stoppedRole(task.owner);
+        // Where it stands is the goal map's word; nobody is doing it while who has it is stopped.
         // A card about it stands under 等你: it is the person it waits for, unless somebody stands stopped in it.
         const yours = asked.has(task.id) && !still && !standing?.stopped;
         // One that goes in circles gets nowhere only with what is still its own to do.
         const stuck = !yours && !!member && !standing?.back && !standing?.stopped && !still && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
-        // Out of its maker's hands for certain, it is not held up by them: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
-        const elsewhere = still && standing && outOfHands(standing, member?.name, roles.get(task.owner!)?.data?.proposal.title) ? standing : null;
         // In their hands and they stand still: that is said before 返工. What nobody makes keeps its own words, which say why where somebody stands in it.
         const unmade = standing?.again && !standing.back ? standing : null;
-        const awaited = elsewhere?.place === "waiting_other" ? named(elsewhere)!.waitingOn : null;
         // Nobody makes what stands still: its dot is not the blue of what is under way.
-        const status = still && !elsewhere ? unmade ? { words: placeOf(unmade), dot: placeDot(colourOf(unmade)) } : { words: standing?.stopped ?? "停住了", dot: "bg-destructive" }
+        const status = still ? unmade ? { words: placeOf(unmade), dot: placeDot(colourOf(unmade)) } : { words: standing?.stopped ?? "停住了", dot: "bg-destructive" }
           : yours ? { words: "等你", dot: placeDot("waiting_you") }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
-          : awaited ? { words: `等${awaited}`, dot: placeDot("waiting_other") }
-          : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) }
-          : elsewhere ? { words: placeOf(elsewhere), dot: placeDot(colourOf(elsewhere)) } : null;
+          : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) } : null;
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
             {/* Nobody to go to: the Task itself is opened. */}

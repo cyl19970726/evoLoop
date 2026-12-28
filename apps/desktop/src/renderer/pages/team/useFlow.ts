@@ -1,6 +1,6 @@
 /**
  * The open work as it stands now (shared/steps.ts), from the five readings that tell it, and what was written of the pieces that wait too long. 协作
- * lists it, and 成员 says how much of it waits: both go by this one, so that they say the same.
+ * lists it, 成员 says how much of it waits, and 今天 says 停住了 of what stands with somebody: all go by this one, so that they say the same.
  */
 import { useState } from "react";
 import { dayOf, turned } from "../../../shared/day";
@@ -19,10 +19,10 @@ import { useSigners } from "./useSigners";
 /** Of those that wait too long, for as many it is read what is being done about them: each is one more thing to ask for. */
 export const asked = 20;
 
-export function useFlow(clock: number) {
+function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {
   const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
-  const { read: dayRead, past } = useOfToday("teamDay", clock);
+  const { read: dayRead, past } = useOfToday("teamDay", clock, ofDay || stops.length > 0);
   const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
   // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
   const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
@@ -62,6 +62,25 @@ export function useFlow(clock: number) {
   };
   const facts: Known = { map: places, stands: standsStill, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
   const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);
+  return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, heardOf, calledSo, signs, nameOf, /** Whose turn it is, as the team lists them. */ byOf };
+}
+
+/** The open Tasks that stand still with somebody, as 协作 has them, and who of the team that is, where it is one. */
+export function useHeld(clock: number): ReadonlyMap<string, TeamMember | null> {
+  const { drawn, stops, members } = useStanding(clock, false), held = new Map<string, TeamMember | null>();
+  if (!stops.length) return held;
+  const flow = drawn({});
+  for (const item of [...flow.long, ...flow.fine, ...flow.rest]) {
+    // The line of a Task itself, not the line of somebody stopped beside it.
+    if (item.key !== item.taskId || !item.stop && !item.halted) continue;
+    const of = members.filter(member => item.stop ? member.id === item.stop.memberId : isSeatOf(member, item.by));
+    held.set(item.key, of.length === 1 ? of[0]! : null);
+  }
+  return held;
+}
+
+export function useFlow(clock: number) {
+  const { drawn, stopped, known, ...standing } = useStanding(clock, true), { work, team } = standing;
   // What was written is asked for only of what would wait too long without it.
   const wanted = [...new Set(drawn({}).long.flatMap(item => item.taskId && !item.yours ? [item.taskId] : []))].slice(0, asked), follows = useResources("taskFollowUp", wanted);
   const flow = drawn({ again: (id, since) => {
@@ -74,5 +93,5 @@ export function useFlow(clock: number) {
   // The first time it is waited for, and what there is to ask for is known from the list itself; later one that has just come to wait too long stays where it is until that is read.
   const [opened, setOpened] = useState(false), settled = !!work && !!team && known && (opened || !stopped.some(stop => stop.reading) && wanted.every(id => follows.has(id)));
   if (settled && !opened) setOpened(true);
-  return { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, signs, nameOf, /** Whose turn it is, as the team lists them. */ byOf };
+  return { ...standing, settled, flow, follows };
 }
