@@ -172,7 +172,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const { page } = await open(t, dist, { chat: totals(), recovery: stopped(true) });
     await card(page).getByRole("heading", { name: "连不上模型", exact: true }).waitFor({ timeout: 5_000 });
     assert.deepEqual((await lines(page)).map(line => line[0]), ["做完了", "停在这里", "还没做", "还没做"]);
-    for (const name of ["接着做", "改了 1 个文件"]) await card(page).getByRole("button", { name, exact: true }).waitFor({ timeout: 3_000 });
+    for (const name of ["接着做", "换一种办法", "改了 1 个文件"]) await card(page).getByRole("button", { name, exact: true }).waitFor({ timeout: 3_000 });
     await shot(page, "broke-off");
     const more = card(page).getByRole("button", { name: "看详情" });
     assert.equal(await card(page).getByText("stream disconnected").count(), 0);
@@ -180,6 +180,24 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     assert.equal(await more.getAttribute("aria-expanded"), "true");
     // The card has just grown: it takes no press until it has stood still for a moment (settle.ts).
     await stood(page); await more.click(); await card(page).getByText("stream disconnected").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("done another way where it takes a release: that comes first, and then only what this button says; refused, nothing is said", async t => {
+    const { page, sent } = await open(t, dist, { chat: totals(), recovery: stopped(true) });
+    const other = card(page).getByRole("button", { name: "换一种办法", exact: true }), on = card(page).getByRole("button", { name: "接着做", exact: true });
+    const said = async () => (await sent("chat.send")).map(one => one.content), turns = (button: any) => button.locator("svg").count();
+    await other.waitFor({ timeout: 5_000 }); await stood(page);
+    await page.evaluate("window.refuse = { code: 'SESSION_BUSY', message: 'busy' }"); await other.click();
+    await card(page).getByRole("alert").filter({ hasText: "还有没结束的运行，现在放不了。" }).waitFor({ timeout: 3_000 });
+    assert.deepEqual(await said(), []);
+    await page.evaluate("window.refuse = null; window.slow = true"); await stood(page); await other.click();
+    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "command.run").length === 2, undefined, { timeout: 3_000 });
+    assert.deepEqual([await on.getAttribute("aria-disabled"), await other.getAttribute("aria-disabled")], ["true", "true"]);
+    assert.deepEqual([await turns(on), await turns(other)], [0, 1], "the mark turns on the one that was pressed");
+    assert.deepEqual(await said(), [], "not before it is let go");
+    await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
+    await card(page).getByText("可以接着做了，正在按顺序送出。").waitFor({ timeout: 3_000 }); await page.waitForTimeout(300);
+    assert.deepEqual(await said(), ["换一种办法做，先用一句话说打算怎么做。"]);
   });
 
   await t.test("out of quota: what to do, and no button; once there is quota again the button is there, as the card said", async t => {
@@ -195,7 +213,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await push(page, "resource:me", read({ mayRelease: true, mayMessage: true }));
     await push(page, recoveryKey, read(held({})));
     await inCard(page);
-    assert.equal(await card(page).getByRole("button", { name: "换一种办法" }).count(), 0, "it takes a release, not words");
+    await card(page).getByRole("button", { name: "换一种办法", exact: true }).waitFor({ timeout: 3_000 });
     assert.equal(await card(page).getByText(/等额度恢复/).count(), 0);
   });
 
@@ -212,6 +230,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const button = card(page).getByRole("button", { name: "接着做", exact: true });
     assert.equal(await button.getAttribute("aria-disabled"), "true");
     assert.equal(await button.evaluate((element: Element) => document.getElementById(element.getAttribute("aria-describedby")!)!.textContent), "服务版本旧，要先升级");
+    assert.equal(await card(page).getByRole("button", { name: "换一种办法" }).count(), 0, "nor is another way offered");
     await button.focus();
     assert.equal(await button.evaluate((element: Element) => element === document.activeElement), true, "the keyboard reaches it");
     await page.keyboard.press("Enter");

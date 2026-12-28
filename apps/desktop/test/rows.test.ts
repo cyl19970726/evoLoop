@@ -325,6 +325,10 @@ test("words the model had no room for: one card under them, which try it was and
   const got = card([words({ state: "completed" }), ...steps(1)], [...tried(1), turn("t2", { origin, startedAt: at(11) })]);
   assert.deepEqual([got.card, got.stands], [["t1", 1, null, null], false]);
   assert.equal(card([words({ state: "failed" }), ...steps(1)], [turn("t0", { origin, startedAt: at(0) }), ...tried(1)]).stands, true, "one before it does not");
+  assert.equal(card([words({ state: "running" }), ...steps(1)], [...tried(1), turn("t2", { origin, state: "running", startedAt: at(11) })]).stands, true, "nor does one still at it");
+  // Another stop came between them and the end: that one is the latest, and stays last.
+  const stop = turn("t9", { state: "interrupted", startedAt: at(20), completedAt: at(22) });
+  assert.deepEqual(card([...steps(2), ran("s9", 21, "Command", {}, "t9"), words({ ...waits, turnId: null })], [...tried(2), stop]).rows, ["failure:t2", "failure:t9", "message:m1"]);
   // Some of it may be further up and not read: it is not counted.
   assert.equal(card([words(waits), ...steps(3)], tried(3), true).card?.[1], null);
   assert.equal(card([{ ...said("old", 0, "assistant", "早先的", "t0") }, words(waits), ...steps(3)], [turn("t0"), ...tried(3)], true).card?.[1], 3);
@@ -348,7 +352,18 @@ test("while it is being stopped: words from before the press wait for others of 
   for (const state of ["sending", "waiting"]) assert.equal(says([pending("a")], [sent("c", state)]), "停好就送", state);
   assert.equal(says([pending("a"), pending("c")], []), "停好就送");
   // A Task's run: no words let that go on, said before or after.
-  for (const entries of [[pending("a")], [pending("a"), pending("c")]]) assert.equal(says(entries, [], true), "先排着，停好点“接着做”才送");
+  for (const entries of [[pending("a")], [pending("a"), pending("c")]]) assert.equal(says(entries, [], true), "先排着，等它接着做了才送");
+});
+
+test("the step it stopped at may be half done: left open, or a command ended from outside; not one that ended, nor one it had gone on from. What a button said is no name for the work", () => {
+  const broke = turn("t1", { state: "failed", failure: { category: "connection_lost", message: "", summary: "x", httpStatus: null, providerCode: null } });
+  const work = (entries: WorkspaceEntry[]) => { const rows = rowBuilder()([segment(entries, [broke])], closed, [], false); return stoppedWork(rows, lastStop(rows), false); };
+  const command = (more: object) => ran("s", 1, "Command", { nativeKind: "commandExecution", ...more });
+  for (const [half, more] of [[true, { state: "unknown", exitCode: null }], [true, { state: "failed", exitCode: -1 }], [true, { state: "failed", exitCode: null }], [true, { state: "failed", exitCode: 143 }],
+    [false, { state: "failed", exitCode: 1 }], [false, {}]] as const) assert.equal(work([command(more)])?.halfDone, half, JSON.stringify(more));
+  assert.equal(work([command({ state: "failed", exitCode: -1 }), said("a", 2, "assistant", "没跑成，换个办法")])?.halfDone, false);
+  assert.equal(work([said("q", 0, "input", "看一下导出"), command({})])?.words, "看一下导出");
+  for (const words of ["接着刚才停下的地方做完。", "换一种办法做，先用一句话说打算怎么做。"]) assert.equal(work([said("q", 0, "input", words), command({})])?.words, null);
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
