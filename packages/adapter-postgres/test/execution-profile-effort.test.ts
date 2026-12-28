@@ -49,15 +49,25 @@ async function apply(command: Record<string, unknown>) {
   assert.equal(result.status, "applied", JSON.stringify(result));
   return result as { revisionId?: string };
 }
-async function newSession(sandbox = "danger-full-access") {
+async function newSession() {
   const sessionId = randomUUID();
-  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd: "/tmp/effort", authorizationScope: "project", model: "deepseek/deepseek-flash", sandbox, approvalPolicy: "never" });
+  await apply({ type: "runtime.session.reserve", sessionId, roleId: role, cwd: "/tmp/effort", authorizationScope: "project", model: "deepseek/deepseek-flash", sandbox: "danger-full-access", approvalPolicy: "never" });
   await runtime.beginSessionCreate(p, sessionId);
   const saved = (await uow.read(p, r => r.getRuntimeSession(sessionId)))!;
   const thread = randomUUID();
   await runtime.bindSession(p, sessionId, { owner: "evoloop-codex-app-server", projectId: p, sessionId, roleId: role, cwd: "/tmp/effort", authorizationScope: "project",
     nativeThreadId: thread, nativeSessionId: `native-${sessionId}`,
     resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
+  return sessionId;
+}
+/** One of before migration 036, that works under less than full access: none like it can be made any more. */
+async function oldSession() {
+  const made = await newSession(), sessionId = randomUUID();
+  await pool.query("ALTER TABLE runtime_session DISABLE TRIGGER runtime_session_full_policy");
+  try {
+    await pool.query(`INSERT INTO runtime_session SELECT (jsonb_populate_record(s, jsonb_build_object('session_id',$2::text,'operation_id',$3::text,'native_thread_id',$4::text,'native_session_id',$4::text,
+      'sandbox','workspace-write','approval_policy','on-request'))).* FROM runtime_session s WHERE session_id=$1`, [made, sessionId, randomUUID(), randomUUID()]);
+  } finally { await pool.query("ALTER TABLE runtime_session ENABLE TRIGGER runtime_session_full_policy"); }
   return sessionId;
 }
 const profileOf = async (sessionId: string) => (await uow.read(p, r => r.getRuntimeSession(sessionId)))!;
@@ -202,23 +212,26 @@ test("changed while words are on their way to the engine: they are not taken up 
   assert.equal((await messages.beginDispatch(p, messageId, randomUUID(), randomUUID(), fingerprint, null, now)).state, "dispatching");
 });
 
-test("asked for before a Turn began, saved after it: that Turn ran with the one before", async () => {
+test("saved after a Turn began, by a clock that is behind the one that Turn went by: that Turn still ran with the one before", async () => {
   nextTurnRuntime = true;
   const sessionId = await newSession(); await turnOf(sessionId);
-  const early = new WorkflowService({ ...base, clock: { now: () => new Date(Date.now() - 60_000).toISOString() }, recoveryAuthority: { canRevise: async () => true, effortAppliesNextTurn: () => true } });
+  const behind = new WorkflowService({ ...base, clock: { now: () => new Date(Date.now() - 60_000).toISOString() }, recoveryAuthority: { canRevise: async () => true, effortAppliesNextTurn: () => true } });
   const s = await profileOf(sessionId);
-  const result = await early.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId, expectedVersion: s.version,
+  const result = await behind.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId, expectedVersion: s.version,
     expectedExecutionProfileRevisionId: s.executionProfile!.revision.revisionId, model: pro, sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "late" } as never);
   assert.equal(result.status, "applied", JSON.stringify(result));
   assert.deepEqual((await seen(sessionId)).earlier, [flash]);
 });
 
-test("a wider policy is still waiting to be told to the Thread: another model waits with it", async () => {
+test("an old Session is given full access, and that still waits to be told to the Thread or was refused: another model waits as well", async () => {
   nextTurnRuntime = true;
-  const sessionId = await newSession("workspace-write"); await revise(sessionId, flash);
-  assert.equal((await seen(sessionId)).state, "pending");
-  await revise(sessionId, pro);
-  assert.deepEqual(await seen(sessionId), { model: flash, head: pro, effort: null, state: "pending", active: false, earlier: [] });
+  for (const refused of [false, true]) {
+    const sessionId = await oldSession(); await revise(sessionId, flash);
+    assert.deepEqual([(await profileOf(sessionId)).sandbox, (await seen(sessionId)).state], ["danger-full-access", "pending"], "the Session's own policy is the one asked for");
+    if (refused) await pool.query("UPDATE session_execution_profile SET activation_state='rejected' WHERE session_id=$1", [sessionId]);
+    await revise(sessionId, pro);
+    assert.deepEqual(await seen(sessionId), { model: flash, head: pro, effort: null, state: "pending", active: false, earlier: [] });
+  }
 });
 
 test("only the model and the effort go this way; a runtime that is told by thread/settings/update keeps its native activation, model and all", async () => {
