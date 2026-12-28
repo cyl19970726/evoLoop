@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const engineVersion = "0.170.0";
 export const defaultModel = "kimi-code-cn/kimi-for-coding";
-interface Listed { id: string; context_window?: number; reasoning_levels?: string[]; modalities?: { input?: string[] } }
+interface Listed { id: string; context_window?: number; max_context_window?: number; reasoning_levels?: string[]; modalities?: { input?: string[] } }
 export interface Real { codex: string; gateway: string; model: string; listed: Listed }
 
 const value = (options: string[], name: string) => { const at = options.indexOf(name); return at >= 0 ? options[at + 1] : undefined; };
@@ -43,17 +43,18 @@ export async function realEngine(options: string[]): Promise<Real> {
 type Entry = Record<string, unknown>;
 /**
  * What the program is told of one model behind the gateway. One it carries itself ("codex/gpt-6.2-sol" is its `gpt-6.2-sol`) keeps its own entry: its own
- * instructions, tools and way of asking. Only the name changes, and what the gateway gives less of. With another model's entry it behaves like that one:
+ * instructions, tools and way of asking. Only the name changes, and what the gateway gives less of; a size of 0 or an empty list of its says nothing. With another model's entry it behaves like that one:
  * an old one's words made it refuse to run the command it was given. Any other model gets an entry made from a plain one the program carries. That offers
  * no `apply_patch` tool: offering it was tried with Kimi, which went on editing through the shell.
  */
-export function entryOf(bundled: Entry[], { id, context_window, reasoning_levels, modalities }: Listed): Entry {
+export function entryOf(bundled: Entry[], { id, context_window, max_context_window, reasoning_levels, modalities }: Listed): Entry {
   const own = bundled.find(entry => entry.slug === id.slice(id.lastIndexOf("/") + 1));
   if (own) {
-    const least = (size: unknown) => Math.min(Number(size), context_window ?? Infinity);
-    const levels = (own.supported_reasoning_levels as { effort: string }[]).filter(({ effort }) => reasoning_levels?.includes(effort) ?? true);
+    const least = (size: unknown, given?: number) => Math.min(Number(size), given || Infinity), both = <T,>(mine: T[], given: string[] | undefined, name: (one: T) => string) => given?.length ? mine.filter(one => given.includes(name(one))) : mine;
+    const levels = both(own.supported_reasoning_levels as { effort: string }[], reasoning_levels, one => one.effort);
     if (!levels.length) throw new Error(`the gateway takes "${id}" at none of the depths this Codex knows`);
-    return { ...own, slug: id, visibility: "list", context_window: least(own.context_window), max_context_window: least(own.max_context_window), supported_reasoning_levels: levels,
+    return { ...own, slug: id, visibility: "list", context_window: least(own.context_window, context_window), max_context_window: least(own.max_context_window, max_context_window || context_window),
+      input_modalities: both(own.input_modalities as string[], modalities?.input, one => one), supported_reasoning_levels: levels,
       default_reasoning_level: levels.some(({ effort }) => effort === own.default_reasoning_level) ? own.default_reasoning_level : levels[0]!.effort };
   }
   const plain = bundled.find(entry => !entry.tool_mode && !entry.use_responses_lite);
