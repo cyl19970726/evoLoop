@@ -182,7 +182,7 @@ const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDeta
     // owner-approved 2026-12-15): everyone else sees only that a search happened.
     const generic=entry.search?(entry.search.action==='open_page'?'Open page':entry.search.action==='find_in_page'?'Find in page':'Web search'):null;
     const summary=bounded(!allowPreview&&generic?generic:entry.summary,300).replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[redacted]');
-    const {detail:originalDetail,preview,outputTail,outputTruncated,files,search,...publicTool}=entry;
+    const {detail:originalDetail,preview,commandStart,outputTail,outputTruncated,files,search,...publicTool}=entry;
     // The unified diff of a file change is original tool evidence; the live end of a command's output is shown like the preview.
     const publicFiles=files?.map(file=>{const {diff,diffTruncated,...counts}=file;
       return allowDetail&&diff!==undefined?file:counts;});
@@ -191,7 +191,7 @@ const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDeta
       ...(publicFiles?{files:publicFiles}:{}),
       ...(allowPreview&&search?{search}:{}),
       ...(allowPreview&&outputTail?{outputTail:bounded(outputTail,LIVE_OUTPUT_CHARS),...(outputTruncated?{outputTruncated}:{})}:{}),
-      ...(allowPreview&&preview?{preview}:{}),...(allowDetail&&originalDetail?{detail:originalDetail}:{})};
+      ...(allowPreview&&preview?{preview}:{}),...(allowPreview&&commandStart?{commandStart}:{}),...(allowDetail&&originalDetail?{detail:originalDetail}:{})};
   }
   // Readable reasoning is shown only through project-read timeline reads; it never enters notices or notice packages.
   if(entry.kind==='reasoning')return {...entry,origin:null,body:entry.readable?bounded(entry.body):'',

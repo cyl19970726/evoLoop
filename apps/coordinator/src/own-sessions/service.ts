@@ -20,7 +20,7 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
-import { awaitsAnswer, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem } from "./pull-request-words.js";
+import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -261,12 +261,13 @@ export class OwnSessionService {
       return { activity, model: await records.modelNow(record.sessionId), waiting: await records.waiting(record.sessionId), first, lastSaid: await records.lastSaid(record.seatId),
         toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
     });
-    let changes: OwnSession["changes"] = null;
+    let working: repo.WorkingState | null = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
-      changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+      working = await repo.workingState(record.cwd).catch(() => null);
+    const changes: OwnSession["changes"] = working?.changes ?? null;
     // Not written on the record: it is over by itself once the engine will do.
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
-    const problem = waits ?? (changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem);
+    const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record);
@@ -917,11 +918,12 @@ export class OwnSessionService {
     }
     if (turn === "waiting") return;
     const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { recorded: record.pullRequest?.number ?? null });
-    // Ending after it: what was found committed is what may be taken away.
-    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
+    const beside = facts.left && leftBeside(facts.left);
+    // Ending after it: what was found committed is what may be taken away. With something beside it the Session stays.
+    if (facts.pullRequest && !(beside && record.state === "ending")) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: beside,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    else await this.move(record, { pullRequestMessageId: null, problem: pullRequestProblem(facts, record.pullRequest?.state === "open"),
+    else await this.move(record, { ...facts.pullRequest ? { pullRequest: facts.pullRequest } : {}, pullRequestMessageId: null, problem: beside ?? pullRequestProblem(facts, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 
@@ -1035,13 +1037,15 @@ export class OwnSessionService {
         const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
         found = open && open.number !== recorded ? open : null;
         // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
-        if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+        const working = open && saysLeft(problem) ? await repo.workingState(record.cwd) : null, beside = working && leftBeside({ files: working.changes.files, names: working.names });
+        if (working && !beside) problem = null;
+        else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem(facts, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }
