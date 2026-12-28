@@ -51,6 +51,9 @@ test("a turn that was stopped keeps the last words it said and how many files it
     ["接着改 导出 那一处，见 说明。", 2]);
   // What did not go in changed nothing, and what the service counted at the end stands over what the steps name.
   assert.deepEqual(stop([said("q", 0, "input", "做"), edit("e", 3, ["a.ts"], { state: "failed" })]), ["", 0]);
+  // Of files the service keeps back only how many is known.
+  const kept = (id: string, count: number) => edit(id, 3, [], { files: Array.from({ length: count }, () => ({ path: null, kind: "update", added: 1, removed: 0 })) });
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), kept("f", 3), kept("g", 1)]), ["", 4]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
@@ -60,11 +63,22 @@ test("a turn that was stopped keeps what it was at: the step left open, else the
   const off = turn("t1", { state: "interrupted" });
   const plan = (id: string, second: number, body: string, turnId = "t1") => ({ ...common(id, second, turnId), kind: "plan", label: "Plan", body, state: "running" }) as unknown as WorkspaceEntry;
   const stop = (entries: WorkspaceEntry[]) => { const row = rowBuilder()([segment(entries, [off])], closed, [], false).at(-1)!; return row.kind === "failure" ? [row.at?.id ?? null, row.plan?.id ?? null] : null; };
-  const listed = plan("p", 1, "1. [inProgress] 改"), open = ran("open", 2, "Command", { state: "unknown", exitCode: null });
+  const listed = plan("p", 1, "1. [inProgress] 改"), open = ran("open", 2, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null });
   assert.deepEqual(stop([said("q", 0, "input", "做"), listed, ran("a", 2)]), ["a", "p"]);
   assert.deepEqual(stop([said("q", 0, "input", "做"), ran("a", 2), said("r", 3, "assistant", "好了，正在")]), ["r", null]);
   // It went on talking while a command ran: that command is what was left in the middle.
   assert.deepEqual(stop([said("q", 0, "input", "做"), open, said("r", 3, "assistant", "等它跑完")]), ["open", null]);
+  // Of these the engine never says how they ended, or no longer does: what came after is what it was at.
+  for (const [name, nativeKind] of [["Web search", "webSearch"], ["Edit", "toolCall"], ["Bash", "toolCall"]] as const)
+    assert.deepEqual(stop([said("q", 0, "input", "做"), ran("s", 2, name, { nativeKind, state: "unknown", exitCode: null }), said("r", 3, "assistant", "查到了，")]), ["r", null], name);
+  // The command at work when it was stopped did not fail; one killed while the Turn went on did, and so did one in a Turn that got done.
+  const killed = (id: string, second: number) => ran(id, second, "Command", { nativeKind: "commandExecution", state: "failed", exitCode: -1 });
+  const misses = (entries: WorkspaceEntry[], turns = [off]) => rowBuilder()([segment(entries, turns)], closed, [], false).flatMap(row => row.kind === "group" ? [groupSummary(row.steps, row.running, row.cut).failures] : []);
+  assert.deepEqual(misses([killed("a", 1), killed("b", 2)]), [1]);
+  assert.deepEqual(misses([killed("a", 1), said("r", 2, "assistant", "再来"), ran("b", 3)]), [1, 0]);
+  assert.deepEqual(misses([killed("a", 1)], [turn("t1", { state: "completed" })]), [1]);
+  // One that was killed long before is over.
+  assert.deepEqual(stop([said("q", 0, "input", "做"), ran("k", 2, "Command", { nativeKind: "commandExecution", state: "failed", exitCode: 137 }), said("r", 3, "assistant", "换个写法")]), ["r", null]);
   // A plan of words only lists nothing, and one of another turn is not this one's.
   assert.deepEqual(stop([plan("old", 0, "1. [pending] 旧的", "t0"), said("q", 0, "input", "做"), listed, plan("w", 2, "一段话")]), [null, "p"]);
 });

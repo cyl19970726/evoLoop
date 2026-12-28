@@ -32,7 +32,7 @@ test("which stops a release ends, and which it does not", () => {
 });
 
 // What the card of a stop shows, one case for each row of the table it was decided in.
-const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", ...given });
+const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, ...given });
 
 test("a stop of one's own: that it was stopped and no command, and the button says go on", () => {
   assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
@@ -52,6 +52,8 @@ test("quota or login paused: named when the service says which, and never a butt
 });
 
 test("an outcome nobody knows: no button, and what has to be done first", () => {
+  // No button is promised where there will be none, or none this person may press.
+  assert.equal(stopCard(facts({ state: "provider", pausedFor: "quota", returns: false })).line, "充值，或者等额度恢复");
   assert.deepEqual(stopCard(facts({ state: "stuck" })), { mark: "red", title: "连不上模型", button: null, line: "上一步可能做了一半，要先核对" });
 });
 
@@ -236,6 +238,13 @@ test("a stop of one's own waits for words and not for a release", () => {
   // Stopped from here, before why it is held is read: the card does not turn into a mark that spins and back.
   assert.deepEqual(stopCard(facts({ state: "unread", own: true, reading: "reading" })), stopCard(facts({ state: "words", own: true })));
   assert.equal(stopCard(facts({ state: "unread", own: false, reading: "reading" })).mark, "spin");
+  // Where it takes more than words, as at a Task's run, it is no mishap either: the same button, and nothing red.
+  for (const state of ["ready", "unpermitted", "outdated", "unreleasable"] as const) {
+    assert.equal(stopCard(facts({ state, own: true })).mark, "amber", state);
+    assert.deepEqual(stopCard(facts({ state, own: true })).button, stopCard(facts({ state })).button, state);
+  }
+  // What has to be checked, and a pause of the model, are said as that whoever stopped it.
+  for (const state of ["stuck", "provider"] as const) assert.equal(stopCard(facts({ state, own: true })).mark, "red", state);
 });
 
 test("the card names nobody: the service's sentence stands as written, with nothing put before it or after it", () => {

@@ -1,7 +1,7 @@
 /** What the card of a stop says under its title: what was done, where it stopped and what is left, by what the agent had listed itself. */
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { planOf } from "./plan";
-import { failed, filesOf, stepKind, unfinished, type Step, type StepKind } from "./rows";
+import { failed, filesOf, killed, stepKind, unfinished, type Step, type StepKind } from "./rows";
 
 /** Where it stopped, in a sentence round the name of a file. */
 export interface Place { before: string; file: string | null; after: string }
@@ -25,7 +25,7 @@ export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
   if (entry.kind !== "tool") return { before: "停在想下一步", file: null, after: "" };
   const kind = stepKind(entry), [verb, what] = verbs[kind], { name, count } = fileOf(entry, kind);
   const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !failed(entry) && !unfinished(entry);
-  const tail = failed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
+  const tail = failed(entry) && !killed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
   return { before: `停在${verb}${over ? "完" : ""}${name ? "" : what}`, file: name || null, after: more + (name ? tail : tail.trimStart()) };
 }
 
