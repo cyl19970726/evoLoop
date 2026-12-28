@@ -34,7 +34,7 @@ const source = taskMethodSource(join(import.meta.dirname, "../../.."), { of: () 
   read: (project, rule, reader) => reader ? readRule(reader, rule, hash) : uow.read(project, own => readRule(own, rule, hash)),
   version: (project, documentId, revisionId) => uow.read(project, own => readRuleVersion(own, documentId, revisionId, hash)) });
 const deps: WorkflowDependencies = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
-  taskMethods: { describe: async (name, project, reader) => name === IMPROVE ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : source.describe(name, project, reader), resultReviewer: () => null },
+  taskMethods: { describe: async (name, project, reader) => name === IMPROVE ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : source.describe(name, project, reader), unreadable: source.unreadable, resultReviewer: () => null },
   memberRegistered: async () => true, canReceiveHandoff: async () => true,
   workRules: { facts: async () => ({ rules: await rules(), owner: "person", improvement: settings }), problem: pageProblem } };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
@@ -142,6 +142,12 @@ test("a rule counts from the moment somebody agreed to it, and until then the pa
   await apply({ type: "document.revise", ...await on(documentId), body: "# 没有开头那几行\n", reason: "写坏了" }, writer);
   assert.match(await refused("RULE_TEXT_INVALID", await publish(documentId), user), /开头没有写明/);
   assert.equal(await reads(), "第一版");
+  // Written down where nothing stands: that is said, to whoever asks for it, and the page of the code does not take its place.
+  rules = async () => [{ name: PAGE, documentId: randomUUID(), members: "all", asks: "user" }];
+  const create = (method: string) => ({ type: "task.create", taskId: randomUUID(), title: "改一个按钮", content: "# 改一个按钮", acceptance: "看得到", owner: deskRole, method });
+  assert.match(await refused("TASK_METHOD_UNKNOWN", create(PAGE), lead), /存成了文档，现在读不到：没有这份文档/);
+  assert.match(await refused("TASK_METHOD_UNKNOWN", create("method-nobody-wrote"), lead), /没有名为 method-nobody-wrote 的方法/);
+  assert.equal(await reads(), undefined);
 });
 
 test("the Leader agrees only to what an 改进任务 in progress is about, reaches no further than it may, and was written by somebody else", async () => {

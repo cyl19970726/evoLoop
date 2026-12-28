@@ -90,6 +90,10 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
   };
   return {
     describe,
+    async unreadable(name: string, projectId: string, reader?: Reader): Promise<string | null> {
+      const rule = (await documents?.of(projectId))?.find(item => item.name === name), found = rule && (await now(projectId, rule, reader)).rule;
+      return found?.state === "unreadable" ? found.why : null;
+    },
     /** Every rule the project keeps as a document, and what stands there now; without one, nothing. */
     rules: async (projectId: string): Promise<RuleView[]> => (await rules(projectId)).map(found => found.rule),
     async list(projectId: string): Promise<TaskMethodReference[]> {

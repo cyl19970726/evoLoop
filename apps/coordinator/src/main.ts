@@ -351,7 +351,7 @@ const service = new WorkflowService({
   ...(integrations.runtime?.enabled ? { runtimeProvider: integrations.runtime.provider,
     runtimeProviders: drivenRuntimeProviders(integrations.runtime) } : {}),
   // Task b5993311: a Task that declares the `merged` boundary closes only on the repository's own merge fact, and a new delivery Task must declare a boundary.
-  taskMethods: { describe: (name, projectId, reader) => methodSource.describe(name, projectId, reader),
+  taskMethods: { describe: (name, projectId, reader) => methodSource.describe(name, projectId, reader), unreadable: (name, projectId, reader) => methodSource.unreadable(name, projectId, reader),
     // With the section wrong it is not known who looks: the Task stays open, and does not close as if nobody did.
     resultReviewer: projectId => loadedAtStart.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
   mergeFacts: gitMergeFacts(() => loadedAtStart.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,

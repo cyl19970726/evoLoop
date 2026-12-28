@@ -121,6 +121,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   taskMethods?: {
     /** `reader`: of the transaction the asker is in, for a page the project keeps as a document. */
     describe(name: string, projectId: string, reader?: Reader): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
+    /** Why a page the project keeps as a document cannot be read there; null: it can, or it is kept nowhere but in the code. */
+    unreadable?(name: string, projectId: string, reader?: Reader): Promise<string | null>;
     /** The identity asked to look at the result of a closed Task whose method is new or on trial; null: nobody is asked. */
     resultReviewer?(projectId: string): string | null;
   };
@@ -1516,8 +1518,11 @@ export class WorkflowService {
 
   /** A named method must be a method skill the service can read; `new` and null need no skill. */
   private async checkedMethod(reader: Reader, projectId: string, method: string | null): Promise<string | null> {
-    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method, projectId, reader))
+    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method, projectId, reader)) {
+      const why = await this.deps.taskMethods.unreadable?.(method, projectId, reader);
+      if (why) throw new DomainError("TASK_METHOD_UNKNOWN", `方法 ${method} 在这个项目里存成了文档，现在读不到：${why}。请统筹或者使用者看一下那份文档和私有配置的 workRules。`);
       throw new DomainError("TASK_METHOD_UNKNOWN", `没有名为 ${method} 的方法 skill（.agents/skills/${method}/SKILL.md，metadata.kind 须为 task-method）；没做过的一类事写 new`);
+    }
     return method;
   }
   /** What the method's page asks a Task of its kind to hand in; null when it names nothing. */
