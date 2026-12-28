@@ -21,7 +21,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
-import { ConfigurationSectionClosed, orWithout, type ConfigurationState } from "./configuration-sections.js";
+import { ConfigurationSectionClosed, configurationUnknown, orWithout, type ConfigurationState } from "./configuration-sections.js";
 import { HUB_IDENTITY_HEADER, type ProjectReading } from "@evoloop/contracts";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
@@ -241,7 +241,9 @@ export async function buildServer(options: {
     roleActorState?:import("@evoloop/contracts/session-preparation").RoleActorState;roleActorConfiguredId?:string|null;
     skills:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}>;
   /** The method skills a Task may name, read at the service's current source commit. */
-  taskMethods?: () => Promise<Array<import("@evoloop/contracts").TaskMethodInfo & { path: string; commit: string; contentHash: string }>>;
+  taskMethods?: (projectId: string) => Promise<import("./task-methods/index.js").TaskMethodReference[]>;
+  /** The rules the project keeps as documents (docs/architecture/contracts.md, 规矩当文档存). */
+  workRules?: (projectId: string) => Promise<import("@evoloop/contracts/work-rules").RuleView[]>;
   readRoleSkill?: (projectId:string,roleId:string,name:string,commit:string,hash:string) =>
     Promise<{path:string;commit:string;contentHash:string;body:string;
       references:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}|null>;
@@ -839,10 +841,10 @@ export async function buildServer(options: {
   app.get("/api/projects/:projectId/task-methods", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     if(!isProjectMember(who(request.principal),p.projectId))throw new DomainError("FORBIDDEN","Project membership is required");
-    let items;
-    try {items=await options.taskMethods?.()??[];}
-    catch {throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
-    return {items};
+    let items,rules;
+    try {items=await options.taskMethods?.(p.projectId)??[];rules=await options.workRules?.(p.projectId)??[];}
+    catch (error) {if(configurationUnknown(error))throw error;throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
+    return {items,...(rules.length?{rules}:{})};
   });
   app.get("/api/projects/:projectId/roles/:roleId/skills/:name", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid(),name:z.string().regex(/^[A-Za-z0-9_-]+$/)}).parse(request.params);

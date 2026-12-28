@@ -1,6 +1,7 @@
 import { teamRoleSql } from "@evoloop/adapter-postgres/own-sessions";
 import { hasCurrentAcceptanceScope } from "@evoloop/adapter-postgres/acceptance-queue";
 import { whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { givenPages, type GivenPage } from "@evoloop/contracts/work-rules";
 import { acceptorMethodGuidance, acceptorPrototypeGuidance, readsPrototypePage, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
@@ -12,6 +13,7 @@ import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcc
   insertAcceptanceRelay, insertAcceptanceRelayRelease, insertSessionRetirementDecision, noteAcceptanceRelay, noteQueuedAcceptanceMessage,
   releaseAcceptanceRelay, supersedeReassignedAcceptanceRelay, updateAcceptanceRelayState } from "@evoloop/adapter-postgres/acceptance-relay";
 import { observationLinkProblem } from "./observation-link.js";
+import { configurationWrong } from "../configuration-sections.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { acceptanceConditions, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, mayRespondAsHuman,
@@ -72,7 +74,8 @@ export class AcceptanceRelayService {
     /** The business CLI identity this Session signs as: who an arrangement would name as recipient. Null when none is bound. */
     boundRecipient?(projectId: string, session: RuntimeSessionRecord): Promise<string | null>;
     /** The Task revision's method as a handoff states it; absent: acceptance handoffs say nothing about methods. */
-    taskMethodForHandoff?(name: string | null | undefined): Promise<TaskMethodForHandoff | null>;
+    /** `was`: the version of it that whoever did the work was given. */
+    taskMethodForHandoff?(name: string | null | undefined, projectId: string, was?: GivenPage | null): Promise<TaskMethodForHandoff | null>;
   }) {}
 
   /** Every piece of one Delivery, main first, with who looks at each; null when it is a single thing. */
@@ -94,18 +97,25 @@ export class AcceptanceRelayService {
     return `；这次交的 ${pieces.length} 样：${listed.length > 3000 ? `${names.join("，")}，地址看当前 Delivery` : listed}`;
   }
 
-  /** What the acceptor is told about the Task's method: the same fixed skill the executor was given, read through the acceptor's own Role. */
-  private async methodGuidance(projectId: string, taskId: string, taskRevisionId: string, roleId: string | null): Promise<{ name: string; guidance: string } | null> {
+  /**
+   * What the acceptor is told about the Task's method: the same version the executor was given, by the record of the Run the Delivery came from. Work that
+   * came from no such Run is tried by the page as it is now, and where that page can change by itself, it is said that nobody knows which one was followed.
+   */
+  private async methodGuidance(projectId: string, taskId: string, taskRevisionId: string, deliveryId: string, roleId: string | null): Promise<{ name: string; guidance: string } | null> {
     if (!this.deps.taskMethodForHandoff) return null;
     const row = (await this.deps.pool.query(`SELECT r.method,r.visual_evidence,
         (SELECT p.parts FROM task_proposal p JOIN task_revision pr ON pr.project_id=p.project_id AND pr.task_id=p.task_id AND pr.revision_id=p.task_revision_id
-          WHERE p.project_id=r.project_id AND p.task_id=r.task_id AND pr.version<=r.version ORDER BY pr.version DESC LIMIT 1) AS wanted
-      FROM task_revision r WHERE r.project_id=$1 AND r.task_id=$2 AND r.revision_id=$3`, [projectId, taskId, taskRevisionId])).rows[0];
-    const name = row?.method as string | null | undefined, method = name ? await this.deps.taskMethodForHandoff(name) : null;
+          WHERE p.project_id=r.project_id AND p.task_id=r.task_id AND pr.version<=r.version ORDER BY pr.version DESC LIMIT 1) AS wanted,
+        (SELECT e.detail FROM delivery d JOIN runtime_record_event e ON e.project_id=d.project_id AND e.run_id=d.run_id
+          WHERE d.project_id=r.project_id AND d.task_id=r.task_id AND d.delivery_id=$4 AND e.kind='run.methodPages' ORDER BY e.sequence LIMIT 1) AS given
+      FROM task_revision r WHERE r.project_id=$1 AND r.task_id=$2 AND r.revision_id=$3`, [projectId, taskId, taskRevisionId, deliveryId])).rows[0];
+    const was = row?.given ? givenPages(row.given) : null, given = (page: string) => was?.find(item => item.name === page) ?? null;
+    const unknown = (page: TaskMethodForHandoff) => page.state === "skill" && page.method.document && !given(page.method.name) ? "\n不知道做的人读的是哪一版，这是现在生效的那一版。" : "";
+    const name = row?.method as string | null | undefined, method = name ? await this.deps.taskMethodForHandoff(name, projectId, given(name)) : null;
     // A Task may name no method and still ask for a drawing: whoever made it was given this page, and whoever tries it needs the same.
-    const page = readsPrototypePage(name, row?.visual_evidence?.affectsInterface, row?.wanted) ? await this.deps.taskMethodForHandoff(INTERFACE_TASK_METHOD) : null;
+    const page = readsPrototypePage(name, row?.visual_evidence?.affectsInterface, row?.wanted) ? await this.deps.taskMethodForHandoff(INTERFACE_TASK_METHOD, projectId, given(INTERFACE_TASK_METHOD)) : null;
     if (!method && !page) return null;
-    return { name: method ? name! : INTERFACE_TASK_METHOD, guidance: [method && acceptorMethodGuidance(method, projectId, roleId), page && acceptorPrototypeGuidance(page, projectId, roleId)].filter(Boolean).join("\n") };
+    return { name: method ? name! : INTERFACE_TASK_METHOD, guidance: [method && acceptorMethodGuidance(method, projectId, roleId) + unknown(method), page && acceptorPrototypeGuidance(page, projectId, roleId) + unknown(page)].filter(Boolean).join("\n") };
   }
 
   async arrange(principal: Principal, input: AcceptanceArrangeInput): Promise<AcceptanceRelayRecord> {
@@ -338,7 +348,10 @@ export class AcceptanceRelayService {
       if (mine?.result === "used" || mine?.result === "failed") return null;
       othersObserved = true; last = mine ? "notUsed" : null;
     }
-    const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, null).catch(() => null);
+    const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, delivery.deliveryId, null).catch(error => {
+      const wrong = configurationWrong(error);
+      return wrong && { name: null, guidance: `这一类事的方法现在读不到：${wrong.words}改好以后再读一次。` };
+    });
     const parts = await this.pieces(projectId, task.taskId, delivery.deliveryId);
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
     const step = task.flowSteps?.find(item => item.actorId === principal.actorId && item.state !== "passed");
@@ -352,7 +365,7 @@ export class AcceptanceRelayService {
         nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
       } : {}), ...(observation ? { observation } : {}),
       ...(parts ? { parts } : {}),
-      ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) };
+      ...(method ? { ...(method.name && { method: method.name }), methodGuidance: method.guidance } : {}) };
   }
 
   private async directObservation(principal: Principal, projectId: string, taskId: string,
@@ -713,14 +726,19 @@ export class AcceptanceRelayService {
     const session = await this.deps.workflow.getRuntimeSession(sender,item.projectId,item.sessionId);
     const problem = await this.deps.qualify({projectId:item.projectId,session,taskId:item.taskId,taskRevisionId:item.taskRevisionId,senderActorId:item.senderActorId,receiverActorId:item.recipientActorId});
     if (problem) { await hold(problem); return; }
-    const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
-      messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
-      context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
-      content:messageContent(item,await this.piecesInWords(item.projectId,item.taskId,item.deliveryId))+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+
-        await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.roleId)
-        .then(value=>value?`\n这一类事的方法：${value.guidance}`:"",()=>"")};
     let operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     if (!operation) {
+      let method = "";
+      try { const value = await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.deliveryId,item.roleId); if (value) method = `\n这一类事的方法：${value.guidance}`; }
+      catch (error) {
+        // The message goes out once. While the configuration that says where the page is kept is wrong, it waits, and does not go out without saying anything about it.
+        const wrong = configurationWrong(error);
+        if (wrong) { await hold(wrong.code); return; }
+      }
+      const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
+        messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
+        context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
+        content:messageContent(item,await this.piecesInWords(item.projectId,item.taskId,item.deliveryId))+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+method};
       try { await this.deps.workflow.execute(sender,command); } catch { /* Preserve the original ID until journal readback. */ }
       operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     }

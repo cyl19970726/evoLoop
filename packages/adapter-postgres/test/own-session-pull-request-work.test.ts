@@ -60,7 +60,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
   hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
   communicationCheck: async () => {}, memberRegistered: async () => true, sessionLineBusinessActor: async () => "receiver", canReceiveHandoff: async () => true,
   requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
-  taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
+  taskMethods: { describe: async (name: string) => state.method ? methods.describe(name, projectId) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
 const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: "told" as "told" | "never" | "later", lookupFails: false, readable: true, owner: "owner", receiver: "receiver", speaker: "notices", asker: "notices", testerAway: false, testerSession: "", refusesWords: false };
@@ -207,7 +207,7 @@ test("where nobody is named to try them, a pull request is only shown, as before
 });
 
 test("it is registered with the page 改软件 of this repository, which has to be there, and asks for the pull request by itself", async () => {
-  assert.equal((await methods.describe("method-change-software"))?.title, "改软件", "the page is not in the commit this repository stands at");
+  assert.equal((await methods.describe("method-change-software", projectId))?.title, "改软件", "the page is not in the commit this repository stands at");
   const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
   assert.ok(made, at.why!);
   assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR", fromMethod: true }]]);
