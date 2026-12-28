@@ -68,7 +68,8 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
 /** From its bytes while they are here; after a restart from the service, which has it. Where neither gives it, its name stands in its place. */
 function Picture({ tile, faded }: { tile: Tile; faded: boolean }) {
   if (tile.kind !== "image") return null;
-  const look = `size-full object-cover ${faded ? "opacity-40" : ""}`;
+  // The whole of it, however it is shaped: a slice from the middle does not say which picture it is.
+  const look = `size-full object-contain ${faded ? "opacity-40" : ""}`;
   if (tile.url) return <Drawn key={tile.url} url={tile.url} name={tile.name} className={look} />;
   return tile.sent ? <FromService sessionId={tile.sent.sessionId} mediaId={tile.sent.mediaId} name={tile.name} className={look} /> : <Named name={tile.name} />;
 }

@@ -3,11 +3,41 @@
 @keyframes agent-pulse { 50% { opacity: 0.35; } }
 
 .appear { animation: agent-appear 150ms ease-out; }
-.running-mark { animation: agent-pulse 1.6s ease-in-out infinite; }
 .writing-mark { animation: agent-pulse 1s ease-in-out infinite; }
 
+
+/* 环环 (Buddy.tsx), in the lengths and turns of its drawing. Every name begins with buddy-, for a drawing pasted in brings names such as "bob"
+   that anything else may have too. Resting, it breathes three times, ten seconds in all, and is still: for that its two lengths are
+   a little shorter than those of the drawing, 3.3s for 3.6 and 2.7s for 2.8. */
+@keyframes buddy-look { 0%, 18%, 72%, 100% { transform: translate(-2px, -1.5px); } 30%, 60% { transform: translate(2.4px, -2.4px); } }
+@keyframes buddy-dot { 0%, 70%, 100% { opacity: .25; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
+@keyframes buddy-bob { 50% { transform: translateY(-3.2px); } }
+@keyframes buddy-leg-left { 0%, 100% { transform: rotate(34deg); } 50% { transform: rotate(-34deg); } }
+@keyframes buddy-leg-right { 0%, 100% { transform: rotate(-34deg); } 50% { transform: rotate(34deg); } }
+@keyframes buddy-dash { 0% { opacity: 0; transform: translateX(5px); } 30% { opacity: .75; } 100% { opacity: 0; transform: translateX(-7px); } }
+@keyframes buddy-wave { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(22deg); } }
+@keyframes buddy-blink { 0%, 91%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.08); } }
+@keyframes buddy-breathe { 50% { transform: scale(1.025, .955); } }
+@keyframes buddy-doze { 0% { opacity: 0; transform: translate(0, 3px); } 35% { opacity: .9; } 100% { opacity: 0; transform: translate(4px, -7px); } }
+
+.buddy { overflow: visible; }
+.buddy [class^="buddy-"] { transform-box: view-box; transform-origin: 32px 32px; }
+.buddy .buddy-look { animation: buddy-look 3.4s ease-in-out infinite; }
+.buddy .buddy-dot { animation: buddy-dot 1.2s ease-in-out infinite backwards; }
+.buddy .buddy-bob { animation: buddy-bob .23s ease-in-out infinite; }
+.buddy .buddy-leg-left { animation: buddy-leg-left .46s ease-in-out infinite; transform-origin: 24px 50px; }
+.buddy .buddy-leg-right { animation: buddy-leg-right .46s ease-in-out infinite; transform-origin: 40px 50px; }
+.buddy .buddy-dash { animation: buddy-dash .62s linear infinite backwards; }
+.buddy .buddy-wave { animation: buddy-wave .7s ease-in-out infinite; transform-origin: 52px 34px; }
+.buddy .buddy-blink { animation: buddy-blink 3.4s ease-in-out infinite; transform-origin: 32px 31px; }
+.buddy .buddy-breathe { animation: buddy-breathe 3.3s ease-in-out 3; transform-origin: 32px 58px; }
+/* It ends where its letters are seen best, which is as they stand when it is still. */
+.buddy .buddy-doze { animation: buddy-doze 2.7s ease-in-out 3.35 backwards; }
+.buddy-still [class^="buddy-"] { animation: none !important; }
+
 @media (prefers-reduced-motion: reduce) {
-  .appear, .running-mark, .writing-mark { animation: none; }
+  .appear, .writing-mark { animation: none; }
+  .buddy [class^="buddy-"] { animation: none !important; }
 }
 /* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */
 textarea[data-reading] { caret-color: transparent; }

@@ -192,14 +192,14 @@ test("words say when they were said: their own time, else when their turn began,
   assert.deepEqual(rows.map(row => row.kind === "input" || row.kind === "answer" ? row.at : "?"), [night(-10), night(-12), null]);
 });
 
-test("how long a running command has run, and yellow from a minute on", () => {
+test("how long a running command has run, by the whole second", () => {
   const since = night(0), from = Date.parse(since);
-  assert.deepEqual(elapsed(since, from + 12_400), { words: "12 秒", late: false });
-  assert.deepEqual(elapsed(since, from + 59_999), { words: "59 秒", late: false });
-  assert.deepEqual(elapsed(since, from + 60_000), { words: "1 分钟", late: true });
-  assert.deepEqual(elapsed(since, from + 100_900), { words: "1 分 40 秒", late: true });
+  assert.deepEqual(elapsed(since, from + 12_400), "12 秒");
+  assert.deepEqual(elapsed(since, from + 59_999), "59 秒");
+  assert.deepEqual(elapsed(since, from + 60_000), "1 分钟");
+  assert.deepEqual(elapsed(since, from + 100_900), "1 分 40 秒");
   // A clock behind the service's shows nothing odd.
-  assert.deepEqual(elapsed(since, from - 5_000), { words: "不到 1 秒", late: false });
+  assert.deepEqual(elapsed(since, from - 5_000), "不到 1 秒");
 });
 
 test("the card of a held Session with no stopped turn stands after what was done and before the words that wait", () => {

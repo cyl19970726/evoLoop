@@ -2,6 +2,7 @@ import { relative, resolve, isAbsolute, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
+import { withoutTexts } from './command-text.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
 const obj=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -44,25 +45,34 @@ const displayFileName=(value:unknown):string|null=>{
   const name=str(value)?.split(/[\\/]/).at(-1);
   return name&&name!=='.'&&name!=='..'&&!/[\p{Cc}\p{Cf}]/u.test(name)?name:null;
 };
+const oneLineOf=(text:string):string=>text.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim();
 const previewText=(text:string):string=>{
-  const oneLine=text.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim();
+  const oneLine=oneLineOf(text);
   const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
 /** Credentials that must not reach a page: provider keys, bearer tokens and NAME=value pairs for token/secret/password/API-key names. */
 export const redactSecrets=(text:string):string=>text
   .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
-function commandPreview(value:unknown):string{
+/** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
+const startText=(text:string):string=>{
+  const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
+  const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
+  return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
+};
+function commandPreview(value:unknown):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
   // Display only. No shell expansion or re-tokenization for execution.
-  return previewText(inner
+  const clean=(text:string):string=>text
     .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
-      (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.')));
+      (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.'));
+  const short=withoutTexts(command,displayFileName);
+  return short===null?{preview:previewText(clean(inner))}:{preview:previewText(clean(short)),commandStart:startText(clean(inner))};
 }
 function fileChangePreview(changes:unknown,totals?:WorkspaceFileChangeTotals):string{
   if(!Array.isArray(changes)||!changes.length)return '';
@@ -208,7 +218,8 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
     const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):null;
-    const preview=item.type==='commandExecution'?commandPreview(item.command):item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
+    const command=item.type==='commandExecution'?commandPreview(item.command):null;
+    const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'
         ? previewText(summary==='Tool'? '':summary) : '';
@@ -220,7 +231,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
-      ...(preview?{preview}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
+      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
       ...(search?{search}:{})};
   }

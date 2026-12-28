@@ -340,7 +340,7 @@ test("the desktop pages: the line where a day turns, and how long a command has 
     assert.deepEqual(await separators(page), ["12月27日周六", "昨天", "今天"]);
   });
 
-  await t.test("a running command counts up and after a minute its mark turns yellow, its figure does not; one with no start time says no time", async t => {
+  await t.test("a running command counts up, and 环环 goes on working as before after a minute; one with no start time says no time", async t => {
     const running = (more: Record<string, unknown>) => ({ ...step(1), state: "running", durationMs: null, exitCode: null, preview: "npm run watch", ...more });
     const chat = (entry: unknown) => chatOf([words("q", "起一下"), entry], [turn({ state: "running", completedAt: null })], { session: "working" });
     // The command began at 08:01. The page is opened before that and then taken to thirteen seconds after it, and held there.
@@ -354,11 +354,12 @@ test("the desktop pages: the line where a day turns, and how long a command has 
     await pass(page, 3_000);
     await figure.filter({ hasText: /^1[56] 秒$/ }).waitFor({ timeout: 3_000 });
     const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
-    const sign = told.filter({ hasText: "npm run watch" }).locator("svg"), calm = [await colour(sign), await colour(figure)];
+    const drawn = page.getByRole("region", { name: "对话" }).locator(".buddy"), calm = [await drawn.getAttribute("data-mood"), await colour(figure)];
+    assert.equal(calm[0], "work");
     await pass(page, 90_000);
     await figure.filter({ hasText: /^1 分 4\d 秒$/ }).waitFor({ timeout: 3_000 });
-    assert.notEqual(await colour(sign), calm[0], "the mark");
-    assert.equal(await colour(figure), calm[1], "the words keep their colour");
+    // Yellow is for what waits for a person, and nothing here does.
+    assert.deepEqual([await drawn.getAttribute("data-mood"), await colour(figure)], calm);
     // Offline it is not said to be running at all.
     await push(page, "link", { state: "offline", chat: false });
     await figure.waitFor({ state: "detached", timeout: 3_000 });
