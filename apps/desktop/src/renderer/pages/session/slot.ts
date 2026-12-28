@@ -15,8 +15,8 @@ export interface SceneProps {
   /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. `keep`: found by itself, not pressed. */
   address?: { port: number; path: string; keep?: boolean } | null;
   went?(): void;
-  /** A changed file pressed in the chat, to be shown in the changes; null path: only the changes are turned to. `sought` once it has been. */
-  file?: { path: string | null } | null;
+  /** A file pressed in the chat, to be shown in the changes, or with `whole` among the files; null path: only the changes are turned to. `sought` once it has been. */
+  file?: { path: string | null; whole?: boolean } | null;
   sought?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;

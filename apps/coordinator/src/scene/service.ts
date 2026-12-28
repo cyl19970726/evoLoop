@@ -257,13 +257,15 @@ export class SceneService implements TurnStarts {
     });
   }
   async tree(principal: Principal, projectId: string, sessionId: string, path: string): Promise<SceneTree> {
-    const { cwd } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
-    if (!place) return listTree(cwd, path, null);
+    const { cwd, own } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
+    // Where it works is said for a Session of one's own alone, with the top of its tree.
+    const root = path === "" && (own || this.mine(projectId, sessionId)) ? { root: cwd } : {};
+    if (!place) return { ...await listTree(cwd, path, null), ...root };
     const changed = await place.shadow.look(async view => {
       const now = await view.snapshot(); this.look(projectId, sessionId, cwd, place, now);
       return new Map((await view.changes(await this.headTree(place, now), now.tree)).map(c => [c.path, !c.before ? "added" : !c.after ? "deleted" : "modified"] as [string, SceneTreeEntry["change"]]));
     });
-    return listTree(cwd, path, changed);
+    return { ...await listTree(cwd, path, changed), ...root };
   }
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.shared(projectId, sessionId, cwd);

@@ -62,8 +62,8 @@ function Side(props: Props) {
   useEffect(() => {
     const asked = props.file;
     if (!asked) return;
-    to("changes");
-    if (asked.path !== null) setFocus({ path: asked.path });
+    if (asked.whole) { to("files"); setFile(asked.path); }
+    else { to("changes"); if (asked.path !== null) setFocus({ path: asked.path }); }
     props.sought?.();
   }, [props.file]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull

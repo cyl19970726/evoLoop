@@ -53,7 +53,8 @@ export interface SceneChanges {
 export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
 /** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
  * `truncated`: the level holds more than was returned. */
-export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean }
+/** `root`: the directory the engine was given, with the top level of a Session of one's own only: a full path in a reply is told from one outside it by it. */
+export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean; root?: string }
 
 /** `include`: paths among the `mixed` ones that the owner names to be undone as well. `exclude`: paths among `undo.paths` that stay as they are; anything else in
  * it, a path that is also in `include`, and nothing left to undo are refused. */
