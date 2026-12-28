@@ -21,6 +21,8 @@ export interface DocRow {
   reportDay: string | null;
   /** On 手册 only: a rule that could not be read, and why. No version of it stands in for the one that counts. */
   unread?: string;
+  /** `unread` is what the service said of the rule, not a read that failed here: it holds while the rules cannot be asked again. */
+  said?: true;
 }
 export const rowOf = (document: Document): DocRow => ({ id: document.id, title: document.title, kind: document.kind, status: document.status,
   revisionId: document.currentRevisionId, adoptedRevisionId: document.adoptedRevisionId, updatedAt: document.updatedAt ?? null, reportDay: document.reportDay ?? null });
