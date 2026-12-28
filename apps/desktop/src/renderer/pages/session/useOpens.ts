@@ -45,13 +45,13 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const returning = useRef(memory.has(key));
   const now = useRef({ showing, held, open, gone: false });
   Object.assign(now.current, { showing, held, open });
+  /** The application has said how the page stands: nothing waiting is put over it before that is known. */
+  const [known, setKnown] = useState(false);
   /** What the application says of the page the preview shows. */
   const shown = useRef<PreviewState | null>(null);
   useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; setKnown(true); }); }, [spaceId, session.sessionId]);
   /** They have typed in it, or clicked in it since the latest Turn began: turning it elsewhere would lose that. */
   const used = () => !!shown.current?.typedAt || (shown.current?.usedAt ?? 0) >= (memory.get(key)?.since ?? Infinity);
-  /** The application has said how the page stands: nothing waiting is put over it before that is known. */
-  const [known, setKnown] = useState(false);
   /** The address is that of the page they are looking at: nothing new to them. On another tab they do not see it, and it is marked. */
   const onIt = (page: Address) => !now.current.gone && now.current.showing && !!shown.current && alreadyThere(shown.current, page.port, page.path);
   useEffect(() => {
