@@ -65,6 +65,8 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.deepEqual(await sent("preview.probe"), [{ spaceId: "a".repeat(32), sessionId: uuid(801), port: 3000, path: "/" }]);
     // Only the first: a second one beside it does not turn the page again.
     await serve(page, listening([3000, 1], [3001, 2]));
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length === 2, undefined, { timeout: 5_000 });
+    await settle(page);
     assert.deepEqual((await sent("preview.go")).map(input => input.port), [3000]);
   });
 
@@ -104,7 +106,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.equal(await box.inputValue(), "开");
   });
 
-  await t.test("someone typing in the terminal, or pointing at the page, gets a mark that goes when the preview is looked at", async t => {
+  await t.test("someone typing in the terminal gets a mark, and looking at the preview then shows the new page", async t => {
     const { page, sent } = await entered(t, {});
     // As xterm makes it: the cursor is in a box inside the terminal's own element.
     await page.evaluate(() => { const terminal = document.body.appendChild(document.createElement("div")); terminal.className = "xterm"; terminal.appendChild(document.createElement("textarea")).focus(); });
@@ -114,7 +116,44 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.deepEqual(await sent("preview.go"), []);
     await tab(page, /预览/).click();
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await goneTo(page, 3000);
     assert.equal(await tab(page, /有新的/).count(), 0);
+  });
+
+  await t.test("on the preview already, a new address only changes it, though they turned there themselves", async t => {
+    const { page, sent } = await entered(t, {});
+    await tab(page, "预览").click();
+    await serve(page, listening([3000, 1]));
+    await goneTo(page, 3000);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了：http://localhost:3000/shop"))) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].path === "/shop"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("preview.go")).map(input => input.path), ["/", "/shop"]);
+  });
+
+  await t.test("a picked element is not taken from under them: the address waits till it is let go", async t => {
+    const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
+    const { page, sent } = await entered(t, { pointed: picked });
+    await serve(page, listening([3000, 1]));
+    await marked(page);
+    await tab(page, /预览/).click();
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    await page.getByRole("group", { name: "带着选中的一处" }).getByRole("button", { name: "移除" }).click();
+    await goneTo(page, 3000);
+  });
+
+  await t.test("asked about a server, gone and back before the answer: the page that is up is marked", async t => {
+    const { page } = await entered(t, {});
+    await page.evaluate(() => { (window as any).holdProbes = true; });
+    await serve(page, listening([3000, 1]));
+    await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
+    await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
+    await enter(page, "做个小店页面");
+    await page.evaluate(() => { (window as any).probing[0](true); });
+    await marked(page);
+    await tab(page, "改动", true).waitFor({ timeout: 5_000 });
   });
 
   await t.test("someone writing in a box on the right half is not turned away from it", async t => {

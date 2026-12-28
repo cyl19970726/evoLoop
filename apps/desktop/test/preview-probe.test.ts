@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { connect, createServer as createRaw, type AddressInfo, type Server as RawServer, type Socket } from "node:net";
 import { once } from "node:events";
+import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { answersPage } from "../src/main/preview-probe";
 
@@ -26,7 +27,7 @@ const send = (status: number, headers: Record<string, string>): RequestListener 
 test("a page is one", async t => {
   const asked: Array<[string | undefined, string | undefined]> = [];
   const port = await web(t, (request, answer) => { asked.push([request.url, request.headers.host]); answer.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<p>"); });
-  assert.equal(await probe(port, "/shop?x=1"), true);
+  assert.equal(await probe(port, "/shop?x=1#/cart"), true);
   assert.deepEqual(asked, [["/shop?x=1", `localhost:${port}`]]);
 });
 
@@ -47,6 +48,13 @@ test("its own redirects are followed, one elsewhere is not", async t => {
   assert.equal(await probe(port), true);
   assert.equal(await probe(await web(t, send(302, { location: "http://example.com/" }))), false);
   assert.equal(await probe(await web(t, send(302, { location: "/again" }))), false);
+});
+
+test("a connection that comes after the time is up is hung up", async () => {
+  const late = new PassThrough();
+  assert.equal(await answersPage(() => new Promise(done => setTimeout(() => done(late), 100)), 3000, "/", 20), false);
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(late.destroyed, true);
 });
 
 test("a tunnel that cannot be opened is no page", async () => {

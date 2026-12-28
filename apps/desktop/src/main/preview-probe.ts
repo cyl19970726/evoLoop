@@ -24,11 +24,12 @@ export async function answersPage(tunnel: () => Promise<Duplex>, port: number, p
   let socket: Duplex | null = null, late = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const asked = (async () => {
-    for (let at = path, followed = 0; followed <= 3; followed += 1) {
+    // What follows "#" is the page's own, and not asked of a server.
+    for (let at = path.split("#")[0] || "/", followed = 0; followed <= 3; followed += 1) {
       socket = await tunnel();
       // A connection reset after its answer has been read, or given up on, has nobody else listening: an error of a stream with none ends the process.
       socket.on("error", () => undefined);
-      if (late) return false;
+      if (late) { socket.destroy(); return false; }
       const answer = await once(socket, port, at), status = answer.statusCode ?? 0, to = answer.headers.location;
       socket.destroy();
       if (status >= 300 && status < 400 && to) {

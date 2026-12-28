@@ -1,43 +1,58 @@
 /**
- * Opens a session's preview by itself (opening.ts says when), or marks its tab where the person is at something else. What has been seen is
- * kept while the window lives, so that coming back to a page does not take a server or a reply for new.
+ * Opens a session's preview by itself (opening.ts says when), or marks its tab where the person is at something else and keeps the address for when
+ * they look. What has been seen is kept while the window lives, so that coming back to a page does not take a server or a reply for new.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
-import type { Snapshot } from "../../../shared/bridge";
+import type { ChatView, Snapshot } from "../../../shared/bridge";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
-import type { ChatView } from "../../../shared/bridge";
 import { linksIn } from "../agent/Markdown";
 import { localAddress } from "../scene/address";
 import { firstLook, look, take, type Address, type Found, type Look, type Watched } from "./opening";
 
-const memory = new Map<string, { watched: Watched; mark: boolean }>();
+/** `pending`: an address found and not gone to yet. */
+interface Kept { watched: Watched; pending: Address | null }
+const memory = new Map<string, Kept>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+/** Said to whichever page of the session is up: the one that asked may be gone by the time the answer comes. */
+function keep(kept: Kept, pending: Address | null): void {
+  kept.pending = pending;
+  for (const listener of listeners) listener();
+}
 /** A server that has only just begun may not answer yet: asked again after these. */
 const again = [2_000, 6_000];
 
 /** The cursor is on the right half, in its terminal or in a box of one of its tabs: turning away would take that from under their fingers. */
 export const typingOnTheRight = (): boolean => !!document.activeElement?.closest('.xterm, [role="tabpanel"] :is(input, textarea, [contenteditable])');
 
-export function useOpensPreview({ session, chat, ready, showing, busy, open }: { session: OwnSession; chat: Snapshot<ChatView>;
+export function useOpensPreview({ session, chat, ready, showing, held, open }: { session: OwnSession; chat: Snapshot<ChatView>;
   /** How the right half was left has been read: nothing is put over it before. */
   ready: boolean;
   /** The preview is on screen. */
   showing: boolean;
-  busy(): boolean;
+  /** An element is being picked in it, or one is picked and not yet sent: its page is not taken from under it. */
+  held: boolean;
   open(address: Address): void }) {
   const { id: spaceId } = useSpace(), key = `${spaceId}:${session.id}`, offline = useOffline(chat);
   const processes = useSceneRead(session.sessionId, session.state === "open" ? { name: "processes" } : null).data;
-  const [mark, setMark] = useState(() => memory.get(key)?.mark ?? false);
+  const pending = useSyncExternalStore(subscribe, () => memory.get(key)?.pending ?? null);
   /** Been to this page before in this window, and not looked at it since coming back. */
   const returning = useRef(memory.has(key));
-  const now = useRef({ busy, open, gone: false });
-  Object.assign(now.current, { busy, open });
+  const now = useRef({ showing, held, open, gone: false });
+  Object.assign(now.current, { showing, held, open });
   useEffect(() => {
     now.current.gone = false;
     return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
   }, [key]);
-  useEffect(() => { if (showing && mark) { setMark(false); const kept = memory.get(key); if (kept) kept.mark = false; } }, [showing, mark, key]);
+  // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it.
+  useEffect(() => {
+    const kept = memory.get(key);
+    if (!ready || !showing || held || !pending || !kept) return;
+    keep(kept, null);
+    now.current.open(pending);
+  }, [ready, showing, held, pending, key]);
 
   useEffect(() => {
     if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
@@ -52,23 +67,25 @@ export function useOpensPreview({ session, chat, ready, showing, busy, open }: {
       .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
         ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
-    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), mark: false }); returning.current = false; return; }
-    const missed = returning.current;
-    returning.current = false;
+    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null }); returning.current = false; return; }
     const found = look(kept.watched, { ...seen, replies: said(false) });
-    if (found.length) void act(kept, found, kept.watched.turn, missed);
+    // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
+    if (returning.current) kept.watched.left = true;
+    returning.current = false;
+    if (found.length) void act(kept, found, kept.watched.turn);
   }, [ready, offline, chat.freshness, chat.data, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const act = async (kept: { watched: Watched; mark: boolean }, found: Found[], turn: string | null, missed: boolean) => {
+  const act = async (kept: Kept, found: Found[], turn: string | null) => {
     for (const { from, addresses } of found) {
       for (let tried = 0; ; tried += 1) {
         const page = await firstPage(addresses);
-        // Another Turn has begun meanwhile.
-        if (kept.watched.turn !== turn) return;
+        // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
+        if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size) keep(kept, page); return; }
         if (page) {
-          const what = take(kept.watched, from, page, missed || now.current.gone || now.current.busy());
-          if (what === "open") now.current.open(page);
-          else if (what === "mark") { kept.mark = true; setMark(true); }
+          const { showing, held, gone } = now.current;
+          const what = take(kept.watched, from, page, gone || held || !showing && typingOnTheRight());
+          if (what === "open") { keep(kept, null); now.current.open(page); }
+          else if (what === "mark") keep(kept, page);
           break;
         }
         if (tried === again.length) break;
@@ -86,5 +103,5 @@ export function useOpensPreview({ session, chat, ready, showing, busy, open }: {
 
   /** The person turned to another tab, or put the right half away. */
   const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
-  return { mark, touched };
+  return { mark: pending !== null, touched };
 }

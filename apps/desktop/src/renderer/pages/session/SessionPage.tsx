@@ -1,5 +1,5 @@
 /** One session of one's own (canvas boards DevTerm, DevEnd): the conversation on the left, what it works on to the right. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
@@ -24,7 +24,7 @@ import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
-import { typingOnTheRight, useOpensPreview } from "./useOpens";
+import { useOpensPreview } from "./useOpens";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
 
@@ -55,9 +55,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const working = chat.data?.session === "working";
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
-  const picking = useRef(false), onPicking = useCallback((on: boolean) => { picking.current = on; }, []);
-  const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview",
-    busy: () => picking.current || right.pointed?.kind === "preview" || typingOnTheRight(),
+  const [picking, setPicking] = useState(false);
+  const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress(next); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
   const { touched } = opens;
@@ -134,7 +133,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={onPicking} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>
