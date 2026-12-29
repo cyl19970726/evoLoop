@@ -163,7 +163,8 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   // Whether it was a helper that began it, or whether it may as well have been the Session itself.
   const whose = async () => (await w.state.scene.leftRunning(projectId, id)).map(one => one.helpers); assert.deepEqual(await whose(), [true]);
   // While the Session waits for its helpers it begins nothing itself; on record it is a step all the same.
-  const waits = (running: boolean) => w.state.scene.onStep(projectId, id, { id: "wait", turnId: "turn", kind: "tool", running, durationMs: null, helpers: true });
+  const waits = (running: boolean) => id === own ? w.report("turn", "wait", "tool", running ? "running" : "completed", null, "collabAgentToolCall")
+    : w.state.scene.onStep(projectId, id, { id: "wait", turnId: "turn", kind: "tool", running, durationMs: null, helpers: true });
   waits(true); loose(t, "exec sleep 62", cwd); await wait(200); waits(false); assert.deepEqual(await whose(), [true, true]);
   const kept = w.state.scene; kept.followHelpers(async () => []); assert.equal((await kept.leftRunning(projectId, id)).length >= 1, true); kept.followHelpers(async () => [[from, null]]);
   if (place === "in a worktree") await w.turn(turnId => w.command(turnId, async () => { loose(t, "exec sleep 61", cwd); await wait(100); }), "startConversationTurn", randomUUID(), true);

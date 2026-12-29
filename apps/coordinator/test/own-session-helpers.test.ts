@@ -54,13 +54,11 @@ test("one that will not stop: it is answered soon, and says so; no command is to
   assert.equal(await s.service.heldByCommands("p", "s"), null);
 });
 
-test("who looks at it is told; what could not be told is told later, and after a start all that are open are told once", async () => {
+test("who looks at it is told once; what could not be told is told later", async () => {
   const told: string[] = []; let fails = true;
-  const records = [record, { ...record, id: "k", sessionId: "kept", state: "kept" }] as OwnSessionRecord[];
-  const s = session({ announce: async (projectId, sessionId) => { if (fails) throw new Error("the database is away"); told.push(`${projectId} ${sessionId}`); } }, { records: async () => records });
-  s.service.kick = async () => {};
+  const s = session({ announce: async (projectId, sessionId) => { if (fails) throw new Error("the database is away"); told.push(`${projectId} ${sessionId}`); } });
   s.service.helpersChanged("p", "s"); await tick(); assert.deepEqual(told, []);
-  fails = false; await s.service.tick(); await tick(); assert.deepEqual(told.splice(0), ["p s"], "together with those told at the start");
+  fails = false; await s.service.tick(); await tick(); assert.deepEqual(told.splice(0), ["p s"]);
   s.service.helpersChanged("p", "s"); await tick(); assert.deepEqual(told.splice(0), ["p s"]);
   await s.service.tick(); await tick(); assert.deepEqual(told, []);
 });

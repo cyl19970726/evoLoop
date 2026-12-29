@@ -167,8 +167,6 @@ export class OwnSessionService {
   /** Sessions whose helpers are being stopped, by the owner's own press. */
   private readonly resting = new Map<string, Promise<void>>();
   private readonly untold: Untold;
-  /** Those who look at the Sessions were told since the start that no helper is known to be at work any more. */
-  private toldAnew = false;
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -865,14 +863,12 @@ export class OwnSessionService {
 
   async tick(): Promise<void> {
     if (this.stopped || !this.deps.canWrite()) return;
+    void this.untold.tell();
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
-      // The service before this one may have said that helpers were at work, and could not take it back when it was killed.
-      if (!this.toldAnew) { this.toldAnew = true; for (const record of records) if (record.state === "open") this.untold.add(record.projectId, record.sessionId); }
-      void this.untold.tell();
       for (const record of records) if (record.state === "open" || record.pullRequestMessageId)
         void this.heldByCommands(record.projectId, record.sessionId).catch(error => { console.warn(`The commands of a stopped Turn could not be looked at: ${said(error)}`); });
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)

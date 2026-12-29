@@ -207,10 +207,8 @@ test("a helper at work after the Turn is said, and there is no undo; stopped by 
   await press(session); await until("its command is gone", async () => alive(running), there => !there);
 });
 
-test("the service is killed while a helper is at work: it is not said any more, and whoever looks is told so", async () => {
+test("the service is killed while a helper is at work: it is not said any more, and the next words go to it as ever", async () => {
   const its = command("exec sleep 600"), session = await open("放个帮手"); await its.nth(1); await helped(session, true);
-  const before = await told(session); await crash();
-  await helped(session, false); await until("told after the start", () => told(session), count => count > before);
-  // And the next words go to it as ever.
+  await crash(); await helped(session, false);
   const own = command("true"), words = await say(session, "跑脚本"); await until("it runs", async () => own.all().length, count => count > 0); assert.equal(await waitOf(words), null);
 });
