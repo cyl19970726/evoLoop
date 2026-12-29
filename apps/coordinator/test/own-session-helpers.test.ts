@@ -10,21 +10,22 @@ import type { Principal } from "@evoloop/contracts";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { OwnSessionService, type OwnSessionHooks, type OwnSessionServiceDeps } from "../src/own-sessions/service.js";
-import { tools } from "../src/scene/processes.js";
+import { listProcesses, tools } from "../src/scene/processes.js";
 
 const record = { projectId: "p", id: "o", seatId: "seat", sessionId: "s", title: "Look", mode: "look", repository: null, branch: null, cwd: "/tmp/own", model: "m", modelName: "M", runtime: "codex",
   state: "open", problem: null, prepared: true, firstMessageId: "first", owner: "me", removing: false, pullRequest: null, version: 1, createdAt: "2026-01-01T00:00:00.000Z", lastAt: "2026-01-01T00:00:00.000Z" } as unknown as OwnSessionRecord;
 const me = { actorId: "me" } as Principal, tick = () => new Promise(done => setImmediate(done));
 type Seen = Awaited<ReturnType<NonNullable<OwnSessionHooks["leftByHelpers"]>>>[number];
 /** The commands on the made-up machine, and what was sent to them. */
-const [theirs, late] = [5_000_010, 5_000_011], sent: string[] = [], real = { ...tools }, began = new Date(2026, 0, 1, 10).toISOString();
-const command = (pid: number): Seen => ({ pid, name: "sleep", since: began, port: null, loose: true, holds: false, group: [{ pid, since: began }] });
-let machine = "";
-before(() => {
+const [theirs, late] = [5_000_010, 5_000_011], sent: string[] = [], real = { ...tools };
+let machine = "", all: Awaited<ReturnType<typeof listProcesses>>;
+const command = (pid: number): Seen => { const { since } = all.get(pid)!; return { pid, name: "sleep", since, port: null, loose: true, holds: false, group: [{ pid, since }] }; };
+before(async () => {
   machine = mkdtempSync(join(tmpdir(), "helpers-")); const line = (pid: number | string, ppid: number, args: string) => `${pid} ${ppid} 501 S ?? Thu Jan 1 10:00:00 2026 ${args}`;
   const rows = [line(1, 0, "/sbin/launchd"), line(process.pid, 1, "node service"), ...[theirs, late].map(pid => line(pid, 1, "sleep 60"))];
   writeFileSync(join(machine, "ps"), `#!/bin/sh\ncat <<'END'\n${rows.join("\n")}\nEND\necho "${line("$$", process.pid, "ps")}"\n`); chmodSync(join(machine, "ps"), 0o755);
   Object.assign(tools, { ps: join(machine, "ps"), kill: (pid: number, signal: string) => { sent.push(`${signal} ${pid}`); } });
+  all = await listProcesses("all"); // Each system tells the start of these in its own way.
 });
 after(() => { Object.assign(tools, real); rmSync(machine, { recursive: true, force: true }); });
 beforeEach(() => { sent.length = 0; });
