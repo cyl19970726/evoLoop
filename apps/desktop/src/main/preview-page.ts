@@ -27,3 +27,14 @@ export function watchLoading(contents: { on(event: string, listener: (...args: a
   contents.on("did-start-navigation", (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (details.isMainFrame && !details.isSameDocument) began = now(); });
   return () => began;
 }
+
+/**
+ * A load of a page of this machine begins: said with when it did, which stays the load's time once it is done. A file shown is read as it is being
+ * loaded, to be told later from what it has become (pages/scene/Preview.tsx). `loading` is watchLoading's, attached before this.
+ */
+export function watchStart(contents: { on(event: string, listener: (...args: any[]) => void): unknown }, loading: () => number, local: (url: string) => unknown,
+  say: (more: Pick<PreviewState, "state" | "loadedAt" | "message" | "external">) => void): void {
+  contents.on("did-start-navigation", (details: { isMainFrame: boolean; isSameDocument: boolean; url: string }) => {
+    if (details.isMainFrame && !details.isSameDocument && local(details.url)) say({ state: "loading", loadedAt: loading(), message: null, external: null });
+  });
+}

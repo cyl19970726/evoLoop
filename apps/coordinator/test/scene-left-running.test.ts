@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { leftRunning, nameOf } from "../src/scene/processes.js";
 import { own, projectId, world } from "./scene-world.js";
 
@@ -39,6 +40,18 @@ test("in a repository cloned into the directory: its commands are found, and a p
   // Begun in the directory itself, as `npm --prefix foo run dev` is; the one that holds the port is at work in the clone.
   loose(t, `(cd foo && exec '${process.execPath}' -e "${server}"); true`, dir);
   assert.equal((await eventually(at, found => found.some(([, port]) => port))).filter(([, port]) => !port).length, 0, "no part of it counts as a command without a port");
+});
+
+test("what stays with a browser is no command: what the browser skill leaves to close it, for up to 30 s after it, and what the browser starts to report a crash", async t => {
+  const dir = directory(t, "left-browser-"), since = Date.now() - 500, skill = fileURLToPath(new URL("../../../.agents/skills/seat-browser/seat-browser.mjs", import.meta.url)), node = process.execPath, stay = "setInterval(() => {}, 1e3)";
+  // It has one of its own for a moment, every time it looks.
+  const keeper = loose(t, `exec '${node}' '${skill}' __watchdog '${dir}/.local' ${process.pid}`, dir), crash = loose(t, "exec -a /else/where/chrome_crashpad_handler sleep 60", dir);
+  // A command that only speaks of it, one that starts it and goes on, another part of the skill, and a program of the work itself are commands.
+  writeFileSync(join(dir, "gen.mjs"), stay); writeFileSync(join(dir, "job.sh"), "sleep 60; true"); mkdirSync(join(dir, "seat-browser")); writeFileSync(join(dir, "seat-browser", "seat-browser.mjs"), stay);
+  loose(t, `exec '${node}' -e '${stay}' '${skill}' __watchdog x`, dir); loose(t, `exec '${node}' gen.mjs '${skill}' __watchdog x`, dir); loose(t, `exec bash job.sh '${skill}' __watchdog x`, dir); loose(t, `sleep 60; : '${skill}' __watchdog x`, dir);
+  loose(t, `exec '${node}' seat-browser/seat-browser.mjs open x`, dir); loose(t, `exec -a '${dir}/chrome_crashpad_handler' sleep 60`, dir);
+  const at = async () => (await leftRunning(dir, startedAfter(since))).map(one => one.name).sort(), wanted = ["chrome_crashpad_handler", "gen", "node", "seat-browser", "sleep", "sleep"], found = await eventually(at, names => names.join() === wanted.join());
+  for (const pid of [keeper, crash]) process.kill(pid, 0); assert.deepEqual(found, wanted);
 });
 
 test("an engine begun by way of a wrapper is no command, and only this directory's commands under it are", async t => {

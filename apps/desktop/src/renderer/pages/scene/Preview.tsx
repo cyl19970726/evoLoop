@@ -2,10 +2,10 @@
  * 预览: an empty frame here, the native view over it. Whatever has to lie on top first takes a picture of the view and puts that in its place.
  * Picking an element is done on such a picture: the page under it gets no events and cannot draw over the mark.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
-import { fileShown, readAddress } from "./address";
+import { fileAt, fileShown, readAddress } from "./address";
 import { FILES } from "../../../shared/preview-state";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -17,7 +17,7 @@ import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
 import { latestOf, stale, type Done } from "./stale";
-import { useEvery, useSteadyRead } from "./steady";
+import { Moved, useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
@@ -43,6 +43,45 @@ function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | nu
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
+}
+
+/** A file's words as the page that shows it was loaded with, by session and path, while the window lives. `late`: first read only after a Turn had
+ * begun since the load, so they may be the new ones. */
+const loadedWords = new Map<string, { loadedAt: number; asked: number; words: string; late: boolean }>();
+let asks = 0;
+/**
+ * A file shown is looked at itself once the work is over: what wrote it may not have said so (a command that patches and goes on to something else,
+ * where there is no repository to ask). Answers the change seen so since the page was loaded, by this computer's clock: of the Turn that began
+ * last, so that what they did in the page since then is theirs. `unsure`: the words it was loaded with were not read in time to tell.
+ */
+function useFileChanged(sessionId: string, state: PreviewState | null, turns: SceneProps["turns"], working: boolean): { at: number; since: number; unsure?: true } | null {
+  const io = useIO(), moved = useContext(Moved);
+  // From when the load begins: what is read then is what the page is loaded with.
+  const path = state?.port === FILES && state.state !== "failed" ? fileAt(state.path) : null, loadedAt = state?.loadedAt ?? null;
+  const began = turns?.began ?? null, over = turns?.over ?? 0;
+  const [found, setFound] = useState<{ loadedAt: number; at: number; unsure?: true } | null>(null);
+  useEffect(() => {
+    if (path === null || loadedAt === null) return;
+    const key = `${sessionId}:${path}`;
+    let gone = false;
+    const asked = ++asks;
+    void io.fileNow?.(path).then(file => {
+      if (!file || file.kind !== "text" && file.kind !== "html") return;
+      const words = `${file.byteSize}\n${file.text}`;
+      let was = loadedWords.get(key);
+      // What was asked first of this load is nearest what the page got: it counts even where its answer comes after the page has moved on. Of
+      // two loads the one asked about later is the later one: the clock may have been set back in between.
+      if (!was || (was.loadedAt === loadedAt ? was.asked > asked : was.asked < asked))
+        loadedWords.set(key, was = { loadedAt, asked, words, late: began !== null && began > loadedAt });
+      // At work, a change half made is not read into the page.
+      if (gone || working) return;
+      if (was.words !== words) setFound({ loadedAt, at: Date.now() });
+      else if (was.late) setFound({ loadedAt, at: Date.now(), unsure: true });
+    });
+    return () => { gone = true; };
+  }, [sessionId, path, loadedAt, state?.state, working, moved, over]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => !found || found.loadedAt !== loadedAt ? null
+    : { at: found.at, since: began ?? found.loadedAt, ...found.unsure ? { unsure: true as const } : {} }, [found, loadedAt, began]);
 }
 
 /** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
@@ -138,7 +177,9 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
-  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
+  const rewritten = useFileChanged(props.sessionId, state, props.turns, props.own?.activity === "working");
+  const edited = useMemo(() => rewritten ? [...props.edited ?? [], rewritten] : props.edited, [props.edited, rewritten]);
+  const behind = useBehind(props.sessionId, edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -288,8 +329,8 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
         <span className="relative flex-none">
-          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
-          {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
+          <IconButton compact label={props.found ? "重新读取，有新的" : behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => props.found ? props.found() : preview.reload()} />
+          {(behind || props.found) && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
         </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}

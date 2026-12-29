@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { toLoad, watchLoading, watchTyping } from "../src/main/preview-page";
+import { toLoad, watchLoading, watchStart, watchTyping } from "../src/main/preview-page";
 
 test("showing a port loads nothing over the page asked for, nor over one that moved itself to that port", () => {
   assert.equal(toLoad(3000, { port: 3000, path: "/a" }, 3000), null);
@@ -41,4 +41,22 @@ test("a load counts from when it began, so that what changed while it ran is not
   assert.equal(began(), 100);
   start({});
   assert.equal(began(), 200);
+});
+
+test("a load that begins is said at once with the time it keeps when done", () => {
+  const contents = new EventEmitter(), said: unknown[] = [];
+  let now = 1_000;
+  const began = watchLoading(contents, () => now);
+  watchStart(contents, began, url => url.startsWith("http://localhost:"), more => said.push(more));
+  const start = (more: object) => contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "http://localhost:5173/", ...more });
+  now = 2_000;
+  start({});
+  assert.deepEqual(said, [{ state: "loading", loadedAt: 2_000, message: null, external: null }]);
+  assert.equal(began(), 2_000);
+  // A move within the page, a frame's own, and an address outside, which is not followed: nothing is said.
+  now = 3_000;
+  start({ isSameDocument: true });
+  start({ isMainFrame: false });
+  start({ url: "https://example.com/" });
+  assert.equal(said.length, 1);
 });

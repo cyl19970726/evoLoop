@@ -213,9 +213,14 @@ export class SessionMessagePump {
   private ending=false;
   start(){this.ending=false;if(this.timer)return;this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);this.timer.unref();void this.tick();}
   stop(){this.ending=true;if(this.timer)clearInterval(this.timer);this.timer=null;this.quietTurns.clear();}
+  /** What became of the message in hand is written down, or `ms` have gone by. Asked for after `stop()`, once the engine is gone and before the writer is let go. */
+  async settled(ms:number):Promise<void>{
+    let timer:NodeJS.Timeout|undefined;
+    try{await Promise.race([this.busy,new Promise<void>(done=>{timer=setTimeout(done,ms);})]);}finally{clearTimeout(timer);}
+  }
   tick():Promise<void>{
     if(this.busy)return this.busy;
-    this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;if(this.again){this.again=false;void this.tick();}});
+    this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;if(this.again&&!this.ending){this.again=false;void this.tick();}});
     return this.busy;
   }
   /** A message was just posted: look at the queue now instead of at the next poll. A cycle already running schedules one more. */
@@ -244,6 +249,8 @@ export class SessionMessagePump {
       const nextOffset=offset+page.length;
       this.nextOffset.set(projectId,page.length<pageLimit||!Number.isSafeInteger(nextOffset)?0:nextOffset);
       for(const message of page){
+        // The service goes down: words that wait stay where they are, and are not looked at.
+        if(this.ending&&message.state==='queued')continue;
         processed++;
         try{await this.process(message);}catch(error){this.quietTurns.delete(message.id);this.deps.onError(error,message);}
       }

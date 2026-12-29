@@ -10,6 +10,7 @@ import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
 import { messageIdOf, waitLine, wentIn } from "./where";
+import { waitsForStop } from "./stoppedWork";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
@@ -108,7 +109,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone(), called = useCalled();
-  const { me, withdraw, held, releasable, ownStop, halting, told } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop, halting: stopSays, told } = useChatActions();
   const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const rise = useRise(mine ? { words: entry.body, said: entry.occurredAt } : null);
@@ -117,7 +118,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = told === messageIdOf(entry) ? "" : waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
-  const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting);
+  const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting), halting = waitsForStop(entry.blockedCode, waiting) ? stopSays : null;
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
