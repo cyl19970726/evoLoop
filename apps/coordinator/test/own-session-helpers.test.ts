@@ -1,17 +1,33 @@
 // The helpers an own Session's engine opened, at work after its Turn is over (docs/architecture/own-sessions.md, 帮手还在干): said, and stopped when the
-// owner says so. Nothing here is a real process: the numbers belong to none.
+// owner says so. Nothing real is signalled: the list of processes and the signals are both put in place of the system's, and no system gives out numbers
+// as high as these.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
 import type { Principal } from "@evoloop/contracts";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { OwnSessionService, type OwnSessionHooks, type OwnSessionServiceDeps } from "../src/own-sessions/service.js";
+import { tools } from "../src/scene/processes.js";
 
 const record = { projectId: "p", id: "o", seatId: "seat", sessionId: "s", title: "Look", mode: "look", repository: null, branch: null, cwd: "/tmp/own", model: "m", modelName: "M", runtime: "codex",
   state: "open", problem: null, prepared: true, firstMessageId: "first", owner: "me", removing: false, pullRequest: null, version: 1, createdAt: "2026-01-01T00:00:00.000Z", lastAt: "2026-01-01T00:00:00.000Z" } as unknown as OwnSessionRecord;
-const since = "2026-01-01T00:00:00.000Z", me = { actorId: "me" } as Principal, tick = () => new Promise(done => setImmediate(done));
+const me = { actorId: "me" } as Principal, tick = () => new Promise(done => setImmediate(done));
 type Seen = Awaited<ReturnType<NonNullable<OwnSessionHooks["leftRunning"]>>>[number];
-const process = (pid: number, over: Partial<Seen> = {}) => ({ pid, name: "sleep", since, port: null, loose: true, holds: false, owners: false, helpers: true, group: [{ pid, since }], ...over }) as Seen;
+/** The commands on the made-up machine, and what was sent to them. */
+const [theirs, own, served, terminal] = [5_000_010, 5_000_011, 5_000_012, 5_000_013], sent: string[] = [], real = { ...tools }, began = new Date(2026, 0, 1, 10).toISOString();
+const command = (pid: number, over: Partial<Seen> = {}) => ({ pid, name: "sleep", since: began, port: null, loose: true, holds: false, owners: false, helpers: true, group: [{ pid, since: began }], ...over }) as Seen;
+let machine = "";
+before(() => {
+  machine = mkdtempSync(join(tmpdir(), "helpers-")); const line = (pid: number | string, ppid: number, args: string) => `${pid} ${ppid} 501 S ?? Thu Jan 1 10:00:00 2026 ${args}`;
+  const rows = [line(1, 0, "/sbin/launchd"), line(process.pid, 1, "node service"), ...[theirs, own, served, terminal].map(pid => line(pid, 1, "sleep 60"))];
+  writeFileSync(join(machine, "ps"), `#!/bin/sh\ncat <<'END'\n${rows.join("\n")}\nEND\necho "${line("$$", process.pid, "ps")}"\n`); chmodSync(join(machine, "ps"), 0o755);
+  Object.assign(tools, { ps: join(machine, "ps"), kill: (pid: number, signal: string) => { sent.push(`${signal} ${pid}`); } });
+});
+after(() => { Object.assign(tools, real); rmSync(machine, { recursive: true, force: true }); });
+beforeEach(() => { sent.length = 0; });
 
 function session(hooks: OwnSessionHooks, over: Partial<OwnSessionServiceDeps> = {}) {
   const nudged: number[] = [], service = new OwnSessionService({ now: () => new Date().toISOString(), canWrite: () => true, nudge: () => { nudged.push(Date.now()); }, hooks, records: async () => [],
@@ -28,25 +44,28 @@ test("one at work is said, and with none there is no such entry; the Session its
 });
 
 test("stopped by the owner: the helpers first, then what they left and nothing else; words said meanwhile wait, and go after it", async () => {
-  const steps: string[] = [], others = [process(2 ** 30 + 1, { helpers: false }), process(2 ** 30 + 2, { port: 4000 }), process(2 ** 30 + 3, { owners: true })];
-  let atWork = true, go = () => {}; const asked = new Promise<void>(done => { go = done; });
+  const steps: string[] = [], others = [command(own, { helpers: false }), command(served, { port: 4000 }), command(terminal, { owners: true })];
+  let atWork = true, left = [command(theirs), ...others], go = () => {}; const asked = new Promise<void>(done => { go = done; });
   const s = session({ helpersAtWork: () => atWork, commandsStopped: (...of) => { steps.push(`told ${of.join(" ")}`); },
     stopHelpers: async (projectId, sessionId, besideTurn) => { steps.push(`helpers ${projectId} ${sessionId} ${besideTurn}`); await asked; atWork = false; return true; },
-    leftRunning: async () => { steps.push("commands"); return steps.filter(step => step === "commands").length > 1 ? others : [process(2 ** 30), ...others]; } });
+    leftRunning: async () => { steps.push("commands"); const seen = left; left = others; return seen; } });
   assert.equal(await s.service.heldByCommands("p", "s"), null, "words go straight to it while they work");
   const first = s.stop(), second = s.stop(); await tick();
   assert.equal(await s.service.heldByCommands("p", "s"), "COMMANDS_STILL_RUNNING: 正在停它开的帮手，停好就送"); assert.equal(await s.service.heldByCommands("p", "another"), null); assert.equal(s.nudged.length, 0);
   go(); assert.ok(!("helpersAtWork" in await first)); await second;
   assert.deepEqual(steps, ["helpers p s true", "commands", "commands", "told p s"], "asked once, though it was pressed twice, and never again for what is not theirs");
+  assert.deepEqual(sent, [`SIGSTOP ${theirs}`, `SIGKILL ${theirs}`]);
   assert.equal(await s.service.heldByCommands("p", "s"), null); assert.equal(s.nudged.length, 1);
-  assert.equal(s.service.toldOfStopped("s"), null, "nothing of its own was stopped");
-  await s.stop(); assert.equal(steps.length, 4, "none is at work: nothing is asked");
+  steps.length = 0; await s.stop(); assert.deepEqual(steps, [], "none is at work: nothing is asked");
+  // Nothing of its own was stopped: the model is not told so, neither now nor when its next Turn is stopped and leaves nothing.
+  left = []; await (s.service as unknown as { stopLeft(projectId: string, sessionId: string, everything: boolean): Promise<unknown> }).stopLeft("p", "s", false);
+  assert.equal(s.service.toldOfStopped("s"), null);
 });
 
 test("one that will not stop: it is answered soon, and says so; no command is touched, and the words go", async () => {
   let looks = 0, tries = 0, end = (_: boolean | Error) => {}; const s = session({ helpersAtWork: () => true, leftRunning: async () => { looks += 1; return []; },
     stopHelpers: () => { tries += 1; return new Promise((done, fail) => { end = value => value instanceof Error ? fail(value) : done(value); }); } });
-  const began = Date.now(), answer = await s.stop(); assert.equal(answer.helpersAtWork, true); assert.ok(Date.now() - began < 3_000, "not held up by it");
+  const from = Date.now(), answer = await s.stop(); assert.equal(answer.helpersAtWork, true); assert.ok(Date.now() - from < 3_000, "not held up by it");
   assert.match(await s.service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
   end(false); await tick(); assert.equal(await s.service.heldByCommands("p", "s"), null); assert.deepEqual([looks, tries, s.nudged.length], [0, 1, 1]);
   // Asked for again it is tried again; an engine that does not answer is no more than one that will not stop.
