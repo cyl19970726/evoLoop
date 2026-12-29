@@ -2,7 +2,7 @@
 // from a stand-in pool.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAUDE_SERVICE_INSTRUCTIONS, LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot, SERVICE_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
+import { CLAUDE_SERVICE_INSTRUCTIONS, LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
 import { PULL_REQUEST_FORMAT } from "../src/own-sessions/pull-request-words.js";
 
 const projectId = "project-1", at = new Date().toISOString();
@@ -43,17 +43,34 @@ test("a Session that writes in a repository is told how to run and stop a servic
     async () => { if (!state.tried) throw new Error("configuration unreadable"); return state.tried; });
   const told = () => ["session-look", "session-free", "session-talk"].map(id => snapshot.instructionsOf(projectId, id));
   await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null], "nobody named");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS], "nobody named");
   state.tried = ["project-2"]; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null], "another project");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS], "another project");
   state.tried = [projectId]; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, null]);
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, TALK_INSTRUCTIONS]);
   state.tried = null; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, null], "a configuration unreadable for a moment takes nothing away");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, TALK_INSTRUCTIONS], "a configuration unreadable for a moment takes nothing away");
   state.tried = []; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null]);
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜", "不要跟别的命令接在一条里，后面也不要接 `| tail`", "几样检查之间用 `&&` 接着跑可以"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己用 curl 请求一次地址，拿到页面了再说开好了", "不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜", "不要跟别的命令接在一条里，后面也不要接 `| tail`", "几样检查之间用 `&&` 接着跑可以"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+});
+
+test("every own Session is told to ask with the tool that asks; one that is not only looking, to run the command it was given", async () => {
+  const state = { fail: false }, inRepository = { repository_id: "app", repository_name: "示例", repository_path: "/tmp/app" };
+  const rows = [{ ...row("look", "session-look", "look"), ...inRepository }, row("talk", "session-talk", "talk"), { ...row("talk2", "session-talk-claude", "talk"), runtime_provider: "claude" },
+    { ...row("free", "session-free", "branch_new"), ...inRepository }, { ...row("one", "session-claude", "branch_new"), ...inRepository, runtime_provider: "claude" }];
+  const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
+  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+  await snapshot.refresh();
+  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asks).length, 2, `${id} is told once`);
+  for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);
+  assert.ok(told("session-look").startsWith("这个会话只看代码：不要改任何文件，也不要提交。") && !told("session-look").includes(asGiven), "a command that changes files would be one it is given too");
+  // One that only talks has no repository: nothing of servers or of pull requests.
+  assert.ok(!/服务|PR/.test(told("session-talk")), told("session-talk"));
+  state.fail = true; await assert.rejects(snapshot.refresh());
+  assert.equal(told("session-talk"), TALK_INSTRUCTIONS, "nor is this lost with a read that failed");
+  assert.equal(snapshot.instructionsOf(projectId, "session-team"), null, "a team seat's Session is told none of it");
 });
 
 test("one on Claude is told to start a service apart from the command: what that engine keeps in its own background ends with the Turn", async () => {
@@ -69,6 +86,6 @@ test("one on Claude is told to start a service apart from the command: what that
   assert.ok(!CLAUDE_SERVICE_INSTRUCTIONS.includes("不要放到后台"), "true of the other engine only");
   // Everything else is the same for both.
   assert.deepEqual(CLAUDE_SERVICE_INSTRUCTIONS.split("\n").slice(1), SERVICE_INSTRUCTIONS.split("\n").slice(1));
-  const [ours, theirs] = [CLAUDE_SERVICE_INSTRUCTIONS, SERVICE_INSTRUCTIONS].map(text => text.split("\n")[0]!.split("开好以后自己打开一次地址"));
-  assert.equal(ours![1], theirs![1]); assert.notEqual(ours![0], theirs![0]);
+  const [ours, theirs] = [CLAUDE_SERVICE_INSTRUCTIONS, SERVICE_INSTRUCTIONS].map(text => text.split("\n")[0]!.split("开好以后自己用 curl 请求一次地址"));
+  assert.ok(ours![1]); assert.equal(ours![1], theirs![1]); assert.notEqual(ours![0], theirs![0]);
 });
