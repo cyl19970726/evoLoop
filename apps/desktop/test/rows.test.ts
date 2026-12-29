@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
@@ -31,6 +31,19 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(groupSummary(steps, true).words, "读了 2 个文件，跑了 1 条命令");
   assert.equal(duration(400), "不到 1 秒");
   assert.equal(duration(3_600_000), "1 小时");
+});
+
+test("a command that patched files before it went on: it stays a command, and the files count with the others", () => {
+  const files = (...paths: string[]) => ({ nativeKind: "commandExecution", files: paths.map(path => ({ path, kind: "update", added: 1, removed: 0 })), changeTotals: { files: paths.length, added: paths.length, removed: 0 } });
+  const mixed = ran("lsof -ti :8080", 1, "Command", files("web/cat.css")), alone = ran("b", 2, "Command", { ...files("a.ts"), preview: "apply_patch a.ts" });
+  assert.deepEqual(groupSummary([mixed], false).words, "跑了 1 条命令，改了 1 个文件，用时 1 秒");
+  assert.deepEqual(groupSummary([mixed, alone], true).words, "跑了 1 条命令，改了 2 个文件");
+  assert.equal(stepTarget(mixed), "lsof -ti :8080");
+  assert.deepEqual([patchTrouble({ ...mixed, patch: "failed" } as Step), patchTrouble({ ...mixed, patch: "incomplete" } as Step), patchTrouble(mixed)], ["补丁没打上", "补丁没全打上", null]);
+  // It opens to what it printed, also when a patch is all there is to it: why that did not go in stands there.
+  assert.deepEqual([listedFiles(mixed), listedFiles(alone), listedFiles({ ...alone, nativeKind: "fileChange", name: "File change" } as Step)?.length], [undefined, undefined, 1]);
+  const lost = (patch: "failed" | "incomplete", preview = "apply_patch a.ts") => ran("b", 3, "Command", { nativeKind: "commandExecution", preview, patch });
+  assert.deepEqual([[lost("failed")], [lost("incomplete")], [lost("failed"), alone], [lost("failed", "npm test")]].map(steps => groupSummary(steps, true).words), ["补丁没打上", "补丁没全打上", "改了 1 个文件", "跑了 1 条命令"]);
 });
 
 test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
@@ -72,6 +85,10 @@ test("a turn that was stopped keeps the last words it said and how many files it
   // One patch that names a file twice changed one.
   assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), ["", 1]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
+  // The engine does not count what a command patched before it went on, also when the command failed afterwards.
+  const mixed = (id: string, more: object = {}) => ran(id, 4, "Command", { nativeKind: "commandExecution", preview: "npm test", files: [{ path: "web/cat.css", kind: "update", added: 1, removed: 0 }], ...more });
+  assert.deepEqual(stop([mixed("m", { state: "failed", exitCode: 1 })]), ["", 1]);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), mixed("m")], { ...off, diffSummary: { filesChanged: 1, added: 1, removed: 0, truncated: false } }), ["", 2]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
 });

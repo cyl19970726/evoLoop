@@ -117,7 +117,10 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   summary: string;
   /** Bounded preview for readers authorized to read this Session's original tool details. */
   preview?: string;
-  /** How the command starts as it was written, for the same readers and only when `preview` leaves out a text given to it. Tells two such commands apart; never one line, so it is not offered to be run again. */
+  /**
+   * How the command starts as it was written, for the same readers and only when `preview` is not the command itself: it leaves out a text given to it, makes one line of several, is cut, tells
+   * a path by its last name, or the command ran in another directory than the Session's. Tells two such commands apart; never one line, so it is not offered to be run again.
+   */
   commandStart?: string;
   state: WorkspaceState;
   durationMs: number | null;
@@ -125,11 +128,13 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   detailAvailable: boolean;
   detailReason: string | null;
   detail?: { input: string | null; output: string | null; error: string | null; resources: string[] };
-  /** A file-change step: its files with line counts (at most 200; `filesTruncated` says more were changed). Absent for other tools. */
+  /** A file-change step, or a command that patched files before it went on (`nativeKind` stays `commandExecution`): its files with line counts (at most 200; `filesTruncated` says more were changed). Absent for other tools. */
   files?: WorkspaceFileChange[];
   filesTruncated?: boolean;
   /** Totals over every changed file of the step, including those beyond the listed ones. */
   changeTotals?: WorkspaceFileChangeTotals;
+  /** A command with a patch in it that did not go in: `failed`, it changed nothing; `incomplete`, of several files or patches some may have been changed. The exit code may be that of another command on the line. */
+  patch?: 'failed' | 'incomplete';
   /** A web-search step: what was searched or opened. */
   search?: WorkspaceWebSearch;
   /** A command that is still running or has just run: the end of its output so far, redacted, for readers who may read this Session's tool previews. */
