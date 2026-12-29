@@ -236,7 +236,7 @@ export class TurnMarks {
       // was started since.
       const next = turns[i + 1]?.marks[0]!.at, began = Date.parse(turn.marks[0]!.at), from = began - START_WAIT_MS;
       const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
-      out.set(turn.ref!, to > from && began > this.booted ? [[from, to]] : []);
+      out.set(turn.ref!, to > from && !(began < this.booted) ? [[from, to]] : []);
     }
     return out;
   }

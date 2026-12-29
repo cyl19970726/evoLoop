@@ -282,7 +282,8 @@ export class Previews implements PreviewHost {
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
-      say({ ...where(url), ...taken(where(url)), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      // Got there: where it stands says it from here on, which a redirect may have made another address than the one gone to.
+      say({ going: null, ...where(url), ...taken(where(url)), ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
@@ -301,7 +302,7 @@ export class Previews implements PreviewHost {
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
     // Asked for anew: nothing has been done in it.
-    this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null, wandered: false });
+    this.tell(entry, { port, path, going: null, state: "loading", message: null, external: null, usedAt: null, typedAt: null, wandered: false });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     const host = port === FILES ? filesHost : `localhost:${port}`;
     void entry.view?.webContents.loadURL(`http://${host}${path}`).catch(() => undefined);

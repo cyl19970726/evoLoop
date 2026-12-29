@@ -702,24 +702,24 @@ export class OwnSessionService {
   /**
    * Stops the commands the agent left; with `everything` also services on a port and what may be the owner's. `ready`: which of them may be stopped already, out of
    * everything that was seen. Says whether any was stopped, and what is left when the time is up: null when that cannot be told. Its helpers go first:
-   * one that sees its command stopped runs it again. `helpers`: one is still at work, and no command was touched since.
+   * one that sees its command stopped runs it again. `helpers`: one is still at work, and no command was touched since. What is no command, though it was
+   * seen as one (`stopCommands`), counts as what cannot be told.
    */
   private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null; helpers: boolean }> {
     const look = this.deps.hooks?.leftRunning ?? (async () => []), rest = this.deps.hooks?.stopHelpers ?? (async () => true);
-    let stopped = false, counted = false;
+    let stopped = false, counted = false, wrong = false;
     for (let since = Date.now(); ;) {
       const rested = await rest(projectId, sessionId).catch(() => null);
       // The commands have their whole time from when no helper is at work.
       if (rested && !counted) { counted = true; since = Date.now(); }
       const helpers = rested === false, seen = !rested ? null : await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
       if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
-      if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left, helpers };
+      if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left: left?.length && wrong ? null : left, helpers };
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
-        stopped = true;
-        this.gone.set(sessionId, false);
         // What could not be told halfway is looked at again.
-        await stopCommands(now).catch(() => {});
+        const kept = await stopCommands(now).catch(() => null); if (kept) wrong = kept.length > 0;
+        if (!kept || kept.length < now.length) { stopped = true; this.gone.set(sessionId, false); }
       }
       await delay(200);
     }

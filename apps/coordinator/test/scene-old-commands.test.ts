@@ -33,9 +33,9 @@ async function session(t: TestContext, place: "in a worktree" | "without a repos
     /** The service begins anew, now: in here its process is the same one. */
     restart: () => { w.restart(); hold(); (w.state.scene as unknown as { since: number }).since = Date.now(); },
     /** One Turn; what it does happens inside one step, and `more` steps come after. Over once what still runs was looked at. */
-    turn: async (work: () => unknown = () => {}, more = 0, over = () => {}) => {
-      if (bare) { const turn = `turn-${++turns}`; begun.push(Date.now()); step(turn, "work", true); await work(); step(turn, "work", false); for (let n = 0; n < more; n += 1) { step(turn, `s${n}`, true); step(turn, `s${n}`, false); } w.state.scene.onTurn(projectId, id, turn, false); }
-      else await w.turn(async turn => { await w.command(turn, work); for (let n = 0; n < more; n += 1) { step(turn, `s${n}`, true); step(turn, `s${n}`, false); } }, "startConversationTurn", randomUUID(), true).catch(error => { if (existsSync(cwd)) throw error; });
+    turn: async (work: (turn: string) => unknown = () => {}, more = 0, over = () => {}) => {
+      if (bare) { const turn = `turn-${++turns}`; begun.push(Date.now()); step(turn, "work", true); await work(turn); step(turn, "work", false); for (let n = 0; n < more; n += 1) { step(turn, `s${n}`, true); step(turn, `s${n}`, false); } w.state.scene.onTurn(projectId, id, turn, false); }
+      else await w.turn(async turn => { await w.command(turn, () => work(turn)); for (let n = 0; n < more; n += 1) { step(turn, `s${n}`, true); step(turn, `s${n}`, false); } }, "startConversationTurn", randomUUID(), true).catch(error => { if (existsSync(cwd)) throw error; });
       await (w.state.scene as unknown as { remembering?: Map<string, Promise<void>> }).remembering?.get(`${projectId}:${id}`); over();
     },
     /** One without a repository that the service does not see the end of. */
@@ -80,8 +80,10 @@ test("the record that tells of a service is dropped at the end of the first Turn
 test("without a repository: a Turn that ended with the machine began nothing that runs now: what the owner began before the service was back is theirs", async t => {
   const s = await session(t, "without a repository"); let theirs = 0, booted = 0;
   await s.cut(async () => { await wait(100); booted = Date.now(); await wait(1_100); theirs = loose(t, "exec sleep 60", s.cwd); await wait(1_200); });
-  (s.scene() as unknown as { booted: number }).booted = booted;
-  assert.deepEqual(await s.left(), []); await wait(2_500);
+  const scene = s.scene() as unknown as { booted: number };
+  // The machine was not started again, or it is not told when: as ever, all of that time counts.
+  for (const at of [scene.booted, NaN]) { scene.booted = at; assert.deepEqual(await s.left(), [theirs], String(at)); }
+  scene.booted = booted; assert.deepEqual(await s.left(), []); await wait(2_500);
   await s.turn(); assert.deepEqual(s.pids(), [], "nor is it taken down as the agent's for good"); assert.deepEqual(await s.left(), []); assert.ok(alive(theirs));
 });
 
@@ -90,6 +92,18 @@ test("in a worktree: the same, by the record of the Turn; one that a restart of 
   const later = (when: { since: number; booted?: number }) => Object.assign(w.marks() as unknown as { since: number; booted: number; stepAt(): Promise<(from: number, to: number) => boolean> }, when);
   assert.equal((await later({ since: at + 1_000 }).stepAt())(at + 500, at + 600), true);
   assert.equal((await later({ since: at + 1_000, booted }).stepAt())(at + 500, at + 600), false);
+  // The machine was not started again, or it is not told when: not one answer is another.
+  const [ever, now, untold] = await Promise.all([{ booted: -Infinity }, {}, { booted: NaN }].map(when => later({ since: at + 1_000, ...when }).stepAt()));
+  for (let from = at - 3_000; from < at + 2_000; from += 50) for (const long of [0, 100, 1_000]) assert.deepEqual([now!(from, from + long), untold!(from, from + long)], [ever!(from, from + long), ever!(from, from + long)], `${from - at} for ${long}`);
+});
+
+for (const place of ["in a worktree", "without a repository"] as const) test(`${place}: a service of the Turn before that is started anew in this one, and whose end is told only now, is found as the new one`, async t => {
+  const s = await session(t, place); let first = "", old = 0, anew = 0;
+  const serve = (running: boolean) => s.scene().onStep(projectId, s.id, { id: "serve", turnId: first, kind: "tool", running, durationMs: null });
+  await s.turn(async turn => { first = turn; serve(true); old = loose(t, server, s.cwd); await wait(300); }); assert.deepEqual(s.pids(), [old]); await wait(2_500);
+  await s.turn(async () => { process.kill(old, "SIGKILL"); serve(false); await wait(100); anew = loose(t, server, s.cwd); await wait(300); });
+  assert.deepEqual(s.pids(), [anew]); assert.deepEqual(await s.left(), [anew]);
+  await wait(2_500); await s.turn(undefined, 510); s.restart(); assert.deepEqual(await s.left(), [anew], "after more steps and a restart");
 });
 
 test("without a repository: what the Turn began that a restart cut off is found at the end of the next one as well", async t => {

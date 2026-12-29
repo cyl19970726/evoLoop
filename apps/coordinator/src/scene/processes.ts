@@ -6,8 +6,8 @@ import { basename, dirname, join } from "node:path";
 import { browserSkill } from "@evoloop/contracts/capabilities";
 import type { SceneRunning, SceneService } from "@evoloop/contracts/scene";
 
-/** The programs that are asked; tests put others in their place. */
-export const tools = { ps: "/bin/ps", lsof: ["/usr/sbin/lsof", "/usr/bin/lsof"].find(path => existsSync(path)) };
+/** The programs that are asked, what tells how long the machine has been up, and what sends a signal; tests put others in their place. */
+export const tools = { ps: "/bin/ps", lsof: ["/usr/sbin/lsof", "/usr/bin/lsof"].find(path => existsSync(path)), uptime, kill: (pid: number, signal: NodeJS.Signals): void => { process.kill(pid, signal); } };
 // In the C locale they write a name in another script as \xe5…, which matches no path. Only the characters: dates stay as `listProcesses` reads them.
 const utf8 = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
 const ask = (file: string, args: string[]) => new Promise<{ text: string; pid: number; code: number }>((resolve, reject) => {
@@ -172,8 +172,13 @@ async function ends(pids: number[], parentOf: (pid: number) => number | undefine
  * nothing any more, so who began it is only told by when. `holds`: it holds terminals of its own (tmux), which are opened to outlive the one they were opened in.
  */
 export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }>; loose: boolean; holds: boolean }
-/** When this machine was started, by its clock as it is now. Nothing from before runs any more. */
-export const startedUpAt = (): number => Date.now() - uptime() * 1_000;
+/** When this machine was started, by its clock as it is now: nothing from before runs any more. `NaN` when that is not told, and then nothing is from before. */
+export function startedUpAt(): number { try { const up = tools.uptime(); return up > 0 ? Date.now() - up * 1_000 : NaN; } catch { return NaN; } }
+type All = ReadonlyMap<number, Known>;
+/** The first process, or the one of a user on Linux: they take in whoever lost a parent. */
+const adopts = (all: All, pid: number): boolean => { const what = all.get(pid); return pid <= 1 || !!what && what.ppid <= 1 && /^(\S*\/)?systemd( |$)/.test(what.args); };
+/** What this one hangs on, up to the first process. */
+const holdsUp = (all: All, self: number): Set<number> => { const over = new Set<number>(); for (let at = all.get(self)?.ppid ?? 0; at > 0 && !over.has(at); at = all.get(at)?.ppid ?? 0) over.add(at); return over; };
 /** The start of one process told twice differs by less than this. */
 export const SAME_START_MS = 500;
 /**
@@ -181,17 +186,23 @@ export const SAME_START_MS = 500;
  * processes ends, and then everything is ended where it stands, what was started last first. Nothing is asked to leave: what a
  * process does when asked is one more step of the command, and what it begins then is found by nobody. A process is held only
  * while it is still the one that was listed (same start).
+ *
+ * One that has this service, anything the service hangs on, or what takes in whoever lost a parent among its processes is no command, whatever made it
+ * look like one: nothing of it is touched, and it is given back.
  */
-export async function stopCommands(commands: LeftRunning[]): Promise<void> {
+export async function stopCommands(commands: LeftRunning[]): Promise<LeftRunning[]> {
+  if (!commands.length) return [];
+  const now = await listProcesses("all"), over = holdsUp(now, process.pid);
+  const refused = commands.filter(({ group }) => group.some(({ pid }) => pid === process.pid || over.has(pid) || adopts(now, pid)));
   type One = LeftRunning["group"][number];
   const held = new Set<number>();
-  const send = (pid: number, signal: NodeJS.Signals) => { try { process.kill(pid, signal); } catch { /* gone */ } };
+  const send = (pid: number, signal: NodeJS.Signals) => { try { tools.kill(pid, signal); return true; } catch { return false; /* gone, or not ours */ } };
   const same = (what: Known | undefined, one: One) => !!what && !what.zombie && Math.abs(Date.parse(what.since) - Date.parse(one.since)) < SAME_START_MS;
   try {
     // What was forked while they were being held is found under what is held by then, and held as well.
-    for (let found = commands.flatMap(command => command.group), round = 0; found.length && round < 20; round++) {
+    for (let found = commands.filter(command => !refused.includes(command)).flatMap(command => command.group), round = 0; found.length && round < 20; round++) {
       const before = await listProcesses("all");
-      for (const one of found) if (one.pid > 1 && one.pid !== process.pid && same(before.get(one.pid), one)) { send(one.pid, "SIGSTOP"); held.add(one.pid); }
+      for (const one of found) if (one.pid > 1 && one.pid !== process.pid && same(before.get(one.pid), one) && send(one.pid, "SIGSTOP")) held.add(one.pid);
       found = [...await listProcesses("all")].filter(([pid, what]) => held.has(what.ppid) && !held.has(pid) && !what.zombie && pid !== process.pid).map(([pid, what]) => ({ pid, since: what.since }));
     }
   } finally {
@@ -199,6 +210,7 @@ export async function stopCommands(commands: LeftRunning[]): Promise<void> {
     // before over, so that nothing is let go by its parent's end.
     for (const pid of [...held].reverse()) send(pid, "SIGKILL");
   }
+  return refused;
 }
 /**
  * What the agent's commands left running in the working tree: they may go on writing after its Turn has ended, also when it was stopped. A process is one of
@@ -216,10 +228,9 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   const known = (pid: number) => !!options.known?.(pid, all.get(pid)!.since);
   // What takes in whoever lost a parent is no command, and neither is what this service itself hangs on: everything on the machine hangs on them, and when
   // that was started again in the middle of a Turn, they began in its time as well.
-  const adopts = (pid: number) => { const what = all.get(pid); return pid <= 1 || !!what && what.ppid <= 1 && /^(\S*\/)?systemd( |$)/.test(what.args); };
-  const over = new Set<number>(); for (let at = all.get(self)?.ppid ?? 0; at > 0 && !over.has(at); at = all.get(at)?.ppid ?? 0) over.add(at);
+  const over = holdsUp(all, self);
   // What this service started itself is an engine or a helper of its own, never a command; nor is the engine such a one started for it.
-  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || adopts(pid) || over.has(pid) || inner.has(pid)) return false; if (known(pid)) return true; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
+  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || adopts(all, pid) || over.has(pid) || inner.has(pid)) return false; if (known(pid)) return true; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
   /** Its parent is gone, or it hangs on this service by way of the engine. */
   const engines = (pid: number): boolean => {
     for (let at = all.get(pid)!.ppid, first = true; ; first = false) {
@@ -227,7 +238,7 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       if (at === self) return true;
       const up = all.get(at);
       if (at <= 1 || !up) return first;
-      if (first && adopts(at)) return true;
+      if (first && adopts(all, at)) return true;
       at = up.ppid;
     }
   };
