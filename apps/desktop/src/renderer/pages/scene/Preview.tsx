@@ -47,7 +47,8 @@ function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | nu
 
 /** A file's words as the page that shows it was loaded with, by session and path, while the window lives. `late`: first read only after a Turn had
  * begun since the load, so they may be the new ones. */
-const loadedWords = new Map<string, { loadedAt: number; words: string; late: boolean }>();
+const loadedWords = new Map<string, { loadedAt: number; asked: number; words: string; late: boolean }>();
+let asks = 0;
 /**
  * A file shown is looked at itself once the work is over: what wrote it may not have said so (a command that patches and goes on to something else,
  * where there is no repository to ask). Answers the change seen so since the page was loaded, by this computer's clock: of the Turn that began
@@ -63,13 +64,16 @@ function useFileChanged(sessionId: string, state: PreviewState | null, turns: Sc
     if (path === null || loadedAt === null) return;
     const key = `${sessionId}:${path}`;
     let gone = false;
+    const asked = ++asks;
     void io.fileNow?.(path).then(file => {
-      if (gone || !file || file.kind !== "text" && file.kind !== "html") return;
+      if (!file || file.kind !== "text" && file.kind !== "html") return;
       const words = `${file.byteSize}\n${file.text}`;
       let was = loadedWords.get(key);
-      if (was?.loadedAt !== loadedAt) loadedWords.set(key, was = { loadedAt, words, late: began !== null && began > loadedAt });
+      // What was asked first of this load is nearest what the page got: it counts even where its answer comes after the page has moved on.
+      if (!was || was.loadedAt < loadedAt || was.loadedAt === loadedAt && was.asked > asked)
+        loadedWords.set(key, was = { loadedAt, asked, words, late: began !== null && began > loadedAt });
       // At work, a change half made is not read into the page.
-      if (working) return;
+      if (gone || working) return;
       if (was.words !== words) setFound({ loadedAt, at: Date.now() });
       else if (was.late) setFound({ loadedAt, at: Date.now(), unsure: true });
     });
