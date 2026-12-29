@@ -138,6 +138,8 @@ export interface ProviderHold {
 }
 export interface ProviderHoldImpact {
   sessionId:string;gatePhase:string|null;blockedByQuotaFailure:boolean;queuedMessages:number;
+  /** Its next Turn needs the model before to sum up, whose account another pause stops: only its closed gate says so, and the end of that pause opens it. */
+  gateKeptByAnother?:boolean;
 }
 export interface ProviderHoldView extends ProviderHold {
   /** Live for a held provider; empty once released. */

@@ -166,7 +166,7 @@ test("upgrade from 153 preserves an original execution-loss delivery from 152", 
   // The pump as it is now needs four things from later migrations: the idle-queue columns of 158, the own_session table of
   // 209_own_session, which keeps the owner's own Sessions out of the team's alarms, the loss reason and recoverable-gate view of
   // 214_child_loss_gate_recovery, and the view of 232_quota_pause_by_account that says which Sessions a pause stops. Exercise it at the
-  // first checkpoint with all of them (the service always migrates before it starts), after verifying the original receipt at 154. A row
+  // first checkpoint with all of them (an installation migrates the database before the service of that version starts), after verifying the original receipt at 154. A row
   // from before 214 has no loss reason, so its notice reads as it did.
   const firstUsable = expected.indexOf("232_quota_pause_by_account");
   if (firstUsable !== -1) {
