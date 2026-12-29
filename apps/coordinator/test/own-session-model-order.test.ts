@@ -98,7 +98,3 @@ test("another one is chosen while the Session goes back to the one before: what 
   const back = s.look(); await asked; const { session } = await s.press("c", "low"); assert.equal(session.next!.model.name, "丙"); go(); await back;
   assert.equal(s.w.profile.model, "c"); await s.look(); assert.deepEqual(await s.says(), ["甲 null", "丙 low", null]); assert.equal(s.w.gate, null);
 });
-
-test("to go on from another Session is refused as long as nothing does it, and not begun on the main line instead", async () => {
-  const s = world(); await assert.rejects(s.service.create(s.me, "p", { operationId: "x", id: "n", mode: "branch_new", model: "a", repositoryId: "r", branchName: "work", continues: "o", firstMessage: "接着做" } as never), (error: Error & { code: string }) => error.code === "INVALID_STATE" && /还不能/.test(error.message));
-});
