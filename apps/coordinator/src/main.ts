@@ -1547,7 +1547,7 @@ async function putInOrder() {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
     await stopEngines();
-    // The engine is gone, and words in hand are known not to have been sent: without the writer that could not be written down, and a person would have to settle them.
+    // The engine is gone, and words in hand that never got to it are known not to have been sent: without the writer that could not be written down.
     await messagePump?.settled(LAST_WORDS_MS);
     try { await lease.release(); } finally { await endPool(); }
   }
