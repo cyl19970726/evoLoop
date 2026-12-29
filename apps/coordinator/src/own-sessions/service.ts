@@ -718,8 +718,8 @@ export class OwnSessionService {
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         // What could not be told halfway is looked at again.
-        const kept = await stopCommands(now).catch(() => []); wrong = kept.length > 0;
-        if (kept.length < now.length) { stopped = true; this.gone.set(sessionId, false); }
+        const kept = await stopCommands(now).catch(() => null); if (kept) wrong = kept.length > 0;
+        if (!kept || kept.length < now.length) { stopped = true; this.gone.set(sessionId, false); }
       }
       await delay(200);
     }
