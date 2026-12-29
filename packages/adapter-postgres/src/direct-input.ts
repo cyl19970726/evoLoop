@@ -71,10 +71,9 @@ export class PgDirectInputs {
       AND actual_turn_id IS NOT NULL ORDER BY updated_at,input_id LIMIT $1`,[limit]);
     return r.rows.map(map);
   }
-  /** A held provider starts nothing new for any of its Sessions; adding to a Turn already running is not a new start. */
+  /** A pause starts nothing new for any Session it stops; adding to a Turn already running is not a new start. */
   async providerHeld(projectId:string,sessionId:string,run:Pick<Pool,"query">=this.pool):Promise<boolean>{
-    const r=await run.query(`SELECT EXISTS(SELECT 1 FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id
-      AND s.runtime_provider=h.provider WHERE h.project_id=$1 AND h.state='held' AND s.session_id=$2) AS held`,[projectId,sessionId]);
+    const r=await run.query("SELECT EXISTS(SELECT 1 FROM session_provider_hold WHERE project_id=$1 AND session_id=$2 AND state='held') AS held",[projectId,sessionId]);
     return r.rows[0]?.held===true;
   }
   async hasPrimary(projectId:string,sessionId:string):Promise<boolean>{

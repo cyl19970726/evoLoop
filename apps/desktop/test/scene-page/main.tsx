@@ -45,7 +45,7 @@ const io: SceneIO = {
     const refusal = (window as any).h.refuseUndo;
     // A service from before files could be left out refuses the field itself.
     if ((window as any).h.noExclude && input.exclude?.length) return { message: "输入不符合当前接口合同。", noExclude: true };
-    return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 };
+    return refusal ? { message: refusal, unanswered: !!(window as any).h.unanswered } : { undoId: "u1", tree: "after", files: 2 };
   },
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },

@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { PASSING_WAITS } from "@evoloop/contracts/session-messages";
-import { blockedSinceSql, heldProvidersSql } from "./ops-alerts.js";
+import { blockedSinceSql } from "./ops-alerts.js";
 import { teamSessionSql } from "./own-sessions.js";
 
 /** A Session that should be at work, and since when something keeps it from that; null: nothing of the kind. Times are ISO strings. */
@@ -66,10 +66,10 @@ export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, 
     SELECT s.project_id,i.resting OR COALESCE(g.phase='blocked' AND (
         g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id AND p.interrupt_operation_id IS NOT NULL)
         OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND (r.interrupt_requested OR r.stop_requested_at IS NOT NULL))),false) AS on_purpose,
-      (${heldProvidersSql("s.project_id", "opened_at")} AND provider=s.runtime_provider) AS held_at,
+      (SELECT min(h.opened_at) FROM session_provider_hold h WHERE h.project_id=s.project_id AND h.session_id=s.session_id AND h.state='held') AS held_at,
       CASE WHEN g.phase='blocked' AND w.waits AND NOT w.running THEN ${blockedSinceSql("g")} END AS gate_closed_at,
       CASE WHEN q.since IS NOT NULL THEN GREATEST(q.since,$2::timestamptz,i.changed,
-        (SELECT max(h.released_at) FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider)) END AS queued_at,
+        (SELECT max(h.released_at) FROM session_provider_hold h WHERE h.project_id=s.project_id AND h.session_id=s.session_id)) END AS queued_at,
       GREATEST(turn.finished,run.finished) AS finished_at
     FROM runtime_session s CROSS JOIN instance i
     LEFT JOIN session_recovery_gate g USING(project_id,session_id) LEFT JOIN turn USING(project_id,session_id) LEFT JOIN run USING(project_id,session_id)

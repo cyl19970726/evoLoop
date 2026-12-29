@@ -71,6 +71,15 @@ test("the outlet never throws, never copies the address or the answer into its r
   assert.deepEqual(await sendAlert({ kind: "webhook", url: "https://x.example.test/", headers: {}, timeoutMs: 500 }, message, (async () => new Response("body with a token", { status: 503 })) as never), { ok: false, error: "HTTP 503" });
 });
 
+test("a pause of one account of an engine says which, by a model people know; one of the whole engine reads as before", () => {
+  const said = (event: "opened" | "resolved", more: object) => buildAlert({ projectId: "p", key: "hold:1", kind: "provider_hold", event, openedAt: "2026-12-01T00:00:00.000Z", resolvedAt: "2026-12-01T01:00:00.000Z",
+    details: { provider: "codex", category: "quota_exhausted", reason: "spent", sessions: [], pending: { ready: 0, queued: 0, awaitingAcceptance: 0 }, ...more } }).text;
+  const kimi = { account: "kimi-code", model: "kimi-code/kimi-for-coding" };
+  assert.match(said("opened", kimi), /^【evoLoop 告警】Codex（kimi-code\/kimi-for-coding 那个账号）已暂停（额度用完）/);
+  assert.match(said("resolved", kimi), /^【evoLoop 恢复】Codex（kimi-code\/kimi-for-coding 那个账号）已放行/);
+  for (const whole of [{}, { account: null, model: "gpt-6-sol" }]) assert.match(said("opened", whole), /^【evoLoop 告警】Codex 提供方已暂停（额度用完）/);
+});
+
 test("a pause told as a spent quota that turns out to need a login says what to do now, with the provider's words redacted and never as a new pause", () => {
   const said = (more: object) => buildAlert({ projectId: "p", key: "hold:1:login", kind: "provider_hold", event: "opened", openedAt: "2026-12-01T00:00:00.000Z", resolvedAt: null,
     details: { provider: "codex", category: "authentication_failed", reason: "401 Unauthorized", heldAt: "2026-12-01T00:00:00.000Z", sessions: [], pending: { ready: 1, queued: 0, awaitingAcceptance: 0 }, ...more } }).text;

@@ -1,6 +1,7 @@
 import { hasDecisionAuthority, mayAccessSession, type Principal, type RuntimeSessionRecord } from '@evoloop/contracts';
 import { isAssignmentNotice } from "./session-assignments/notice.js";
 import { DomainError, type Transaction } from '@evoloop/contracts/ports';
+import { sessionProvider } from '@evoloop/contracts/runtime';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
 
 export interface RecoveryAuthority {
@@ -61,7 +62,8 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
     const profile=need(session.executionProfile,'Execution profile');
     if(profile.revision.revisionId!==command.expectedExecutionProfileRevisionId)
       throw new DomainError('EXECUTION_PROFILE_CONFLICT','Execution profile changed');
-    if(profile.revision.reasoningEffort&&!command.reasoningEffort)
+    // Claude is told the effort with every query and may go by its own default again; a Codex Thread keeps the last one it was told.
+    if(profile.revision.reasoningEffort&&!command.reasoningEffort&&!(command.reasoningEffort===null&&sessionProvider(session)==='claude'))
       throw new DomainError('REASONING_EFFORT_REQUIRED','A configured reasoning effort cannot be cleared by a legacy profile command');
     if(command.reasoningEffort&&!KNOWN_REASONING_EFFORTS.has(command.reasoningEffort))
       throw new DomainError('REASONING_EFFORT_UNKNOWN',`Unknown reasoning effort "${command.reasoningEffort}"; use one of ${[...KNOWN_REASONING_EFFORTS].join(', ')}`);
@@ -153,7 +155,7 @@ export const OWN_STOP_REASON = '所有者停下后又说了一句';
  * unconfirmed model settings, a paused model account.
  */
 export async function releasedByWords(reader: {
-    recovery?: Pick<NonNullable<Transaction['recovery']>, 'getActiveProviderHold'> | undefined;
+    recovery?: Pick<NonNullable<Transaction['recovery']>, 'getHoldOfSession'> | undefined;
     sessionMessages?: Pick<NonNullable<Transaction['sessionMessages']>, 'getSessionMessageProcessing'> | undefined;
   }, principal: Principal,
   session: RuntimeSessionRecord, gate: SessionRecoveryGate | null): Promise<boolean> {
@@ -167,7 +169,7 @@ export async function releasedByWords(reader: {
   // The adapters give an interrupt they were asked for no failure of its own, so this is the whole of what is recorded for one.
   if (!turn || turn.sessionId !== session.id || turn.state !== 'failed' || turn.interruptActorId !== principal.actorId ||
     turn.failure !== 'Native Turn interrupted' || turn.failureCategory) return false;
-  return !await reader.recovery?.getActiveProviderHold(session.runtimeProvider ?? 'codex');
+  return !await reader.recovery?.getHoldOfSession(session.id);
 }
 
 /**

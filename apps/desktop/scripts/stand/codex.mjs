@@ -11,8 +11,11 @@
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
  *   听开关的  goes on until told otherwise, and says what it used as it begins and at each new word in <stand>/switch/turn: `用` and it goes
- *           on, `完` and it ends, `断` and this program ends without another word.
+ *           on, `完` and it ends, `满` and it fails half way because the conversation no longer fits the model, `断` and this program ends without another word.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
+ *   不收这个型号  the model service refuses the request at once, and there is no answer: what a Session's next model gives when its account may not use it.
+ *   没额度  the same, with its quota spent.
+ *   先整理  the same, while the engine has the conversation summed up for the next model by the one before it.
  *   认不出型号  the engine says it does not know the model, before the Turn begins; the next Turn is without it. Goes with the others.
  *   原地打转    compacts again and again with the window 91% full after each, until it is stopped.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
@@ -130,6 +133,12 @@ async function special(thread, turnId, text, item) {
     item("item/started", value); await pause(60);
     item("item/completed", { ...value, status: exitCode ? "failed" : "completed", aggregatedOutput, exitCode, durationMs });
   };
+  if (text.includes("不收这个型号")) return { error: { message: JSON.stringify({ status: 400, error: { type: "invalid_request_error", message: "The requested model is not available" } }), codexErrorInfo: "badRequest" } };
+  if (text.includes("没额度") || text.includes("先整理")) {
+    // As Codex 0.170 does: it says that it begins, never that it is done, and nothing of it is in the history.
+    if (text.includes("先整理")) send({ method: "item/started", params: { threadId: thread.id, turnId, item: { type: "contextCompaction", id: `compact-${randomUUID()}` }, startedAtMs: Date.now() } });
+    return { error: { message: JSON.stringify({ status: 429, error: { type: "usage_limit_reached", message: "The usage limit has been reached" } }), codexErrorInfo: "usageLimitExceeded" } };
+  }
   if (text.includes("读几个文件")) {
     for (const file of ["login.tsx", "login.css", "shell.tsx", "settings.tsx", "settings.css", "breakpoints.css"]) await step(`cat web/${file}`, [{ type: "read", path: join(thread.cwd, "web", file) }], 800);
     await step("npm run check:layout", [], 41_000, "390  ok\n360  ok\n");
@@ -150,7 +159,7 @@ async function special(thread, turnId, text, item) {
     let heard = word(); uses();
     while (!active.stop) {
       const now = word();
-      if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("断")) process.exit(1); }
+      if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("满")) { say("做了一半。", "commentary"); return { error: { message: "The conversation is too long for this model", codexErrorInfo: "contextWindowExceeded" } }; } if (now.startsWith("断")) process.exit(1); }
       await pause(50);
     }
   } else if (text.includes("原地打转")) {
@@ -253,7 +262,8 @@ const methods = {
     if (active) active.stop = true;
     return {};
   },
-  "model/list": () => ({ data: [{ id: "gpt-6-sol", model: "gpt-6-sol", displayName: "GPT", description: "", hidden: false, isDefault: true, supportedReasoningEfforts: [], defaultReasoningEffort: "medium" }], nextCursor: null }),
+  "model/list": () => ({ data: [["gpt-6-sol", "GPT", ["low", "medium", "high", "xhigh"], "medium"], ["kimi-code/kimi-for-coding", "Kimi", ["low", "high"], "high"]].map(([model, displayName, efforts, defaultReasoningEffort], n) => ({ id: model, model, displayName,
+    description: "", hidden: false, isDefault: n === 0, supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: "" })), defaultReasoningEffort })), nextCursor: null }),
   "skills/list": () => ({ data: [] }), "plugin/list": () => ({ marketplaces: [] }), "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
 };
 for await (const line of createInterface({ input: process.stdin })) {

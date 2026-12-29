@@ -362,13 +362,14 @@ const counterpartGone = async (cwd: string, branch: string) => await attempt(cwd
   && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `${branch}@{upstream}`]) === null;
 /**
  * Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. One that was there before
- * (`existed`) may have had some at the start already: of it all count that no remote branch has, where git has seen any. Not where its
- * counterpart is gone: what was there, merged as one commit perhaps, cannot be told any more.
+ * (`existed`) may have had some at the start already, and so has one that began with commits no remote branch has: of it all count that
+ * none has, where git has seen any. Not where its counterpart is gone: what was there, merged as one commit perhaps, cannot be told any more.
  */
 export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null, existed = false): Promise<number> {
   if (!branch) return onNoBranch(cwd);
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
-  const everywhere = !remote && existed && !!await attempt(cwd, ["for-each-ref", "--count=1", "refs/remotes"]) && !await counterpartGone(cwd, branch);
+  const seen = async (...having: string[]) => !!await attempt(cwd, ["for-each-ref", "--count=1", ...having, "refs/remotes"]);
+  const everywhere = !remote && (existed || !!baseCommit && !await seen("--contains", baseCommit)) && await seen() && !await counterpartGone(cwd, branch);
   const from = remote ? [remote] : everywhere ? ["--remotes"] : baseCommit ? [baseCommit] : null;
   return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
@@ -662,6 +663,90 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
       if (await registered()) await remove();
     }
   } else await rm(cwd, { recursive: true, force: true });
+}
+
+// ---- what a worktree has now, for another Session that goes on from there ----
+
+const CARRIED = "refs/evoloop/carried", LOST_MS = 86_400_000;
+const named = (names: readonly string[]) => `${names.slice(0, 8).join("、")}${names.length > 8 ? ` 等 ${names.length} 处` : ""}`;
+/**
+ * Keeps what a worktree has now for the Session `id`, what is not committed included, under a ref of its own, and answers the commit the new
+ * branch begins with: what is checked out there. The worktree, its index and its branch are left alone. What of it stays there is written into
+ * what is kept: `branch`, that Session's own, can have commits that what is checked out has not.
+ */
+export async function carry(cwd: string, id: string, branch: string | null): Promise<string> {
+  const directory = await gitDirectory(cwd), under = (name: string) => existsSync(join(directory, name));
+  // Its branch still stands where it was, and what is checked out has a part of its commits.
+  if (under("rebase-merge") || under("rebase-apply")) throw new DomainError("INVALID_STATE", "那边有一次变基做到一半，先做完或者撤掉，再从它那里接着做。");
+  const state = await workingState(cwd), all = await ownRepositories(cwd);
+  const { submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
+  // Submodules and repositories inside with something that is in no commit of this repository.
+  const inner = [...new Set([...state.nested, ...submoduleCommits, ...all])].sort();
+  const beyond = branch ? Number(await attempt(cwd, ["rev-list", "--count", `refs/heads/${branch}`, "--not", "HEAD"])) : 0;
+  const notes = [
+    beyond ? `那边没停在自己分支的最后，${branch} 上还有 ${beyond} 个提交没带过来。` : "",
+    (await putAside(directory)).length ? "那边合并以前先收起来的改动没带过来，还在原来那个会话的目录里。" : "",
+    // The files come along, half done; that it was a merge does not.
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"].some(under) ? "那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。"
+      : await line(cwd, ["ls-files", "--unmerged"]) ? "那边有冲突没解完，文件带着冲突的记号过来了。" : ""].filter(Boolean);
+  const kept = await commitOf(cwd, state.tree, `what own session ${id} begins with\n\n${JSON.stringify({ inner, notes })}`);
+  await git(cwd, ["update-ref", `${CARRIED}/${id}`, kept]);
+  return line(cwd, ["rev-parse", `${kept}^`]);
+}
+const left = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-not-carried"]);
+/**
+ * Of `names`, which the tree here has otherwise than `kept`, those whose file is not the one kept, byte for byte. A file that was committed before its
+ * line endings had a rule is stored anew whenever git looks into it, and whether it does hangs on the times of the file and of the index.
+ */
+async function notHere(cwd: string, kept: string, names: string[]): Promise<string[]> {
+  const same = new Set<string>();
+  for (let n = 0; n < names.length; n += 500) {
+    const files = new Map<string, string>();
+    for (const name of names.slice(n, n + 500)) {
+      const found = await lstat(join(cwd, name)).catch(() => null);
+      if (found?.isFile()) files.set(name, found.mode & 0o100 ? "100755" : "100644");
+    }
+    if (!files.size) continue;
+    const hashes = (await git(cwd, ["hash-object", "--no-filters", "--", ...files.keys()], { timeoutMs: 600_000 })).split("\n");
+    const here = new Set([...files].map(([name, mode], i) => `${mode} blob ${hashes[i]}\t${name}`));
+    for (const row of (await git(cwd, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", kept, "--", ...files.keys()])).split("\0")) if (here.has(row)) same.add(row.slice(row.indexOf("\t") + 1));
+  }
+  return names.filter(name => !same.has(name));
+}
+/**
+ * Lays it out in the worktree just made for that Session: what was not committed is not committed here. What is not here then, whatever git
+ * had against it, is written down in the worktree's own git directory (`notCarried`). Does nothing for one that goes on from none.
+ */
+export async function layOut(cwd: string, id: string): Promise<void> {
+  const kept = await line(cwd, ["for-each-ref", "--format=%(objectname)", `${CARRIED}/${id}`]);
+  if (!kept) return;
+  // Not `-m`: to git a file can be changed as soon as it is checked out, its line endings for one, and that would refuse the whole of it.
+  await git(cwd, ["read-tree", "--reset", "-u", "HEAD", kept], { timeoutMs: 600_000 });
+  await git(cwd, ["reset", "--quiet"], { timeoutMs: 120_000 });
+  const { inner, notes } = JSON.parse(await line(cwd, ["log", "-1", "--format=%b", kept])) as { inner: string[]; notes: string[] };
+  const differ = async () => (await changedBetween(cwd, kept, (await workingState(cwd)).tree)).filter(name => !inner.includes(name));
+  let files = await differ();
+  if (files.length) {
+    // Ignored, and tracked there all the same: git has to know of them here too, or nobody would hear of them again.
+    const ignored = new Set((await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0"));
+    const hidden = files.filter(name => ignored.has(name));
+    for (let n = 0; n < hidden.length; n += 500) await git(cwd, ["--literal-pathspecs", "add", "--intent-to-add", "--force", "--", ...hidden.slice(n, n + 500)]);
+    if (hidden.length) files = await differ();
+    files = await notHere(cwd, kept, files);
+  }
+  const missing = [files.length ? `没带过来：${named(files)}，还在原来那个会话的目录里。` : "",
+    inner.length ? `没带过来：${named(inner)}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "", ...notes].join("");
+  await writeFile(await left(cwd), missing);
+}
+/** What the Session that this one goes on from had and this one has not, for the owner to read; null when that is nothing. */
+export const notCarried = (cwd: string): Promise<string | null> => left(cwd).then(path => readFile(path, "utf8")).then(text => text || null, () => null);
+export const dropCarried = (repository: string, id: string) => git(repository, ["update-ref", "-d", `${CARRIED}/${id}`]);
+/** Those of a day ago that no Session waits for: the service was stopped before it wrote the Session down, or after it had laid them out. */
+export async function dropLostCarried(repository: string, waiting: ReadonlySet<string>, now: Date): Promise<void> {
+  for (const row of (await git(repository, ["for-each-ref", "--format=%(refname:lstrip=3)%00%(committerdate:unix)", CARRIED])).split("\n")) {
+    const [id, at] = row.split("\0");
+    if (id && at && !waiting.has(id) && Number(at) * 1000 < now.getTime() - LOST_MS) await dropCarried(repository, id);
+  }
 }
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
