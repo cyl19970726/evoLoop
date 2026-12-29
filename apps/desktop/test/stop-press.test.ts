@@ -30,6 +30,10 @@ test("a press on the helpers is not one on the Turn that begins next", () => {
 test("a press that came just as the Turn ended goes on to its helpers, and stands while that Turn still seems to run", () => {
   const passed = on({ helpers: true });
   assert.equal(stands(passed, { ...working, helpers: true }), true);
+  // It broke by itself: none is seen to run any more, and the list does not say yet that the Session stands.
+  assert.equal(stands(passed, { ...working, helpers: true, turnId: null }), true);
+  assert.equal(stands({ ...passed, trouble: "x" }, { ...working, helpers: true, turnId: null }), true, "and why they could not be stopped stays said");
+  assert.equal(stands(passed, { ...working, helpers: true, turnId: "t2" }), false);
   assert.equal(stands(passed, helped), true);
   assert.equal(stands(passed, resting), false);
 });

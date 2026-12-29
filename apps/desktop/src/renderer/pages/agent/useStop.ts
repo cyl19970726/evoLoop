@@ -25,7 +25,7 @@ export interface Press { session: string; turn: string | null; helpers: boolean;
  * begins; the Turn that had just ended may still be taken to run.
  */
 export const stands = (press: Press | null, now: { session: string | null; busy: boolean; turnId: string | null; helpers: boolean }): press is Press =>
-  !!press && press.session === now.session && (now.busy ? press.helpers ? !!press.turn && press.turn === now.turnId : !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
+  !!press && press.session === now.session && (now.busy ? press.helpers ? !!press.turn && (!now.turnId || press.turn === now.turnId) : !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
 
 /** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then.
  * `helpersOf`: one's own Session whose helpers are at work, by its ID. */
