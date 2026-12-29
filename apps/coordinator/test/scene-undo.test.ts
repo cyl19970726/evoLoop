@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, statSync, symlinkS
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { planTurn, UndoJournal, plan, type UndoRecord } from "../src/scene/undo.js";
+import { planTurn, RESTORE_MS, undosIn, UndoJournal, plan, type UndoRecord } from "../src/scene/undo.js";
 import type { TurnMarks } from "../src/scene/turns.js";
 import { lines, sceneWorld } from "./scene-fixture.js";
 
@@ -14,6 +14,16 @@ async function undoOf(w: World, marks: TurnMarks, include?: string[]): Promise<U
 }
 const turn = async (marks: TurnMarks, work: () => Promise<void> | void, id = "1") => { assert.equal(await marks.begin(`op-${id}`, 20_000), true); await marks.bound(`op-${id}`, `turn-${id}`); const step = (running: boolean) => marks.doings.step({ id: "command", turnId: `turn-${id}`, kind: "tool", running, durationMs: null, at: Date.now() }); step(true); await work(); step(false); await marks.ended(`turn-${id}`); };
 const swapLine = (text: string, n: number, to: string) => text.replace(new RegExp(`^line ${n}$`, "m"), to);
+
+test("of the undos only those that came to their end and took something away are told, and as taken back only once that is over", () => {
+  const change = { path: "a.txt" } as unknown as UndoRecord["changes"][number], at = "2026-01-01T00:00:00.000Z", now = Date.parse(at);
+  const one = (more: Partial<UndoRecord>): UndoRecord => ({ kind: "undo", operationId: "first", turnOperationId: "op", turnId: "turn", at, done: true, now: "", result: "", changes: [change], kept: [], moved: [], excluded: [], ...more });
+  const told = (...journal: UndoRecord[]) => undosIn(journal, now).map(({ undoId, files, restored }) => [undoId, files, restored]), back = one({ kind: "restore", operationId: "back", of: "first" });
+  assert.deepEqual(told(one({}), one({ operationId: "cut-off", done: false }), one({ operationId: "nothing", changes: [] })), [["first", 1, null]]);
+  assert.deepEqual(told(one({}), { ...back, done: false }), [["first", 1, null]]); assert.deepEqual(told(one({}), { ...back, of: "another" }), [["first", 1, null]]);
+  assert.deepEqual(told(one({ changes: [change, change] }), back), [["first", 2, { at, files: 1 }]]);
+  assert.equal(undosIn([one({})], now + RESTORE_MS).length, 1); assert.equal(undosIn([one({})], now + RESTORE_MS + 1).length, 0);
+});
 
 test("only this Turn goes back: the Turn before it, what is staged and later edits stay, and nothing of the repository is touched", async t => {
   const w = sceneWorld(t, { "a.txt": lines(30), "same.txt": lines(30), "gone.txt": "gone\n", "bin.dat": "\0one", "run.sh": "#!/bin/sh\n", "中文 名.txt": "一\n", "dir/x.txt": "x\n", ".gitignore": "*.log\n" });
