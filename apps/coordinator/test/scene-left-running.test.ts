@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -66,6 +66,25 @@ spawn("cat", [], { cwd: ${JSON.stringify(dir)}, stdio: ["pipe", "pipe", "ignore"
     for (let i = 0; i < group.length; i += 1) group.push(...all.filter(([, parent]) => parent === group[i]).map(([pid]) => pid!)); for (const pid of group) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
   const found = await eventually(() => leftRunning(dir, { ...startedAfter(since), nested: true }), all => all.length > 0);
   assert.deepEqual(found.map(one => [one.name, one.group.length]), [["sleep", 1]]);
+});
+
+// Only listed, never stopped: on failure these are all programs of the machine the test runs on.
+test("the machine was started again in the middle of a Turn: only what is at work here is a command, and not the whole machine with it", async t => {
+  // Everything that runs began in the time of that Turn, the very first process as well.
+  const groups = async (dir: string, servicePid?: number) => (await leftRunning(dir, { startedIn: () => true, nested: true, ...(servicePid ? { servicePid } : {}) })).map(one => one.group.length > 3 ? `${one.group.length} processes from ${one.group[0]!.pid}` : one.group.map(({ pid }) => pid));
+  const number = join(directory(t, "left-number-"), "pid"), pid = async () => eventually(async () => existsSync(number) ? Number(readFileSync(number, "utf8")) : 0, found => found > 0);
+  const alone = directory(t, "left-machine-"), command = loose(t, "exec sleep 60", alone);
+  assert.deepEqual(await groups(alone), [[command]]);
+  // Nor when the way up from the service is not whole, as when one on it ends while the list is made.
+  assert.deepEqual(await groups(alone, 2 ** 30), [[command]]);
+  // Nor when they were taken down as the agent's once.
+  assert.deepEqual((await leftRunning(alone, { startedIn: () => false, known: () => true, nested: true })).map(one => one.group.length > 3 ? `${one.group.length} processes` : one.group.map(({ pid }) => pid)), [[command]]);
+  // On Linux what lost its parent may be taken in by a user's own systemd, and hangs on that then.
+  const under = directory(t, "left-systemd-"); loose(t, `exec -a systemd /bin/bash -c 'sleep 60 & echo $! > "${number}"; wait'`, under); const taken = await pid();
+  assert.deepEqual(await groups(under), [[taken]]); rmSync(number);
+  // The service hangs on a script that keeps it going, with whatever else that script began.
+  const kept = directory(t, "left-script-"); loose(t, `sleep 60 & echo $! > "${number}"; sleep 61 & wait`, kept); const service = await pid();
+  assert.deepEqual(await groups(kept, service), []);
 });
 
 test("a Session without a repository: what a step began is the agent's, and not what began beside it", async t => {
