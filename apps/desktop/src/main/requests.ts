@@ -120,6 +120,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "own.resume": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/resume`, body)),
     "own.find": input => flat(input.spaceId, space => space.engine.findOwn(input.id)),
     "own.branches": input => flat(input.spaceId, space => space.engine.branches(input.repository, input.q)),
+    "own.stopHelpers": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/stop-helpers`, body)),
     "own.ending": input => flat(input.spaceId, space => space.engine.ending(input.id)),
     "own.end": ({ spaceId, id, end }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/end`, end)),
     "terminal.list": input => flat(input.spaceId, space => space.engine.listTerminals(input.sessionId)),

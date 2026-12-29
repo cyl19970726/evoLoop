@@ -363,6 +363,8 @@ export const requestSchemas = {
   "own.retry": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.resume": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.branches": z.strictObject({ spaceId, repository: z.string().min(1).max(100), q: z.string().max(250) }),
+  /** Stops the helpers it opened that still work, and no Turn of its own. */
+  "own.stopHelpers": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.ending": z.strictObject({ spaceId, id: z.uuid() }),
   "own.find": z.strictObject({ spaceId, id: z.uuid() }),
   /** `expectedTree` and `expectedVersion` are the ones the person was shown: the service refuses when either moved. */
@@ -453,6 +455,7 @@ export interface RequestValues {
   "own.retry": OwnSession;
   "own.resume": OwnSession;
   "own.branches": OwnSessionBranch[];
+  "own.stopHelpers": OwnSession;
   "own.ending": Ending;
   "own.find": OwnSession | null;
   "own.end": OwnSession;

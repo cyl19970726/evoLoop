@@ -161,3 +161,18 @@ test("a service that tells a patch by its files is read as one", () => {
     assert.equal(stepKind(patch(preview)), "command", preview);
   }
 });
+
+test("its helpers are still at work after its Turn: the line says so, and that it is done only once they are", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")], ended = [turn("t1", "completed")], build = rowBuilder();
+  const at = (working: boolean, helpers: boolean, turns = ended) => {
+    const lines = build([segment(over, turns)], closed, [], working, false, null, !helpers, helpers).filter(row => row.kind === "working");
+    assert.ok(lines.length <= 1, "never two");
+    return lines[0]?.kind === "working" ? { id: lines[0].id, said: `${lines[0].state} ${lines[0].doing}` } : null;
+  };
+  const during = at(true, false, [turn("t1")]), after = at(false, true), rest = at(false, false);
+  assert.deepEqual([during?.said, after?.said, rest?.said], ["thinking 正在处理", "command 帮手还在干", "done 做完了"]);
+  assert.equal(after?.id, during?.id);
+  assert.equal(rest?.id, during?.id, "one line all the way, so nothing jumps");
+  // Its own Turn is told of first.
+  assert.equal(at(true, true, [turn("t1")])?.said, "thinking 正在处理");
+});

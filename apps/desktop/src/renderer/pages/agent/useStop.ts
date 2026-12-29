@@ -1,6 +1,6 @@
 /**
- * "停下" for the Turn now running. Pressed it says so at once and takes no second press; still running three seconds on, it says that and can be
- * pressed again. The Turns stopped from here are kept with the drafts, so that their ending is said as the person's own after a restart too.
+ * "停下" for the Turn now running, and, once that is over, for the helpers it opened that still work. Pressed it says so at once and takes no second
+ * press; still running three seconds on, it says that and can be pressed again. The Turns stopped from here are kept with the drafts, so that their ending is said as the person's own after a restart too.
  */
 import { useEffect, useState } from "react";
 import { stoppedKey } from "../../../shared/draft-keys";
@@ -11,16 +11,27 @@ const slowAfterMs = 3000, mostKept = 20;
 export interface Stop {
   phase: "ready" | "stopping" | "slow";
   trouble: string | null;
+  /** It is only its helpers that were told to stop: no words wait for that. */
+  helpers: boolean;
   press(): void;
 }
 
-/** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then. */
-export function useStop(sessionId: string | null, busy: boolean, doing: { id: string; runId: string | undefined } | { since: string } | null): { stop: Stop; byYou: ReadonlySet<string> } {
+/** One press. `turn`: the Turn it was made on, once that is known. `helpers`: no Turn ran, and it was made on the helpers. */
+export interface Press { session: string; turn: string | null; helpers: boolean; at: number; slow: boolean; trouble: string | null }
+/**
+ * Whether a press still belongs to what is going on. One on a Turn is gone once that is over, or once another one runs; stopping it stops its helpers
+ * too, so while they are still at work it stands past the end of the Turn, unless it stopped nothing. One on the helpers is never one on a Turn.
+ */
+export const stands = (press: Press | null, now: { session: string | null; busy: boolean; turnId: string | null; helpers: boolean }): press is Press =>
+  !!press && press.session === now.session && (now.busy ? !press.helpers && !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
+
+/** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then.
+ * `helpersOf`: one's own Session whose helpers are at work, by its ID. */
+export function useStop(sessionId: string | null, busy: boolean, doing: { id: string; runId: string | undefined } | { since: string } | null, helpersOf: string | null = null): { stop: Stop; byYou: ReadonlySet<string> } {
   const { id: spaceId } = useSpace(), [kept, keep] = useDraft(stoppedKey(sessionId ?? ""));
-  const [press, setPress] = useState<{ session: string; turn: string | null; at: number; slow: boolean; trouble: string | null } | null>(null);
+  const [press, setPress] = useState<Press | null>(null);
   const seen = doing && "since" in doing ? doing.since : null, turn = doing && "id" in doing ? doing : null, turnId = turn?.id ?? null;
-  // A press belongs to the Turn it was made on: gone once that is over, or once another one runs.
-  const mine = press && press.session === sessionId && busy && !(press.turn && turnId && press.turn !== turnId) ? press : null;
+  const mine = stands(press, { session: sessionId, busy, turnId, helpers: helpersOf !== null }) ? press : null;
   if (press && !mine) setPress(null);
   const waiting = mine && !mine.slow && !mine.trouble ? mine.at : null;
   useEffect(() => {
@@ -32,8 +43,13 @@ export function useStop(sessionId: string | null, busy: boolean, doing: { id: st
   const remember = (id: string) => { const ids = kept.split(",").filter(one => one && one !== id); keep([...ids, id].slice(-mostKept).join(",")); };
   const pressed = async () => {
     if (!sessionId || waiting !== null) return;
-    const at = Date.now();
-    setPress({ session: sessionId, turn: turnId, at, slow: false, trouble: null });
+    const at = Date.now(), helpers = !busy && helpersOf !== null;
+    setPress({ session: sessionId, turn: turnId, helpers, at, slow: false, trouble: null });
+    if (helpers) {
+      const reply = await ask("own.stopHelpers", { spaceId, id: helpersOf, operationId: crypto.randomUUID() });
+      if (!reply.ok) setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now);
+      return;
+    }
     const reply = await ask("turn.stop", { spaceId, sessionId, ...seen ? { current: { since: seen } } : turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
     // A run is answered without its Turn, which is the one seen here.
@@ -44,6 +60,6 @@ export function useStop(sessionId: string | null, busy: boolean, doing: { id: st
     setPress(now => now && now.at === at && !now.turn ? { ...now, turn: stopped } : now);
   };
 
-  return { stop: { phase: waiting !== null ? "stopping" : mine?.slow ? "slow" : "ready", trouble: mine?.trouble ?? null, press: () => void pressed() },
+  return { stop: { phase: waiting !== null ? "stopping" : mine?.slow ? "slow" : "ready", trouble: mine?.trouble ?? null, helpers: mine?.helpers ?? false, press: () => void pressed() },
     byYou: new Set(kept.split(",").filter(Boolean)) };
 }

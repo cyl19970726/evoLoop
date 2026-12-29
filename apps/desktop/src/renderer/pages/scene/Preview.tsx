@@ -177,7 +177,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
-  const rewritten = useFileChanged(props.sessionId, state, props.turns, props.own?.activity === "working");
+  const rewritten = useFileChanged(props.sessionId, state, props.turns, props.own?.activity === "working" || !!props.own?.helpersAtWork);
   const edited = useMemo(() => rewritten ? [...props.edited ?? [], rewritten] : props.edited, [props.edited, rewritten]);
   const behind = useBehind(props.sessionId, edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());

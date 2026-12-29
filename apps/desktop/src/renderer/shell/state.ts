@@ -31,6 +31,8 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
   if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word, sideClass: "text-warning" };
   const now = stateNow(session.activity, offline);
   if (session.activity !== "idle" && session.activity !== "closed") return { dot: now.dot, side: now.word };
+  // Its own Turn is over, and a helper it opened goes on: it is not done, whatever it has replied.
+  if (session.helpersAtWork && session.activity === "idle") { const on = stateNow("working", offline); return { dot: on.dot, side: on.word }; }
   // It has answered since the person last looked: the row stands out until it is opened. What it is doing or asking is said first.
   if (replied) return { dot: "bg-foreground", side: "回完了", sideClass: "text-foreground", fresh: true };
   // 用过了 stands where the day would: while the session is doing something, that is what is said.
