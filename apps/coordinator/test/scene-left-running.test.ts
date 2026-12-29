@@ -135,7 +135,7 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   const talk = randomUUID(), dir = directory(t, "left-helper-"), w = await world(t, undefined, place === "without a repository" ? { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => null } : {});
   if (place === "without a repository") w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
   const id = place === "without a repository" ? talk : own, cwd = place === "without a repository" ? dir : w.wt;
-  const names = async (helpers: Array<[number, number | null]>) => (await w.state.scene.leftRunning(projectId, id, helpers)).map(one => one.name), from = Date.now() - 100;
+  const names = async (helpers: Array<[number, number | null]>) => { w.state.scene.followHelpers(async () => helpers); return (await w.state.scene.leftRunning(projectId, id)).map(one => one.name); }, from = Date.now() - 100;
   await assert.rejects(names([[from, from + 2_000]]), /cut off just now/);
   loose(t, "exec sleep 60", cwd); await wait(200);
   assert.deepEqual(await names([]), [], "the owner's, for all that is known"); assert.deepEqual(await names([[from - 9_000, from - 5_000]]), []);

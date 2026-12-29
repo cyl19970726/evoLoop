@@ -202,16 +202,17 @@ export async function stopCommands(commands: LeftRunning[]): Promise<void> {
  * them when it began while a tool of the agent's ran, belongs to the engine or lost its parent, and it or something it started is at work in here. So the
  * engine's own helpers, with what they started, and what the owner started from a terminal or an editor are not, also when that program itself was opened
  * while a tool ran: then the system is its parent, as it is of a command that lost its own, and only what it is tells them apart.
- * With `nested` one at work in a repository further in counts as well.
+ * With `nested` one at work in a repository further in counts as well. `known`: this very process was found to be one of them before.
  * Throws when this cannot be told: a list that is not whole, or a process of which nothing says where it is at work.
  */
-export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number; nested?: boolean }): Promise<LeftRunning[]> {
+export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; known?(pid: number, since: string): boolean; terminalPids?: number[]; servicePid?: number; nested?: boolean }): Promise<LeftRunning[]> {
   const root = await realpath(worktree).catch(() => null);
   if (!root) return [];
   const all = await listProcesses("all"), self = options.servicePid ?? process.pid, terminals = new Set(options.terminalPids ?? []), children = new Map<number, number[]>();
   for (const [pid, { ppid }] of all) { const list = children.get(ppid); if (list) list.push(pid); else children.set(ppid, [pid]); }
+  const known = (pid: number) => !!options.known?.(pid, all.get(pid)!.since);
   // What this service started itself is an engine or a helper of its own, never a command; nor is the engine such a one started for it.
-  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || inner.has(pid)) return false; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
+  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || inner.has(pid)) return false; if (known(pid)) return true; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
   /** Its parent is gone, or it hangs on this service by way of the engine. */
   const engines = (pid: number): boolean => {
     for (let at = all.get(pid)!.ppid, first = true; ; first = false) {
@@ -223,7 +224,7 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       at = up.ppid;
     }
   };
-  const groups: number[][] = [], candidates = () => [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  const groups: number[][] = [], candidates = () => [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && (known(pid) || engines(pid)));
   let starts = candidates();
   /** Up to what this service started itself. */
   const above = (pid: number): number[] => { const way = [pid]; for (let at = all.get(pid)!.ppid; at > 1 && at !== self && all.has(at); at = all.get(at)!.ppid) way.push(at); return all.get(way.at(-1)!)!.ppid === self ? way : []; };

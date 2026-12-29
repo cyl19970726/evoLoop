@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { at, crash, mine, ok, restart, rows, until } from "./own-session-harness.js";
 
@@ -37,3 +37,29 @@ for (const [restarted, again] of [["killed", crash], ["stopped as usual", restar
       assert.equal(existsSync(record!.cwd), false);
     }
   });
+
+for (const how of ["keep", "discard"] as const) test(`${how}: a service on a port, begun in a Turn whose record is gone since, ${how === "keep" ? "goes on" : "is stopped with its worktree"}`, async t => {
+  const file = at(`old-${how}.pid`), id = randomUUID();
+  writeFileSync(at("command.sh"), `nohup '${process.execPath}' -e "require('net').createServer().listen(0, '127.0.0.1')" > /dev/null 2>&1 & echo $! > '${file}'; echo a > a.txt; sleep 1`);
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "跑脚本", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  const rests = async () => { const view = await ok(`/own-sessions/${id}`); return { ...view, rests: view.state === "open" && view.activity === "idle" }; };
+  const pid = Number(await until("the service runs", async () => existsSync(file) ? readFileSync(file, "utf8").trim() : "", value => !!value)), started = startOf(pid);
+  t.after(() => { if (started && startOf(pid) === started) try { process.kill(pid, "SIGKILL"); } catch { /* it ended meanwhile */ } });
+  const { seatId } = await until("the Turn is over", rests, value => value.rests);
+  for (const content of ["还在吗", "再说一句"]) {
+    const messageId = randomUUID(); await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId, content, whenBusy: "queue" });
+    await until("answered", async () => (await rows<{ state: string }>("SELECT state FROM session_message_processing WHERE message_id=$1", [messageId]))[0]?.state, value => value === "completed"); await until("at rest", rests, value => value.rests);
+  }
+  // As twenty Turns later, or when the copies of the Session took too much room: only its latest Turn is on record.
+  await restart(async () => {
+    let dropped = 0;
+    for (const name of readdirSync(at("scene"))) if (existsSync(at(`scene/${name}/worktree`))) {
+      const git = (...args: string[]) => execFileSync("git", ["--git-dir", at(`scene/${name}/git`), ...args]).toString();
+      for (const ref of git("for-each-ref", "--format=%(refname)", "refs/turns/").trim().split("\n").filter(Boolean).slice(0, -1)) { git("update-ref", "-d", ref); dropped += 1; }
+    }
+    assert.ok(dropped >= 2, "there were records to drop");
+  });
+  const view = await until("known again", rests, value => value.rests), expectedTree = how === "keep" ? null : (await ok(`/own-sessions/${id}/ending`)).tree;
+  const reply = await mine(`/own-sessions/${id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree, how });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body)); assert.equal(alive(pid), how === "keep");
+});

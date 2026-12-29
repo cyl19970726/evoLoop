@@ -9,6 +9,8 @@ const TOGETHER_MS = 1_000;
 /** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
 const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
+/** Steps kept in memory once it is known what they left running; and at most, when that could not be told for long. */
+const KEPT_STEPS = 500, MOST_STEPS = 10_000;
 /** One thing the agent does, as either engine reports it. */
 export interface Step { id: string; turnId: string; kind: "tool" | "words"; running: boolean; durationMs: number | null; at: number }
 
@@ -32,7 +34,9 @@ export class Doings {
     this.turnId = turnId; this.spans = []; this.known = new Set(); this.patched.clear(); this.lastBegin = 0;
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
-  close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-500); }
+  close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-MOST_STEPS); }
+  /** What the steps so far left running was looked at and is kept by itself: the old ones are not needed any more. */
+  looked(): void { this.steps = this.steps.slice(-KEPT_STEPS); }
   /** The engine says this Turn is over. */
   endOf(turnId: string, at: number): void { if (turnId === this.turnId) this.close(at); }
   private cutAt = 0;
@@ -40,7 +44,7 @@ export class Doings {
   /** A step was cut off so shortly ago that what it began may not show yet. */
   settling(now: number): boolean { return now - this.cutAt < SHOWS_MS; }
   /** When the steps of a Turn were, for its record. */
-  times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).map(step => [step.from, step.to ?? Date.now()]); }
+  times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).slice(-KEPT_STEPS).map(step => [step.from, step.to ?? Date.now()]); }
   /** Steps from the records of before a restart. */
   recall(times: Array<[number, number]>): void { this.steps.unshift(...times.map(([from, to]) => ({ id: "", from, to }))); }
   /** Whether something that began in this stretch was begun by a step. */
