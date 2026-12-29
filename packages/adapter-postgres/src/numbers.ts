@@ -243,8 +243,8 @@ export class NumbersReads {
       WHERE r.project_id=$1 AND (r.stop_requested_at>=$2 OR e.created_at>=$2)
       UNION ALL SELECT p.message_id,p.session_id,m.context_task_id,p.interrupt_actor_id,p.interrupt_requested_at,false
       FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id WHERE p.project_id=$1 AND p.interrupt_requested_at>=$2 AND p.interrupt_actor_id IS NOT NULL`, from);
-    const holds = await this.rows(`SELECT s.session_id,h.category,h.opened_at,h.released_at FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
-      WHERE h.project_id=$1 AND (h.released_at IS NULL OR h.released_at>$2) AND s.session_id=ANY($3::uuid[]) ORDER BY h.opened_at`, from, [...new Set(stalls.map(x => x.session_id))]);
+    const holds = await this.rows(`SELECT h.session_id,h.category,h.opened_at,h.released_at FROM session_provider_hold h
+      WHERE h.project_id=$1 AND (h.released_at IS NULL OR h.released_at>$2) AND h.session_id=ANY($3::uuid[]) ORDER BY h.opened_at`, from, [...new Set(stalls.map(x => x.session_id))]);
     const opened = await this.rows("SELECT session_id,created_at FROM session_recovery_decision WHERE project_id=$1 AND created_at>=$2 ORDER BY created_at", from);
     const failures = await this.rows(`SELECT e.session_id,e.task_id,e.cause,e.occurred_at,(SELECT min(r.created_at) FROM runtime_run r WHERE r.project_id=e.project_id AND r.task_id=e.task_id
           AND r.created_at>e.occurred_at AND NOT EXISTS (SELECT 1 FROM session_start_event f WHERE f.project_id=r.project_id AND f.run_id=r.run_id AND f.cause<>'OK')) AS started

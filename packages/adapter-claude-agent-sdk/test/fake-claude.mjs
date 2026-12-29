@@ -264,6 +264,7 @@ lines.on("line", line => {
       reply({ commands: [], agents: [], output_style: "default", available_output_styles: [], account: {},
         models: [
           { value: "claude-fake-1", displayName: "Fake One", description: "fake", supportsEffort: true, supportedEffortLevels: ["low", "high"] },
+          { value: "fake-alias", resolvedModel: "claude-fake-2", displayName: "Fake Two", description: "fake", supportsEffort: false },
           { value: "not a model id!", displayName: "Bad", description: "rejected by the adapter" },
         ] });
       return;

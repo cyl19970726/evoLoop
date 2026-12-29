@@ -117,9 +117,9 @@ const halt = async () => {
   if (server.exitCode === null) server.kill("SIGKILL");
 };
 /** Killed where it stands, with no chance to put anything in order, and started again. */
-export const crash = async () => {
+export const crash = async (meanwhile: () => void = () => {}) => {
   const gone = new Promise(done => server!.once("exit", done));
-  ended.add(server!); server!.kill("SIGKILL"); await gone; await boot();
+  ended.add(server!); server!.kill("SIGKILL"); await gone; meanwhile(); await boot();
 };
 /** Every connection to the database ends, and it takes no new one for this long: as when its server starts again. */
 export const databaseAway = async (ms: number, meanwhile: () => Promise<void> = async () => {}) => {
@@ -179,8 +179,8 @@ export const used = async (sessionId: string) => Number((await rows<{ n: string 
 /** What the engine itself says the newest Session used: more at each word it hears. */
 export const says = (): number => readFileSync(at("codex/threads.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).findLast(line => line.kind === "used")?.used ?? 0;
 let words = 0;
-/** What the engine does next, once it listens: `用` it says it used more, `完` and its Turn ends, `断` and the engine itself ends. */
-export const tell = (word: "用" | "完" | "断") => writeFileSync(at("switch/turn"), `${word} ${words += 1}`);
+/** What the engine does next, once it listens: `用` it says it used more, `完` and its Turn ends, `满` and it fails half way because the conversation no longer fits the model, `断` and the engine itself ends. */
+export const tell = (word: "用" | "完" | "满" | "断") => writeFileSync(at("switch/turn"), `${word} ${words += 1}`);
 /**
  * An own Session with a Turn that goes on until it is told otherwise. It is shown at work a moment before the engine listens, and a word written in between is an old one
  * to it: it would wait for ever. The engine says its first use after it has looked at what stands there, so that is waited for.

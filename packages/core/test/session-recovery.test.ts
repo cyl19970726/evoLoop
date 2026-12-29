@@ -101,6 +101,16 @@ test('profile revision upgrades the same model with exact authority and cannot b
   assert.equal(adopted.reasoningEffort,'max','running original Turn keeps its own fixed launch profile');
   f.source.state='unknown';await assert.rejects(applySessionRecovery(tx,f.principal as any,c,now,randomUUID,{canRevise:async()=>true}),/active or unknown/);
 });
+test('an effort goes back to the engine\'s own default only when that is asked for, and only on Claude',async()=>{
+  const f=await fixture(),session:any=f.session,tx:any={...f.reader,recovery:f.recovery};
+  const c:any={type:'runtime.session.executionProfile.revise',projectId:f.projectId,operationId:randomUUID(),sessionId:f.sessionId,expectedVersion:3,expectedExecutionProfileRevisionId:f.profileId,model:'another-model',sandbox:'danger-full-access',approvalPolicy:'never',evidenceRef:'Reviewed',reason:'Another model'};
+  Object.assign(session,{sandbox:'danger-full-access',approvalPolicy:'never'});Object.assign(session.executionProfile.revision,{sandbox:'danger-full-access',approvalPolicy:'never',reasoningEffort:'high'});f.source.state='completed';
+  const adopted:any[]=[];f.recovery.adoptExecutionProfile=async(r:any)=>{adopted.push(r);};
+  const revise=(reasoningEffort?:string|null)=>applySessionRecovery(tx,f.principal as any,reasoningEffort===undefined?c:{...c,reasoningEffort},now,randomUUID,{canRevise:async()=>true});
+  for(const runtimeProvider of ['codex','claude']){session.runtimeProvider=runtimeProvider;await assert.rejects(revise(),/cannot be cleared/);}
+  session.runtimeProvider='codex';await assert.rejects(revise(null),/cannot be cleared/);
+  session.runtimeProvider='claude';await revise(null);assert.equal(adopted.length,1);assert.equal(adopted[0].model,'another-model');assert.equal(adopted[0].reasoningEffort??null,null);
+});
 test('another model goes with the next Turn only where the policy in force is the one asked for: the Session itself names the newest already',async()=>{
   for(const [sandbox,approvalPolicy,nextTurn] of [['danger-full-access','never',true],['workspace-write','never',false],['danger-full-access','on-request',false]] as const){
     const f=await fixture(),session:any=f.session,profile=session.executionProfile,full={sandbox:'danger-full-access',approvalPolicy:'never'};f.source.state='completed';
@@ -164,7 +174,7 @@ test("a provider hold refusal is thrown and never journalled, so the same operat
     insertOperation: async (operation: { id: string }) => { journal.set(operation.id, operation); },
     savepoint: async <T>(work: () => Promise<T>) => work(),
     appendOutbox: async () => {}, insertOutbox: async () => {},
-    recovery: { getActiveProviderHold: async () => { throw refusal; } },
+    recovery: { listActiveProviderHolds: async () => { throw refusal; } },
   } as never, { get: (target: Record<string, unknown>, key: string) => key in target ? target[key] : async () => { throw new Error(`unexpected ${key}`); } });
   const uow = { transaction: async (_project: string, work: (tx: never) => Promise<unknown>) => work(tx), read: async () => { throw new Error("unused"); } };
   const { WorkflowService } = await import("../src/index.ts");
@@ -193,9 +203,10 @@ test("a release names its hold, and one Session's failure (domain or not) never 
     insertOperation: async (operation: { id: string }) => { journal.set(operation.id, operation); }, appendOutbox: async () => {},
     savepoint: async <T>(work: () => Promise<T>) => work(),
     recovery: {
-      getActiveProviderHold: async () => hold,
+      // Another account of the same engine is paused too, and longer: the release is of the one it names.
+      listActiveProviderHolds: async () => [{ ...hold, id: "00000000-0000-4000-8000-0000000000c9" }, hold],
       // s1 and s2 are blocked when first read; s3's gate closes while the release is being prepared.
-      providerHoldImpact: async () => { reads++; return (reads === 1 ? sessions.slice(0, 2) : sessions).map(sessionId => ({ sessionId, gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 })); },
+      providerHoldImpact: async (holdId: string) => { assert.equal(holdId, hold.id); reads++; return (reads === 1 ? sessions.slice(0, 2) : sessions).map(sessionId => ({ sessionId, gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 })); },
       getRecoveryGate: async (sessionId: string) => ({ sessionId, phase: "blocked", version: 1, causeId: `cause-${sessionId}`, resumeMessageId: null }),
       releaseProviderHold: async (holdId: string, _version: number, _actor: string, _reason: string, summary: never) => { released = { holdId, summary }; },
     },

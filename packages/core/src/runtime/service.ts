@@ -1,5 +1,5 @@
 import { hasDecisionAuthority, type Principal, type RuntimeRecordEvent, type RuntimeRunRecord, type RuntimeSessionRecord } from "@evoloop/contracts";
-import { bindingMatchesSession, sessionProvider, type RuntimeProvider, nativeChildDiagnosticSchema, preTurnProofSchema, type PreTurnProof, type ContinuationInputChange, type EvaluationPacketBinding, type NativeChildDiagnosticRecord,
+import { QUOTA_SPENT_SUMMING_UP, bindingMatchesSession, sessionProvider, type RuntimeProvider, nativeChildDiagnosticSchema, preTurnProofSchema, type PreTurnProof, type ContinuationInputChange, type EvaluationPacketBinding, type NativeChildDiagnosticRecord,
   type NativeResumeRejection, type RunActual, type RuntimeBinding, type RuntimeSessionSpec, type RuntimeTurn, type RuntimeUsage } from "@evoloop/contracts/runtime";
 import { givenPages, givenPagesDetail, type GivenPage } from "@evoloop/contracts/work-rules";
 import type { ExecutionProfileRevision } from "@evoloop/contracts/session-recovery";
@@ -613,12 +613,12 @@ export class RuntimeWorkflowService {
         updatedAt: this.deps.clock.now() };
       await tx.updateRuntimeRun(next, current.version);
       if (terminal && checkpoint.observedModel) await tx.recordSessionActualModel?.(current.sessionId, checkpoint.observedModel, this.deps.clock.now());
-      // A Run that fails on the account pauses the whole provider, exactly as a message does: the next Turn of any Session of it
+      // A Run that fails on the account pauses it, or the whole provider, exactly as a message does: the next Turn of any Session it stops
       // would fail the same way and close its gate. The first one opens the hold; later ones find it already there.
-      if (status === "failed" && holdsProvider(checkpoint.failureCategory)) {
+      if (status === "failed" && holdsProvider(checkpoint.failureCategory) && tx.recovery) {
         const session = await tx.getRuntimeSession(current.sessionId);
-        await tx.recovery?.openProviderHold({ id: this.deps.ids.next(), provider: session?.runtimeProvider ?? "codex",
-          category: checkpoint.failureCategory!, quotaResetAt: checkpoint.quotaResetAt ?? null, quotaResetText: checkpoint.quotaResetText ?? null, causeSessionId: current.sessionId, causeMessageId: null,
+        await tx.recovery.openProviderHold({ id: this.deps.ids.next(), provider: session?.runtimeProvider ?? "codex",
+          category: checkpoint.failureCategory!, model: await tx.recovery.modelOfTurn(current.sessionId, current.createdAt, !!summary?.includes(QUOTA_SPENT_SUMMING_UP)), quotaResetAt: checkpoint.quotaResetAt ?? null, quotaResetText: checkpoint.quotaResetText ?? null, causeSessionId: current.sessionId, causeMessageId: null,
           reason: (summary ?? "quota or authentication failure").slice(0, 1000) }, this.deps.clock.now());
       }
       if (terminal && checkpoint.usage && tx.usage) {

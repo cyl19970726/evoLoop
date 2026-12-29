@@ -112,7 +112,11 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
     say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
     troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
-    ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId) } : {}),
+    ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId), models: provider => runner.listModelsFor(provider),
+      preflightModel: (principal, command) => runner.preflightExecutionProfileRevision(principal, command), answered: async (projectId, sessionId, nativeTurnId) => {
+        const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId));
+        return !!session && await runner.answeredIn(session, nativeTurnId);
+      } } : {}),
     unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
     refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
     providers: integrations.runtime?.enabled ? drivenRuntimeProviders(integrations.runtime) : [],

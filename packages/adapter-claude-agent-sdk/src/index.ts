@@ -1001,7 +1001,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         const model = safeModel(info.value);
         if (!model) return [];
         const efforts = (info.supportedEffortLevels ?? []).filter(level => EFFORTS.has(level));
-        return [{ model, supportedReasoningEfforts: efforts, defaultReasoningEffort: null,
+        const resolved = safeModel(info.resolvedModel ?? null);
+        return [{ model, supportedReasoningEfforts: efforts, defaultReasoningEffort: null, ...(resolved && resolved !== model ? { resolvedModel: resolved } : {}),
           ...(typeof info.displayName === "string" && info.displayName.trim() && info.displayName.length <= 120 ? { displayName: info.displayName.trim() } : {}) }];
       });
       const value: RuntimeModelList = { status: options.length ? "available" : "empty", models: options.map(option => option.model),

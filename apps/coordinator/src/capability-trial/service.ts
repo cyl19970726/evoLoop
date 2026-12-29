@@ -303,7 +303,7 @@ export class CapabilityTrialService {
   private async shown(trial: CapabilityTrial): Promise<CapabilityTrial> {
     if (this.leftBehind(trial)) { const { at, ...end } = this.endOf(trial); return { ...trial, ...end, state: "finished", finishedAt: at }; }
     return trial.state !== "waiting" ? trial : { ...trial, waitingFor: await this.deps.standsInTheWay()
-      ?? (await store.providerHeld(this.deps.pool, trial.projectId, trial.provider) ? "引擎因为额度或登录暂停着，恢复后就试" 
+      ?? (await store.modelHeld(this.deps.pool, trial.projectId, trial) ? "引擎因为额度或登录暂停着，恢复后就试"
         : await store.capabilityTrialsAhead(this.deps.pool, trial.id) ? "前面还有别的在试" : "马上就试") };
   }
 
@@ -332,7 +332,7 @@ export class CapabilityTrialService {
     if (this.halt.signal.aborted || await this.deps.standsInTheWay()) return;
     for (const projectId of new Set(await this.deps.projects())) for (const trial of await store.waitingCapabilityTrials(this.deps.pool, projectId)) {
       if (this.halt.signal.aborted || await this.deps.standsInTheWay()) return;
-      if (await store.providerHeld(this.deps.pool, projectId, trial.provider)) continue;
+      if (await store.modelHeld(this.deps.pool, projectId, trial)) continue;
       this.running = trial.id;
       try {
         if (!await store.startCapabilityTrial(this.deps.pool, projectId, trial.id, this.deps.now())) continue;

@@ -89,6 +89,16 @@ test("what the agent did goes back; what changed while it did nothing is offered
   const w2 = await world(t); await w2.turn(() => { w2.put("a.txt", "outside of any command\n"); }, "startTurn", randomUUID(), true);
   assert.deepEqual((await undo(w2, ["a.txt"])).undone, ["a.txt"], "named by the owner, it goes back too");
 });
+test("a patch in a command that runs on: the end of the command does not make the agent's what the owner wrote meanwhile", async t => {
+  const w = await world(t, { "page.css": "1\n", "other.css": "1\n" });
+  await w.turn(async id => {
+    const item = { id: "serve", type: "commandExecution", command: `apply_patch <<'E'\n*** Begin Patch\n*** Update File: page.css\n@@\n-1\n+agent\n*** Update File: other.css\n@@\n-1\n+agent\n*** End Patch\nE\nnpm run dev`, cwd: w.wt };
+    w.said("item/started", id, item, own); w.report(id, "serve", "tool", "running"); w.put("page.css", "agent\n"); w.put("other.css", "agent\n"); await pause(400);
+    w.report(id, "words", "message", "running"); await pause(400); w.put("page.css", "agent\nowner\n"); await pause(400);
+    w.said("item/completed", id, { ...item, status: "failed", exitCode: 143, aggregatedOutput: "Success. Updated the following files:\nM page.css\nM other.css\n" }, own); w.report(id, "serve", "tool", "completed");
+  }, "startTurn", randomUUID(), true);
+  const done = await undo(w); assert.deepEqual([done.undone, done.kept], [["other.css"], [{ path: "page.css", why: "mixed" }]]); assert.equal(w.read("page.css"), "agent\nowner\n");
+});
 test("a command left running in the background does not make everything after it the agent's", async t => {
   const w = await world(t, { "during.txt": "1\n", "after.txt": "1\n", "next.txt": "1\n", "late.txt": "1\n" });
   await w.turn(async id => {
