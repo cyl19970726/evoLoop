@@ -396,8 +396,9 @@ export class SceneService implements TurnStarts {
    * The same list for whoever stops them: after a stop, or before the worktree goes or the Session ends on its content; throws when it cannot be told yet.
    * `owners`: it may as well be the owner's. It hangs on nothing any more and holds terminals (tmux), or began while a terminal of this Session was at work.
    */
-  async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean }>> {
-    const { all, settling } = await this.left(projectId, sessionId), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
+  /** `helpers`: when the commands of the helpers its engine opened ran; those are no steps of the Session's own Turns. */
+  async leftRunning(projectId: string, sessionId: string, helpers: ReadonlyArray<readonly [number, number | null]> = []): Promise<Array<LeftRunning & { owners: boolean }>> {
+    const { all, settling } = await this.left(projectId, sessionId, helpers), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
     const told = all.map(one => {
       const from = Date.parse(one.group[0]!.since), to = from + STARTED_WITHIN_MS;
       return { ...one, owners: one.loose && (one.holds || spans.some(span => to >= span.from && from <= (span.to ?? now))) };
@@ -406,7 +407,8 @@ export class SceneService implements TurnStarts {
     return told;
   }
   /** `settling`: a step was cut off so shortly ago that what it began may not show yet. */
-  private async left(projectId: string, sessionId: string): Promise<{ all: LeftRunning[]; settling: boolean }> {
+  private async left(projectId: string, sessionId: string, helpers: ReadonlyArray<readonly [number, number | null]>): Promise<{ all: LeftRunning[]; settling: boolean }> {
+    const theirs = (from: number, to: number) => helpers.some(one => to >= one[0] && from <= (one[1] ?? Date.now())), cut = helpers.some(one => one[1] !== null && one[1] > Date.now());
     const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
     if (!place) {
       // Nothing seen is not nothing left: its steps are on record, and the record is out of reach.
@@ -414,14 +416,14 @@ export class SceneService implements TurnStarts {
       const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turn = await this.deps.latestTurn?.(projectId, sessionId) ?? null, doings = this.doings(projectId, sessionId);
       if (!cwd || !existsSync(cwd)) return { all: [], settling: false };
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest, all of it counts, and nothing after the start.
-      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = !!doings?.settling(Date.now());
-      const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || !!before && to >= before.from && from <= before.to });
+      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
+      const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || theirs(from, to) || !!before && to >= before.from && from <= before.to });
       return { all, settling };
     }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
     if (!existsSync(place.worktree)) return { all: [], settling: false };
-    const settling = place.marks.doings.settling(Date.now());
-    const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: await place.marks.stepAt() });
+    const settling = cut || place.marks.doings.settling(Date.now()), stepAt = await place.marks.stepAt();
+    const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: (from, to) => stepAt(from, to) || theirs(from, to) });
     return { all, settling };
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
