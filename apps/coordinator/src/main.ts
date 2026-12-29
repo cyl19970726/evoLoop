@@ -79,7 +79,7 @@ import { brokeredCliForRun } from "./runtime/brokered-cli.js";
 import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
-import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
+import { againstIdentities, configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
 import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, workRuleFacts, knowledgeServesProject, loadIntegrations, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, unreadableProjects, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
@@ -252,11 +252,11 @@ const closedAtStart = (section: string) => loadedAtStart.problems.some(problem =
 /** What the rounds of the 改进任务 found, once they go. */
 let improvementProblems: () => import("./configuration-sections.js").SectionProblem[] = () => [];
 const groupSigners = groupSearchSigners({ pool, sessionLineBusinessActor: (projectId, sessionId) => sessionLineBusinessActor(projectId, sessionId) });
+const namesLookedUp = againstIdentities(() => readFile(authFile, "utf8").then(readIdentities), credentials, line => console.warn(line));
 const configurationState = configurationReport(loadedAtStart.problems, async () => {
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-  // Without the identity file nobody gets in at all: that is not said of this configuration.
-  const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of), ...numbersReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
+  const names = await namesLookedUp(people => [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of), ...numbersReaderProblems(loaded, people, groupSigners.of)]);
+  return { problems: [...loaded.problems, ...names, ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();

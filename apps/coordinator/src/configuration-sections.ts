@@ -129,6 +129,29 @@ export function orWithout<T>(read: () => T, without: T): T {
   try { return read(); } catch (error) { if (error instanceof ConfigurationSectionClosed) return without; throw error; }
 }
 
+/** The identity file is away for a moment while somebody writes it. From here on that is no moment any more. */
+const AWAY_MS = 60_000;
+/**
+ * Names in the configuration are looked up in the identity file. While it cannot be read, what it last said counts, so that a wrong name is not called right
+ * for it. The log says so at once and once; /health names the file, as `identityFile`, when it lasts.
+ */
+export function againstIdentities<T>(read: () => Promise<T>, atStart: T, log: (line: string) => void) {
+  let last = atStart, away: number | null = null;
+  return async (problems: (identities: T) => readonly SectionProblem[]): Promise<SectionProblem[]> => {
+    try {
+      last = await read();
+      if (away !== null) log("身份文件又读到了。");
+      away = null;
+    } catch (error) {
+      // Its message may have a path, or what stands in the file.
+      if (away === null) log(`身份文件没读到，先按上次的（${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "unknown error")}）。`);
+      away ??= Date.now();
+    }
+    return [...problems(last), ...away !== null && Date.now() - away >= AWAY_MS
+      ? [{ section: "identityFile", state: "previous" as const, detail: "cannot be read for a minute or more; names are looked up in what it last said" }] : []];
+  };
+}
+
 /** What /health says about the private configuration: names of sections only, it is open to everyone. */
 export interface ConfigurationState {
   state: "ok" | "partly" | "refused";

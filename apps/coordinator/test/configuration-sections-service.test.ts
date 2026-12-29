@@ -5,7 +5,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { at, connect, databaseAway, leader, mine, ok, origin, projectId, restart, service, serviceLog, tell, tokens, until, working } from "./own-session-harness.js";
 
@@ -66,6 +66,18 @@ test("where a mistake cannot be kept to its section the file is refused as befor
   put({ ...right(), runtime: { ...right().runtime, materialCli: "not this" } });
   assert.deepEqual(await configuration(), { state: "refused", sections: [{ section: "runtime.materialCli", state: "wrong" }] });
   put(right()); assert.deepEqual(await configuration(), { state: "ok", sections: [] }); await own();
+});
+
+test("the identity file is away for a moment: /health goes on naming what was wrong by what the file last said, and the log says so", async () => {
+  put({ ...right(), improvementTasks: [{ projectId, senderActorId: "herold" }] });
+  const partly = { state: "partly", sections: [{ section: "improvementTasks", state: "partly" }] }, from = serviceLog().length, since = () => serviceLog().slice(from);
+  assert.deepEqual(await configuration(), partly);
+  renameSync(at("tokens.json"), at("tokens.away"));
+  try { assert.deepEqual(await configuration(), partly); assert.deepEqual(await configuration(), partly); }
+  finally { renameSync(at("tokens.away"), at("tokens.json")); }
+  assert.deepEqual(await configuration(), partly);
+  assert.equal(since().split("身份文件没读到，先按上次的（ENOENT）").length, 2, since()); assert.match(since(), /身份文件又读到了/); assert.doesNotMatch(since(), /every section is right again/);
+  put(right()); assert.deepEqual(await configuration(), { state: "ok", sections: [] });
 });
 
 test("somebody named for 按词找 or for the numbers, and two groups of which nobody can tell who signs: /health says so by itself, and goes on saying it at once while the database is away", async () => {
