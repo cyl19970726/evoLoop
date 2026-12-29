@@ -69,8 +69,9 @@ function useFileChanged(sessionId: string, state: PreviewState | null, turns: Sc
       if (!file || file.kind !== "text" && file.kind !== "html") return;
       const words = `${file.byteSize}\n${file.text}`;
       let was = loadedWords.get(key);
-      // What was asked first of this load is nearest what the page got: it counts even where its answer comes after the page has moved on.
-      if (!was || was.loadedAt < loadedAt || was.loadedAt === loadedAt && was.asked > asked)
+      // What was asked first of this load is nearest what the page got: it counts even where its answer comes after the page has moved on. Of
+      // two loads the one asked about later is the later one: the clock may have been set back in between.
+      if (!was || (was.loadedAt === loadedAt ? was.asked > asked : was.asked < asked))
         loadedWords.set(key, was = { loadedAt, asked, words, late: began !== null && began > loadedAt });
       // At work, a change half made is not read into the page.
       if (gone || working) return;

@@ -272,6 +272,19 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
   });
 
+  await t.test("a later load is the one asked about later, though the clock was set back in between", async t => {
+    const { page, sent, stands } = await filed(t);
+    await writes(page, "<h1>今天要买的</h1>");
+    await push(page, "preview", { ...stands, loadedAt: stands.loadedAt - 60_000 });
+    await looked(page, 2);
+    await settle(page);
+    await says(page, false, reply("改好了。"));
+    await rests(page, 2);
+    await looked(page, 3);
+    await settle(page);
+    assert.deepEqual(await reloads(sent), []);
+  });
+
   await t.test("and where it is loaded before that first read is answered, the first read still counts", async t => {
     const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold });
     await tab(page, /预览/).click();
