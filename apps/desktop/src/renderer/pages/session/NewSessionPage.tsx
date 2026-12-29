@@ -277,8 +277,9 @@ function Line({ item, state, onOpen }: { item: OwnSession; state: ReturnType<typ
   return (
     <button type="button" onClick={() => onOpen(item.id)} className="flex h-[52px] w-full items-center gap-3 border-b border-border px-3.5 text-left last:rounded-b-[10px] last:border-b-0 hover:bg-selected">
       <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />
-      <span className="min-w-0 flex-1 truncate">{item.title}</span>
-      <span className="w-[200px] flex-none truncate font-mono text-label text-text-secondary">{item.branch}</span>
+      {/* A small window takes from the branch first: the name keeps some room, and nothing stands out of the frame. */}
+      <span className="min-w-[7em] flex-1 truncate">{item.title}</span>
+      <span className="w-[200px] min-w-0 truncate font-mono text-label text-text-secondary">{item.branch}</span>
       <span className="flex w-[150px] flex-none items-center gap-2 text-label text-text-secondary">
         {item.changes?.files ? <><span>{item.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{item.changes.added}</span><span className="text-destructive">−{item.changes.removed}</span></>
           : item.mode === "look" ? "只看代码" : item.mode === "talk" ? "只聊" : ""}
