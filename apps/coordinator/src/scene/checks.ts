@@ -17,7 +17,8 @@ const LIMITS = { chars: 200_000, commands: 1_000, depth: 50 };
 const quiet = new Set(["cd", "export", "set", "source", ".", "pushd", "unset", "ulimit"]);
 type Joint = "&&" | "||" | "|" | ";" | "&" | "";
 /** One command: its words as the program gets them and as they were written, without where its input and output go. */
-interface Simple { words: string[]; written: string[]; then: Joint; /** Inside brackets. */ inner: boolean }
+interface Simple { words: string[]; written: string[]; then: Joint; /** Inside brackets. */ inner: boolean; /** Those it stands in, the innermost. */ group: Group | null }
+interface Group { outer: Group | null; depth: number }
 interface Line { all: Simple[]; /** Commands in brackets. */ grouped: boolean; /** It ends inside a quote or tells a function, so what runs is not known. */ broken: boolean }
 
 /** Reads just enough of the shell to see where a command ends, and that what is quoted, in a here-document or in `$(…)` is none. */
@@ -71,14 +72,14 @@ const plain = (written: string) => written.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\
 
 /** A shell line cut into its commands and what joins them. */
 function split(line: string): Line {
-  const read = new Reader(line), all: Simple[] = []; let written: string[] = [], word = "", grouped = false, open = 0, inner = false;
+  const read = new Reader(line), all: Simple[] = []; let written: string[] = [], word = "", grouped = false, open = 0, inner = false, within = null as Group | null, group = null as Group | null;
   const push = () => { if (word) written.push(word); word = ""; };
   const close = (then: Joint) => {
     push();
     // Where input and output go is no word of the command; the file may stand apart from the arrow.
     const kept = written.filter((text, n) => !/^(?:\d*|&)[<>]/.test(text) && !/^(?:\d*|&)[<>]+[|&]?$/.test(written[n - 1] ?? ""));
-    if (kept.length) all.push({ written: kept, words: kept.map(plain), then, inner }); else if (all.length && then !== ";" && then !== "") all.at(-1)!.then = then;
-    written = []; inner = open !== 0;
+    if (kept.length) all.push({ written: kept, words: kept.map(plain), then, inner, group }); else if (all.length && then !== ";" && then !== "") all.at(-1)!.then = then;
+    written = []; inner = open !== 0; group = within;
   };
   for (let i = 0; i < line.length;) {
     const c = line[i]!, next = line[i + 1], from = i;
@@ -97,8 +98,8 @@ function split(line: string): Line {
       if (c === "#" && !word) { while (i < line.length && line[i] !== "\n") i++; }
       else if (c === "\n") { close(";"); i = read.skipTexts(i); } else if (c === ";") close(";");
       else if (c === "&") { if (next === "&" || next === "|" || next === "!") i++; close(next === "&" ? "&&" : "&"); } else if (c === "|") { if (next === "|" || next === "&") i++; close(next === "|" ? "||" : "|"); }
-      else if (c === "(") { push(); grouped = true; open++; if (!written.length) inner = true; if (/^[ \t]*\)/.test(line.slice(i, i + 9))) read.broken = true; }
-      else if (c === ")") { push(); open--; } else if (/\s/.test(c)) push(); else word += c;
+      else if (c === "(") { push(); grouped = true; open++; within = { outer: within, depth: (within?.depth ?? 0) + 1 }; if (!written.length) { inner = true; group = within; } if (/^[ \t]*\)/.test(line.slice(i, i + 9))) read.broken = true; }
+      else if (c === ")") { push(); open--; within = within?.outer ?? null; } else if (/\s/.test(c)) push(); else word += c;
       continue;
     }
     word += line.slice(from, i);
@@ -144,8 +145,8 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-/** One check of a line. `to`: the directory the line went to before it, "" where it began; null when that is not known. */
-export interface CheckIn { name: string; to: string | null }
+/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
+export interface CheckIn { name: string; to: string; sure: boolean }
 /**
  * Whether a command has a check in it, its name, and how it ended. `passed` is null when the exit code belongs to something else: `npm test | tail`
  * ends as `tail` does, and `|| true` always ends well. `ran`: the checks this is said of. `others`: those in the line of which nothing is known.
@@ -154,7 +155,7 @@ export function checkOf(command: string, exitCode: number): { name: string; pass
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), to: wentTo(all, i) });
+  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i) });
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, ran: [one(at)], others: [] };
   const { names, passed } = cameOut(line, at, exitCode), sure = new Set(names);
   // What had to pass for the last one to run has passed with it.
@@ -163,7 +164,14 @@ export function checkOf(command: string, exitCode: number): { name: string; pass
     for (let i = 0; i < at; i++) if (i >= from || stops(all, i)) sure.add(i);
   }
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
+  // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
+  if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
   return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
+}
+/** Whether it runs programs that it looks for itself, or stands under a path: a script, where a line in it may not have been found. */
+function starts(words: string[]): boolean {
+  const from = start(words), program = words[from]!;
+  return program.includes("/") || /sh$/.test(program) || runners.has(program) || builders.has(program) || ["uv", "poetry", "bundle", "pipenv"].includes(program) || words.slice(0, from).some(word => word === "npx" || word === "bunx");
 }
 /** Whether the line would have ended at this command, had it failed: `set -e` holds for sure, and it stands by itself. */
 function stops(all: Simple[], i: number): boolean {
@@ -171,17 +179,26 @@ function stops(all: Simple[], i: number): boolean {
   return !!said && !said.inner && said.words[0] === "set" && alone(at) && said.words.slice(1).every(word => /^-[a-z]+$/.test(word) || word === "pipefail" || word === "errexit") && said.words.some((word, n) => /^-[a-z]*e/.test(word) || word === "errexit" && /^-[a-z]*o$/.test(said.words[n - 1]!)) &&
     alone(i) && all.slice(0, i + 1).every(({ words, inner }) => !inner && !reserved.has(words[0]!) && !["case", "for", "select"].includes(words[0]!));
 }
+const moves = ({ words }: Simple) => words.some(word => ["cd", "pushd", "popd", "chdir"].includes(word));
 /** Where the line is when command `i` starts. */
-function wentTo(all: Simple[], i: number): string | null {
-  if (all[i]!.inner) return null;
-  let at = "";
-  for (const { words, inner, then } of all.slice(0, i)) {
-    if (inner || !words.some(word => ["cd", "pushd", "popd", "chdir"].includes(word))) continue;
-    const to = words[1] ?? "";
-    if (words[0] !== "cd" || words.length !== 2 || !to || /^[-~]|[$`*?[{]/.test(to) || then !== "&&" && then !== ";") return null;
-    at = to.startsWith("/") ? to : posix.join(at, to);
+function wentTo(all: Simple[], i: number): { to: string; sure: boolean } {
+  const lost = { to: "", sure: false }, { inner, group } = all[i]!;
+  // Under an `if` it may not have gone there, and in a loop also what stands below holds for the next round.
+  if (inner !== !!group || (group?.depth ?? 0) > LIMITS.depth || all.some(moves) && all.some(({ words }) => reserved.has(words[0]!) || ["case", "for", "select"].includes(words[0]!))) return lost;
+  const holds = (outer: Group | null, from: Group | null) => { for (let one = from; ; one = one.outer) if (one === outer) return true; else if (!one || one.depth > LIMITS.depth) return false; };
+  let at = { to: "", sure: true };
+  for (let j = 0; j < i; j++) {
+    const { words, then, group: own } = all[j]!, prior = all[j - 1];
+    if (!moves(all[j]!) || !holds(own, group)) continue;
+    // It stands by itself, or what comes after it only runs once it went.
+    const first = !prior || !holds(own, prior.group), free = first || prior.then === ";" || prior.then === "&", chained = prior?.then === "&&" && all.slice(j, i).every(one => one.then === "&&");
+    const on = then === "&&" || then === ";" || then === "||" && ["exit", "return"].includes(all[j + 1]?.words[0] ?? ""), to = words[1] ?? "";
+    if (!on || !free && !chained || words.length !== 2 || words[0] !== "cd" && words[0] !== "pushd" || /^[-+]/.test(to)) { at = lost; continue; }
+    // What the shell puts in is not known; what is written after it is.
+    const parts = to.split("/"), odd = parts.findLastIndex(part => /[$`*?[\]{}()~]/.test(part)), next = odd >= 0 ? posix.join("", ...parts.slice(odd + 1)) : to.startsWith("/") ? to : posix.join(at.to, to);
+    at = { to: next === "." ? "" : next.replace(/(?<=.)\/$/, ""), sure: odd < 0 && (at.sure || to.startsWith("/")) };
   }
-  return at === "." ? "" : at.replace(/(?<=.)\/$/, "");
+  return at;
 }
 /** Which checks the end of the line is about, the last at `at`, and how they came out. */
 function cameOut({ all, grouped, broken }: Line, at: number, exitCode: number): { names: number[]; passed: boolean | null } {

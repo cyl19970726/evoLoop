@@ -880,8 +880,9 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (end.state === "background") return;
     this.commandTold(binding, live, "item/completed", { id: item.id, command: line, exitCode: end.exitCode, status: end.state });
   }
+  /** Without the directory: a `cd` that went well holds for the next command as well, and Claude does not tell where it is then. */
   private commandTold(binding: RuntimeBinding, live: LiveTurn, method: "item/started" | "item/completed", item: { id: string; command: string; exitCode?: number | null; status?: string }): void {
-    const event: RuntimeEvent = { method, projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId, item: { type: "commandExecution", ...item, cwd: binding.cwd } } };
+    const event: RuntimeEvent = { method, projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId, item: { type: "commandExecution", ...item } } };
     for (const listener of this.events) try { listener(event); } catch { /* an observer cannot break the Turn */ }
   }
 

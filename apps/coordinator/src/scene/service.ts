@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
-import { withCheck, type OpenCheck } from "./check-record.js";
+import { placed, withCheck, type OpenCheck } from "./check-record.js";
 import { checkOf, innerCommand, type CheckIn } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
@@ -189,10 +189,10 @@ export class SceneService implements TurnStarts {
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
-      const { tree } = await place.shadow.look(view => view.snapshot()), last = await this.checkRecord(place).catch(() => null);
-      const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => path), top = await real(place.worktree);
-      const keys = (all: CheckIn[]) => Promise.all(all.map(async ({ name, to }) => ({ name: redact(name), dir: cwd === null || to === null ? null : relative(top, await real(resolve(cwd, to))) })));
-      const said = withCheck(last?.tree === tree ? last.open ?? [] : [], { command: redact(check.name), passed: exitCode === null ? null : check.passed, ran: await keys(check.ran), others: await keys(check.others) });
+      const { tree } = await place.shadow.look(view => view.snapshot()), last = await this.checkRecord(place);
+      const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
+      const keys = (all: CheckIn[]) => Promise.all(all.map(one => placed({ ...one, name: redact(one.name) }, cwd, real)));
+      const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed: exitCode === null ? null : check.passed, ran: await keys(check.ran), others: await keys(check.others) });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
@@ -227,10 +227,16 @@ export class SceneService implements TurnStarts {
     const now = await place.shadow.look(view => view.snapshot());
     return { command: kept.command, passed: kept.passed, staleSinceChange: now.tree !== kept.tree };
   }
-  /** `open` is not there in a record of an earlier version. */
-  private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open?: OpenCheck[] } | null> {
+  /** Null where there is none, or one that cannot be read. Throws where it cannot be got at: it may tell of one that did not pass. */
+  private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
     const ref = (await place.shadow.refs("refs/check")).at(0);
-    return ref ? JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) : null;
+    if (!ref) return null;
+    const { text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit]);
+    try {
+      const kept = JSON.parse(text) as { tree: string; command: string; passed: boolean | null; open?: OpenCheck[] }, { command, passed } = kept;
+      // An earlier version kept only the latest, and not where it ran.
+      return { ...kept, open: kept.open ?? (passed === true ? [] : [{ command, passed, ran: command.split(" && ").map(name => ({ name, dir: "", whole: false })) }]) };
+    } catch { return null; }
   }
   /** What listens on a port from inside the Session's working directory. Throws where that cannot be found out. */
   async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {
