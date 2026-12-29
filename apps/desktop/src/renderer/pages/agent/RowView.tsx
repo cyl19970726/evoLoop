@@ -28,7 +28,7 @@ import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
-import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -215,7 +215,7 @@ function mark(step: Step) {
 function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const { toggle, readDetail } = useChatActions();
   const { step } = row, kind = stepKind(step), state = mark(step), thought = step.kind === "reasoning", openFile = useContext(OpenFile);
-  const files = step.kind === "tool" ? step.files : undefined;
+  const files = listedFiles(step), trouble = patchTrouble(step);
   const openable = thought || !!files?.length || step.kind === "tool" && step.detailAvailable;
   const onToggle = () => {
     if (!row.open && step.kind === "tool" && !files?.length && !row.detail) readDetail(row.sessionKey, step);
@@ -223,6 +223,8 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
   };
   const trail = (
     <>
+      {trouble && <span className="flex-none text-caption text-destructive">{trouble}</span>}
+      {step.kind === "tool" && kind === "command" && step.changeTotals && <span className="flex-none text-caption text-muted-foreground">改了 {step.changeTotals.files} 个文件</span>}
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
       {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
