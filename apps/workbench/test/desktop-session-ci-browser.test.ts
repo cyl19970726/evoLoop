@@ -462,7 +462,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const card = page.getByRole("region", { name: "这一轮停了" }), go = card.getByRole("button", { name: "接着做", exact: true });
     await card.getByText("换成“小模型”就能接着做，或等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await go.count(), 0);
-    await shot(page, "no-quota-other-model");
+    await stood(page); await shot(page, "no-quota-other-model");
     // Only models of the same account: they have none either.
     await push(page, "resource:ownOptions", offers([one, model("one/c", "同一家账号的")]));
     await card.getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
@@ -480,8 +480,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, `resource:startable:${sessionId}`, read({ can: true }));
     await card.getByText("可以接着做了。", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await card.getByText(/再发也会停|充值|换成/).count(), 0);
-    await shot(page, "no-quota-changed");
-    await stood(page); await go.click();
+    await stood(page); await shot(page, "no-quota-changed");
+    await go.click();
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map((item: any) => item.content), ["接着刚才停下的地方做完。"]);
   });
