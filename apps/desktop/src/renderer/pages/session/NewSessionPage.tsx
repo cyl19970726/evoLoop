@@ -208,7 +208,7 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
         {/* A branch name can be long, and gives way before anything else; the other words only after everything else. */}
-        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[1000000]" : "shrink-[100]"}`}>
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7.5em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[1000000]" : "shrink-[100]"}`}>
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
