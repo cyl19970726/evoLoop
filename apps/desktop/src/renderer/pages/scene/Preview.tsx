@@ -56,8 +56,10 @@ let asks = 0;
  */
 function useFileChanged(sessionId: string, state: PreviewState | null, turns: SceneProps["turns"], working: boolean): { at: number; since: number; unsure?: true } | null {
   const io = useIO(), moved = useContext(Moved);
-  // From when the load begins: what is read then is what the page is loaded with.
-  const path = state?.port === FILES && state.state !== "failed" ? fileAt(state.path) : null, loadedAt = state?.loadedAt ?? null;
+  // From when the load begins: what is read then is what the page is loaded with. A link followed in the page says where it goes before it is there.
+  const standing = state && (state.state === "loading" && state.going || state.path);
+  const path = state?.port === FILES && state.state !== "failed" ? fileAt(standing!) : null, loadedAt = state?.loadedAt ?? null;
+  const [again, setAgain] = useState(0);
   const began = turns?.began ?? null, over = turns?.over ?? 0;
   const [found, setFound] = useState<{ loadedAt: number; at: number; unsure?: true } | null>(null);
   useEffect(() => {
@@ -68,18 +70,24 @@ function useFileChanged(sessionId: string, state: PreviewState | null, turns: Sc
     void io.fileNow?.(path).then(file => {
       if (!file || file.kind !== "text" && file.kind !== "html") return;
       const words = `${file.byteSize}\n${file.text}`;
-      let was = loadedWords.get(key);
+      const before = loadedWords.get(key);
+      let was = before;
       // What was asked first of this load is nearest what the page got: it counts even where its answer comes after the page has moved on. Of
       // two loads the one asked about later is the later one: the clock may have been set back in between.
       if (!was || (was.loadedAt === loadedAt ? was.asked > asked : was.asked < asked))
         loadedWords.set(key, was = { loadedAt, asked, words, late: began !== null && began > loadedAt });
+      if (gone) {
+        // The first read of this load, answered after the others: what they were held against was not it, so look again.
+        if (before?.loadedAt === loadedAt && was !== before && before.words !== words) setAgain(n => n + 1);
+        return;
+      }
       // At work, a change half made is not read into the page.
-      if (gone || working) return;
+      if (working) return;
       if (was.words !== words) setFound({ loadedAt, at: Date.now() });
       else if (was.late) setFound({ loadedAt, at: Date.now(), unsure: true });
     });
     return () => { gone = true; };
-  }, [sessionId, path, loadedAt, state?.state, working, moved, over]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionId, path, loadedAt, state?.state, working, moved, over, again]); // eslint-disable-line react-hooks/exhaustive-deps
   return useMemo(() => !found || found.loadedAt !== loadedAt ? null
     : { at: found.at, since: began ?? found.loadedAt, ...found.unsure ? { unsure: true as const } : {} }, [found, loadedAt, began]);
 }

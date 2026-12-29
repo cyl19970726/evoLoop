@@ -17,6 +17,8 @@ export interface PreviewState {
   external: string | null;
   /** When the last load of the page began, by this computer's clock. Null: none has been. */
   loadedAt: number | null;
+  /** The page of the files that a load now begun is on its way to, known before `path` says it: a link followed in the page. */
+  going?: string | null;
   /** When the person last clicked or typed in a page of this view, by the same clock. Null: never. */
   usedAt: number | null;
   /** When a key was last pressed in the page that stands here. Null: none has been, and nothing typed would be lost by leaving it. */
