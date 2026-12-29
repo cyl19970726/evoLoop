@@ -51,7 +51,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
 }
 
 function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: Props & { session: OwnSession }) {
-  const { id: spaceId } = useSpace(), link = useLink(), me = useResource("me").data;
+  const { id: spaceId, actorId } = useSpace(), link = useLink(), me = useResource("me").data;
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
@@ -154,7 +154,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
-            words={() => points(session.title, chat.data?.segments ?? [], chat.data?.older === "end")} />,
+            words={() => points(session.title, chat.data, actorId)} />,
              // While it works nothing can be taken back or put back, and the directory is not looked at for this.
              notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>

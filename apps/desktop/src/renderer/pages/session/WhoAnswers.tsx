@@ -69,7 +69,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
   };
   const goOn = async (model: string, effort: string | null) => {
     if (asking) return;
-    back.chosen(); setAsking(true); setCame({ role: "status", words: "正在带着要点新开一个…", of: stands(session) });
+    setAsking(true); setCame({ role: "status", words: "正在带着要点新开一个…", of: stands(session) });
     const why = await carry(model, effort);
     setAsking(false); setCame(why ? { role: "alert", words: why, of: stands(session) } : null);
   };
@@ -102,7 +102,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
             {elsewhere && <>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="whitespace-normal">换到 {engineNames[elsewhere.runtime as Engine]} 要新开一个会话</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => void goOn(elsewhere.model, null)}><span className="flex w-4 flex-none justify-center"><SquarePen size={13} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { back.chosen(); void goOn(elsewhere.model, null); }}><span className="flex w-4 flex-none justify-center"><SquarePen size={13} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
             </>}
           </DropdownMenuContent>
         </DropdownMenu>}

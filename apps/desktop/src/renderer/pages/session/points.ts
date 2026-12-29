@@ -3,7 +3,7 @@
  * the first thing seen in the new one.
  */
 import type { WorkspaceMessage } from "@evoloop/contracts";
-import type { ChatSegment } from "../../../shared/bridge";
+import type { ChatView } from "../../../shared/bridge";
 import { readPointed } from "../../../shared/pointed";
 
 const most = 600;
@@ -12,10 +12,15 @@ const cut = (text: string): string => {
   return all.length > most ? `${all.slice(0, most).join("")}…` : all.join("");
 };
 
-/** `whole`: everything said there has been read, so the first of it is the first. Without that the name stands for it. */
-export function points(title: string, segments: readonly ChatSegment[], whole: boolean): string {
+/**
+ * `me`: whose words these are. The first line is left out, and the name stands for it, where what was said first was not all read, or was not theirs:
+ * the service opens a Session of its own for a pull request, with words of its own.
+ */
+export function points(title: string, chat: Pick<ChatView, "segments" | "older"> | null | undefined, me: string): string {
+  const segments = chat?.segments ?? [], whole = chat?.older === "end" && !segments.some(segment => segment.unreadable);
   const messages = segments.flatMap(segment => segment.entries).filter((entry): entry is WorkspaceMessage => entry.kind === "message" && !!entry.body.trim());
-  const first = whole ? messages.find(entry => entry.role === "input") : undefined;
+  const opening = whole ? messages.find(entry => entry.role === "input") : undefined;
+  const first = opening?.author.kind === "actor" && opening.author.id === me ? opening : undefined;
   const last = messages.findLast(entry => entry.role === "assistant" && entry.state !== "running");
   return [
     `接着“${title}”这个会话做。`,

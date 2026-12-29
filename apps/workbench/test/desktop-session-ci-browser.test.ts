@@ -458,6 +458,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const bridge = (window as any).evoloop, request = bridge.request;
     bridge.request = async (name: string, input: any) => {
       const reply = await request(name, input);
+      // `window.there`: the one asked for before turns out to have been made, standing so.
+      if (name === "own.find" && (window as any).there) return { ok: true, value: { ...made as object, id: input.id, state: (window as any).there } };
       if (name !== "own.create") return reply;
       return (window as any).refusal ?? { ok: true, value: { ...made as object, id: input.create.id } };
     };
@@ -483,30 +485,48 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal((await sent("chat.send")).length, 0);
   });
 
-  await t.test("where it cannot be opened the reason is written there and nothing is lost; pressed again after no answer it asks for the same one", async t => {
+  await t.test("where it cannot be opened the reason is written there and nothing is lost; every press after asks for the same one", async t => {
     const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
     await carrying(page);
     await enter(page, "核对口径");
     const box = page.getByRole("textbox", { name: "给它发消息" });
     await box.fill("这句还没发");
-    const refuse = (value: unknown) => page.evaluate((given: unknown) => { (window as any).refusal = given; }, value);
-    const stays = async (why: string) => {
-      await page.getByRole("alert").filter({ hasText: why }).waitFor({ timeout: 5_000 });
+    const stays = async (code: string, message: string, written: string) => {
+      await page.evaluate((error: unknown) => { (window as any).refusal = { ok: false, error }; }, { code, message });
+      await carryOn(page);
+      await page.getByRole("alert").filter({ hasText: written }).waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("heading", { name: "核对口径" }).count(), 1);
       assert.equal(await box.inputValue(), "这句还没发");
     };
-    await refuse({ ok: false, error: { code: "OWN_SESSION_CONTINUED_BUSY", message: "它正跑着一轮。等它这一轮完，或者先停下。" } });
-    await carryOn(page);
-    await stays("它正跑着一轮。等它这一轮完，或者先停下。");
-    await refuse({ ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } });
-    await carryOn(page);
-    await stays("没收到回话。再按一次，不会建出两个。");
-    await refuse(null);
+    await stays("OWN_SESSION_CONTINUED_BUSY", "它正跑着一轮。等它这一轮完，或者先停下。", "它正跑着一轮。等它这一轮完，或者先停下。");
+    await stays("UNREACHABLE", "连不上服务。", "没收到回话。再按一次，不会建出两个。");
+    // The link is down by then: nothing is sent, and the numbers stay all the same.
+    await stays("OFFLINE", "现在连不上服务，没有做。", "现在连不上服务，没有做。");
+    await page.evaluate(() => { (window as any).refusal = null; });
     await carryOn(page);
     await goneOn(page);
-    const [first, second, third] = (await sent("own.create")).map((item: any) => item.create);
-    assert.notEqual(first.id, second.id);
-    assert.deepEqual(third, second);
+    const asked = (await sent("own.create")).map((item: any) => item.create);
+    assert.equal(asked.length, 4);
+    for (const key of ["operationId", "id", "messageId"]) assert.equal(new Set(asked.map((create: any) => create[key])).size, 1, key);
+  });
+
+  await t.test("one that was made after all is gone into and not made again; one already over is left, and another asked for", async t => {
+    for (const [there, creates] of [["open", 1], ["ended", 2]] as const) {
+      const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
+      await carrying(page);
+      await enter(page, "核对口径");
+      await page.getByRole("textbox", { name: "给它发消息" }).fill("这句还没发");
+      await page.evaluate(() => { (window as any).refusal = { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } }; });
+      await carryOn(page);
+      await page.getByRole("alert").filter({ hasText: "没收到回话" }).waitFor({ timeout: 5_000 });
+      await page.evaluate((state: string) => { (window as any).refusal = null; (window as any).there = state; }, there);
+      await carryOn(page);
+      await goneOn(page);
+      const asked = (await sent("own.create")).map((item: any) => item.create);
+      assert.equal(asked.length, creates, there);
+      if (creates === 2) assert.notEqual(asked[0].id, asked[1].id);
+      await page.waitForFunction(() => (document.querySelector("textarea[data-composer]") as HTMLTextAreaElement | null)?.value === "这句还没发", undefined, { timeout: 5_000 });
+    }
   });
 
   await t.test("no new one is offered without another company's model or without code; one the engine cannot change over to is offered one", async t => {
