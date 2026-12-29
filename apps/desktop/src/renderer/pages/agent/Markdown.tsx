@@ -109,12 +109,28 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   );
 }
 
+/** What is too wide is dragged sideways, by a bar that is there all the time: the one of the system hides until it is used, and nobody would know there is more. */
+const dragged = "overflow-x-auto [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-2 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-figure-rest [&::-webkit-scrollbar-thumb]:bg-clip-content";
+
 const blockClass: Record<string, string> = {
   p: "", h1: "text-body font-semibold", h2: "text-body font-semibold", h3: "font-semibold", h4: "font-semibold", h5: "font-semibold", h6: "font-semibold",
   ul: "flex list-disc flex-col gap-1 pl-5", ol: "flex list-decimal flex-col gap-1 pl-5", li: "pl-0.5 marker:text-muted-foreground [&>ul]:mt-1 [&>ol]:mt-1",
   blockquote: "border-l-2 border-line-strong pl-3 text-text-secondary",
-  table: "w-full min-w-max text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
+  table: "w-full text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
 };
+
+/** About how wide words stand on one line, in the size of the letters around them. */
+const wide = (words: string): number => [...words].reduce((sum, letter) => sum + (letter < "\u0250" ? .6 : 1), 0);
+/**
+ * How the words of a cell may break, by how many they are. A few, a number, and one name stand on one line: the column is then as wide as they
+ * are. More go on below, eight characters to a line at the least; a word is cut in two only where it is long, as a path is.
+ */
+function cellClass(cell: Token | undefined): string {
+  const words = (cell?.children ?? []).map(child => child.content).join("");
+  const longest = Math.max(...words.split(/[^\u0021-\u024f]+/).map(wide));
+  if (wide(words) <= Math.max(8, Math.min(12, longest))) return "whitespace-nowrap";
+  return longest > 12 ? "min-w-[calc(12em+1.5rem)]" : "min-w-[calc(8em+1.5rem)] [overflow-wrap:break-word]";
+}
 
 /** Where a picture can be shown in its place, the page says how; elsewhere only its name is written. */
 export const PlaceImage = createContext<((src: string, alt: string) => ReactNode) | null>(null);
@@ -144,16 +160,16 @@ function inline(tokens: Token[]): ReactNode[] {
 
 /** The elements of one block's tokens. */
 function elements(tokens: Token[]): ReactNode[] {
-  const stack: Array<{ tag: string; hidden: boolean; start?: number; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  const stack: Array<{ tag: string; hidden: boolean; start?: number; cell?: string; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
   const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
   tokens.forEach((token, index) => {
-    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, children: [] });
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, ...token.tag === "th" || token.tag === "td" ? { cell: cellClass(tokens[index + 1]) } : {}, children: [] });
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (!made) return;
       if (made.hidden) { made.children.forEach(put); return; }
-      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start }, ...made.children);
-      put(made.tag === "table" ? <div key={index} className="overflow-x-auto rounded-lg border border-border" tabIndex={0}>{element}</div> : element);
+      const element = createElement(made.tag, { key: index, className: made.cell ? `${blockClass[made.tag]} ${made.cell}` : blockClass[made.tag] || undefined, start: made.start }, ...made.children);
+      put(made.tag === "table" ? <div key={index} className={`rounded-lg border border-border ${dragged}`} tabIndex={0}>{element}</div> : element);
     } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
     else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);
     else if (token.type === "hr") put(<hr key={index} className="border-t border-border" />);

@@ -28,9 +28,13 @@ export function createWindow(session: Session, preload: string): BrowserWindow {
     event.preventDefault();
     if (window.isFullScreen()) { window.once("leave-full-screen", () => window.hide()); window.setFullScreen(false); } else window.hide();
   });
-  const away = (value: boolean) => { if (!webContents.isDestroyed() && !webContents.isCrashed()) void webContents.executeJavaScript(`document.documentElement.toggleAttribute("data-away", ${value}), 0`).catch(() => undefined); };
-  window.on("hide", () => away(true)); window.on("minimize", () => away(true));
-  window.on("show", () => away(false)); window.on("restore", () => away(false));
+  const say = (mark: "data-away" | "data-behind", value: boolean) => { if (!webContents.isDestroyed() && !webContents.isCrashed()) void webContents.executeJavaScript(`document.documentElement.toggleAttribute("${mark}", ${value}), 0`).catch(() => undefined); };
+  window.on("hide", () => say("data-away", true)); window.on("minimize", () => say("data-away", true));
+  window.on("show", () => say("data-away", false)); window.on("restore", () => say("data-away", false));
+  // Behind another window, or not: the page cannot tell by its own focus, which the preview takes while the window stays in front.
+  window.on("blur", () => say("data-behind", true)); window.on("focus", () => say("data-behind", false));
+  // A page just loaded may be behind already, and no event will say so.
+  webContents.on("did-finish-load", () => say("data-behind", !window.isFocused()));
   // The system may end a page's process, for memory for example. A new one draws from the copy on this computer; not in a tight circle, though.
   let lastLoss = 0;
   webContents.on("render-process-gone", (_event, { reason }) => {

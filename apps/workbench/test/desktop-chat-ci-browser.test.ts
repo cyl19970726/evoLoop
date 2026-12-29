@@ -1190,7 +1190,7 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
   });
 
   await t.test("while it is stopping: words queued before wait for another, and once one more is said all of them say they go when it has stopped", async t => {
-    const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } });
+    const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SESSION_BUSY", message: "对方正在忙，已经排队，忙完就读。" } });
     // One is in the record and one still kept by the seat.
     const chat = (...outgoing: unknown[]) => chatOf([words("q", "把导出跑过"), step(1), { ...words(`message:${uuid(70)}`, "顺便看下日志"), state: "pending", turnId: null, occurredAt: at(20), blockedCode: "SESSION_BUSY", blockedReason: "x" }],
       [turn({ state: "running", completedAt: null })], { session: "working", outgoing });
@@ -1266,9 +1266,19 @@ test("an agent's page opens its right half: what it changed and what it serves",
       assert.equal(await side(page).getByText(command).count(), 0, said);
       const line = side(page).getByRole("button", { name: said, exact: true });
       assert.equal(await line.count(), 1, said);
+      // Narrowed, the conversation is up: the changes are a tab of the one row.
       await page.setViewportSize({ width: 760, height: 800 });
+      await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+      await page.getByRole("tab", { name: /^改动/ }).click();
+      await line.waitFor({ timeout: 5_000 });
       const [region, words_] = [await side(page).boundingBox(), await line.boundingBox()];
       assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width, `${said} whole`);
+      // And beside the conversation at the narrowest there are two sides.
+      await page.setViewportSize({ width: 980, height: 800 });
+      await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+      await stood(page);
+      const [half, there] = [await side(page).boundingBox(), await line.boundingBox()];
+      assert.ok(there!.x >= half!.x && there!.x + there!.width <= half!.x + half!.width, `${said} whole at 980`);
       await line.click();
       await side(page).getByText(command, { exact: true }).waitFor({ timeout: 5_000 });
       await line.click();
@@ -1444,6 +1454,19 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.equal(await row.getAttribute("aria-expanded"), "true");
     await main.getByRole("listitem").getByRole("button", { name: /src\/money\.js/ }).waitFor({ timeout: 5_000 });
     assert.equal(await side(page).count(), 0);
+  });
+
+  await t.test("a command that patched a file before it went on is told by its own line, with the file beside it; a patch that did not go in is said", async t => {
+    const line = (n: number, preview: string, more: object) => ({ ...step(n), nativeKind: "commandExecution", name: "Command", summary: "Command", preview, state: "completed", exitCode: 0, detailAvailable: true, ...more });
+    const mixed = line(1, "lsof -ti :8080", { files: [{ path: "src/money.js", kind: "update", added: 2, removed: 1 }], changeTotals: { files: 1, added: 2, removed: 1 } }), lost = line(2, "npm test", { patch: "failed" });
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), mixed, lost, { ...said, id: "b", nativeItemId: "b", body: "好了" }], [turn()]), resources, sceneReads });
+    const main = page.locator("main");
+    await main.getByRole("button", { name: /跑了 2 条命令，改了 1 个文件/ }).click();
+    const first = main.getByRole("button", { name: /lsof -ti :8080/ }), second = main.getByRole("button", { name: /npm test/ });
+    await first.waitFor({ timeout: 5_000 });
+    assert.match((await first.textContent())!, /完成：运行lsof -ti :8080改了 1 个文件\+2 −1/);
+    assert.match((await second.textContent())!, /完成：运行npm test补丁没打上/);
+    assert.equal(await main.getByRole("button", { name: "money.js", exact: true }).count(), 0);
   });
 
   await t.test("another agent and back: the right half is as it was left, and each has its own", async t => {

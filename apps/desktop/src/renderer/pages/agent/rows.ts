@@ -64,6 +64,12 @@ export function stepTarget(step: Step): string {
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
+/** A command with a patch in it that did not go in: it is not told by how the command ended. */
+export const patchTrouble = (step: Step): string | null => step.kind !== "tool" || !step.patch ? null : step.patch === "failed" ? "补丁没打上" : "补丁没全打上";
+
+/** The files a line opens to. A command opens to what it printed, also one that is only a patch: why it did not go in stands there. */
+export const listedFiles = (step: Step): WorkspaceTool["files"] => step.kind === "tool" && !isCommand(step) ? step.files : undefined;
+
 /** Nothing says that it ended: it may have been left in the middle. */
 export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
 /** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own, or that of the signal. */
@@ -76,12 +82,14 @@ export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.file
  * may be one already given by its path or one kept back, and is then not counted again; the command says how many there are at least.
  */
 const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
-  if (turn.diffSummary) return turn.diffSummary.filesChanged;
-  const done = steps.filter(step => !failed(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  // What a command patched before it went on is changed also when the command failed, and is not in the engine's own count.
+  const beside = (step: WorkspaceTool) => isCommand(step) && !!step.files, counted = turn.diffSummary?.filesChanged ?? 0;
+  if (turn.diffSummary && !steps.some(beside)) return counted;
+  const done = steps.filter(step => step.patch ? beside(step) : !failed(step) || beside(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
   const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
   const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
   const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
-  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
+  return Math.max(counted, paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
 };
 
 export function duration(ms: number): string {
@@ -97,17 +105,23 @@ export function duration(ms: number): string {
 /** How long a command has been running, by the whole second. */
 export const elapsed = (since: string, now: number): string => duration(Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000));
 
-/** From the first step's start to the last one's end; without times, the sum of what they took. */
-export function spent(steps: readonly Step[]): number {
-  let from = Infinity, to = -Infinity, sum = 0;
+/** Claude tells of these neither when they were nor how long they took. They are over soon, or their length is not known anywhere. */
+const untold = new Set<StepKind>(["read", "search", "edit", "thought"]);
+/**
+ * From the first step's start to the last one's end, so that steps at the same time count once. Null: it is not known when a step was that may
+ * have taken long, or the group only thought, of which just the beginnings are told.
+ */
+function spent(steps: readonly Step[]): number | null {
+  let from = Infinity, to = -Infinity, worked = false;
   for (const step of steps) {
-    const took = step.kind === "tool" ? step.durationMs ?? 0 : 0;
-    sum += took;
-    const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN;
-    if (!Number.isFinite(at)) continue;
-    from = Math.min(from, at); to = Math.max(to, at + took);
+    const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN, took = step.kind === "tool" ? step.durationMs : null;
+    if (!Number.isFinite(at)) {
+      if (took === null && untold.has(stepKind(step))) continue;
+      return null;
+    }
+    from = Math.min(from, at); to = Math.max(to, at + (took ?? 0)); worked ||= step.kind === "tool";
   }
-  return to > from ? to - from : sum;
+  return worked ? to - from : null;
 }
 
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
@@ -118,7 +132,8 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
     if (failed(step) && step.id !== cut) failures += 1;
-    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
+    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (step.patch ? 0 : patched(step)?.length || 1);
+    else if (step.kind === "tool" && isCommand(step)) files += step.changeTotals?.files ?? 0;
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
@@ -128,9 +143,10 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
   if (files) parts.push(`改了 ${files} 个文件`);
   add("web", n => `搜了 ${n} 次网页`);
   add("tool", n => `用了 ${n} 次工具`);
-  if (!parts.length) parts.push(`想了 ${count.get("thought") ?? 0} 次`);
+  const trouble = parts.length ? null : steps.map(patchTrouble).find(words => words);
+  if (!parts.length) parts.push(trouble ?? `想了 ${count.get("thought") ?? 0} 次`);
   const took = spent(steps);
-  if (!running && took >= 1000) parts.push(`用时 ${duration(took)}`);
+  if (!running && took !== null && took >= 1000) parts.push(`用时 ${duration(took)}`);
   return { words: parts.join("，"), failures };
 }
 

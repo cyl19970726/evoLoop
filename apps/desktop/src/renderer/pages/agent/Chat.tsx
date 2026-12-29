@@ -33,7 +33,7 @@ import { saidGoOn } from "./goOn";
 import { planOf } from "./plan";
 import { triesAt } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
-import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping, type Pressed } from "./stoppedWork";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping, type Pressed } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
@@ -95,7 +95,7 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer, area = "" }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
   /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
   onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
   /** What the box of this page has beyond words. */
@@ -103,7 +103,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
   opening?: ReactNode;
   /** Stands where the box does, on a page where nothing can be said now. */
-  footer?: ReactNode }) {
+  footer?: ReactNode;
+  /** More of how the part above the box is laid out, on a page that lays something over it. */
+  area?: string }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -153,7 +155,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
-  const mayDecide = useResource("me").data?.mayRelease === true, recovery = useResourceIf("recovery", sessionId).data, refused = recovery?.mayInterrupt === false;
+  const mayDecide = useResource("me").data?.mayRelease === true, { data: recovery, readAt: recoveryAt } = useResourceIf("recovery", sessionId), refused = recovery?.mayInterrupt === false;
   // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.
   const stops = busy && mayDecide && !refused && !offline ? stopping : undefined;
   const stoppedIds = [...byYou].join();
@@ -183,10 +185,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
   const pressed = useRef<Pressed | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
-  if (stopping.phase === "ready") pressed.current = null; else pressed.current ??= { waited: new Set(waitingOwn), run: false };
+  if (stopping.phase !== "ready") pressed.current ??= { waited: new Set(waitingOwn.map(item => item.id)), run: false };
+  // Its Turn is over, and what the service says of the stop is read a moment later: until then the line stays as it was.
+  else if (!failure || !byYou.has(failure.turn.id) || hold && hold.state !== "unread") pressed.current = null;
   // That it is a Task's run can be read a moment after the press.
   if (pressed.current && running?.origin?.kind === "run") pressed.current.run = true;
-  const halting = pressed.current && whileStopping(pressed.current, waitingOwn);
+  const halting = pressed.current ? whileStopping(pressed.current, waitingOwn) : busy ? null : whileStopped(hold, recoveryAt, waitingOwn, !footer && maySpeak);
   // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
   // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);
@@ -282,7 +286,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={`relative flex min-h-0 flex-1 flex-col ${area}`}>
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
           : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
@@ -352,7 +356,7 @@ function carriedBy({ attachments }: OutgoingMessage, align: "start" | "end" = "s
 }
 const sendStates: Record<Exclude<OutgoingMessage["state"], "waiting">, string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去" };
 /** `begun`: the Turn these words began is under way, so they are not waiting. */
-function Outgoing({ message, target, begun = false, releasable, ownStop, halting, onWithdrawn }: {
+function Outgoing({ message, target, begun = false, releasable, ownStop, halting: stopSays, onWithdrawn }: {
   message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; halting: string | null; onWithdrawn: (message: OutgoingMessage) => void;
 }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
@@ -366,6 +370,7 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   const unsure = state === "unconfirmed" && message.error?.code === "DELIVERY_UNCONFIRMED";
   // A saved reason reads "CODE: words": the words are for the person.
   const why = !message.error ? "" : state === "waiting" ? waitReason(message.error.code, message.error.message, releasable, ownStop) : state === "refused" ? refusalWords(message.error) : "";
+  const halting = waitsForStop(message.error?.code, why) ? stopSays : null;
   // Queued when the service says why it waits, or when a moment has passed and nothing has begun on it: then it can be taken back.
   const unsaid = state === "waiting" && !message.error, waits = state === "waiting" && (!!message.error || !begun && late);
   const going = state === "sending" || unsaid && !waits;

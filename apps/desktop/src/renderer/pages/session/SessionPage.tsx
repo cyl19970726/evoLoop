@@ -18,6 +18,7 @@ import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
+import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
 import { WhoAnswers } from "./WhoAnswers";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
@@ -30,6 +31,8 @@ import { isWebFile } from "./opening";
 import { filePath } from "../scene/address";
 import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
+import { later } from "../../../shared/replied";
+import { useSeen } from "../../shell/side";
 import { useRoot } from "./useRoot";
 import { Undone } from "./Undone";
 
@@ -60,16 +63,25 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  // Open and in front, what it has said counts as seen: the reply on record, and the answers whose words are all here.
+  useSeen(session.id, session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
   const edited = useEdited(session, chat);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
-  const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
+  // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
+  const sides = useSides(!coming, chat.data ? working : null, right.open && right.wide), { narrow, front } = sides;
+  const opens = useOpensPreview({ session, chat, ready: read, showing: (narrow ? sides.aside : right.open) && tab === "preview", narrow, held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
   const { touched, chose, go } = opens;
   /** The person turns to a tab, by its own button or by what they pressed in the chat. */
-  const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); else if (to === "preview") go(); change({ ...more, tab: to }); }, [tab, touched, go, change]);
+  const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => {
+    if (to !== tab) touched(); else if (to === "preview") go();
+    // Widened again, the right side stands on what was picked.
+    if (narrow) front(true);
+    change({ ...narrow ? { open: true, ...right.open ? {} : { wide: false } } : {}, ...more, tab: to });
+  }, [tab, touched, go, change, narrow, front, right.open]);
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
@@ -109,7 +121,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const head = <>
     <PageHead title={session.title} back={back} long actions={<>
       {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
-      {!right.open && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
+      {!right.open && !narrow && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
         className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
         {opens.mark && <span aria-hidden="true" className="absolute right-1 top-1 size-[7px] rounded-full bg-running" />}</button>}
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
@@ -132,7 +144,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${besideScene(right.open, right.wide)}`}>
+      <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
           {opening}
@@ -140,7 +152,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" />
           </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} area={chatArea(sides)}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && tabsOf(session).includes("changes") && <div className="w-full"><Undone sessionId={session.sessionId} /></div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
@@ -152,9 +164,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
              // While it works nothing can be taken back or put back, and the directory is not looked at for this.
              notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
-      {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
+      {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

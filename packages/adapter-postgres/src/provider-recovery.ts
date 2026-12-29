@@ -106,8 +106,9 @@ export const selfOpeningGateSql = (now: string): string => `SELECT g.project_id,
             JOIN session_message_processing dp ON dp.project_id=d.project_id AND dp.message_id=d.cause_id AND dp.state='failed' AND dp.failure_category IN ${NEVER_BEGAN_SQL}
             WHERE d.project_id=g.project_id AND d.session_id=g.session_id AND d.actor_id='${PROVIDER_RECOVERY_ACTOR}' AND d.created_at > g.blocked_since - interval '1 hour'))
     UNION ALL
-    SELECT 'other_account',q.changed_at FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id
-      AND q.changed_at > ${now} - interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds' AND model_account(q.model)<>q.account
+    -- Changed while the Turn ran, it is known only once that one has failed.
+    SELECT 'other_account',GREATEST(q.changed_at,g.blocked_since) FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id
+      AND q.changed_at IS NOT NULL AND GREATEST(q.changed_at,g.blocked_since) > ${now} - interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds' AND model_account(q.model)<>q.account
   ) k
   WHERE g.phase='blocked' AND g.queue_id IS NULL AND g.claim_id IS NULL
     AND NOT EXISTS(SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id AND e.activation_state<>'active')
