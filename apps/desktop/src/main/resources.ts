@@ -84,9 +84,10 @@ export const canInterject = (able: DirectInputCapability): boolean | null =>
  * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
  */
 const askAgain = [300, 300, 1000, 2000, 4000];
-/** Null: busy for a moment, or not up yet. Any other answer than that it would begin one is a no. */
-const canStart = (able: DirectInputCapability): boolean | null =>
-  able.available && able.mode === "start" ? true : able.reasonCode === "SESSION_INPUT_BUSY" || able.reasonCode === "NATIVE_UNAVAILABLE" ? null : false;
+/** Busy for a moment, not up yet, or the engine's Thread was not read. After a change of model the service answers `NATIVE_ADMISSION_MISSING` once, and the next time that it can. */
+const notYet = new Set(["SESSION_INPUT_BUSY", "SESSION_BUSY", "NATIVE_UNAVAILABLE", "NATIVE_ADMISSION_MISSING", "NATIVE_ADMISSION_UNKNOWN"]);
+/** Null: this answer says neither. Any other than that it would begin one is a no. */
+const canStart = (able: DirectInputCapability): boolean | null => able.available && able.mode === "start" ? true : notYet.has(able.reasonCode) ? null : false;
 /** An answer that says neither is asked for a few more times, and no more until something happens: then it is `otherwise`. */
 const readAble = (says: (able: DirectInputCapability) => boolean | null, otherwise: (before: unknown) => { can: boolean | null }): Source["read"] => async (api, projectId, id, before) => {
   const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
@@ -188,7 +189,7 @@ export const sources: Record<ResourceName, Source> = {
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && (body.causeTaskId === undefined || body.halted === undefined) },
   // Asked while it is busy: what was known stays.
   interjectable: { read: readAble(canInterject, before => before as ResourceTypes["interjectable"] | undefined ?? { can: null }) },
-  startable: { read: readAble(canStart, () => ({ can: null })) },
+  startable: { read: readAble(canStart, () => ({ can: null })), partial: (body: ResourceTypes["startable"]) => body.can === null },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },

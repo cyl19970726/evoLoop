@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { recoveryHold } from "@evoloop/contracts/session-messages";
 import { requestHandler } from "../src/main/requests";
+import { sources } from "../src/main/resources";
 import { stopCard, stopState, type Facts, sayHint } from "../src/renderer/pages/agent/stop";
 import { cardOf } from "../src/renderer/pages/agent/StopCard";
 import { letGoSince, otherAccount } from "../src/renderer/pages/agent/account";
@@ -105,17 +106,34 @@ test("whether words would begin a Turn is the service's to say: a paused account
   const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
   const able = (reasonCode: string, more: object = {}) => ({ status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode, observedAt: new Date().toISOString(), ...more } });
   const ready = able("READY_TO_START", { available: true, mode: "start" });
-  let answer = ready, asked = 0, busyFirst = 0;
-  from.routes = (_method, path) => path !== `/sessions/${sessionId}/direct-input-capability` ? null : (asked += 1, busyFirst-- > 0 ? able("SESSION_INPUT_BUSY") : answer);
+  let answer = ready, asked = 0, first: string[] = [];
+  from.routes = (_method, path) => { if (path !== `/sessions/${sessionId}/direct-input-capability`) return null; asked += 1; const code = first.shift(); return code ? able(code) : answer; };
   const ref = { name: "startable", id: sessionId } as const, spaceId = await signedIn(app, from), read = see<ResourceTypes["startable"]>(app, spaceId, ref);
   await read.until(item => item.data?.can === true);
   const moved = () => from.emit({ kind: "session.state", sessionId, seatId: null, state: "idle" } as never);
   for (const [next, can] of [[able("PROVIDER_HELD"), false], [ready, true], [able("DIRECT_GRANT_MISSING"), false], [ready, true], [able("READY_TO_STEER", { available: true, mode: "steer" }), false], [ready, true]] as const) {
-    answer = next; busyFirst = 1; asked = 0; moved();
+    answer = next; first = ["SESSION_INPUT_BUSY"]; asked = 0; moved();
     await read.until(item => item.freshness === "current" && item.data?.can === can);
     assert.equal(asked, 2, "busy for a moment is asked again, a no is not");
   }
-  // Another Session spends the account and nothing is said of this one: looked at anew, it is asked again whatever is held here.
+  // Held, then given another model: the first answer is that the engine's Thread is not what it was, and only the next that it can.
+  answer = able("PROVIDER_HELD"); first = []; moved();
+  await read.until(item => item.freshness === "current" && item.data?.can === false);
+  const held = read.all.length;
+  answer = ready; first = ["NATIVE_ADMISSION_MISSING"]; moved();
+  await read.until(item => item.freshness === "current" && item.data?.can === true);
+  assert.deepEqual(read.all.slice(held).filter(item => item.freshness === "current" && item.data?.can !== true), [], "no is never said in between");
+  answer = able("DIRECT_GRANT_MISSING"); first = ["SESSION_BUSY", "NATIVE_ADMISSION_UNKNOWN"]; asked = 0; moved();
+  await read.until(item => item.freshness === "current" && item.data?.can === false);
+  assert.equal(asked, 3);
+  assert.deepEqual([null, false, true].map(can => sources.startable.partial!({ can } as never)), [true, false, false], "read with no answer, it is read again");
+  // Another Session spends the account and nothing is said of this one: the connection back after a break, or looked at anew, it is asked again whatever is held here.
+  answer = ready; moved();
+  await read.until(item => item.freshness === "current" && item.data?.can === true);
+  answer = able("PROVIDER_HELD"); from.drop();
+  await read.until(item => item.freshness === "current" && item.data?.can === false, "asked again once it is back");
+  answer = ready; moved();
+  await read.until(item => item.freshness === "current" && item.data?.can === true);
   read.leave();
   answer = able("PROVIDER_HELD"); asked = 0;
   const again = see<ResourceTypes["startable"]>(app, spaceId, ref);
