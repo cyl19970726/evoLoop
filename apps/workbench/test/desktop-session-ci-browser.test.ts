@@ -418,6 +418,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const parts = (page: any, role: "menuitem" | "menuitemradio") => page.getByRole(role).evaluateAll((items: HTMLElement[]) =>
     items.map(item => `${item.innerText.trim()}${item.getAttribute("aria-checked") === "true" || item.querySelector('[aria-label="已选"]') ? "*" : ""}`));
 
+  const goingOn = "带着要点新开一个";
   await t.test("in one's own session who answers can be changed, and says the new one only once the service has answered", async t => {
     const one = changeable();
     const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
@@ -427,7 +428,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await whoSays(page), "Claude Code 示例模型 中");
     await opener(page).click();
     // Those of the Session's own company, and the steps of the one in use.
-    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型", goingOn]);
     assert.deepEqual(await parts(page, "menuitemradio"), ["低", "中*", "高"]);
     await page.getByRole("menuitem", { name: "小模型" }).click();
     await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
@@ -441,13 +442,92 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
     await opener(page).click();
-    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*"]);
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*", goingOn]);
     assert.deepEqual(await parts(page, "menuitemradio"), ["低*", "中"]);
     await page.keyboard.press("Escape");
     // The next Turn has begun: the service says it answers now, and no more.
     await push(page, "resource:ownSessions", read([{ ...one as object, version: 3, model: { model: "s", name: "小模型", runtime: "claude" } }]));
     await page.getByText("下一轮起").waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 小模型 低");
+  });
+
+  // Another company is a new Session that goes on from this one (canvas board 103).
+  const replied = () => chatOf([words("q", "把导出改对"), { ...words("a", "改好了两处"), role: "assistant" }], [turn()]);
+  /** The service's side of making it: `window.refusal` in the place of the new one while it is set. */
+  const carrying = (page: any) => page.evaluate((made: unknown) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: any) => {
+      const reply = await request(name, input);
+      if (name !== "own.create") return reply;
+      return (window as any).refusal ?? { ok: true, value: { ...made as object, id: input.create.id } };
+    };
+  }, session(9, "接着核对口径", { model: { model: "n", name: "另一家的", runtime: "codex" }, effort: null, next: null }));
+  const goOn = async (page: any) => { await opener(page).click(); await page.getByRole("menuitem", { name: goingOn }).click(); };
+  const goneOn = (page: any) => page.getByRole("heading", { name: "接着核对口径" }).waitFor({ timeout: 5_000 });
+
+  await t.test("another company takes a new Session that goes on from this one: one press, into it, with the points and what was not sent", async t => {
+    const one = changeable() as any;
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(one) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    await page.getByRole("textbox", { name: "给它发消息" }).fill("这句还没发");
+    await opener(page).click();
+    await page.getByRole("menu").getByText("换到 Codex 要新开一个会话").waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await goOn(page);
+    await goneOn(page);
+    const [{ create }] = await sent("own.create");
+    assert.deepEqual({ ...create, operationId: 0, id: 0, messageId: 0 }, { operationId: 0, id: 0, messageId: 0, mode: "branch_new", repositoryId: "r", model: "n", continues: one.id,
+      text: "接着“核对口径”这个会话做。\n\n我在那边说的第一句：\n把导出改对\n\n那边最后一次回话：\n改好了两处\n\n代码从那边现在的样子起，没提交的也在。\n\n先看明白，说一下你打算怎么接着做，我说了再动手。" });
+    await page.waitForFunction(() => (document.querySelector("textarea[data-composer]") as HTMLTextAreaElement | null)?.value === "这句还没发", undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+  });
+
+  await t.test("where it cannot be opened the reason is written there and nothing is lost; pressed again after no answer it asks for the same one", async t => {
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("这句还没发");
+    const refuse = (value: unknown) => page.evaluate((given: unknown) => { (window as any).refusal = given; }, value);
+    const stays = async (why: string) => {
+      await page.getByRole("alert").filter({ hasText: why }).waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("heading", { name: "核对口径" }).count(), 1);
+      assert.equal(await box.inputValue(), "这句还没发");
+    };
+    await refuse({ ok: false, error: { code: "OWN_SESSION_CONTINUED_BUSY", message: "它正跑着一轮。等它这一轮完，或者先停下。" } });
+    await goOn(page);
+    await stays("它正跑着一轮。等它这一轮完，或者先停下。");
+    await refuse({ ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await goOn(page);
+    await stays("没收到回话。再按一次，不会建出两个。");
+    await refuse(null);
+    await goOn(page);
+    await goneOn(page);
+    const [first, second, third] = (await sent("own.create")).map((item: any) => item.create);
+    assert.notEqual(first.id, second.id);
+    assert.deepEqual(third, second);
+  });
+
+  await t.test("no new one is offered without another company's model or without code; one the engine cannot change over to is offered one", async t => {
+    const oneCompany = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium"], defaultEffort: "medium" },
+      { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low"], defaultEffort: "low" }]);
+    for (const [one, models] of [[changeable(), oneCompany], [changeable({ repository: null, mode: "talk", branch: null }), both]] as const) {
+      const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
+      await enter(page, "核对口径");
+      await opener(page).click();
+      assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    }
+    const why = "没换成：引擎要先让旧型号整理前面的话，旧型号没额度了";
+    const stuck = changeable({ modelProblem: why, modelRefused: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: "low", code: "OWN_SESSION_OLD_MODEL_SPENT" } }) as any;
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(stuck, oneCompany) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    await page.getByText(why).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: goingOn }).click();
+    await goneOn(page);
+    const [{ create }] = await sent("own.create");
+    assert.deepEqual([create.model, create.effort, create.continues], ["s", "low", stuck.id]);
   });
 
   await t.test("who answers keeps inside the box however narrow it is, and lies over none of its buttons", async t => {

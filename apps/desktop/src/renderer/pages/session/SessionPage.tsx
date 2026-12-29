@@ -19,6 +19,7 @@ import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { WhoAnswers } from "./WhoAnswers";
+import { points } from "./points";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
@@ -35,7 +36,7 @@ import { useSeen } from "../../shell/side";
 import { useRoot } from "./useRoot";
 import { Undone } from "./Undone";
 
-interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
+interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
   const list = useResource("ownSessions");
@@ -49,7 +50,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   );
 }
 
-function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { session: OwnSession }) {
+function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: Props & { session: OwnSession }) {
   const { id: spaceId } = useSpace(), link = useLink(), me = useResource("me").data;
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
@@ -152,7 +153,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} />,
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
+            words={() => points(session.title, chat.data?.segments ?? [], chat.data?.older === "end")} />,
              // While it works nothing can be taken back or put back, and the directory is not looked at for this.
              notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
