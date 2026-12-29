@@ -75,6 +75,8 @@ test("the machine was started again in the middle of a Turn: only what is at wor
   const number = join(directory(t, "left-number-"), "pid"), pid = async () => eventually(async () => existsSync(number) ? Number(readFileSync(number, "utf8")) : 0, found => found > 0);
   const alone = directory(t, "left-machine-"), command = loose(t, "exec sleep 60", alone);
   assert.deepEqual(await groups(alone), [[command]]);
+  // Nor when the way up from the service is not whole, as when one on it ends while the list is made.
+  assert.deepEqual(await groups(alone, 2 ** 30), [[command]]);
   // On Linux what lost its parent may be taken in by a user's own systemd, and hangs on that then.
   const under = directory(t, "left-systemd-"); loose(t, `exec -a systemd /bin/bash -c 'sleep 60 & echo $! > "${number}"; wait'`, under); const taken = await pid();
   assert.deepEqual(await groups(under), [[taken]]); rmSync(number);
