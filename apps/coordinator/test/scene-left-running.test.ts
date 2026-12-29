@@ -75,7 +75,8 @@ test("a Session without a repository: what a step began is the agent's, and not 
   const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.port, one.owners]);
   const step = (id: string, running: boolean) => w.state.scene.onStep(projectId, talk, { id, turnId: "turn", kind: "tool", running, durationMs: null });
   assert.deepEqual(await look(), [], "it never had a Turn");
-  turn.now = { from: Date.now() - 60_000, to: null };
+  // The system tells when a process began by the second: this service did well before.
+  (w.state.scene as unknown as { since: number }).since = Date.now() - 5_000; turn.now = { from: Date.now() - 60_000, to: null };
   const theirs = loose(t, "exec sleep 60", dir); await wait(300);
   assert.deepEqual(await look(), [], "the Turn went on, but no step of the agent's");
   process.kill(theirs, "SIGKILL"); await wait(2_500);
@@ -128,4 +129,15 @@ test("a Session without a repository, after a restart: the Turn that was cut off
   // Nothing of it is left: that is known although nobody ever wrote down that the Turn ended.
   process.kill(found[0]!.pid, "SIGKILL"); await wait(200);
   assert.deepEqual(await w.state.scene.leftRunning(projectId, talk), []);
+});
+
+for (const place of ["in a worktree", "without a repository"] as const) test(`${place}: what a command of a helper began is the agent's, though no step of the Session's ran; one just cut off may not show yet`, async t => {
+  const talk = randomUUID(), dir = directory(t, "left-helper-"), w = await world(t, undefined, place === "without a repository" ? { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => null } : {});
+  if (place === "without a repository") w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
+  const id = place === "without a repository" ? talk : own, cwd = place === "without a repository" ? dir : w.wt;
+  const names = async (helpers: Array<[number, number | null]>) => (await w.state.scene.leftRunning(projectId, id, helpers)).map(one => one.name), from = Date.now() - 100;
+  await assert.rejects(names([[from, from + 2_000]]), /cut off just now/);
+  loose(t, "exec sleep 60", cwd); await wait(200);
+  assert.deepEqual(await names([]), [], "the owner's, for all that is known"); assert.deepEqual(await names([[from - 9_000, from - 5_000]]), []);
+  assert.deepEqual(await names([[from, null]]), ["sleep"]); assert.deepEqual(await names([[from, from + 2_000]]), ["sleep"]);
 });
