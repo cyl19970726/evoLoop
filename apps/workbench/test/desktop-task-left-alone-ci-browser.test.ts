@@ -75,8 +75,12 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   // Linked for three more days with nothing read again, the wait has grown; when the link goes it stays as it then was.
   await push(page, "link", { state: "online", chat: false });
   await page.clock.fastForward(72 * 3_600_000);
+  // The record of the day is read again when the day turns; without it the page does not say that nobody is at anything.
+  const day = await page.evaluate(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" }));
+  await push(page, "resource:teamDay", read({ day, zone: "Asia/Shanghai", turns: [], said: [], owners: {}, after: { task: null, message: null }, whole: true }));
   await page.waitForTimeout(200);
   const grown = await says();
+  assert.doesNotMatch(grown, /13 天/);
   const heard = await page.evaluate(() => new Date().toISOString());
   await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
   await page.clock.fastForward(72 * 3_600_000);
