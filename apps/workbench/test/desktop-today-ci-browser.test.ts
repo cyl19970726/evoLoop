@@ -1026,6 +1026,18 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
   for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件", "返工 0 件"]) await page.getByRole("region", { name, exact: true }).waitFor({ timeout: 5_000 });
   assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天[\s\S]*订单导出成表格/);
+
+  // With no link what was read stands on both pages: no wait grows by this computer's clock, and nothing more comes to be left alone.
+  await push(page, "link", { state: "offline", chat: false });
+  await page.clock.fastForward("96:00:00");
+  await page.waitForTimeout(200);
+  for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件"]) assert.equal(await page.getByRole("region", { name, exact: true }).count(), 1, name);
+  assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天/);
+  await toToday(page);
+  assert.match(await fold.innerText(), /放着没动\s*3 件，最久 13 天/);
+  if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
+  assert.match((await rest.getByRole("listitem").first().innerText()).replace(/\s+/g, " "), /订单导出成表格 .*13 天/);
+  assert.match(await region("等别人").getByRole("listitem").innerText(), /首页换成冬天的花\s*等独立体验试[\s\S]*1 天/);
 });
 
 test("today: what somebody is at, or a card asks the person about, is not left alone; what stands under a pile's name is what 目标与任务 has there", { skip, timeout: 120_000 }, async t => {

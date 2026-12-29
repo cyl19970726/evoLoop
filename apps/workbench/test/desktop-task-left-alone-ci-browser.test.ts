@@ -63,4 +63,12 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   await push(page, "resource:openWork", listed(ago(13)));
   await alone.getByRole("button", { name: "独立体验" }).click();
   await page.getByRole("textbox", { name: "给独立体验发消息" }).waitFor({ timeout: 5_000 });
+
+  // With no link what was read stands: the wait does not grow by this computer's clock.
+  await kit.toTask(page);
+  await alone.waitFor({ timeout: 5_000 });
+  await push(page, "link", { state: "offline", chat: false });
+  await page.clock.fastForward("72:00:00");
+  await page.waitForTimeout(200);
+  assert.equal(await says(), "等独立体验试，13 天了 下一步：独立体验照下面 3 条试一遍，都过了就上线");
 });

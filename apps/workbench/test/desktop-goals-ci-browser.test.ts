@@ -181,3 +181,24 @@ test("走到哪 before there is a goal: one is asked for from 统筹, and its an
   const { target, content } = (await sent("chat.send")).at(-1);
   assert.deepEqual([target, content], [{ sessionKey: lead.chat.sessionKey }, "客人问一句，10 分钟内有人回"]);
 });
+
+test("画布 in the smallest window: all three columns are in sight", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const { page } = await open(t, dist, { chat: chat(), resources: scene(goalMap()) });
+  for (const width of [760, 800]) {
+    await page.setViewportSize({ width, height: 640 });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    await stood(page); await page.waitForTimeout(600);
+    const canvas = (await page.getByRole("application").boundingBox())!;
+    const columns = [page.getByRole("button", { name: "看这个目标：网上点单每天都走得通" }), page.getByText("停在哪", { exact: true })];
+    for (const column of columns) {
+      const box = (await column.boundingBox())!;
+      assert.ok(box.x >= canvas.x - 1 && box.x + box.width <= canvas.x + canvas.width + 1, `${width}: ${JSON.stringify([canvas, box])}`);
+    }
+    for (const card of await page.getByRole("application").getByRole("region").filter({ has: page.getByRole("heading") }).all()) {
+      const box = (await card.boundingBox())!;
+      assert.ok(box.x + box.width <= canvas.x + canvas.width + 1, `${width}: a card of 停在哪 is cut ${JSON.stringify([canvas, box])}`);
+    }
+  }
+});

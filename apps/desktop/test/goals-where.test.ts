@@ -82,6 +82,26 @@ describe("the whole in a window of its shape", () => {
   });
 });
 
+describe("the whole in a window narrower than the board's columns", () => {
+  // 760 and 800 wide, less the sidebar and the room around the canvas; and the widths up to where the board's own columns fit.
+  const widths = [496, 536, 640, 700];
+  it("keeps all three columns in sight, side by side", () => {
+    for (const width of widths) {
+      const drawn = overviewFor(map, all, width / 560, width), goals = drawn.rows[0]!.card, frame = drawn.frame;
+      assert.ok(drawn.bounds.w * leastWhole <= width, `${width}: the whole is ${drawn.bounds.w} wide`);
+      assert.ok(goals.x + goals.w < frame.x, `${width}: the goals lie over the Tasks`);
+      // Where a place says its name, how long the longest has stood, and how many.
+      for (const { box } of drawn.places) assert.ok(box.x > frame.x + frame.w && box.x + box.w <= drawn.bounds.w && box.w >= 200, `${width}: ${box.x} ${box.w}`);
+      for (const row of drawn.rows) for (const { x } of row.squares) assert.ok(x >= row.tasksBox.x && x + 17 <= row.tasksBox.x + row.tasksBox.w, `${width}: a square out of its row`);
+      assert.equal(drawn.rows.reduce((sum, row) => sum + row.squares.length, 0), 300);
+    }
+  });
+  it("gives a goal's card a second line where its title no longer fits on one", () => {
+    const one = { ...map, tasks: [], goals: [{ ...map.goals[0]!, outcome: "网上点单每天都走得通一遍" }] };
+    assert.ok(overviewFor(one, all, .9, 496).rows[0]!.card.h > overviewFor(one, all, 2, 2000).rows[0]!.card.h);
+  });
+});
+
 describe("coming back to a drawing that changed", () => {
   const size = { w: 1192, h: 852 }, room = { top: 24, right: 350, bottom: 68, left: 24 }, scale = .85, shape = (size.w - 16) / (size.h - 76);
   /** The view with this card at a place where it can be read beside the card of the Task. */

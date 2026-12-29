@@ -596,6 +596,36 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
+  await t.test("pressed again from where it came, the one carried over is opened and none is made; once it is over another is", async t => {
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
+    await carrying(page);
+    const again = async () => {
+      await enter(page, "核对口径");
+      await page.getByRole("heading", { name: "接着核对口径" }).waitFor({ state: "detached", timeout: 5_000 });
+      await carryOn(page);
+      await goneOn(page);
+    };
+    const stands = (state: string) => page.evaluate((to: string) => { (window as any).there = to; }, state);
+    const creates = async () => (await sent("own.create")).map((item: any) => item.create);
+    await enter(page, "核对口径");
+    await carryOn(page);
+    await goneOn(page);
+    // Being made, open, or put aside and not over: that is the one.
+    for (const there of ["preparing", "open", "kept"]) {
+      await stands(there);
+      await again();
+      assert.equal((await creates()).length, 1, there);
+    }
+    assert.equal((await sent("own.find")).at(-1).id, (await creates())[0].id);
+    // Over, or never built after it was gone into: another is asked for, under numbers of its own.
+    for (const [n, there] of [[2, "ended"], [3, "failed"]] as const) {
+      await stands(there);
+      await again();
+      assert.equal((await creates()).length, n, there);
+    }
+    assert.equal(new Set((await creates()).map((create: any) => create.id)).size, 3);
+  });
+
   await t.test("no new one is offered without another company's model or without code; one the engine cannot change over to is offered one", async t => {
     const oneCompany = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium"], defaultEffort: "medium" },
       { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low"], defaultEffort: "low" }]);
@@ -1098,6 +1128,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }, long);
     await page.keyboard.press("Meta+n");
     const model = page.getByRole("button", { name: /^模型：/ }), how = page.getByRole("button", { name: /^怎么开：/ }), send = page.getByRole("button", { name: "发送" });
+    const repository = page.getByRole("button", { name: /^仓库：/ });
     const clear = async (said: string) => {
       for (const width of [760, 800, 920]) {
         await page.setViewportSize({ width, height: 560 });
@@ -1106,7 +1137,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
           return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).map(part => part.textContent);
         });
         assert.deepEqual(spilled, [], `${said} at ${width} out of the button of the model`);
-        const [before, own, after] = [(await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
+        const [left, before, own, after] = [(await repository.boundingBox())!, (await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
+        const stuck = await repository.evaluate((button: HTMLElement) => {
+          const edge = button.getBoundingClientRect();
+          return [...button.querySelectorAll<SVGElement>("svg")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).length;
+        });
+        assert.equal(stuck, 0, `${said} at ${width} out of the button of the repository`);
+        assert.ok(left.x + left.width <= before.x + 0.5, `${said} at ${width} the repository lies over 怎么开`);
         assert.ok(before.x + before.width <= own.x + 0.5 && own.x + own.width <= after.x + 0.5, `${said} at ${width} the buttons lie over one another`);
         assert.ok((await model.getByText("示例模型", { exact: true }).boundingBox())!.width >= 30, `${said} at ${width} the name of the model is squeezed out`);
       }
@@ -1118,6 +1155,28 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("menuitem", { name: /fix\/the-line/ }).press("Enter");
     await page.getByRole("button", { name: `怎么开：接着 ${long} 改` }).waitFor({ timeout: 5_000 });
     await clear("a long branch");
+  });
+
+  await t.test("with a long model and a long repository in a small window, 怎么开 keeps its words and the repository gives way to its icon", async t => {
+    const name = "the-shop-front-and-everything-behind-the-counter", wordy = "名字特别长的示例型号 Max 长上下文预览版";
+    const stepped = read({ ...offered([{ id: "r", name, defaultBranch: "main" }]).data, models: [
+      { model: "m", name: wordy, runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "high" }] });
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...starting, "resource:ownOptions": stepped } });
+    await page.keyboard.press("Meta+n");
+    const repository = page.getByRole("button", { name: `仓库：${name}` }), how = page.getByRole("button", { name: /^怎么开：/ });
+    const model = page.getByRole("button", { name: /^模型：/ }), send = page.getByRole("button", { name: "发送" });
+    await model.waitFor({ timeout: 5_000 });
+    for (const width of [760, 800]) {
+      await page.setViewportSize({ width, height: 560 });
+      const [first, second, third, last] = [(await repository.boundingBox())!, (await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
+      assert.ok(await how.getByText("另开一份代码改").evaluate((part: HTMLElement) => part.scrollWidth <= part.clientWidth), `at ${width} the words of 怎么开 are cut`);
+      assert.ok(first.width <= 48, `at ${width} the repository is ${first.width} wide`);
+      assert.ok(first.x + first.width <= second.x + 0.5 && second.x + second.width <= third.x + 0.5 && third.x + third.width <= last.x + 0.5, `at ${width} the buttons lie over one another`);
+      assert.ok((await model.getByText(wordy, { exact: true }).boundingBox())!.width >= 30, `at ${width} the name of the model is squeezed out`);
+    }
+    // Where there is room the repository says its name again.
+    await page.setViewportSize({ width: 1280, height: 640 });
+    assert.ok((await repository.boundingBox())!.width > 100);
   });
 
   await t.test("a service that lists no steps gets none drawn and none sent", async t => {
