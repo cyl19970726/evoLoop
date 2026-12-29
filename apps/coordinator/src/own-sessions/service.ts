@@ -34,8 +34,8 @@ export interface OwnSessionConfigured {
   messages: boolean; inputs: boolean;
 }
 /** What other parts of the service add; each is left out where this instance has not got it. */
-/** `owners`: it may as well be the owner's. `helpers`: a helper began it, and not the Session itself (`SceneService.leftRunning`). */
-type Left = LeftRunning & { owners: boolean; helpers?: boolean };
+/** `owners`: it may as well be the owner's (`SceneService.leftRunning`). */
+type Left = LeftRunning & { owners: boolean };
 export interface OwnSessionHooks {
   closeTerminals?(projectId: string, sessionId: string, why: "session_ended" | "kept"): Promise<void>;
   openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
@@ -49,6 +49,8 @@ export interface OwnSessionHooks {
   announce?(projectId: string, sessionId: string): Promise<void>;
   /** What the Session's commands left running in its directory; throws while that cannot be told. */
   leftRunning?(projectId: string, sessionId: string): Promise<Left[]>;
+  /** Of it, what surely a helper began, with a command from before then; throws while that cannot be told. */
+  leftByHelpers?(projectId: string, sessionId: string, before: number): Promise<LeftRunning[]>;
   /** Told when some of them were stopped after a stop. */
   commandsStopped?(projectId: string, sessionId: string): void;
   /** Told of a new worktree; never awaited. */
@@ -574,8 +576,21 @@ export class OwnSessionService {
     return this.get(principal, projectId, id);
   }
   private async rest(projectId: string, sessionId: string): Promise<void> {
-    try { if ((await this.stopLeft(projectId, sessionId, "helpers")).stopped) this.deps.hooks?.commandsStopped?.(projectId, sessionId); }
-    catch (error) { console.warn(`The helpers of a Session could not be stopped: ${said(error)}`); }
+    const { stopHelpers, leftByHelpers, commandsStopped } = this.deps.hooks ?? {};
+    try {
+      // One that sees its command stopped runs it again: none is touched before they have stopped.
+      if (!await stopHelpers?.(projectId, sessionId, true)) return;
+      // A Turn that runs meanwhile may open others: those, and what they begin, are left alone.
+      const at = Date.now(); let stopped = false;
+      while (Date.now() - at <= COMMAND_STOP_MS && !this.halt.signal.aborted) {
+        const left = await leftByHelpers?.(projectId, sessionId, at).catch(() => null) ?? null;
+        if (left && !left.length) break;
+        // What could not be told halfway is looked at again.
+        if (left) { const kept = await stopCommands(left).catch(() => null); if (!kept || kept.length < left.length) stopped = true; }
+        await delay(200);
+      }
+      if (stopped) commandsStopped?.(projectId, sessionId);
+    } catch (error) { console.warn(`The helpers of a Session could not be stopped: ${said(error)}`); }
     // Whatever became of it, what was said meanwhile goes now.
     finally { this.resting.delete(sessionId); this.deps.nudge(); }
   }
@@ -736,24 +751,23 @@ export class OwnSessionService {
    * Stops the commands the agent left; with `everything` also services on a port and what may be the owner's. `ready`: which of them may be stopped already, out of
    * everything that was seen. Says whether any was stopped, and what is left when the time is up: null when that cannot be told. Its helpers go first:
    * one that sees its command stopped runs it again. `helpers`: one is still at work, and no command was touched since. What is no command, though it was
-   * seen as one (`stopCommands`), counts as what cannot be told. With "helpers" nothing but the helpers, asked once, and what they left.
+   * seen as one (`stopCommands`), counts as what cannot be told.
    */
-  private async stopLeft(projectId: string, sessionId: string, everything: boolean | "helpers", within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null; helpers: boolean }> {
+  private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null; helpers: boolean }> {
     const look = this.deps.hooks?.leftRunning ?? (async () => []), rest = this.deps.hooks?.stopHelpers ?? (async () => true);
-    const theirs = everything === "helpers"; let stopped = false, counted = false, wrong = false;
+    let stopped = false, counted = false, wrong = false;
     for (let since = Date.now(); ;) {
-      const rested = theirs && counted || await rest(projectId, sessionId, theirs).catch(() => null);
-      if (theirs && !rested) return { stopped, left: null, helpers: rested === false };
+      const rested = await rest(projectId, sessionId).catch(() => null);
       // The commands have their whole time from when no helper is at work.
       if (rested && !counted) { counted = true; since = Date.now(); }
-      const helpers = rested === false, seen = !rested ? null : await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything === true || one.port === null && !one.owners && (!theirs || one.helpers)), may = seen && ready?.(seen);
-      if (!theirs && left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
+      const helpers = rested === false, seen = !rested ? null : await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
+      if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
       if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left: left?.length && wrong ? null : left, helpers };
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         // What could not be told halfway is looked at again.
         const kept = await stopCommands(now).catch(() => null); if (kept) wrong = kept.length > 0;
-        if (!kept || kept.length < now.length) { stopped = true; if (!theirs) this.gone.set(sessionId, false); }
+        if (!kept || kept.length < now.length) { stopped = true; this.gone.set(sessionId, false); }
       }
       await delay(200);
     }

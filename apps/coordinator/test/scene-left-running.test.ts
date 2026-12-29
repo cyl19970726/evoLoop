@@ -160,18 +160,49 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   loose(t, "exec sleep 60", cwd); await wait(200);
   assert.deepEqual(await names([]), [], "the owner's, for all that is known"); assert.deepEqual(await names([[from - 9_000, from - 5_000]]), []);
   assert.deepEqual(await names([[from, null]]), ["sleep"]); assert.deepEqual(await names([[from, from + 2_000]]), ["sleep"]);
-  // Whether it was a helper that began it, or whether it may as well have been the Session itself.
-  const whose = async () => (await w.state.scene.leftRunning(projectId, id)).map(one => one.helpers); assert.deepEqual(await whose(), [true]);
   // While the Session waits for its helpers it begins nothing itself; on record it is a step all the same.
   const waits = (running: boolean) => id === own ? w.report("turn", "wait", "tool", running ? "running" : "completed", null, "collabAgentToolCall")
     : w.state.scene.onStep(projectId, id, { id: "wait", turnId: "turn", kind: "tool", running, durationMs: null, helpers: true });
-  waits(true); loose(t, "exec sleep 62", cwd); await wait(200); waits(false); assert.deepEqual(await whose(), [true, true]);
-  const kept = w.state.scene; kept.followHelpers(async () => []); assert.equal((await kept.leftRunning(projectId, id)).length >= 1, true); kept.followHelpers(async () => [[from, null]]);
-  if (place === "in a worktree") await w.turn(turnId => w.command(turnId, async () => { loose(t, "exec sleep 61", cwd); await wait(100); }), "startConversationTurn", randomUUID(), true);
-  else { w.state.scene.onStep(projectId, talk, { id: "a", turnId: "turn", kind: "tool", running: true, durationMs: null }); loose(t, "exec sleep 61", dir); await wait(200); }
-  w.state.scene.followHelpers(async () => [[from, null]]); assert.ok((await whose()).includes(false), "begun while both ran a command: not surely a helper's");
-  w.state.scene.followHelpers(async () => []); assert.ok((await whose()).every(one => !one));
+  waits(true); loose(t, "exec sleep 62", cwd); await wait(200); waits(false); assert.deepEqual((await names([])).filter(name => name !== "sleep"), []); assert.ok((await names([])).length);
 });
+
+// Side by side: most of it is waiting.
+test("only what surely a helper began, with a command from before, is stopped with the helpers", { concurrency: 2 }, t => Promise.all((["in a worktree", "without a repository"] as const).map(place => t.test(place, async t => {
+  const talk = randomUUID(), dir = directory(t, "left-by-helper-"), alone = place === "without a repository", w = await world(t, undefined, alone ? { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => null } : {});
+  if (alone) w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
+  const id = alone ? talk : own, cwd = alone ? dir : w.wt, scene = w.state.scene, ran: Array<[number, number | null]> = []; scene.followHelpers(async () => ran);
+  type Say = (step: string, running: boolean, helpers?: boolean) => void;
+  const whole = async (work: (say: Say) => Promise<void>) => { const as = (turnId: string): Say => (step, running, helpers = false) => scene.onStep(projectId, id, { id: `${turnId} ${step}`, turnId, kind: "tool", running, durationMs: null, helpers });
+    if (!alone) return void await w.turn(turnId => work(as(turnId)), "startConversationTurn", randomUUID(), true);
+    const turnId = randomUUID(); await work(as(turnId)); scene.onTurn(projectId, id, turnId, false); };
+  // Each begins clear of the others: when is told to the second, and may be told a second late.
+  const clear = () => wait(2_100), theirs = async (before: number) => (await scene.leftByHelpers(projectId, id, before)).map(one => one.pid).sort((a, b) => begun.indexOf(a) - begun.indexOf(b));
+  const begun: number[] = [], begin = (script: string) => { const pid = loose(t, script, cwd); begun.push(pid); return pid; };
+  let waited = 0, itself = 0, lateToo = 0, at = 0;
+  await whole(async say => {
+    say("spawn", true, true); say("spawn", false, true); await clear();
+    // While the Session waits for its helpers it begins nothing itself.
+    say("wait", true, true); ran.push([Date.now(), null]); waited = begin("exec sleep 60"); at = Date.now();
+    await assert.rejects(theirs(at), /a helper was stopped just now/, "whose it is may not be told yet"); await clear();
+    assert.deepEqual(await theirs(at), [waited]); say("wait", false, true);
+  });
+  // The records of a Turn do not say which of its steps were such: they are read once somebody looks, and here nobody has.
+  await clear();
+  await whole(async say => {
+    // Told late, as on a machine that is busy: the process is a second older than its step.
+    for (const until = Math.ceil(Date.now() / 1_000) * 1_000 + 800; Date.now() < until;) await wait(5);
+    itself = begin("exec sleep 61"); await wait(600); say("command", true); await wait(100); say("command", false);
+    assert.deepEqual(await theirs(Date.now()), [waited], "its own goes on, though a helper ran a command then too"); await clear();
+    // The helpers have stopped by now, and another is opened.
+    at = Date.now(); ran[0]![1] = at + 2_000; await wait(300); ran.push([Date.now(), null]); lateToo = begin("exec sleep 62"); await clear();
+    assert.deepEqual(await theirs(at), [waited], "what another one began since goes on"); assert.deepEqual(await theirs(Date.now()), [waited, lateToo], "but not once that one was stopped as well");
+  });
+  await clear(); ran.push([Date.now(), null]); const service = begin(`exec '${process.execPath}' -e "${server}"`); await clear();
+  assert.deepEqual(await theirs(Date.now()), [waited, lateToo], "a service on a port goes on");
+  // One that was only just begun when its helper was stopped may not show yet, whatever else runs.
+  process.kill(waited, "SIGKILL"); await wait(200); assert.deepEqual(await theirs(at), []); ran[0]![1] = Date.now() + 1_000; await assert.rejects(theirs(at), /a helper was stopped just now/); await wait(1_100); assert.deepEqual(await theirs(at), []);
+  for (const pid of [itself, lateToo, service]) process.kill(pid, 0);
+}))));
 
 test("while a helper is at work there is no undo and no taking back; nor while a command one left still runs", async t => {
   const w = await world(t), helpers = { ran: [] as Array<[number, number | null]>, atWork: false }, told: string[][] = [];

@@ -13,15 +13,14 @@ const helped = async ({ id }: Session, there: boolean) => until(there ? "its hel
 test("a helper at work after the Turn is said, and there is no undo; stopped by itself it takes its command with it, and the Session's own Turn and commands go on", async () => {
   const background = command("exec sleep 600"), session = await open("留个命令"), left = await background.nth(1); await over(session.id);
   assert.ok(!("helpersAtWork" in await ok(`/own-sessions/${session.id}`)));
-  // Told apart by when each began, to the second.
   await wait(2_100); const its = command("exec sleep 600"); await say(session, "放个帮手"); const first = await its.nth(1);
   await helped(session, true); const list = await ok("/own-sessions"); assert.equal((list.items ?? list).find((one: { id: string }) => one.id === session.id).helpersAtWork, true);
   assert.equal((await ok(`/sessions/${session.sessionId}/scene/changes`)).undo.reason, "它开的帮手还在干");
-  // What is said now goes straight to it.
-  await wait(1_100); const own = command("exec sleep 600"), words = await say(session, "跑脚本"), running = await own.nth(1);
+  // What is said now goes straight to it. Its command begins clear of the helper's: when is told to the second, and may be told a second late.
+  await wait(2_100); const own = command("exec sleep 600"), words = await say(session, "跑脚本"), running = await own.nth(1);
   assert.equal(await waitOf(words), null); assert.equal((await ok(`/own-sessions/${session.id}`)).helpersAtWork, true);
   const before = await told(session), stop = (body: object = { operationId: randomUUID() }) => mine(`/own-sessions/${session.id}/stop-helpers`, body);
-  assert.equal((await stop({ operationId: randomUUID(), everything: true })).status, 400); assert.equal((await stranger(`/own-sessions/${session.id}/stop-helpers`, { operationId: randomUUID() })).status, 404);
+  const wrong = await stop({ operationId: randomUUID(), everything: true }); assert.deepEqual([wrong.status, wrong.body.code], [409, "INVALID_REQUEST"]); assert.equal((await stranger(`/own-sessions/${session.id}/stop-helpers`, { operationId: randomUUID() })).status, 404);
   const answer = await stop(); assert.equal(answer.status, 200);
   await until("its helper has stopped", () => ok(`/own-sessions/${session.id}`), view => !("helpersAtWork" in view));
   await until("the helper's command is gone", async () => alive(first), there => !there);

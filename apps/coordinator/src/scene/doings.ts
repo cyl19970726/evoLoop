@@ -8,7 +8,7 @@ const EARLY_MS = 250, LATE_MS = 50;
 const TOGETHER_MS = 1_000;
 /** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
 const SHOWS_MS = 2_000;
-interface Span { id: string; from: number; to: number | null; helpers?: boolean }
+interface Span { id: string; from: number; to: number | null }
 /** Steps kept in memory; and at most of the older ones, when for long it could not be told what they left running. */
 const KEPT_STEPS = 500, MOST_STEPS = 10_000;
 /** What was told of one Turn: its steps, and the files the engine changed itself, with when. */
@@ -29,6 +29,9 @@ export class Doings {
   private steps: Span[] = [];
   /** Those before them, until it was looked at what they left running (`looked`). */
   private older: Span[] = [];
+  /** Those that may have begun a command themselves, all that were told here; of what began up to `unheard` that is not known. No record says it. */
+  private own: Span[] = [];
+  private unheard = Date.now();
   constructor(private readonly worktree: string) {}
 
   private in(turnId: string): Told {
@@ -58,8 +61,12 @@ export class Doings {
   within(from: number, to: number, steps = this.steps): boolean { return steps.some(step => to >= step.from && from <= (step.to ?? Date.now())); }
   /** Also by one of those older ones. */
   ever(from: number, to: number): boolean { return this.within(from, to) || this.within(from, to, this.older); }
-  /** The same by a step that may have begun a command itself. */
-  itself(from: number, to: number): boolean { return this.within(from, to, [...this.older, ...this.steps].filter(step => !step.helpers)); }
+  /** Whether it may have been the Session itself that began it, as far as was told by now. */
+  itself(from: number, to: number): boolean { return from <= this.unheard || this.within(from, to, this.own); }
+  private add(step: Span, helpers: boolean | undefined): void {
+    this.steps.push(step); if (helpers) return;
+    this.own.push(step); if (this.own.length > MOST_STEPS) this.unheard = Math.max(this.unheard, this.own.shift()!.to ?? Date.now());
+  }
   step({ id, turnId, kind, running, durationMs, at, helpers }: Step): void {
     const told = this.in(turnId), first = !told.known.has(id); told.known.add(id);
     // The model goes on: what still runs was left in the background, and what it does from here on is not a step any more.
@@ -67,10 +74,10 @@ export class Doings {
     if (kind === "words") return;
     // Told after its Turn was over.
     const over = turnId !== this.turnId || this.over === turnId;
-    if (first && running) { told.lastBegin = at; told.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: over ? at + SHOWS_MS : null, ...helpers ? { helpers } : {} }); if (over) this.cutAt = at; }
+    if (first && running) { told.lastBegin = at; told.spans.push({ id, from: at, to: null }); this.add({ id, from: at, to: over ? at + SHOWS_MS : null }, helpers); if (over) this.cutAt = at; }
     if (!running) {
       const span = told.spans.find(item => item.id === id), from = durationMs === null ? at : at - durationMs;
-      const step = this.steps.findLast(item => item.id === id); if (step) { step.from = Math.min(step.from, from); step.to ??= at; } else this.steps.push({ id, from, to: at, ...helpers ? { helpers } : {} });
+      const step = this.steps.findLast(item => item.id === id); if (step) { step.from = Math.min(step.from, from); step.to ??= at; } else this.add({ id, from, to: at }, helpers);
       if (!span) told.spans.push({ id, from, to: at });
       // Told late that it began. One that went to the background keeps the end it was given.
       else if (span.to === null) { span.from = Math.min(span.from, from); span.to = at; }

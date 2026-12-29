@@ -15,14 +15,14 @@ import { tools } from "../src/scene/processes.js";
 const record = { projectId: "p", id: "o", seatId: "seat", sessionId: "s", title: "Look", mode: "look", repository: null, branch: null, cwd: "/tmp/own", model: "m", modelName: "M", runtime: "codex",
   state: "open", problem: null, prepared: true, firstMessageId: "first", owner: "me", removing: false, pullRequest: null, version: 1, createdAt: "2026-01-01T00:00:00.000Z", lastAt: "2026-01-01T00:00:00.000Z" } as unknown as OwnSessionRecord;
 const me = { actorId: "me" } as Principal, tick = () => new Promise(done => setImmediate(done));
-type Seen = Awaited<ReturnType<NonNullable<OwnSessionHooks["leftRunning"]>>>[number];
+type Seen = Awaited<ReturnType<NonNullable<OwnSessionHooks["leftByHelpers"]>>>[number];
 /** The commands on the made-up machine, and what was sent to them. */
-const [theirs, own, served, terminal] = [5_000_010, 5_000_011, 5_000_012, 5_000_013], sent: string[] = [], real = { ...tools }, began = new Date(2026, 0, 1, 10).toISOString();
-const command = (pid: number, over: Partial<Seen> = {}) => ({ pid, name: "sleep", since: began, port: null, loose: true, holds: false, owners: false, helpers: true, group: [{ pid, since: began }], ...over }) as Seen;
+const [theirs, late] = [5_000_010, 5_000_011], sent: string[] = [], real = { ...tools }, began = new Date(2026, 0, 1, 10).toISOString();
+const command = (pid: number): Seen => ({ pid, name: "sleep", since: began, port: null, loose: true, holds: false, group: [{ pid, since: began }] });
 let machine = "";
 before(() => {
   machine = mkdtempSync(join(tmpdir(), "helpers-")); const line = (pid: number | string, ppid: number, args: string) => `${pid} ${ppid} 501 S ?? Thu Jan 1 10:00:00 2026 ${args}`;
-  const rows = [line(1, 0, "/sbin/launchd"), line(process.pid, 1, "node service"), ...[theirs, own, served, terminal].map(pid => line(pid, 1, "sleep 60"))];
+  const rows = [line(1, 0, "/sbin/launchd"), line(process.pid, 1, "node service"), ...[theirs, late].map(pid => line(pid, 1, "sleep 60"))];
   writeFileSync(join(machine, "ps"), `#!/bin/sh\ncat <<'END'\n${rows.join("\n")}\nEND\necho "${line("$$", process.pid, "ps")}"\n`); chmodSync(join(machine, "ps"), 0o755);
   Object.assign(tools, { ps: join(machine, "ps"), kill: (pid: number, signal: string) => { sent.push(`${signal} ${pid}`); } });
 });
@@ -46,27 +46,29 @@ test("one at work is said, and with none there is no such entry; the Session its
   atWork = false; assert.ok(!("helpersAtWork" in await s.view())); assert.ok(!("helpersAtWork" in await session({}).view()), "an engine that does not tell");
 });
 
-test("stopped by the owner: the helpers first, then what they left and nothing else; words said meanwhile wait, and go after it", async () => {
-  const steps: string[] = [], others = [command(own, { helpers: false }), command(served, { port: 4000 }), command(terminal, { owners: true })];
-  let atWork = true, left = [command(theirs), ...others], go = () => {}; const asked = new Promise<void>(done => { go = done; });
+test("stopped by the owner: the helpers first, then what they left, also what shows late; words said meanwhile wait, and go after it", async () => {
+  const steps: string[] = []; let atWork = true, over = 0; const befores: number[] = [];
+  // What is there at each look; it cannot be told at the second.
+  const looks: Array<Seen[] | null> = [[command(theirs)], null, [command(late)], []];
+  let go = () => {}; const asked = new Promise<void>(done => { go = done; });
   const s = session({ helpersAtWork: () => atWork, commandsStopped: (...of) => { steps.push(`told ${of.join(" ")}`); },
-    stopHelpers: async (projectId, sessionId, besideTurn) => { steps.push(`helpers ${projectId} ${sessionId} ${besideTurn}`); await asked; atWork = false; return true; },
-    leftRunning: async () => { steps.push("commands"); const seen = left; left = others; return seen; } });
+    stopHelpers: async (projectId, sessionId, besideTurn) => { steps.push(`helpers ${projectId} ${sessionId} ${besideTurn}`); await asked; atWork = false; over = Date.now(); return true; },
+    leftRunning: async () => { throw new Error("not asked for: the Session's own go on"); },
+    leftByHelpers: async (projectId, sessionId, before) => { steps.push(`commands ${projectId} ${sessionId}`); befores.push(before); const seen = looks.shift(); if (!seen) throw new Error("not told yet"); return seen; } });
   assert.equal(await s.service.heldByCommands("p", "s"), null, "words go straight to it while they work");
   const first = s.stop(), second = s.stop(); await tick();
   assert.equal(await s.service.heldByCommands("p", "s"), "COMMANDS_STILL_RUNNING: 正在停它开的帮手，停好就送"); assert.equal(await s.service.heldByCommands("p", "another"), null); assert.equal(s.nudged.length, 0);
   go(); assert.ok(!("helpersAtWork" in await first)); await second;
-  assert.deepEqual(steps, ["helpers p s true", "commands", "commands", "told p s"], "asked once, though it was pressed twice, and never again for what is not theirs");
-  assert.deepEqual(sent, [`SIGSTOP ${theirs}`, `SIGKILL ${theirs}`]);
+  assert.deepEqual(steps, ["helpers p s true", ...Array<string>(4).fill("commands p s"), "told p s"], "the helpers are asked once, though it was pressed twice");
+  assert.ok(befores.every(before => before === befores[0] && before >= over && before < over + 150), "theirs are those begun until they had stopped, however long it takes");
+  assert.deepEqual(sent, [theirs, late].flatMap(pid => [`SIGSTOP ${pid}`, `SIGKILL ${pid}`]));
   assert.equal(await s.service.heldByCommands("p", "s"), null); assert.equal(s.nudged.length, 1);
   steps.length = 0; await s.stop(); assert.deepEqual(steps, [], "none is at work: nothing is asked");
-  // Nothing of its own was stopped: the model is not told so, neither now nor when its next Turn is stopped and leaves nothing.
-  left = []; await (s.service as unknown as { stopLeft(projectId: string, sessionId: string, everything: boolean): Promise<unknown> }).stopLeft("p", "s", false);
-  assert.equal(s.service.toldOfStopped("s"), null);
+  assert.equal(s.service.toldOfStopped("s"), null, "nothing of its own was stopped");
 });
 
 test("one that will not stop: it is answered soon, and says so; no command is touched, and the words go", async () => {
-  let looks = 0, tries = 0, end = (_: boolean | Error) => {}; const s = session({ helpersAtWork: () => true, leftRunning: async () => { looks += 1; return []; },
+  let looks = 0, tries = 0, end = (_: boolean | Error) => {}; const s = session({ helpersAtWork: () => true, leftByHelpers: async () => { looks += 1; return []; },
     stopHelpers: () => { tries += 1; return new Promise((done, fail) => { end = value => value instanceof Error ? fail(value) : done(value); }); } });
   const from = Date.now(), answer = await s.stop(); assert.equal(answer.helpersAtWork, true); assert.ok(Date.now() - from < 3_000, "not held up by it");
   assert.match(await s.service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);

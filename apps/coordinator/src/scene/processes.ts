@@ -105,7 +105,7 @@ export async function listServices(worktree: string, options: { terminalPids?: n
   return out.sort((a, b) => a.port - b.port || a.pid - b.pid);
 }
 /** How much later than its process a step may be told, on a machine that is busy. */
-const TOLD_LATE_MS = 1_000;
+export const TOLD_LATE_MS = 1_000;
 /** Programs with a window (an editor, a terminal) are opened by the owner. Python, and Claude's command line, only come in such a package. */
 const windowed = (program: string, root: string) => /\.app\/Contents\/MacOS\/[^/]+$|\/iTermServer-[^/]*$/.test(program) && !/\/(Python|claude)\.app\/Contents\/MacOS\/[^/]+$/.test(program) && !program.startsWith(`${root}/`);
 const keeper = new RegExp(`^(?!-)(?:(?! -|\\.[cm]?[jt]sx? ).)*/${browserSkill}\\.mjs __watchdog `);

@@ -128,7 +128,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
       ...(runner ? { stopHelpers: async (projectId: string, sessionId: string, besideTurn?: boolean) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session, besideTurn); },
         helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
-      leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
+      leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), leftByHelpers: (projectId, sessionId, before) => scene.leftByHelpers(projectId, sessionId, before), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
   if (runner) {
     scene.followHelpers(async (projectId, sessionId) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return session ? runner.helperCommands(session) : []; }, (_projectId, sessionId) => runner.helpersAtWork(sessionId));
