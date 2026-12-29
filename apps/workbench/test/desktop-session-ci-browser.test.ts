@@ -38,12 +38,12 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const undo = (n: number, minute: number, files: number, back: number | null) => ({ undoId: uuid(900 + n), turnId: "t1", at: at(minute), files, restored: back === null ? null : { at: at(minute), files: back } });
     const talk = chatOf([words("q", "改一下"), { ...words("again", "再改一处", "t2"), occurredAt: at(10) }], [turn(), turn({ id: "t2", startedAt: at(10), completedAt: at(12) })]);
     const listed = { range: "uncommitted", base: null, branch: "fix/x", files: [], truncated: false, asOf: at(12), tree: "tree-2", unavailable: null,
-      undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: uuid(902), at: at(4), files: 3 } }, undos: [undo(1, 3, 2, null), undo(2, 4, 3, 2), undo(3, 14, 1, 1)] };
+      undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: uuid(902), at: at(4), files: 3 } }, undos: [undo(1, 3, 2, null), undo(2, 4, 3, 2), undo(3, 14, 1, 1), undo(4, 16, 4, 0)] };
     const { page } = await open(t, dist, { chat: talk, clock: at(20), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: listed } });
     await enter(page, "核对口径");
     await page.getByText("已撤销 1 个文件").waitFor({ timeout: 5_000 });
     const said = (await page.locator('[aria-label="对话"]').innerText()).replace(/\s+/g, " ");
-    const places = ["改一下", "已撤销 2 个文件", "已撤销 3 个文件 后来恢复了 2 个", "再改一处", "已撤销 1 个文件 后来恢复了"].map(words => said.indexOf(words));
+    const places = ["改一下", "已撤销 2 个文件", "已撤销 3 个文件 后来恢复了 2 个", "再改一处", "已撤销 1 个文件 后来恢复了", "已撤销 4 个文件 恢复过，没放回来"].map(words => said.indexOf(words));
     assert.ok(places.every(place => place >= 0), said);
     assert.deepEqual([...places].sort((a, b) => a - b), places, said);
     // Nothing is said a second time at the foot.

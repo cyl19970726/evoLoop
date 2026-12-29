@@ -441,7 +441,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Undo2 size={14} aria-hidden="true" className="flex-none text-warning" />
       <span className="min-w-0 flex-1 truncate">已撤销 {undone.files} 个文件</span>
-      {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
+      {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored === 0 ? "恢复过，没放回来" : undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
     </div>
   );
