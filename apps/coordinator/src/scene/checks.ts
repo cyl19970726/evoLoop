@@ -150,8 +150,9 @@ export interface CheckIn { name: string; to: string; sure: boolean }
 /**
  * Whether a command has a check in it, its name, and how it ended. `passed` is null when the exit code belongs to something else: `npm test | tail`
  * ends as `tail` does, and `|| true` always ends well. `ran`: the checks this is said of. `others`: those in the line of which nothing is known.
+ * `errexit`: whether `set -e` holds where the line ran.
  */
-export function checkOf(command: string, exitCode: number): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
+export function checkOf(command: string, exitCode: number, errexit = true): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
@@ -161,7 +162,7 @@ export function checkOf(command: string, exitCode: number): { name: string; pass
   // What had to pass for the last one to run has passed with it.
   if (passed === true) {
     let from = names[0]!; while (!grouped && all[from - 1]?.then === "&&" && !["|", "||"].includes(all[from - 2]?.then ?? "")) from--;
-    for (let i = 0; i < at; i++) if (i >= from || stops(all, i)) sure.add(i);
+    for (let i = 0; i < at; i++) if (i >= from && all[i]!.then !== "|" || errexit && stops(all, i)) sure.add(i);
   }
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
@@ -206,7 +207,8 @@ function cameOut({ all, grouped, broken }: Line, at: number, exitCode: number): 
   // Checks that each had to pass for the next to run are one: which of them failed is not known.
   let first = at; while (all[first - 1]?.then === "|") first--;
   const names = [at];
-  for (let i = first - 1; i >= 0 && all[i]!.then === "&&" && !["|", "||"].includes(all[i - 1]?.then ?? ""); i--) if (isCheck(all[i]!.words)) names.unshift(i); else if (!quiet.has(all[i]!.words[0]!)) break;
+  // Where brackets go into the pipe, what stands before it may be of those.
+  for (let i = first - 1; i >= 0 && !(grouped && first < at) && all[i]!.then === "&&" && !["|", "||"].includes(all[i - 1]?.then ?? ""); i--) if (isCheck(all[i]!.words)) names.unshift(i); else if (!quiet.has(all[i]!.words[0]!)) break;
   const others = lead.filter((simple, i) => !names.includes(i) && !quiet.has(simple.words[0]!));
   const unsure = { names, passed: null };
   const own = all[at]!.words;

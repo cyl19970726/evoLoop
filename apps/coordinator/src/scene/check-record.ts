@@ -13,10 +13,13 @@ const MOST = 100;
 const ends = (path: string, end: string) => !end || path === end || path.endsWith(`/${end}`);
 /** Of two that are not both known whole: that they may be one and the same directory. */
 const same = (a: CheckKey, b: CheckKey) => a.name === b.name && (a.whole && b.whole ? a.dir === b.dir : !b.whole && ends(a.dir, b.dir) || !a.whole && ends(b.dir, a.dir));
-/** A check of a line that began in `cwd`, null when that is not known. `real`: a path without its second names, null where there is none: no line went there. */
-export async function placed({ name, to, sure }: CheckIn, cwd: string | null, real: (path: string) => Promise<string | null>): Promise<CheckKey> {
+/**
+ * A check of a line that began in `cwd`, null when that is not known. `real`: a path without its second names, null where there is none. One that `passed`
+ * ran there, though the directory is gone by now (a working tree made only to compare with); any other may never have got there.
+ */
+export async function placed({ name, to, sure }: CheckIn, cwd: string | null, passed: boolean, real: (path: string) => Promise<string | null>): Promise<CheckKey> {
   if (!sure || cwd === null && !isAbsolute(to)) return { name, whole: false, dir: to.replace(/^(?:\.\.(?:\/|$))+/, "") };
-  const dir = await real(resolve(cwd ?? "/", to)); return { name, whole: dir !== null, dir: dir ?? "" };
+  const path = resolve(cwd ?? "/", to), dir = await real(path) ?? (passed ? path : null); return { name, whole: dir !== null, dir: dir ?? "" };
 }
 const without = (open: OpenCheck[], gone: CheckKey[], from: (check: OpenCheck) => boolean = () => true): OpenCheck[] =>
   open.flatMap(check => { const ran = from(check) ? check.ran.filter(one => !gone.some(other => same(one, other))) : check.ran; return ran.length ? [{ ...check, ran }] : []; });
@@ -29,7 +32,7 @@ export function withCheck(before: OpenCheck[], run: CheckRun): { command: string
   let open = before;
   const add = (command: string, passed: false | null, ran: CheckKey[]) => { open = [...without(open, ran, check => passed === false || check.passed === null), { command, passed, ran }]; };
   for (const other of run.others) add(other.name, null, [other]);
-  if (run.passed === true) open = without(open, run.ran); else add(run.command, run.passed, run.ran);
+  if (run.passed === true) open = without(open, run.ran); else if (run.ran.length) add(run.command, run.passed, run.ran);
   open = open.slice(-MOST);
   const said = open.findLast(check => check.passed === false) ?? open.at(-1);
   return { command: said?.command ?? run.command, passed: said ? said.passed : true, open };
