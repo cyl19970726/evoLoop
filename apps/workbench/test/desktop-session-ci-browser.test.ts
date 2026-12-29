@@ -658,8 +658,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("where there is nothing to change to, or the service cannot change, who answers is only said", async t => {
-    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
-    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain]] as const) {
+    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    // Another company takes a new Session, and that takes code to go on with.
+    const talking = changeable({ repository: null, mode: "talk", branch: null });
+    const two = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
+    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain], [talking, two]] as const) {
       const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
       await enter(page, "核对口径");
       await page.getByRole("main").getByText("示例模型", { exact: true }).first().waitFor({ timeout: 5_000 });

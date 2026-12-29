@@ -2,7 +2,7 @@
  * The first words of a Session that goes on from another one. Put together from what is on the page of that one, with no model writing them, and
  * the first thing seen in the new one.
  */
-import type { WorkspaceMessage } from "@evoloop/contracts";
+import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
 import type { ChatView } from "../../../shared/bridge";
 import { readPointed } from "../../../shared/pointed";
 
