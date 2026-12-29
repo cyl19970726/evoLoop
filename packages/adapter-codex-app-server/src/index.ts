@@ -104,6 +104,7 @@ const nonempty = (value: unknown): value is string => typeof value === "string" 
 const safeModelIdentity = (value:unknown):string|null => typeof value==="string"&&
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value)?value:null;
 import { turnFailure } from "./turn-failure.js";
+import { Helpers } from "./helpers.js";
 export { turnFailure };
 function runtimeTurn(value: unknown): RuntimeTurn | null {
   const turn = object(value);
@@ -159,6 +160,8 @@ const MAX_SEEN_TOOL_CALLS = 10_000;
 // Bounded wait for the post-turn/start history attach window of thread/turns/list (about 1.5 s in total).
 const TURN_LIST_ATTACH_RETRIES = 5;
 const TURN_LIST_ATTACH_DELAY_MS = 100;
+/** How long a helper that was asked to stop is waited for; the engine takes some 60 ms. */
+const HELPER_STOP_MS = 3_000;
 
 /**
  * `line_limit`: one stdout line passed `maxLineBytes`, so this side cut the connection (and so the child) itself. That is our own memory bound, not something the
@@ -382,6 +385,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   private trials = new Map<string, TrialThread>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
+  private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId));
   private nativeInputListeners = new Set<(event:NativeInputEvent)=>void|Promise<void>>();
   private pendingNativeInputs = new Map<string,PendingNativeInput>();
   private nativeRequestHandles = new Map<string,string>();
@@ -945,7 +949,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const params = object(message.params);
       const threadId = params?.threadId;
       if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
-      if (nonempty(threadId)) this.trials.get(threadId)?.notice(message.method, params!);
+      if (nonempty(threadId)) { this.trials.get(threadId)?.notice(message.method, params!); this.helpers.notice(message.method, params!); }
       if (!nonempty(threadId) || !this.bindings.has(threadId)) {
         // Not about a Session of ours, and still the engine's own word about itself.
         if (message.method === "warning") this.emit({ method: message.method, params: message.params });
@@ -1175,7 +1179,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
-    this.trials.clear();
+    this.trials.clear();this.helpers.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -2283,9 +2287,23 @@ export class CodexAppServerAdapter implements RuntimePort {
   async interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void> {
     this.owned(binding);
     if (!nonempty(turnId)) throw new RuntimeProtocolError("turn ID required");
-    await this.request("turn/interrupt", { threadId: binding.nativeThreadId, turnId });
+    const asked = this.request("turn/interrupt", { threadId: binding.nativeThreadId, turnId });
+    // Right behind it, so that it opens no more, and whatever comes of it: whether a helper stops is told by `stopHelpers`, never by this answer.
+    this.helpers.stop(binding.nativeThreadId);
+    await asked;
     // Acknowledgement is only a stop request; the caller must inspect final turn status.
   }
+
+  async stopHelpers(nativeThreadId: string, within = HELPER_STOP_MS): Promise<boolean> {
+    this.helpers.stopAfter(nativeThreadId);
+    for (const since = Date.now(); this.helpers.working(nativeThreadId);) {
+      if (Date.now() - since > within) return false;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return true;
+  }
+
+  helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helpers.ran(nativeThreadId); }
 
   onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }
   onApprovalRequest(listener: (request: RuntimeApprovalRequest) => void | Promise<void>): () => void { this.approvals.add(listener); return () => this.approvals.delete(listener); }

@@ -434,6 +434,13 @@ for await (const line of lines) {
     }
     send({ id, result: { data: [{ turnId: mode === "wrong-turn-items" ? "foreign-turn" : params.turnId, item: { id: "item-1", type: "agentMessage", text: "fixture final answer" } }], nextCursor: null } }); continue;
   }
+  // Helpers at work beside the Session's own Turn: each ends only when it is itself asked to; with "helpers-stuck" the second never does, with "helpers-over" it had ended and nobody said so.
+  if (mode.startsWith("helpers") && method === "turn/interrupt" && params.threadId !== thread.id) {
+    if (mode === "helpers-over" && params.threadId === "helper-2") { send({ method: "warning", params: { threadId: null, message: `asked ${params.threadId}/${params.turnId}` } }); send({ id, error: { code: -32600, message: "no active turn to interrupt" } }); continue; }
+    send({ id, result: {} }); send({ method: "warning", params: { threadId: null, message: `asked ${params.threadId}/${params.turnId}` } });
+    if (mode !== "helpers-stuck" || params.threadId !== "helper-2") send({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: params.turnId, status: "interrupted" } } });
+    continue;
+  }
   if (method === "turn/interrupt") { send({ id, result: {} }); send({ method: "turn/completed", params: { threadId: thread.id, turn: { id: params.turnId, status: "interrupted" } } }); continue; }
   if (method === "turn/start") {
     lastTurnSummary = params.summary ?? null;
@@ -469,6 +476,11 @@ for await (const line of lines) {
     send({ id, result: { turn: { id: startedTurnId, status: "inProgress" } } });
     send({ method: "item/started", params: { threadId: "unowned", turnId: "x" } });
     send({ method: "turn/started", params: { threadId: thread.id, turn: { id: startedTurnId, status: "inProgress" } } });
+    if (mode.startsWith("helpers")) for (const n of [1, 2]) {
+      send({ method: "item/completed", params: { threadId: thread.id, turnId: startedTurnId, item: { id: `open-${n}`, type: "subAgentActivity", kind: "started", agentThreadId: `helper-${n}`, agentPath: `/root/${n}` } } });
+      send({ method: "turn/started", params: { threadId: `helper-${n}`, turn: { id: `h-${n}`, status: "inProgress" } } });
+      if (n === 1) for (const threadId of ["helper-1", thread.id]) send({ method: "item/started", params: { threadId, turnId: "t", item: { type: "commandExecution", id: `of-${threadId}`, command: "sleep 600", cwd: "/tmp", status: "inProgress" } } });
+    }
     if(mode==='full-sequence')send({method:"turn/completed",params:{threadId:thread.id,turn:{id:startedTurnId,status:"completed",completedAt:1792498484+turnStarts-1}}});
     if (mode === "protocol-0164") {
       send({ id: 850, method: "currentTime/read", params: { threadId: thread.id } });

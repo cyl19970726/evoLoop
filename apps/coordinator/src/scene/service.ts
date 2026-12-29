@@ -9,7 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
-import { checkOf, innerCommand, type CheckIn } from "./checks.js";
+import { checkOf, innerCommand, shellOf, type CheckIn } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
@@ -191,7 +191,7 @@ export class SceneService implements TurnStarts {
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
   private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn): boolean {
-    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit), passed = exitCode === null ? null : check?.passed ?? null;
+    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shellOf(command)), told = exitCode === null ? null : check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
@@ -199,8 +199,10 @@ export class SceneService implements TurnStarts {
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
       const keys = async (all: CheckIn[], passed = false) => (await Promise.all(all.map(one => placed({ ...one, name: redact(one.name) }, cwd, passed, real)))).filter(here);
-      const ran = await keys(check.ran, passed === true), others = await keys(check.others);
+      const ran = await keys(check.ran, told === true), others = await keys(check.others);
       if (!ran.length && !others.length) return;
+      // It may be the one elsewhere that did not pass.
+      const passed = told === false && ran.length < check.ran.length ? null : told;
       const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed, ran, others });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
@@ -240,7 +242,8 @@ export class SceneService implements TurnStarts {
   private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
     const ref = (await place.shadow.refs("refs/check")).at(0);
     if (!ref) return null;
-    const { text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit]);
+    // 128: Git is there and says that what the name stands for is broken.
+    const { code, text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit], { answers: [0, 128] }); if (code) return null;
     try {
       const kept = JSON.parse(text) as { tree: string; command: string; passed: boolean | null; open?: OpenCheck[] }, { command, passed } = kept;
       // An earlier version kept only the latest, and not where it ran.
@@ -396,8 +399,9 @@ export class SceneService implements TurnStarts {
    * The same list for whoever stops them: after a stop, or before the worktree goes or the Session ends on its content; throws when it cannot be told yet.
    * `owners`: it may as well be the owner's. It hangs on nothing any more and holds terminals (tmux), or began while a terminal of this Session was at work.
    */
-  async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean }>> {
-    const { all, settling } = await this.left(projectId, sessionId), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
+  /** `helpers`: when the commands of the helpers its engine opened ran; those are no steps of the Session's own Turns. */
+  async leftRunning(projectId: string, sessionId: string, helpers: ReadonlyArray<readonly [number, number | null]> = []): Promise<Array<LeftRunning & { owners: boolean }>> {
+    const { all, settling } = await this.left(projectId, sessionId, helpers), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
     const told = all.map(one => {
       const from = Date.parse(one.group[0]!.since), to = from + STARTED_WITHIN_MS;
       return { ...one, owners: one.loose && (one.holds || spans.some(span => to >= span.from && from <= (span.to ?? now))) };
@@ -406,7 +410,8 @@ export class SceneService implements TurnStarts {
     return told;
   }
   /** `settling`: a step was cut off so shortly ago that what it began may not show yet. */
-  private async left(projectId: string, sessionId: string): Promise<{ all: LeftRunning[]; settling: boolean }> {
+  private async left(projectId: string, sessionId: string, helpers: ReadonlyArray<readonly [number, number | null]>): Promise<{ all: LeftRunning[]; settling: boolean }> {
+    const theirs = (from: number, to: number) => helpers.some(one => to >= one[0] && from <= (one[1] ?? Date.now())), cut = helpers.some(one => one[1] !== null && one[1] > Date.now());
     const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
     if (!place) {
       // Nothing seen is not nothing left: its steps are on record, and the record is out of reach.
@@ -414,14 +419,14 @@ export class SceneService implements TurnStarts {
       const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turn = await this.deps.latestTurn?.(projectId, sessionId) ?? null, doings = this.doings(projectId, sessionId);
       if (!cwd || !existsSync(cwd)) return { all: [], settling: false };
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest, all of it counts, and nothing after the start.
-      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = !!doings?.settling(Date.now());
-      const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || !!before && to >= before.from && from <= before.to });
+      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
+      const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || theirs(from, to) || !!before && to >= before.from && from <= before.to });
       return { all, settling };
     }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
     if (!existsSync(place.worktree)) return { all: [], settling: false };
-    const settling = place.marks.doings.settling(Date.now());
-    const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: await place.marks.stepAt() });
+    const settling = cut || place.marks.doings.settling(Date.now()), stepAt = await place.marks.stepAt();
+    const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: (from, to) => stepAt(from, to) || theirs(from, to) });
     return { all, settling };
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */

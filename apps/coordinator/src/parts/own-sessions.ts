@@ -125,7 +125,11 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     hooks: { closeTerminals: (projectId, sessionId, why) => terminalManager.closeSession(projectId, sessionId, why),
       openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
       latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
-      leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
+      ...(runner ? { stopHelpers: async (projectId: string, sessionId: string) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session); } } : {}),
+      leftRunning: async (projectId, sessionId) => {
+        const session = runner && await uow.read(projectId, reader => reader.getRuntimeSession(sessionId));
+        return scene.leftRunning(projectId, sessionId, session ? runner.helperCommands(session) : []);
+      }, commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
   // The one place where the next Turn waits for the commands of the one that was stopped, whatever begins it.
   scene.holdStarts({ mine: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) !== null, tree: (projectId, sessionId) => ownSessionSnapshot.hasTree(projectId, sessionId), held: (projectId, sessionId) => ownSessions.heldByCommands(projectId, sessionId),
