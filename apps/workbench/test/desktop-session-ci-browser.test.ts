@@ -166,13 +166,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       return { page, panel };
     };
     const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
+    // Narrowed, the conversation is up: the changes are a tab of the one row.
     await page.setViewportSize({ width: 760, height: 800 });
+    await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: /^改动/ }).click();
     const line = panel.getByRole("button", { name: "检查没过", exact: true });
     await line.waitFor({ timeout: 5_000 });
     const [region, words_] = [await panel.boundingBox(), await line.boundingBox()];
     assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width && words_!.height < 40, "on one line, inside");
     // Nothing of it is cut short: squeezed, the words would be hidden inside a box of their own.
     assert.equal(await line.evaluate((element: HTMLElement) => [element, ...element.querySelectorAll<HTMLElement>("*")].every(node => node.scrollWidth <= node.clientWidth || node.clientWidth === 0)), true);
+    // And beside the conversation at the narrowest there are two sides.
+    await page.setViewportSize({ width: 980, height: 800 });
+    await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+    await stood(page);
+    const [half, there] = [await panel.boundingBox(), await line.boundingBox()];
+    assert.ok(there!.x >= half!.x && there!.x + there!.width <= half!.x + half!.width && there!.height < 40, "on one line, inside, at 980");
     const none = await seen(null);
     await stood(none.page);
     assert.equal(await none.panel.getByText(/检查|过没过/).count(), 0);
@@ -301,6 +310,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
     await enter(page, "核对口径");
     await page.setViewportSize({ width, height: 700 });
+    if (width < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     const side = page.getByRole("region", { name: "现场" });
     await side.getByRole("tab", { name: "文件" }).click();
     const body = side.getByRole("region", { name: notes });
@@ -316,8 +326,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
 
   await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
-    // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440.
-    for (const [width, narrow] of [[760, true], [900, true], [1000, true], [1440, false]] as const) {
+    // The right side has less than the list and 360 for the file at 760 and 1000, and both at 1440. At 900 the two sides are one row of tabs, so it
+    // has all but the column at the left, which holds both.
+    for (const [width, narrow] of [[760, true], [900, false], [1000, true], [1440, false]] as const) {
       const { page, body, list, back } = await reading(t, width);
       await inside(body.getByText(stepLine), width, `at ${width} the words`);
       assert.ok((await body.boundingBox())!.width >= 150, `at ${width} the file has no room`);
@@ -349,20 +360,24 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  await t.test("放大 widens the right side in a narrow window too: the conversation makes way for it", async t => {
-    const { page, side, body, list, back } = await reading(t, 760);
+  await t.test("放大 widens the right side where there is just room for two sides; narrowed under that it stays up, without the button", async t => {
+    const { page, side, body, list, back } = await reading(t, 1000);
     const box = page.getByRole("textbox", { name: "给它发消息" }), before = (await side.boundingBox())!.width;
     await side.getByRole("button", { name: "放大右半边" }).click();
     await box.waitFor({ state: "hidden", timeout: 5_000 });
     assert.ok((await side.boundingBox())!.width >= before + 300, "no wider than it was");
-    await inside(side, 760, "the right side");
-    await inside(body.getByText(stepLine), 760, "the words");
-    await shot(page, "narrow-760-widened");
-    // Wider still, there is room for both beside each other.
-    await page.setViewportSize({ width: 900, height: 700 });
+    await inside(side, 1000, "the right side");
+    await inside(body.getByText(stepLine), 1000, "the words");
     await list.waitFor({ timeout: 5_000 });
-    assert.equal(await body.isVisible(), true);
     assert.equal(await back.isVisible(), false);
+    await shot(page, "narrow-1000-widened");
+    // One row of tabs: what filled the page is what stays up, the box under it, and there is nothing to widen or put away.
+    await page.setViewportSize({ width: 900, height: 700 });
+    await box.waitFor({ timeout: 5_000 });
+    await body.getByText(stepLine).waitFor({ timeout: 5_000 });
+    assert.equal(await side.getByRole("button", { name: /放大右半边|缩回右半边|收起右半边/ }).count(), 0);
+    // Widened again it is as it was left, and can be put back.
+    await page.setViewportSize({ width: 1000, height: 700 });
     await side.getByRole("button", { name: "缩回右半边" }).click();
     await box.waitFor({ timeout: 5_000 });
   });
@@ -418,6 +433,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const parts = (page: any, role: "menuitem" | "menuitemradio") => page.getByRole(role).evaluateAll((items: HTMLElement[]) =>
     items.map(item => `${item.innerText.trim()}${item.getAttribute("aria-checked") === "true" || item.querySelector('[aria-label="已选"]') ? "*" : ""}`));
 
+  const goingOn = "带着要点新开一个";
   await t.test("in one's own session who answers can be changed, and says the new one only once the service has answered", async t => {
     const one = changeable();
     const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
@@ -427,7 +443,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await whoSays(page), "Claude Code 示例模型 中");
     await opener(page).click();
     // Those of the Session's own company, and the steps of the one in use.
-    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型", goingOn]);
     assert.deepEqual(await parts(page, "menuitemradio"), ["低", "中*", "高"]);
     await page.getByRole("menuitem", { name: "小模型" }).click();
     await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
@@ -441,7 +457,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
     await opener(page).click();
-    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*"]);
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*", goingOn]);
     assert.deepEqual(await parts(page, "menuitemradio"), ["低*", "中"]);
     await page.keyboard.press("Escape");
     // The next Turn has begun: the service says it answers now, and no more.
@@ -484,6 +500,105 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await go.click();
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map((item: any) => item.content), ["接着刚才停下的地方做完。"]);
+  });
+
+  // Another company is a new Session that goes on from this one (canvas board 103).
+  const replied = () => chatOf([words("q", "把导出改对"), { ...words("a", "改好了两处"), role: "assistant" }], [turn()]);
+  /** The service's side of making it: `window.refusal` in the place of the new one while it is set. */
+  const carrying = (page: any) => page.evaluate((made: unknown) => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: any) => {
+      const reply = await request(name, input);
+      // `window.there`: the one asked for before turns out to have been made, standing so.
+      if (name === "own.find" && (window as any).there) return { ok: true, value: { ...made as object, id: input.id, state: (window as any).there } };
+      if (name !== "own.create") return reply;
+      return (window as any).refusal ?? { ok: true, value: { ...made as object, id: input.create.id } };
+    };
+  }, session(9, "接着核对口径", { model: { model: "n", name: "另一家的", runtime: "codex" }, effort: null, next: null }));
+  const carryOn = async (page: any) => { await opener(page).click(); await page.getByRole("menuitem", { name: goingOn }).click(); };
+  const goneOn = (page: any) => page.getByRole("heading", { name: "接着核对口径" }).waitFor({ timeout: 5_000 });
+
+  await t.test("another company takes a new Session that goes on from this one: one press, into it, with the points and what was not sent", async t => {
+    const one = changeable() as any;
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(one) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    await page.getByRole("textbox", { name: "给它发消息" }).fill("这句还没发");
+    await opener(page).click();
+    await page.getByRole("menu").getByText("换到 Codex 要新开一个会话").waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape");
+    await carryOn(page);
+    await goneOn(page);
+    const [{ create }] = await sent("own.create");
+    assert.deepEqual({ ...create, operationId: 0, id: 0, messageId: 0 }, { operationId: 0, id: 0, messageId: 0, mode: "branch_new", repositoryId: "r", model: "n", continues: one.id,
+      text: "接着“核对口径”这个会话做。\n\n我在那边说的第一句：\n把导出改对\n\n那边最后一次回话：\n改好了两处\n\n代码从那边现在的样子起，没提交的也在。\n\n先看明白，说一下你打算怎么接着做，我说了再动手。" });
+    await page.waitForFunction(() => (document.querySelector("textarea[data-composer]") as HTMLTextAreaElement | null)?.value === "这句还没发", undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+  });
+
+  await t.test("where it cannot be opened the reason is written there and nothing is lost; every press after asks for the same one", async t => {
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("这句还没发");
+    const stays = async (code: string, message: string, written: string) => {
+      await page.evaluate((error: unknown) => { (window as any).refusal = { ok: false, error }; }, { code, message });
+      await carryOn(page);
+      await page.getByRole("alert").filter({ hasText: written }).waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("heading", { name: "核对口径" }).count(), 1);
+      assert.equal(await box.inputValue(), "这句还没发");
+    };
+    await stays("OWN_SESSION_CONTINUED_BUSY", "它正跑着一轮。等它这一轮完，或者先停下。", "它正跑着一轮。等它这一轮完，或者先停下。");
+    await stays("UNREACHABLE", "连不上服务。", "没收到回话。再按一次，不会建出两个。");
+    // The link is down by then: nothing is sent, and the numbers stay all the same.
+    await stays("OFFLINE", "现在连不上服务，没有做。", "现在连不上服务，没有做。");
+    await page.evaluate(() => { (window as any).refusal = null; });
+    await carryOn(page);
+    await goneOn(page);
+    const asked = (await sent("own.create")).map((item: any) => item.create);
+    assert.equal(asked.length, 4);
+    for (const key of ["operationId", "id", "messageId"]) assert.equal(new Set(asked.map((create: any) => create[key])).size, 1, key);
+  });
+
+  await t.test("one that was made after all is gone into and not made again; one already over is left, and another asked for", async t => {
+    for (const [there, creates] of [["open", 1], ["ended", 2]] as const) {
+      const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
+      await carrying(page);
+      await enter(page, "核对口径");
+      await page.getByRole("textbox", { name: "给它发消息" }).fill("这句还没发");
+      await page.evaluate(() => { (window as any).refusal = { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } }; });
+      await carryOn(page);
+      await page.getByRole("alert").filter({ hasText: "没收到回话" }).waitFor({ timeout: 5_000 });
+      await page.evaluate((state: string) => { (window as any).refusal = null; (window as any).there = state; }, there);
+      await carryOn(page);
+      await goneOn(page);
+      const asked = (await sent("own.create")).map((item: any) => item.create);
+      assert.equal(asked.length, creates, there);
+      if (creates === 2) assert.notEqual(asked[0].id, asked[1].id);
+      await page.waitForFunction(() => (document.querySelector("textarea[data-composer]") as HTMLTextAreaElement | null)?.value === "这句还没发", undefined, { timeout: 5_000 });
+    }
+  });
+
+  await t.test("no new one is offered without another company's model or without code; one the engine cannot change over to is offered one", async t => {
+    const oneCompany = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium"], defaultEffort: "medium" },
+      { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low"], defaultEffort: "low" }]);
+    for (const [one, models] of [[changeable(), oneCompany], [changeable({ repository: null, mode: "talk", branch: null }), both]] as const) {
+      const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
+      await enter(page, "核对口径");
+      await opener(page).click();
+      assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    }
+    const why = "没换成：引擎要先让旧型号整理前面的话，旧型号没额度了";
+    const stuck = changeable({ modelProblem: why, modelRefused: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: "low", code: "OWN_SESSION_OLD_MODEL_SPENT" } }) as any;
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(stuck, oneCompany) });
+    await carrying(page);
+    await enter(page, "核对口径");
+    await page.getByText(why).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: goingOn }).click();
+    await goneOn(page);
+    const [{ create }] = await sent("own.create");
+    assert.deepEqual([create.model, create.effort, create.continues], ["s", "low", stuck.id]);
   });
 
   await t.test("who answers keeps inside the box however narrow it is, and lies over none of its buttons", async t => {
@@ -594,8 +709,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("where there is nothing to change to, or the service cannot change, who answers is only said", async t => {
-    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
-    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain]] as const) {
+    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    // Another company takes a new Session, and that takes code to go on with.
+    const talking = changeable({ repository: null, mode: "talk", branch: null });
+    const two = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
+    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain], [talking, two]] as const) {
       const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
       await enter(page, "核对口径");
       await page.getByRole("main").getByText("示例模型", { exact: true }).first().waitFor({ timeout: 5_000 });
@@ -708,19 +826,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  await t.test("in the windows it was tried in, beside an open right side, each way is a word one can read", async t => {
-    for (const [window, height, enlarged] of [[1440, 900, true], [900, 700, false], [760, 480, false]] as const) {
+  await t.test("in the windows it was tried in, each way is a word one can read: a short one where the right side squeezes the box", async t => {
+    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, false]] as const) {
       const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
       await enter(page, "核对口径");
       // The right side of a session of one's own is open until it is closed.
       await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
       if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
       await page.setViewportSize({ width: window, height });
+      // Under 968 the page draws itself again as one row of tabs: the words are read once it has.
+      if (window < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
       await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
       await stood(page);
       const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
       assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${window} something is wider than the box`);
-      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const) assert.equal((await way(page, name).innerText()).trim(), short, `at ${window}`);
+      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const)
+        assert.equal((await way(page, name).innerText()).trim().split("\n")[0], squeezed ? short : name, `at ${window}`);
       const send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
       assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${window} stop and send are not on one line`);
       assert.ok(send.x >= 0 && send.x + send.width <= window, `at ${window} send is out of the window`);

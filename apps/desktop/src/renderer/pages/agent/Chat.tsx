@@ -96,7 +96,7 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer, area = "" }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
   /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
   onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
   /** What the box of this page has beyond words. */
@@ -104,7 +104,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
   opening?: ReactNode;
   /** Stands where the box does, on a page where nothing can be said now. */
-  footer?: ReactNode }) {
+  footer?: ReactNode;
+  /** More of how the part above the box is laid out, on a page that lays something over it. */
+  area?: string }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -286,7 +288,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={`relative flex min-h-0 flex-1 flex-col ${area}`}>
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
           : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />

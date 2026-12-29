@@ -1266,9 +1266,19 @@ test("an agent's page opens its right half: what it changed and what it serves",
       assert.equal(await side(page).getByText(command).count(), 0, said);
       const line = side(page).getByRole("button", { name: said, exact: true });
       assert.equal(await line.count(), 1, said);
+      // Narrowed, the conversation is up: the changes are a tab of the one row.
       await page.setViewportSize({ width: 760, height: 800 });
+      await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+      await page.getByRole("tab", { name: /^改动/ }).click();
+      await line.waitFor({ timeout: 5_000 });
       const [region, words_] = [await side(page).boundingBox(), await line.boundingBox()];
       assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width, `${said} whole`);
+      // And beside the conversation at the narrowest there are two sides.
+      await page.setViewportSize({ width: 980, height: 800 });
+      await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+      await stood(page);
+      const [half, there] = [await side(page).boundingBox(), await line.boundingBox()];
+      assert.ok(there!.x >= half!.x && there!.x + there!.width <= half!.x + half!.width, `${said} whole at 980`);
       await line.click();
       await side(page).getByText(command, { exact: true }).waitFor({ timeout: 5_000 });
       await line.click();

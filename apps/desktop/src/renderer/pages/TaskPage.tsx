@@ -13,7 +13,7 @@ import { sentPlace } from "../../shared/task-check";
 import { nameOf, type TeamMember } from "../../shared/team";
 import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
-import { rowOf } from "../../shared/steps";
+import { rowOf, nobodyTries } from "../../shared/steps";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import { AgentPage } from "./AgentPage";
@@ -44,6 +44,10 @@ import { Review } from "./task/Review";
 import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
+import { LeftAlone } from "./task/LeftAlone";
+import { awaitsOf, nextStep, type Awaits } from "./today/awaits";
+import { colourOf } from "./goals/look";
+import { placeDot } from "./agent/TaskCard";
 import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
@@ -318,7 +322,49 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const showPiece = (key: string) => { setChosen("handed"); setTo(was => ({ key, times: (was?.times ?? 0) + 1 })); };
   const handedList = pieces && <PiecesHanded pieces={pieces} onShow={showPiece} />;
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
-  const [leftTab, setLeftTab] = useState("story");
+  // Left alone (放着没动): whom it waits for and for how long stands under the steps, with what comes next.
+  const listed = useResource("openWork").data?.tasks.find(item => item.id === taskId);
+  const alone = standing?.stale && listed?.at ? { task: listed, at: listed.at, standing } : null;
+  // Whom it waits for is who the bar under the head says: who tries it, whom a stopped one is with, who is to say what is asked of it.
+  const waitsFor = (): Awaits => {
+    const { at, standing: on } = alone!, told = named(on)!.waitingOn;
+    if (work?.reader?.kind === "purpose-unspecified") return told ? { before: "等", name: told, after: "写明要你验收还是给意见", waits: null }
+      : { before: "等负责的人写明要你验收还是给意见", name: null, after: "", waits: null };
+    if (on.stopped) return worker ? { before: "", name: worker.name, after: `，${on.stopped}`, waits: null } : { before: on.stopped, name: null, after: "", waits: null };
+    if (at.waits === "try" && !at.task && tried !== undefined) return tried ? { before: "等", name: tried, after: "试", waits: "try" }
+      : { before: nobodyTries, name: null, after: "", waits: "try" };
+    return awaitsOf(alone!.task, on, id => map.data?.tasks.find(each => each.id === id)?.title);
+  };
+  const awaited = alone ? waitsFor() : null;
+  const stoodSince = alone?.standing.since ?? alone?.at.since ?? null;
+  const next = alone && awaited && !alone.standing.stopped ? nextStep(awaited, alone.at, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done"),
+    { flow: work?.flowSteps?.filter(each => each.required && each.state !== "passed"), opinion: proposal?.acceptancePurpose === "opinion" }) : null;
+  const namesakes = awaited?.name ? members.filter(member => member.name === awaited.name) : [];
+  // Spread, the line under the head is not on screen: the step it is at says how long by itself.
+  const spreadSteps = !alone ? steps : steps.map(step => step.state === "now" && !step.since ? { ...step, since: stoodSince } : step);
+  // The next step speaks of the lines below: they are what is shown, where it is said as the page opens. Later, or once the person has done
+  // anything on that side, what is being read is never switched under them.
+  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? "story";
+  const opened = useRef(Date.now()), below = !!next?.includes("照下面");
+  useLayoutEffect(() => { if (below && Date.now() - opened.current < 5_000) setLeftTab(was => was ?? "acceptance"); }, [below]);
+  const hold = () => { if (leftTab === null) setLeftTab(story); };
+  // The one named is who makes it: the talk with them is brought into view, with the box ready to be typed in.
+  const [typing, setTyping] = useState(0);
+  useEffect(() => {
+    if (!typing) return;
+    // Brought into view whether or not there is a box to type in. The talk is drawn a moment after its tab is turned to: the box is looked for
+    // over the next few frames.
+    tabs.current?.scrollIntoView({ block: "nearest" });
+    let frame = 0, left = 30;
+    const look = () => {
+      const box = tabs.current?.querySelector<HTMLTextAreaElement>("textarea[data-composer]");
+      if (box) return box.focus();
+      if (--left) frame = requestAnimationFrame(look);
+    };
+    frame = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(frame);
+  }, [typing]);
+  const toChat = () => { setChosen("chat"); setTyping(count => count + 1); };
 
   const liveUse = (result: "good" | "bad", seen: string, operationId: string) => send({ type: "task.liveUse.record" as const, operationId, taskId,
     deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result });
@@ -357,17 +403,21 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {changed && <span role="status" className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${changed.dot}`} />{changed.words}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
         {(full && !holding ? phase : shown) === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
+        {heldBy && !alone && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
         {age}
       </PageHead>
-      <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
+      <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
+        <Track steps={full ? spreadSteps : !alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={now} day={day} /></div>
+      {awaited && !full && <div className="flex-none px-5 pt-3">
+        <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
+          whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? toChat() : onOpenAgent(memberId)} /></div>}
       {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={live} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
         : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} found={found} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="task-read flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
-        <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
+        <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} onPointerDownCapture={hold} onWheelCapture={hold} onKeyDownCapture={hold} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
             <div className={`${column} flex flex-col gap-3.5`}>
               {opinion ? <Opinion key={delivery!.id} newer={newer} handed={handedList} situation={situation} taskId={taskId} deliveryId={delivery!.id} question={opinion} mine={mine} online={online} current={current} waitingFor={waitingFor} onSay={(words, operationId) => send({ type: "observation.record" as const, operationId, taskId,
@@ -384,7 +434,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
             </div>
           ) : (
             <>
-              <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
+              <Tabs value={story} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
                 {/* What was said of it stands in the row of tabs: no height of its own, so both sides' tabs stay level. */}
                 <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} end={<>
                   {served && (
@@ -420,7 +470,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         </Tabs>
       </div>
       </div>
-      {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
+      {full && <Full key={turned} detail={detail} standing={standing} steps={spreadSteps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, steps.find(step => step.state === "now")?.name === "试" ? tried : undefined)}
         people={peopleOf(detail, readRevisions, id => knownName(id, me, members, teamFile))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
