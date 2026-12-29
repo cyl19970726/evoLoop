@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { doingNow, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
+import { doingNow, doneIn, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -175,4 +175,15 @@ test("its helpers are still at work after its Turn: the line says so, and that i
   assert.equal(rest?.id, during?.id, "one line all the way, so nothing jumps");
   // Its own Turn is told of first.
   assert.equal(at(true, true, [turn("t1")])?.said, "thinking 正在处理");
+});
+
+test("that its last Turn is done is known here before the Session says so; not of one that broke, or while another runs", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")];
+  assert.equal(doneIn(segment(over, [turn("t1", "completed")])), true);
+  assert.equal(doneIn(segment(over)), false);
+  assert.equal(doneIn(segment(over, [turn("t1", "interrupted")])), false);
+  assert.equal(doneIn(segment(over, [{ ...turn("t1", "completed"), failure: { category: "x", summary: "x" } } as unknown as WorkspaceTurn])), false);
+  assert.equal(doneIn(segment(over, [turn("t1", "completed"), turn("t2")])), false, "the next has begun, and has said nothing yet");
+  assert.equal(doneIn(segment([...over, said("q2", 2, "input", "再看一下", "pending", "t2")], [turn("t1", "completed")])), false, "words it has not begun on");
+  assert.equal(doneIn(undefined), false);
 });

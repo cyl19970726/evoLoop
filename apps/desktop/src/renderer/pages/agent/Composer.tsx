@@ -206,7 +206,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
           </>}
           {who ? who(answering, byNow) : answering}
           <div className="flex flex-none items-center gap-2">
-            {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
+            {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">{busy ? "还没停下来" : "帮手还没停下来"}</span>}
             {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
             {ways.length > 0 && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
             {/* Where "停下" stands: nothing is running to stop. */}

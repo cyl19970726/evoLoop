@@ -23,5 +23,13 @@ test("a press on the helpers is not one on the Turn that begins next", () => {
   assert.equal(stands(press, helped), true);
   assert.equal(stands({ ...press, trouble: "没停成。" }, helped), true, "why it was not stopped stays to be read");
   assert.equal(stands(press, { ...working, helpers: true }), false);
+  assert.equal(stands({ ...press, turn: "t1" }, { ...working, helpers: true, turnId: "t2" }), false);
   assert.equal(stands(press, resting), false);
+});
+
+test("a press that came just as the Turn ended goes on to its helpers, and stands while that Turn still seems to run", () => {
+  const passed = on({ helpers: true });
+  assert.equal(stands(passed, { ...working, helpers: true }), true);
+  assert.equal(stands(passed, helped), true);
+  assert.equal(stands(passed, resting), false);
 });

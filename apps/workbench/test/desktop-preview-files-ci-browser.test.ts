@@ -371,6 +371,18 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     assert.deepEqual(await reloads(sent), [true], "once, and as the client's own");
   });
 
+  await t.test("while a helper it opened still writes, the file shown is not looked at yet", async t => {
+    const { page, sent } = await filed(t), listed = (more: object) => push(page, "resource:ownSessions", read([{ ...session(1, "做个小店页面"), activity: "idle", ...more }]));
+    await writes(page, "<h1>今天要买的</h1>");
+    await listed({ version: 2, helpersAtWork: true });
+    await says(page, false, reply("分给帮手了。"));
+    assert.deepEqual(await reloads(sent), []);
+    await listed({ version: 3 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await reloads(sent), [true]);
+  });
+
   await t.test("a file whose words are the same is not read again; one typed into only says it has changed", async t => {
     const same = await filed(t);
     await says(same.page, false, reply("看过了。"));

@@ -17,14 +17,15 @@ export interface Stop {
   press(): void;
 }
 
-/** One press. `turn`: the Turn it was made on, once that is known. `helpers`: no Turn ran, and it was made on the helpers. */
+/** One press. `turn`: the Turn it was made on, once that is known. `helpers`: it stops the helpers, for no Turn ran, or the one it was made on had just ended. */
 export interface Press { session: string; turn: string | null; helpers: boolean; at: number; slow: boolean; trouble: string | null }
 /**
  * Whether a press still belongs to what is going on. One on a Turn is gone once that is over, or once another one runs; stopping it stops its helpers
- * too, so while they are still at work it stands past the end of the Turn, unless it stopped nothing. One on the helpers is never one on a Turn.
+ * too, so while they are still at work it stands past the end of the Turn, unless it stopped nothing. One on the helpers is never one on a Turn that
+ * begins; the Turn that had just ended may still be taken to run.
  */
 export const stands = (press: Press | null, now: { session: string | null; busy: boolean; turnId: string | null; helpers: boolean }): press is Press =>
-  !!press && press.session === now.session && (now.busy ? !press.helpers && !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
+  !!press && press.session === now.session && (now.busy ? press.helpers ? !!press.turn && press.turn === now.turnId : !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
 
 /** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then.
  * `helpersOf`: one's own Session whose helpers are at work, by its ID. */
@@ -46,12 +47,17 @@ export function useStop(sessionId: string | null, busy: boolean, doing: { id: st
     if (!sessionId || waiting !== null) return;
     const at = Date.now(), helpers = !busy && helpersOf !== null;
     setPress({ session: sessionId, turn: turnId, helpers, at, slow: false, trouble: null });
-    if (helpers) {
-      const reply = await ask("own.stopHelpers", { spaceId, id: helpersOf, operationId: crypto.randomUUID() });
+    const stopHelpers = async (id: string) => {
+      const reply = await ask("own.stopHelpers", { spaceId, id, operationId: crypto.randomUUID() });
       if (!reply.ok) setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now);
-      return;
-    }
+    };
+    if (helpers) return stopHelpers(helpersOf);
     const reply = await ask("turn.stop", { spaceId, sessionId, ...seen ? { current: { since: seen } } : turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
+    // The Turn had ended by itself just then, so nothing was stopped: what goes on are the helpers it opened.
+    if (helpersOf !== null && (reply.ok ? !reply.value.turnId && !reply.value.runId : reply.error.code === "TURN_ENDED")) {
+      setPress(now => now && now.at === at ? { ...now, helpers: true } : now);
+      return stopHelpers(helpersOf);
+    }
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
     // A run is answered without its Turn, which is the one seen here.
     const stopped = reply.value.turnId ?? (reply.value.runId ? turnId : null);

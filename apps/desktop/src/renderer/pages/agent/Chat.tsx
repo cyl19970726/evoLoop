@@ -45,7 +45,7 @@ import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./
 import { Bubble, RowView } from "./RowView";
 import { WorkingLine } from "./WorkingLine";
 import { unsaidWait, useLate } from "./late";
-import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
+import { doneIn, placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 export function Empty({ words, children }: { words: string; children?: ReactNode }) {
@@ -157,7 +157,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const offline = useOffline(chat);
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
-  const busy = view?.session === "working";
+  // The list of one's own Sessions is read a moment after a Turn of theirs is done: with helpers still at work, it is those that go on by then.
+  const busy = view?.session === "working" && !(who.helpersOf && doneIn(last));
   const waitsToTry = !offline && !!who.retryAt && (view?.session ?? who.state) === "idle";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.helpersOf);
