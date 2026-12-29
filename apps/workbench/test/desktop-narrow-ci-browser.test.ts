@@ -2,7 +2,7 @@
 // desktop-pages-harness.ts; the native view of the preview is not here, only what the page asks of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood, stopped, failedChat, sessionId } from "./desktop-pages-harness";
 
 const session = (n: number, title: string) => ({ projectId: uuid(1), id: uuid(600 + n), seatId: uuid(700 + n), sessionId: uuid(800 + n), sessionKey: `owned:${uuid(800 + n)}`,
   title, mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null,
@@ -348,6 +348,30 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await page.getByRole("button", { name: "放大右半边" }).waitFor({ timeout: 5_000 });
     assert.equal(await box(page).isVisible(), true);
     assert.equal(await focused(box(page)), true);
+  });
+
+  await t.test("stopped while another tab is up, its one button is in the box; back on 对话 it is on the card", async t => {
+    const { page, sent } = await entered(t, 760);
+    await push(page, "resource:ownSessions", read([{ ...session(1, "做个小店页面"), activity: "idle", version: 2 }]));
+    await push(page, "chat", { kind: "snapshot", snapshot: read(failedChat()) });
+    // The chat of these tests carries the harness's own session: its recovery is the one read.
+    await push(page, `resource:recovery:${sessionId}`, read(stopped(true)));
+    const card = page.getByRole("region", { name: "这一轮停了" }), button = page.getByRole("button", { name: "接着做", exact: true });
+    const inCard = card.getByRole("button", { name: "接着做", exact: true }), inBox = page.locator("form").getByRole("button", { name: "接着做", exact: true });
+    await inCard.waitFor({ timeout: 5_000 });
+    assert.equal(await button.count(), 1);
+    await tab(page, "改动").click();
+    await inBox.waitFor({ timeout: 5_000 });
+    assert.deepEqual([await button.count(), await inCard.count()], [1, 0]);
+    await tab(page, /对话/).click();
+    await inCard.waitFor({ timeout: 5_000 });
+    assert.deepEqual([await button.count(), await inBox.count()], [1, 0]);
+    // From the box it does what it does on the card.
+    await tab(page, "改动").click();
+    await settle(page);
+    await inBox.click();
+    await page.waitForFunction(() => (window as any).sent.some(([name, value]: [string, any]) => name === "command.run" && value.command.type === "runtime.session.recovery.resume"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("command.run")).length, 1);
   });
 
   await t.test("the conversation stands where it was left, whichever tab was up and however wide", async t => {

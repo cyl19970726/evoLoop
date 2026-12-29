@@ -1059,6 +1059,24 @@ test("correlates RPCs, filters foreign events, and reads owned history", async t
   await assert.rejects(() => adapter.inspect({ ...binding, authorizationScope: "other" }), RuntimeProtocolError);
 });
 
+test("a Turn that is interrupted takes its helpers with it, and one that stays at work is told", async t => {
+  for (const [mode, gone] of [["helpers", true], ["helpers-stuck", false], ["helpers-over", true]] as const) {
+    const adapter = await open(mode); t.after(() => adapter.close());
+    const binding = await adapter.create(spec), asked: string[] = [];
+    adapter.onEvent(event => { if (event.method === "warning") asked.push(String((event.params as { message: string }).message)); });
+    assert.equal(await adapter.stopHelpers(binding.nativeThreadId), true, "none yet");
+    const turn = await adapter.startTurn(binding, "open two helpers", "op-1");
+    await adapter.interruptTurn(binding, turn.id);
+    for (const until = Date.now() + 2_000; asked.length < 2 && Date.now() < until;) await new Promise(done => setTimeout(done, 10));
+    assert.deepEqual(asked, ["asked helper-1/h-1", "asked helper-2/h-2"], "with the stop itself");
+    assert.equal(await adapter.stopHelpers(binding.nativeThreadId, 200), gone, mode);
+    assert.equal(await adapter.stopHelpers("another-thread"), true);
+    const ran = adapter.helperCommands(binding.nativeThreadId); assert.equal(ran.length, 1, "the one of its helper, and not its own"); assert.ok(ran[0]![1]! > ran[0]![0], "cut off with it");
+    await adapter.close(); assert.equal(await adapter.stopHelpers(binding.nativeThreadId), true, "they went with the engine");
+    assert.deepEqual(adapter.helperCommands(binding.nativeThreadId), ran, "what one left may be there still");
+  }
+});
+
 test("classified work pages expose command/tool outcomes and omit reasoning and unknown bodies", async t => {
   const adapter = await open("work-trace"); t.after(() => adapter.close());
   const binding = await adapter.create(spec);
