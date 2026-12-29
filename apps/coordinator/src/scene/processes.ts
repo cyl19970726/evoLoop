@@ -107,8 +107,12 @@ export async function listServices(worktree: string, options: { terminalPids?: n
 const TOLD_LATE_MS = 1_000;
 /** Programs with a window (an editor, a terminal) are opened by the owner. Python, and Claude's command line, only come in such a package. */
 const windowed = (program: string, root: string) => /\.app\/Contents\/MacOS\/[^/]+$|\/iTermServer-[^/]*$/.test(program) && !/\/(Python|claude)\.app\/Contents\/MacOS\/[^/]+$/.test(program) && !program.startsWith(`${root}/`);
-/** What the browser skill leaves behind to close its browser once nobody uses it. It writes nothing of the work, and looks only every 30 s whether that browser is gone. */
-const keeper = new RegExp(`^(\\S*/)?node (?!-).*/${browserSkill}\\.mjs __watchdog `);
+const keeper = new RegExp(`^(?!-)(?:(?! -|\\.[cm]?[jt]sx? ).)*/${browserSkill}\\.mjs __watchdog `);
+/**
+ * What stays with a browser and writes nothing of the work: the one the browser skill leaves to close it once nobody uses it, which looks only every 30 s
+ * whether it is gone, and the one it starts itself to report a crash. They end with it.
+ */
+const minds = (program: string, args: string, root: string) => /(^|\/)node$/.test(program) && args.startsWith(`${program} `) && keeper.test(args.slice(program.length + 1)) || /\/chrome_crashpad_handler$/.test(program) && !program.startsWith(`${root}/`);
 async function programs(pids: number[]): Promise<Map<number, string>> {
   if (process.platform !== "darwin" || !pids.length) return new Map();
   return new Map((await run(tools.ps, ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")])).split("\n").flatMap(line => { const found = /^\s*(\d+)\s+(.*)$/.exec(line); return found ? [[Number(found[1]), found[2]!] as const] : []; }));
@@ -232,7 +236,8 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   }
   const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
   for (const pid of starts) {
-    if (windowed(orphans.get(pid) ?? "", root) || keeper.test(all.get(pid)!.args) && !children.has(pid)) continue;
+    const { ppid, args } = all.get(pid)!, program = orphans.get(pid) ?? (ppid <= 1 ? args.split(" ", 1)[0]! : "");
+    if (windowed(program, root) || minds(program, args, root)) continue;
     const group = [pid]; for (let i = 0; i < group.length; i++) group.push(...children.get(group[i]!) ?? []);
     groups.push(group);
   }
