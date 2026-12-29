@@ -117,9 +117,9 @@ const halt = async () => {
   if (server.exitCode === null) server.kill("SIGKILL");
 };
 /** Killed where it stands, with no chance to put anything in order, and started again. */
-export const crash = async () => {
+export const crash = async (meanwhile: () => void = () => {}) => {
   const gone = new Promise(done => server!.once("exit", done));
-  ended.add(server!); server!.kill("SIGKILL"); await gone; await boot();
+  ended.add(server!); server!.kill("SIGKILL"); await gone; meanwhile(); await boot();
 };
 /** Every connection to the database ends, and it takes no new one for this long: as when its server starts again. */
 export const databaseAway = async (ms: number, meanwhile: () => Promise<void> = async () => {}) => {
