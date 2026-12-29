@@ -63,3 +63,19 @@ for (const how of ["keep", "discard"] as const) test(`${how}: a service on a por
   const reply = await mine(`/own-sessions/${id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree, how });
   assert.equal(reply.status, 200, JSON.stringify(reply.body)); assert.equal(alive(pid), how === "keep");
 });
+
+test("without a repository: a command of the Turn that a restart cut off is stopped at the ending, also one Turn later", async t => {
+  const file = at("talk-cut.pid"), id = randomUUID(), rests = async () => { const view = await ok(`/own-sessions/${id}`); return { ...view, rests: view.state === "open" && view.activity === "idle" }; };
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "你好", mode: "talk", model: "gpt-6-sol" });
+  const { seatId } = await until("the first Turn is over", rests, value => value.rests), say = async (content: string) => { const messageId = randomUUID(); await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId, content, whenBusy: "queue" }); return messageId; };
+  // The stand-in runs commands only where git answers; the Session has no repository all the same.
+  const [record] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]); execFileSync("git", ["init", "-q", record!.cwd]);
+  writeFileSync(at("command.sh"), `echo $$ > '${file}'; exec sleep 600`); await say("跑脚本");
+  const pid = Number(await until("the command runs", async () => existsSync(file) ? readFileSync(file, "utf8").trim() : "", value => !!value)), started = startOf(pid);
+  t.after(() => { if (started && startOf(pid) === started) try { process.kill(pid, "SIGKILL"); } catch { /* it ended meanwhile */ } });
+  await crash(); assert.ok(alive(pid), "the command goes on over the restart"); await until("at rest", rests, value => value.rests);
+  const next = await say("还在吗"); await until("answered", async () => (await rows<{ state: string }>("SELECT state FROM session_message_processing WHERE message_id=$1", [next]))[0]?.state, value => value === "completed");
+  const view = await until("at rest again", rests, value => value.rests); assert.ok(alive(pid));
+  await until("ended", async () => { const now = await ok(`/own-sessions/${id}`); if (now.state === "open") await mine(`/own-sessions/${id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree: null, how: "plain" }); return now; }, now => now.state === "ended");
+  assert.equal(alive(pid), false);
+});

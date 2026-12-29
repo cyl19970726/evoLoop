@@ -212,20 +212,23 @@ export class TurnMarks {
   }
   /** Whether one of the agent's steps ran in this stretch, in any Turn there still is a record of. */
   async stepAt(): Promise<(from: number, to: number) => boolean> {
-    await (this.recalled ??= (async () => {
-      const turns: TurnRecord[] = [];
-      for (const ref of await this.shadow.refs(prefix)) turns.push(await this.read(ref));
-      for (const [i, turn] of (this.current ? turns.slice(0, -1) : turns).entries()) {
-        const end = endOf(turn);
-        if (end?.steps) { this.doings.recall(end.steps); continue; }
-        // No steps on record (the service was started again while it ran, or its start was not copied): all of it counts, to
-        // its end, or else to the next Turn or the start of this service, whichever came first.
-        const next = turns[i + 1]?.marks[0]!.at, from = Date.parse(turn.marks[0]!.at) - START_WAIT_MS;
-        const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
-        if (to > from) this.doings.recall([[from, to]]);
-      }
-    })().catch(error => { this.recalled = null; throw error; }));
+    await (this.recalled ??= (async () => { for (const times of (await this.times()).values()) this.doings.recall(times); })().catch(error => { this.recalled = null; throw error; }));
     return (from, to) => this.doings.within(from, to);
+  }
+  /** For each record of a Turn, but the current one's, when its steps were. */
+  private async times(): Promise<Map<string, Array<[number, number]>>> {
+    const turns: TurnRecord[] = [], out = new Map<string, Array<[number, number]>>();
+    for (const ref of await this.shadow.refs(prefix)) turns.push(await this.read(ref));
+    for (const [i, turn] of (this.current ? turns.slice(0, -1) : turns).entries()) {
+      const end = endOf(turn);
+      if (end?.steps) { out.set(turn.ref!, end.steps); continue; }
+      // No steps on record (the service was started again while it ran, or its start was not copied): all of it counts, to
+      // its end, or else to the next Turn or the start of this service, whichever came first.
+      const next = turns[i + 1]?.marks[0]!.at, from = Date.parse(turn.marks[0]!.at) - START_WAIT_MS;
+      const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
+      out.set(turn.ref!, to > from ? [[from, to]] : []);
+    }
+    return out;
   }
   private recalled: Promise<void> | null = null;
   private async read({ ref, commit }: { ref: string; commit: string }): Promise<TurnRecord> {
@@ -241,6 +244,8 @@ export class TurnMarks {
     const gone = [...new Set([...old, ...over])];
     // Copies made between the marks (somebody looked while it worked) are named by nothing and go as well.
     if (!short && !gone.length && ++this.sincePrune < 10) return;
+    // What one of their steps began may still run, and nobody may have looked at them since this service began.
+    if (gone.length && !await this.recalled?.then(() => true, () => false)) await this.times().then(times => { for (const { ref } of gone) this.doings.recallOlder(times.get(ref) ?? []); }, () => undefined);
     for (const { ref } of gone) await this.shadow.setRef(ref, null);
     const left = new Set(refs.filter(item => !gone.includes(item)).map(({ ref }) => ref.slice(prefix.length)));
     for (const { ref } of await this.shadow.refs(lists)) if (!left.has(ref.slice(lists.length))) await this.shadow.setRef(ref, null);
