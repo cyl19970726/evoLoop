@@ -3,7 +3,7 @@
  * press; still running three seconds on, it says that and can be pressed again. The Turns stopped from here are kept with the drafts, so that their
  * ending is said as the person's own after a restart too.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { stoppedKey } from "../../../shared/draft-keys";
 import { ask, useDraft, useSpace } from "../../data/hooks";
 
@@ -28,12 +28,13 @@ export const stands = (press: Press | null, now: { session: string | null; busy:
   !!press && press.session === now.session && (now.busy ? press.helpers ? !!press.turn && (!now.turnId || press.turn === now.turnId) : !(press.turn && now.turnId && press.turn !== now.turnId) : now.helpers && (press.helpers || !press.trouble));
 
 /** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then.
- * `helpersOf`: one's own Session whose helpers are at work, by its ID. */
-export function useStop(sessionId: string | null, busy: boolean, doing: { id: string; runId: string | undefined } | { since: string } | null, helpersOf: string | null = null): { stop: Stop; byYou: ReadonlySet<string> } {
+ * `own`: one's own Session, by its ID there, and whether helpers of it are known to be at work. */
+export function useStop(sessionId: string | null, busy: boolean, doing: { id: string; runId: string | undefined } | { since: string } | null, own: { id: string; helpers: boolean } | null = null): { stop: Stop; byYou: ReadonlySet<string> } {
   const { id: spaceId } = useSpace(), [kept, keep] = useDraft(stoppedKey(sessionId ?? ""));
   const [press, setPress] = useState<Press | null>(null);
   const seen = doing && "since" in doing ? doing.since : null, turn = doing && "id" in doing ? doing : null, turnId = turn?.id ?? null;
-  const mine = stands(press, { session: sessionId, busy, turnId, helpers: helpersOf !== null }) ? press : null;
+  const mine = stands(press, { session: sessionId, busy, turnId, helpers: !!own?.helpers }) ? press : null, latest = useRef(own);
+  latest.current = own;
   if (press && !mine) setPress(null);
   const waiting = mine && !mine.slow && !mine.trouble ? mine.at : null;
   useEffect(() => {
@@ -45,18 +46,21 @@ export function useStop(sessionId: string | null, busy: boolean, doing: { id: st
   const remember = (id: string) => { const ids = kept.split(",").filter(one => one && one !== id); keep([...ids, id].slice(-mostKept).join(",")); };
   const pressed = async () => {
     if (!sessionId || waiting !== null) return;
-    const at = Date.now(), helpers = !busy && helpersOf !== null;
+    const at = Date.now(), helpers = !busy && !!own?.helpers;
     setPress({ session: sessionId, turn: turnId, helpers, at, slow: false, trouble: null });
     const stopHelpers = async (id: string) => {
       const reply = await ask("own.stopHelpers", { spaceId, id, operationId: crypto.randomUUID() });
-      if (!reply.ok) setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now);
+      if (!reply.ok) setPress(now => now && now.at === at && now.helpers ? { ...now, trouble: reply.error.message } : now);
     };
-    if (helpers) return stopHelpers(helpersOf);
+    if (own && helpers) return stopHelpers(own.id);
     const reply = await ask("turn.stop", { spaceId, sessionId, ...seen ? { current: { since: seen } } : turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
-    // The Turn had ended by itself just then, so nothing was stopped: what goes on are the helpers it opened.
-    if (helpersOf !== null && (reply.ok ? !reply.value.turnId && !reply.value.runId : reply.error.code === "TURN_ENDED")) {
-      setPress(now => now && now.at === at ? { ...now, helpers: true } : now);
-      return stopHelpers(helpersOf);
+    // The Turn had ended by itself just then, so nothing was stopped: what goes on are the helpers it opened. The list may not say yet that there
+    // are any. They are asked to stop all the same, and what was found of the Turn is said as ever.
+    if (own && (reply.ok ? !reply.value.turnId && !reply.value.runId : reply.error.code === "TURN_ENDED")) {
+      const known = latest.current?.id === own.id && latest.current.helpers;
+      if (known) setPress(now => now && now.at === at ? { ...now, helpers: true } : now);
+      void stopHelpers(own.id);
+      if (known) return;
     }
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
     // A run is answered without its Turn, which is the one seen here.

@@ -75,8 +75,8 @@ export interface Speaker {
   troubles?: readonly SessionTrouble[] | undefined;
   /** When the service asks the model again for what it was told. */
   retryAt?: string | undefined;
-  /** One's own Session of which helpers are at work, by its ID: what stops them goes by that. */
-  helpersOf?: string | undefined;
+  /** One's own Session, by its ID there: what stops its helpers goes by that. `helpers`: some are at work, as far as is known. */
+  own?: { id: string; helpers: boolean } | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
@@ -158,12 +158,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
   // The list of one's own Sessions is read a moment after a Turn of theirs is done: with helpers still at work, it is those that go on by then.
-  const busy = view?.session === "working" && !(who.helpersOf && doneIn(last));
+  const busy = view?.session === "working" && !(who.own?.helpers && doneIn(last));
   const waitsToTry = !offline && !!who.retryAt && (view?.session ?? who.state) === "idle";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
-  const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.helpersOf);
+  const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.own);
   // Helpers it opened go on after its Turn. Until the conversation is read it is not known whether that is over.
-  const helped = !!who.helpersOf && !!view && !offline;
+  const helped = !!who.own?.helpers && !!view && !offline;
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
   const mayDecide = useResource("me").data?.mayRelease === true, { data: recovery, readAt: recoveryAt } = useResourceIf("recovery", sessionId), refused = recovery?.mayInterrupt === false;
   // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.

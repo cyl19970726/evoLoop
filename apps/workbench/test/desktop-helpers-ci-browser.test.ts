@@ -132,6 +132,16 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     }
   });
 
+  await t.test("a press that finds its Turn just over reaches its helpers also where the list does not say yet that there are any", async t => {
+    const { page, sent } = await open(t, dist, given(mine({ activity: "working" }), busy()));
+    await page.evaluate(() => { (window as any).fails = { "turn.stop": { code: "TURN_ENDED", message: "那一轮已经结束了。" } }; });
+    await enter(page, title);
+    await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+    await page.locator("form").getByRole("button", { name: "停下", exact: true }).click();
+    await asks(page, "own.stopHelpers");
+    assert.deepEqual([(await sent("turn.stop")).length, (await sent("own.stopHelpers")).map(({ id }) => id)], [1, [mine().id]]);
+  });
+
   await t.test("its Turn stopped, it goes on being stopped until its helpers are", async t => {
     const working = helped({ activity: "working" }), { page, sent } = await open(t, dist, given(working, busy()));
     await enter(page, title);
