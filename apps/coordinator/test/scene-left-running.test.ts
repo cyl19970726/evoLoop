@@ -62,6 +62,8 @@ test("a Session without a repository: what a step began is the agent's, and not 
   const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.port, one.owners]);
   const step = (id: string, running: boolean) => w.state.scene.onStep(projectId, talk, { id, turnId: "turn", kind: "tool", running, durationMs: null });
   assert.deepEqual(await look(), [], "it never had a Turn");
+  // `ps` tells whole seconds: what begins in the same one as this process may have been there before it, and then all of the Turn would count.
+  await wait(Math.max(0, 1_000 - process.uptime() * 1_000));
   turn.now = { from: Date.now() - 60_000, to: null };
   const theirs = loose(t, "exec sleep 60", dir); await wait(300);
   assert.deepEqual(await look(), [], "the Turn went on, but no step of the agent's");
