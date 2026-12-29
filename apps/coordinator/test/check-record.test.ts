@@ -90,7 +90,7 @@ test("where one ran is not known: what is known of the path decides, and else it
 test("what is left running in the background may have gone there by itself: in bash all of `a && b &`, in zsh only `b`", () => {
   const web = "web", here = "", lost = null;
   for (const [line, zsh, bash, either] of [["cd web && npm run dev & npm test", web, here, lost], ["cd web && (ls; npm run dev) & npm test", web, here, lost], ["cd web && ls | cat & npm test", web, here, lost], ["cd web && cd api & npm test", web, here, lost], ["cd web && cd api && ls & npm test", lost, here, lost],
-    ["cd web & npm test", here, here, here], ["ls && cd web & npm test", here, here, here], ["(cd web && ls) & npm test", here, here, here], ["cd web; npm run dev & npm test", web, web, web], ["cd web && (npm run dev &) && npm test", web, web, web], ["cd api && ls & cd /web && npm test", "/web", "/web", "/web"], ["cd web && npm test & ls", web, web, web]] as const)
+    ["cd web & npm test", here, here, here], ["cd web | cat & npm test", here, here, here], ["ls && cd web & npm test", here, here, here], ["(cd web && ls) & npm test", here, here, here], ["cd web; npm run dev & npm test", web, web, web], ["cd web && (npm run dev &) && npm test", web, web, web], ["cd api && ls & cd /web && npm test", "/web", "/web", "/web"], ["cd web && npm test & ls", web, web, web]] as const)
     for (const [shell, to] of [["zsh", zsh], ["bash", bash], ["sh", bash], [null, either]] as const) { const found = checkOf(line, 0, true, shell)!, one = [...found.ran, ...found.others][0]!; assert.deepEqual([one.to, one.sure], to === null ? ["", false] : [to, true], `${shell}: ${line}`); }
   assert.deepEqual(["/bin/zsh -lc 'npm test'", "bash -c \"npm test\"", "/bin/sh -c 'npm test'", "npm test", "zsh run.sh"].map(shellOf), ["zsh", "bash", "sh", null, null]);
 });
@@ -170,6 +170,7 @@ test("in the service: a check outside the working tree says nothing of it, nor d
   run("mkdir made && cd made && npm test && cd .. && rm -r made", 0, { cwd: second }); assert.deepEqual(await check(), ["npm test", true]); place.worktree = w.wt;
   // Of a line that went to both only what ran here.
   run(`npm run lint && cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm run lint && npm run lint", null], "which of the two is not known"); run("npm run lint", 0, { cwd: join(w.root, "second-name") }); assert.deepEqual(await check(), ["npm run lint", true]);
+  run(`npm run lint && cd ${base} && npm run lint`, 0); assert.deepEqual(await check(), ["npm run lint && npm run lint", true]);
   // Where the engine tells which shell it was.
   run("npm test", 1); run("/bin/zsh -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", false]); run("/bin/bash -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", true]);
   run("npm test", 1, { errexit: false }); run("set -e\nnpm test\nnpm run build", 0, { errexit: false }); assert.deepEqual(await check(), ["npm test", false]);
