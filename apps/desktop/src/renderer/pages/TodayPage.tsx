@@ -367,7 +367,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && (() => {
-                const rows = (tasks: typeof underWay, as?: "waiting" | "stale", own: typeof sessions = []) => <Doing as={as} memberNamed={memberNamed} sessions={own} onOpenSession={onOpenSession} tasks={tasks} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={countedTo} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />;
+                const rows = (tasks: typeof underWay, as?: "waiting" | "stale", own: typeof sessions = []) => <Doing as={as} memberNamed={memberNamed} sessions={own} onOpenSession={onOpenSession} tasks={tasks} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} waitedTo={countedTo} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />;
                 const cut = (tasks: typeof underWay) => allDoing ? tasks : tasks.slice(0, doingShown);
                 const rest = (tasks: typeof underWay) => <More rest={tasks.length - doingShown} more={false} open={allDoing} onToggle={() => setAllDoing(value => !value)} />;
                 const missedWork = workMissed || workOld;
