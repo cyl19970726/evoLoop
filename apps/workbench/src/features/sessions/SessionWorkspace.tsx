@@ -4,7 +4,7 @@
 // recovery follows each snapshot. A read that is running or failed is never shown as “none”, “idle” or 0; a failed
 // reread keeps the last answer and says so. The conversation's own long poll stays in useSessionTimeline.
 import { usePinnedDecisions } from "./PinnedDecisions";
-import { holdCauseLabel } from "../../shared/providerHoldPresentation";
+import { holdCauseLabel, holdOf } from "../../shared/providerHoldPresentation";
 import { BellDot, CircleCheck, Coins, Info, ListTodo, MessageCircle } from "lucide-react";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionSnapshot } from "@evoloop/contracts/session-observation";
@@ -497,7 +497,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const messageRunning = runtimeAvailable === true && nativeReadCurrent && observation.progress?.freshness === "live" && observation.progress.status === "active" && observation.progress.turn?.status === "inProgress" && observation.progress.turn.source?.kind === "message";
   const answeringMessage = answering.data?.message.id === answeringId ? answering.data.message : null;
   const replyingTo: "me" | string | null = !answeringMessage ? null : answeringMessage.senderActorId === context.principal.actorId ? "me" : shortClassLabel(answeringMessage.senderClass);
-  const held = session.runtime ? (holds.data?.items ?? []).find(hold => hold.state === "held" && hold.provider === session.runtime!.provider) : undefined;
+  const held = session.runtime && session.target.kind === "owned" ? holdOf(holds.data, { id: session.target.sessionId, provider: session.runtime.provider }) : undefined;
   const workedRunTaskId = session.latestBusinessRun?.taskId ?? null;
   const headerFacts: HeaderFacts = { replyingTo, holdReason: held ? holdCauseLabel(held) : null,
     taskTitle: workedRunTaskId ? titleOf(workedRunTaskId) : null,

@@ -280,7 +280,7 @@ export function whileReadOnlyHeld<T extends { reason: string; recovers?: true }>
   return { ...said, reason: whileReadOnly(held.reason, true) } as T;
 }
 interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
-  selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
+  selfReleasing?: boolean; settled?: "completed" | "never_began" | "other_account" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** That one, minutes after it should have been open: the resume was refused, or the runtime is not back. */
   roomOverdue?: boolean;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
@@ -304,6 +304,7 @@ function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (value.phase === "awaiting_acceptance") return wait("RECOVERY_IN_PROGRESS", "会话在等交付验收。", "验收通过后，话会按先后顺序自动送过去。");
   if (value.phase !== "blocked") return itself("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
   if (value.settled) return itself("RECOVERY_BLOCKED", value.settled === "completed" ? "上一轮已经做完了，会话会自动恢复。"
+    : value.settled === "other_account" ? "上一轮的额度用完了，已经换了别的模型，会话会自动恢复。"
     : "上一轮没有跑起来，会话几分钟内会自动恢复。那条消息没有做，也不会重发，需要的话请再说一次。");
   if (value.causeState === "unknown") return wait("RECOVERY_BLOCKED", "会话停住了：上一轮结果不明，要先核对。", "核对清楚后，话才能按先后顺序送过去。");
   if (value.selfReleasing) return { ...itself("RECOVERY_BLOCKED", "模型服务一时没有容量，会话暂停着，会自动恢复。"), providerWide: true };

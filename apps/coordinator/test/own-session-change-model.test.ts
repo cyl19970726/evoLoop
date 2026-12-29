@@ -88,7 +88,8 @@ test("the service starts again, or is killed, between the change and the next Tu
 
 test("the engine does not take the new model: the Session stays with the one before, says so, and goes on taking words", async () => {
   await change(SOL, "low"); await words("不收这个型号");
-  const refused = await until("back", view, value => value.modelProblem !== null && value.activity === "idle");
+  // Once it says so its gate is open as well: others would open it too, some time later.
+  const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.activity, "idle");
   assert.deepEqual([refused.model, refused.effort, refused.next, refused.modelRefused], [kimi, "high", null, { model: sol, effort: "low", code: null }]); assert.match(refused.modelProblem, /^没换成，还在用 Kimi：GPT /);
   await say("接着做"); assert.deepEqual((await asked()).slice(-2), [[SOL, "low"], [KIMI, "high"]]);
   assert.equal((await rows("SELECT p.state FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 ORDER BY p.started_at DESC LIMIT 1", [id]))[0]!.state, "completed");
@@ -102,13 +103,30 @@ test("an effort chosen for a new Session is what its first Turn is asked with; o
   const yes = create("low"); assert.equal((await ok("/own-sessions", yes)).effort, "low"); await over(yes.id); assert.deepEqual(await asked(yes.id), [[KIMI, "low"]]);
 });
 
-test("the one before has to sum up first and has no quota left: that has its own name; and one who runs out can be given another model", async () => {
+test("the one before has to sum up first and has no quota left: that has its own name", async () => {
   await change(KIMI, "low"); await words("先整理");
   const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.match(refused.modelProblem, /^没换成：引擎要先让旧型号整理前面的话，旧型号没额度了/); assert.deepEqual(refused.model, sol);
-  // Until the engine is released nothing goes out; then it goes on with the one that was chosen last.
-  await change(KIMI, "high");
-  const [hold] = await until("the engine is paused", () => rows("SELECT hold_id, version FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId]), held => held.length === 1);
+  // Chosen again it is tried again, and it is still the quota of the one before: nothing else is paused.
+  await change(KIMI, "high"); await words("先整理"); const again = await until("back again", view, value => value.modelRefused?.effort === "high"); assert.equal(again.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.deepEqual(again.model, sol);
+  assert.deepEqual((await rows("SELECT account FROM runtime_provider_hold WHERE state='held'")).map(row => row.account), [""]);
+  await release(); await change(KIMI, "high"); await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
+});
+
+test("no quota left: another account answers at once, with the words that waited; the other Sessions of the spent one stay paused, and go on when it is back", async () => {
+  const other = await working(), there = (await ok(`/own-sessions/${other.id}`)).seatId; tell("完"); await over(other.id); const before = await asked(other.id);
+  await change(SOL, "low"); await say("接着做"); await settled(); await words("没额度"); await until("it is stopped", view, value => value.activity === "blocked");
+  await words("还在吗"); await ok(`/seats/${there}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "你呢" });
+  // Behind its closed gate the first keeps them at the seat; the other was handed them, and says why they wait.
+  await until("both wait", () => rows(`SELECT w.content, w.state, m.state AS there, m.blocked_reason FROM agent_seat_message w LEFT JOIN session_message m ON m.project_id=w.project_id AND m.message_id=w.session_message_id
+    WHERE w.content IN ('还在吗','你呢')`), both => both.length === 2 && both.every(one => one.content === "还在吗" ? one.state === "held" : one.there === "queued" && /^PROVIDER_HELD/.test(one.blocked_reason ?? "")));
+  // With the press itself: others would open it as well, some time later.
+  await change(KIMI, "low"); assert.notEqual((await rows("SELECT g.phase FROM session_recovery_gate g JOIN own_session o ON o.project_id=g.project_id AND o.session_id=g.session_id WHERE o.own_session_id=$1", [id]))[0]!.phase, "blocked");
+  await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);
+  await release(); await over(other.id); assert.deepEqual((await asked(other.id)).slice(before.length), [[SOL, null]]); await settled();
+});
+/** Somebody saw that the quota is back. */
+async function release() {
+  const [hold] = await until("one account is paused", () => rows("SELECT hold_id, version, account FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId]), held => held.length === 1); assert.equal(hold!.account, "");
   const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` }, body: JSON.stringify({ type: "runtime.providerHold.release", operationId: randomUUID(), projectId, provider: "codex",
     holdId: hold!.hold_id, expectedVersion: hold!.version, evidenceRef: "fixture://quota", reason: "有额度了" }) }), result = await reply.json(); assert.equal(result.status, "applied", JSON.stringify(result));
-  await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
-});
+}

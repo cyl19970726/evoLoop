@@ -151,7 +151,8 @@ export class SceneService implements TurnStarts {
   onFiles(projectId: string, sessionId: string, turnId: string, paths: string[]): void { this.ownPlace(projectId, sessionId)?.marks.doings.files(turnId, paths, Date.now()); }
   /** A Turn of any Session began; the files it changed and the directories of its commands tell which working tree a Session is at work in (`where.ts`). */
   onTurnBegun(projectId: string, sessionId: string, turnId: string): void { if (this.follows(projectId, sessionId)) this.where.begun(projectId, sessionId, turnId); }
-  onFilesAt(projectId: string, sessionId: string, turnId: string, paths: string[]): void { if (this.follows(projectId, sessionId)) this.where.files(projectId, sessionId, turnId, paths); }
+  /** `by`: the command that changed them, somewhere between its begin and its end. */
+  onFilesAt(projectId: string, sessionId: string, turnId: string, paths: string[], by?: string): void { if (this.follows(projectId, sessionId)) this.where.files(projectId, sessionId, turnId, paths, by); }
   onCommandAt(projectId: string, sessionId: string, turnId: string, itemId: string, cwd: string): void { if (this.follows(projectId, sessionId)) this.where.command(projectId, sessionId, turnId, itemId, cwd); }
   /** An own Session has the working tree the service made for it. */
   private follows(projectId: string, sessionId: string): boolean { return this.deps.canWrite() && !this.deps.own(projectId, sessionId); }

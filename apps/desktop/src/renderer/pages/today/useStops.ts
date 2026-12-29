@@ -2,6 +2,7 @@
  * The agents that are stopped and what can be done about each. The team says who; why, and whether the person here can set it going, is read
  * for each one. Used by 今天 and by the number beside it.
  */
+import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { TeamMember } from "../../../shared/team";
 import { useResource, useResources } from "../../data/hooks";
 import { stopCause } from "../agent/rows";
@@ -11,6 +12,9 @@ export { sinceStop };
 
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
 export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** When it came to stand; null: not known. */ since: string | null; /** The Task it stopped in. Null: none. Undefined: not read yet, or it could not be. */ taskId: string | null | undefined; /** One stop: an agent stopped again is another one. */ id: string }
+
+/** A Session of one's own that the one here stopped. Only while it reads as stuck: an earlier reading of its stop says nothing once it goes on. */
+export const stoppedByYou = (activity: ProjectSessionState, read: Parameters<typeof sinceStop>[0]): boolean => activity === "blocked" && stateOfStop(sinceStop(read), true) === "words";
 
 /** `stops` fills as the reasons are read. `own`: stopped by the one here, who only has to say something; those are no stops to end. */
 export function useStops() {

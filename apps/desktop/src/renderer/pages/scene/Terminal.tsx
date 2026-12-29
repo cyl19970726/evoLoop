@@ -122,8 +122,13 @@ function coloured(screen: object): void {
 /** What the line at the top of a terminal shows of its connection. */
 interface Held { id: string; state: string; slow: boolean }
 
-function Screen({ terminals, terminal, picked, typed, open, held }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void; held(now: Held): void }) {
+function Screen({ terminals, terminal, picked, typed, open, held, called, leaveCursor }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void; held(now: Held): void
+  called: number; leaveCursor: boolean }) {
   const host = useRef<HTMLDivElement>(null);
+  const cursor = useRef<{ focus(): void } | null>(null), left = useRef(leaveCursor);
+  left.current = leaveCursor;
+  // Pressed for, one that is already up has the cursor as one just put up does.
+  useEffect(() => { cursor.current?.focus(); }, [called]);
   const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
   // How the command it was opened for ended, and what the network did to something typed.
   const [ran, setRan] = useState<number | null>(null);
@@ -197,8 +202,10 @@ function Screen({ terminals, terminal, picked, typed, open, held }: { terminals:
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
       observer.observe(element);
-      screen.focus();
+      cursor.current = screen;
+      if (!left.current) screen.focus();
       leave = () => {
+        cursor.current = null;
         clearTimeout(closed);
         off(); observer.disconnect(); screen.dispose();
         element.removeEventListener("pointerup", released); element.removeEventListener("keydown", pressed, true); element.removeEventListener("paste", pasted, true);
@@ -230,7 +237,9 @@ function Entry({ on, dot, name, note, onClick }: { on: boolean; dot: string; nam
   );
 }
 
-export function TerminalTab({ props, port }: { props: SceneProps; port(port: number): void }) {
+export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { props: SceneProps; port(port: number): void; called?: number; leaveCursor?: boolean }) {
+  // The terminals of the list at the left, pressed, the same way as the tab.
+  const [listed, setListed] = useState(0);
   const io = useIO(), { terminals } = io;
   const read = useSteadyRead("scene.processes", {});
   const [mine, setMine] = useState<TerminalInfo[]>([]);
@@ -312,7 +321,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
         {can && <>
           {caption("你开的")}
           {mine.map((item, index) => <Entry key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} dot={item.state === "open" ? "bg-done" : "bg-line-strong"}
-            note={item.state === "open" ? "开着" : "已经结束"} onClick={() => setShown(now => ({ ...now, terminal: item.id }))} />)}
+            note={item.state === "open" ? "开着" : "已经结束"} onClick={() => { setListed(count => count + 1); setShown(now => ({ ...now, terminal: item.id })); }} />)}
           <Button variant="ghost" size="compact" className="w-full justify-start" onClick={event => { if (event.detail < 2) void open(); }}><Plus aria-hidden="true" />开一个</Button>
         </>}
       </nav>
@@ -333,7 +342,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
               <Button variant="primary" size="compact" onClick={() => void close(terminal.id)}>关掉</Button>
               <Button variant="ghost" size="compact" onClick={() => setClosing(null)}>不关</Button>
             </div>}
-            <Screen key={`${terminal.id}:${again}`} held={setHeld} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
+            <Screen key={`${terminal.id}:${again}`} called={called + listed} leaveCursor={leaveCursor} held={setHeld} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
