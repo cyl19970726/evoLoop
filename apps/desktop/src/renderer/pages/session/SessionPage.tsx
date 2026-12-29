@@ -32,6 +32,8 @@ import { isWebFile } from "./opening";
 import { filePath } from "../scene/address";
 import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
+import { later } from "../../../shared/replied";
+import { useSeen } from "../../shell/side";
 import { useRoot } from "./useRoot";
 import { Undone } from "./Undone";
 
@@ -62,6 +64,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  // Open and in front, what it has said counts as seen: the reply on record, and the answers whose words are all here.
+  useSeen(session.id, session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
   const { edits: edited, turns } = useEdited(session, chat);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;

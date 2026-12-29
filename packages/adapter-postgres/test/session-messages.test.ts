@@ -1655,7 +1655,7 @@ test('a quota failure pauses the provider: other Sessions of it stay queued with
   for(const session of [a2,a3])assert.equal((await uow.read(projectId,r=>r.recovery!.getRecoveryGate(session)))?.phase,'open','no gate closes one by one');
   await assert.rejects(()=>uow.transaction(projectId,tx=>tx.recovery!.assertStartupAllowed(a2,'run',randomUUID())),{code:'PROVIDER_HELD'},'a Run reservation is held by the same fence');
   assert.equal((await holds('codex')).filter(h=>h.state==='held').length,1,'one hold, however many Sessions are affected');
-  const impact=await uow.read(projectId,r=>r.recovery!.providerHoldImpact('codex'));
+  const impact=await uow.read(projectId,r=>r.recovery!.providerHoldImpact(hold.hold_id));
   assert.deepEqual(impact.filter(i=>i.sessionId===a1).map(i=>i.blockedByQuotaFailure),[true]);
   assert.deepEqual(impact.filter(i=>[a2,a3].includes(i.sessionId)).map(i=>i.queuedMessages),[1,1]);
 

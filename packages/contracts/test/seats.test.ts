@@ -87,7 +87,7 @@ test("where the service can only be read nothing goes on by itself, and nobody i
   assert.equal(whileReadOnly("上一轮中断了，正在核对。", true), `上一轮中断了，还没核对完。${later}接着核对。`);
   for (const wait of ["30 秒", "5 分钟"])
     assert.equal(whileReadOnly(`RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次），${wait}后自动重发，不用处理。`, true), `RATE_LIMITED: 模型服务暂时没有容量（第 1 次，最多再试 3 次）。${later}重发。`);
-  const cases = [{ settled: "completed" }, { settled: "never_began" }, { selfReleasing: true }, { childLossReleasing: true }] as const;
+  const cases = [{ settled: "completed" }, { settled: "never_began" }, { settled: "other_account" }, { selfReleasing: true }, { childLossReleasing: true }] as const;
   for (const one of cases) {
     const soon = recoveryHold({ phase: "blocked", ...one })!, now = recoveryHold({ phase: "blocked", ...one, readOnly: true })!;
     assert.match(soon.reason, /会自动恢复/); assert.doesNotMatch(now.reason, /自动恢复/); assert.match(now.reason, /只能看，要等装上新版才会恢复。/);
@@ -105,7 +105,7 @@ test("where the service can only be read nothing goes on by itself, and nobody i
 
 test("what gets going again by itself says so, and only that", () => {
   type Gate = Parameters<typeof recoveryHold>[0];
-  const itself: Gate[] = [{ phase: "blocked", settled: "completed", causeState: "unknown" }, { phase: "blocked", settled: "never_began", causeState: "failed" },
+  const itself: Gate[] = [{ phase: "blocked", settled: "completed", causeState: "unknown" }, { phase: "blocked", settled: "never_began", causeState: "failed" }, { phase: "blocked", settled: "other_account", causeState: "failed", failureCategory: "quota_exhausted" },
     { phase: "blocked", selfReleasing: true, failureCategory: "rate_limited" }, { phase: "blocked", childLossReleasing: true, causeState: "interrupted" },
     { phase: "retrying" }, { phase: "reworking" }, { phase: "message_pending" }];
   const somebody: Gate[] = [{ phase: "awaiting_acceptance" }, { phase: "blocked", providerHold: "quota_exhausted" }, { phase: "blocked", providerHold: "authentication_failed" },
@@ -162,7 +162,7 @@ test("a release is offered only when it would do something", () => {
   assert.equal(can({ phase: "blocked", providerHold: "quota_exhausted" }), false);
   assert.equal(can({ phase: "blocked", providerHold: "authentication_failed" }), false);
   assert.equal(can({ phase: "blocked", selfReleasing: true }), false);
-  for (const settled of ["completed", "never_began"] as const) assert.equal(can({ phase: "blocked", settled }), false);
+  for (const settled of ["completed", "never_began", "other_account"] as const) assert.equal(can({ phase: "blocked", settled }), false);
   assert.equal(can({ phase: "blocked", causeState: "unknown" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);

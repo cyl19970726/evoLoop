@@ -2,7 +2,7 @@ import { holdsProvider, providerHeldMessage, RATE_LIMIT_RETRY_DELAYS_MS, retries
 import { hasDecisionAuthority, mayAccessSession, type AppliedResult, type Principal } from "@evoloop/contracts";
 import type { ResumeRefusalReceipt, SessionMessageCommand, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageResponseKind, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
 import { isOwnSessionScope, ownSessionSetAside } from '@evoloop/contracts/own-session-store';
-import { preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
+import { QUOTA_SPENT_SUMMING_UP, preTurnProofSchema, sessionProvider, type PreTurnProof, type RuntimeProvider, type RuntimeTurn, type RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { Clock, IdFactory, Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import { DomainError } from "@evoloop/contracts/ports";
 import { priorReviewDecision, reviewIntentJson } from "../runtime/pre-turn-review.js";
@@ -280,9 +280,9 @@ export class SessionMessageService {
     const scope=session.authorizationScope;
     const own=isOwnSessionScope(scope) ? await reader.ownSessions?.get(scope.slice('own-session:'.length)) : null;
     if(own&&ownSessionSetAside(own))throw new DomainError('SESSION_SET_ASIDE','这个会话先放着了，这句话等它接着做以后按顺序送达。');
-    // A held provider starts no new Turn; the message stays queued with this reason instead of failing.
-    const hold=await reader.recovery?.getActiveProviderHold(session.runtimeProvider??'codex');
-    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold.provider,hold.category,hold.nextProbeAt));
+    // A paused account starts no new Turn; the message stays queued with this reason instead of failing.
+    const hold=await reader.recovery?.getHoldOfSession(session.id);
+    if(hold)throw new DomainError('PROVIDER_HELD',providerHeldMessage(hold));
     const grant=await this.deps.grantFor(item,session,reader);
     if(!grant||!grant.enabled||grant.projectId!==projectId||grant.sessionId!==session.id||
       grant.senderActorId!==item.senderActorId||grant.receiverRoleId!==session.roleId||grant.cwd!==session.cwd||
@@ -661,10 +661,10 @@ export class SessionMessageService {
           ...inclusiveRuntimeUsage(turn.usage),
           // The Turn's own cost, as a Run's is added: the daily cost covers every Turn, not only the Runs (defect 44ba20f6). Not reported stays 0 and not reported.
           costUsd:turn.costUsd!=null&&turn.costUsd>0?turn.costUsd:0,costReported:turn.costUsd!=null});
-      // The first quota/authentication failure pauses the whole provider: every Session of it would fail the same way.
-      if(!ok&&holdsProvider(turn.error?.category)){
-        await tx.recovery?.openProviderHold({id:this.deps.ids.next(),provider:session?.runtimeProvider??'codex',
-          category:turn.error!.category,quotaResetAt:turn.error?.quotaResetAt??null,quotaResetText:turn.error?.quotaResetText??null,causeSessionId:p.sessionId,causeMessageId:messageId,
+      // The first quota/authentication failure pauses the account, or the whole provider: every Session it stops would fail the same way.
+      if(!ok&&holdsProvider(turn.error?.category)&&tx.recovery){
+        await tx.recovery.openProviderHold({id:this.deps.ids.next(),provider:session?.runtimeProvider??'codex',
+          category:turn.error!.category,model:await tx.recovery.modelOfTurn(p.sessionId,p.startedAt,turn.error!.summary===QUOTA_SPENT_SUMMING_UP),quotaResetAt:turn.error?.quotaResetAt??null,quotaResetText:turn.error?.quotaResetText??null,causeSessionId:p.sessionId,causeMessageId:messageId,
           reason:(turn.error?.summary??'quota or authentication failure').slice(0,1000)},now);
       }
     });

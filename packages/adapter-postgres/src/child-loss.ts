@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { onCallAloneSql } from "./ops-alerts.js";
+import { sessionHeldSql } from "./held-sessions.js";
 import { teamSessionSql } from "./own-sessions.js";
 import { ledASquadSql } from "./squad-notices.js";
 
@@ -73,8 +74,7 @@ export function childLossWhySql(a: string): string {
         OR EXISTS (SELECT 1 FROM runtime_run r WHERE r.project_id=${a}.project_id AND r.run_id=${a}.event_id
           AND (r.interrupt_requested OR r.stop_requested_at IS NOT NULL)) THEN 'stopped'
       WHEN g.queue_id IS NOT NULL OR g.claim_id IS NOT NULL THEN 'claim'
-      WHEN EXISTS (SELECT 1 FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
-        WHERE h.project_id=${a}.project_id AND s.session_id=${a}.session_id AND h.state='held') THEN 'provider_hold'
+      WHEN ${sessionHeldSql(a)} THEN 'provider_hold'
       WHEN EXISTS (SELECT 1 FROM session_execution_profile e WHERE e.project_id=${a}.project_id AND e.session_id=${a}.session_id
         AND e.activation_state<>'active') THEN 'model_settings'
       WHEN g.phase='blocked' AND g.cause_id=${a}.event_id AND EXISTS (SELECT 1 FROM session_recovery_decision d WHERE d.project_id=g.project_id

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeFailureClass } from "@evoloop/contracts/runtime";
-import { turnFailure } from "../src/index.ts";
+import { nativeFailureClass, QUOTA_SPENT_SUMMING_UP, type RuntimeBinding } from "@evoloop/contracts/runtime";
+import { CodexAppServerAdapter, turnFailure } from "../src/index.ts";
 
 const classify = (message: string, codexErrorInfo?: unknown) => turnFailure({ message, ...(codexErrorInfo === undefined ? {} : { codexErrorInfo }) });
 
@@ -69,6 +69,7 @@ test("the structured Codex error fields decide before any text", () => {
   assert.equal(byStatus(401)?.category, "authentication_failed");
   assert.equal(byStatus(429)?.category, "rate_limited");
   assert.equal(byStatus(403)?.category, "provider_rejected", "a 403 is a rejected request, not a reason to pause every Session");
+  assert.equal(classify("unexpected status 404 Not Found: no such model", { httpConnectionFailed: { httpStatusCode: 404 } })?.category, "provider_rejected", "as the engine reports a model its gateway does not know");
   assert.equal(byStatus(503)?.category, "provider_unavailable");
   assert.equal(classify("overloaded", "serverOverloaded")?.category, "provider_unavailable");
   assert.equal(classify("the stream ended", { responseStreamDisconnected: { httpStatusCode: null } })?.category, "connection_lost");
@@ -119,4 +120,20 @@ test("the client's usage-limit label on a service that is full is a rate limit, 
     assert.equal(classify(spent, "usageLimitExceeded")?.category, "quota_exhausted", spent);
   // A code that says the balance is gone wins over any wording.
   assert.equal(classify(JSON.stringify({ status: 429, error: { type: "insufficient_quota", message: "The account is at capacity" } }), "usageLimitExceeded")?.category, "quota_exhausted");
+});
+
+test("a Turn whose quota was spent while the engine summed the conversation up says so; summed up before that, or failed otherwise, it does not", async () => {
+  const adapter = new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.170.0", verifyBinding: async () => true });
+  const spent = { message: JSON.stringify({ status: 429, error: { type: "usage_limit_reached", message: "The usage limit has been reached" } }), codexErrorInfo: "usageLimitExceeded" };
+  const turns = [["summing", spent], ["summed", spent], ["never", spent], ["other", { message: "Something else went wrong" }]].map(([id, error]) => ({ id, status: "failed", startedAt: 1_700_000_000, completedAt: 1_700_000_001, error, items: [] }));
+  const internals = adapter as unknown as { receive(line: string): void }, thread = { id: "thread", sessionId: "thread", cwd: "/tmp/quota", status: { type: "idle" } };
+  Object.assign(adapter as unknown as Record<string, unknown>, { ready: true, request: async (method: string) => method === "thread/turns/list" ? { data: turns, nextCursor: null } : { thread } });
+  const said = (method: string, turnId: string) => internals.receive(JSON.stringify({ method, params: { threadId: "thread", turnId, item: { type: "contextCompaction", id: `compact-${turnId}` } } }));
+  const binding: RuntimeBinding = { sessionId: "session", roleId: "role", projectId: "project", nativeThreadId: "thread", nativeSessionId: "thread", cwd: "/tmp/quota", authorizationScope: "project", owner: "evoloop-codex-app-server" };
+  await adapter.registerBinding(binding);
+  for (const id of ["summing", "summed", "other"]) said("item/started", id);
+  said("item/completed", "summed");
+  const { data } = await adapter.listTurns(binding);
+  assert.deepEqual(data.map(turn => [turn.id, turn.error?.category, turn.error?.summary === QUOTA_SPENT_SUMMING_UP]),
+    [["summing", "quota_exhausted", true], ["summed", "quota_exhausted", false], ["never", "quota_exhausted", false], ["other", "native_failure", false]]);
 });

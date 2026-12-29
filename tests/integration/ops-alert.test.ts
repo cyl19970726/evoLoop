@@ -133,7 +133,7 @@ test("a provider pause and its release each send one message with the reason, th
   const opened = h.received[0]!;
   assert.deepEqual([opened.schema, opened.kind, opened.event, opened.key], ["evoloop.alert.v1", "provider_hold", "opened", `hold:${hold!.hold_id}`]);
   assert.equal(opened._auth, "Bearer outlet-secret", "the configured header reaches the receiver");
-  assert.match(opened.text, /Codex 提供方已暂停（额度用完）/); assert.match(opened.text, /从 \d{4}-\d\d-\d\dT[\d:.]+Z 起/);
+  assert.match(opened.text, /Codex（自己那个账号）已暂停（额度用完）/); assert.match(opened.text, /从 \d{4}-\d\d-\d\dT[\d:.]+Z 起/);
   assert.match(opened.text, /2 个 Session 受影响/); assert.match(opened.text, /压着 \d+ 件活（就绪未派 1，在队伍里排队 0，等验收 0）/);
   assert.equal(opened.facts.provider, "codex"); assert.equal(opened.facts.pending.ready, 1);
   assert.equal(JSON.stringify({ ...opened, _auth: undefined }).includes("outlet-secret"), false, "the credential is not in the message");
@@ -398,6 +398,22 @@ test("Task 70da6d67: one provider paused, another provider's Session has ready w
   await pump.tick(); assert.equal(h.received.length, 2, "the same stall is not repeated");
 });
 
+test("one account of an engine is paused: only its Sessions are named, and work for another account of the same engine that does not start is a stall", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const failing = await h.run("running");
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  const other = fixtureRoleId("ops-alert-other-account");
+  await seedFixtureRole(h.pool, h.projectId, other);
+  await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,model,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at,runtime_provider)
+    VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','kimi-code/k','ready',1,'n1','n1',$4,'worker',now(),now(),'codex')`, [h.projectId, randomUUID(), other, randomUUID()]);
+  await h.readyTask("Work of the spent account"); await h.readyTask("Work of the other", other);
+  h.state.offsetMs = 2 * 3600_000; await h.pump().tick();
+  assert.deepEqual(h.received.map(m => m.kind).sort(), ["provider_hold", "stall"]);
+  const [hold, stall] = ["provider_hold", "stall"].map(kind => h.received.find(m => m.kind === kind)!);
+  assert.match(hold!.text, /Codex（自己那个账号）已暂停（额度用完）/); assert.match(hold!.text, /1 个 Session 受影响/);
+  assert.match(stall!.text, /另有 1 个 Session 因 Codex 暂停/); assert.match(stall!.text, /压着 1 件活（就绪未派 1/);
+});
+
 test("while a provider is paused, a delivery only its paused consumer can accept is explained by the pause; the consumer was agreed on before the Task started", async t => {
   const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
   const failing = await h.run("running");
@@ -431,7 +447,7 @@ test("a pause that opened for a spent quota and turns out to need a login is tol
   assert.equal(h.received.length, 2);
   const told = h.received[1]!;
   assert.deepEqual([told.kind, told.event, told.key, told.facts.category], ["provider_hold", "opened", `hold:${hold!.hold_id}:login`, "authentication_failed"]);
-  assert.match(told.text, /Codex 提供方还停着.*打开时是额度用完.*登录也失效了.*先重新登录/); assert.match(told.text, /1 个 Session 受影响/);
+  assert.match(told.text, /Codex（自己那个账号）还停着.*打开时是额度用完.*登录也失效了.*先重新登录/); assert.match(told.text, /1 个 Session 受影响/);
   await pump.tick(); await now("quota_exhausted"); await pump.tick(); await now("authentication_failed"); await pump.tick(); await h.pump().tick();
   assert.equal(h.received.length, 2, "back and forth, or after a restart, it is not said again");
   const release = await h.workflow.execute(h.reviewer, { type: "runtime.providerHold.release", projectId: h.projectId, operationId: randomUUID(), provider: "codex", holdId: hold!.hold_id,
@@ -801,19 +817,19 @@ test("a quota block that the release did take back is no alert: the pause's own 
 });
 
 /** A ready codex Session of the given Role (the harness's own by default), with no Run. */
-async function bareSession(h: Awaited<ReturnType<typeof harness>>, role = h.role) {
+async function bareSession(h: Awaited<ReturnType<typeof harness>>, role = h.role, minutesAgo = 0) {
   const sessionId = randomUUID();
   await h.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
-    VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','ready',1,$4,$4,$5,'worker',now(),now())`, [h.projectId, sessionId, role, randomUUID(), randomUUID()]);
+    VALUES($1,$2,$3,'/tmp/ops-alert','project','danger-full-access','never','ready',1,$4,$4,$5,'worker',now()-$6*interval '1 minute',now())`, [h.projectId, sessionId, role, randomUUID(), randomUUID(), minutesAgo]);
   return sessionId;
 }
 /** An ordinary message on the Session whose Turn fails as the runtime records it, with the given category; the gate trigger closes the gate. */
-async function failedMessage(h: Awaited<ReturnType<typeof harness>>, sessionId: string, category = "quota_exhausted") {
+async function failedMessage(h: Awaited<ReturnType<typeof harness>>, sessionId: string, category = "quota_exhausted", minutesAgo = 0) {
   const messageId = randomUUID(), processingId = randomUUID();
   await h.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
     VALUES($1,$2,$3,'owned',$4,'needs-agent','Evening summary','processing',1,now(),now())`, [h.projectId, messageId, randomUUID(), sessionId]);
   await h.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)
-    VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now(),now())`, [h.projectId, processingId, messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+    VALUES($1,$2,$3,$4,$5,'agent','running',$6,$7,1,now()-$8*interval '1 minute',now())`, [h.projectId, processingId, messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64), minutesAgo]);
   await h.pool.query(`UPDATE session_message_processing SET state='failed',failure=$3,failure_category=$4,version=version+1,updated_at=now() WHERE project_id=$1 AND processing_id=$2`,
     [h.projectId, processingId, category === "quota_exhausted" ? "Model provider quota or balance exhausted" : "Native turn failed", category]);
   await h.pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [h.projectId, messageId]);
@@ -873,6 +889,22 @@ test("with no pause at all a quota block alerts directly; after it is resumed, a
   assert.deepEqual([h.received[0]!.facts.causeId, h.received[2]!.facts.causeId], [first, second]);
   assert.notEqual(h.received[0]!.key, h.received[2]!.key);
   for (const row of await quotaAlerts(h)) if (row.resolved_at) assert.ok(new Date(row.resolved_at) >= new Date(row.opened_at));
+});
+
+test("given the model of another account, a quota block opens by itself: it is told only when it is still there minutes later", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const blocked = async (model: string, minutesAgo: number) => {
+    const sessionId = await bareSession(h, h.role, 20), uow = new PostgresUnitOfWork(h.pool); await failedMessage(h, sessionId, "quota_exhausted", 10);
+    await uow.transaction(h.projectId, async tx => {
+      const session = (await tx.getRuntimeSession(sessionId))!, before = session.executionProfile!.revision;
+      await tx.recovery!.adoptExecutionProfile({ ...before, revisionId: randomUUID(), previousRevisionId: before.revisionId, version: before.version + 1, model, provenance: "revised", operationId: randomUUID(),
+        reason: "another model", evidenceRef: "fixture://grant", createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() }, session.version, { appliesNextTurn: true });
+    });
+    return sessionId;
+  };
+  await blocked("kimi-code/k", 1); const [late, same] = [await blocked("kimi-code/k", 4), await blocked("gpt-6-luna", 1)];
+  await h.pump().tick();
+  assert.deepEqual(h.received.map(m => [m.kind, m.event, m.facts.sessionId]).sort(), [late, same].map(id => ["session_quota_block", "opened", id]).sort());
 });
 
 test("a quota block ends when the Session is closed or when another cause holds its gate; a gate closed again for review with the same cause is no quota block", async t => {

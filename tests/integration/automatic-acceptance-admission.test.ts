@@ -32,13 +32,17 @@ async function fixture(t: TestContext, target: "business_session"|"leader"|"name
   } else {
     await migrate(database,schema);
   }
-  const pool = new pg.Pool({ connectionString:database,options:`-c search_path=${schema}` });
+  // Messages are sent and claimed by the code of today, which asks which Sessions a pause stops. The view of 232 answers that; before it, this empty table
+  // behind the old schema does, and once the view is there it comes first.
+  const later = `${schema}_later`;
+  const pool = new pg.Pool({ connectionString:database,options:`-c search_path=${schema},${later}` });
   t.after(async () => {
     await pool.end();
     const admin = new pg.Client({connectionString:database});
     await admin.connect();
-    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); }
+    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE; DROP SCHEMA IF EXISTS "${later}" CASCADE`); } finally { await admin.end(); }
   });
+  if (through146) await pool.query(`CREATE SCHEMA "${later}"; CREATE TABLE "${later}".session_provider_hold(project_id uuid,session_id uuid,hold_id uuid,state text)`);
   const projectId=randomUUID(), sessionId=randomUUID(), authorSession=randomUUID();
   const sender:Principal={actorId:"dispatcher",projectIds:[projectId],permissions:["task","session","management","document"],decisions:true};
   let now=Date.now();

@@ -1,6 +1,8 @@
 import type { LeaderRecipientAlert } from "@evoloop/contracts/leader-notices";
+import { CHILD_LOSS_ALERT_HOLD_MS } from "@evoloop/contracts/provider-hold";
 import type { Pool, PoolClient } from "pg";
 import { teamSessionSql } from "./own-sessions.js";
+import { sessionHeldSql } from "./held-sessions.js";
 
 // Operations alerts (`ops_alert`): a provider pause, a quota-blocked Session, a stall or a scheduling stall opened and resolved, and each delivery attempt
 // of its opening and recovery messages. Every write here is one statement on its own; none needs the caller's transaction.
@@ -15,8 +17,7 @@ const ON_CALL_ALONE = "interval '30 minutes'";
 /** SQL: the opening message of the alert `alert` got through, and less than half an hour before `now`. */
 export const onCallAloneSql = (alert: string, now: string) => `${alert}.open_delivered_at > ${now} - ${ON_CALL_ALONE}`;
 
-/** SQL: the model services of the project whose pause is open. */
-export const heldProvidersSql = (project: string, column: "provider" | "opened_at" = "provider") => `SELECT ${column} FROM runtime_provider_hold WHERE project_id=${project} AND state='held'`;
+export { sessionHeldSql };
 
 /** Opens the alert of a provider pause (kind `provider_hold`, subject the provider); an existing alert with the key is left as it is. */
 export async function openProviderHoldAlert(db: Queryable, value: { projectId: string; alertKey: string; provider: string; openedAt: string | null; details: unknown }): Promise<void> {
@@ -99,8 +100,8 @@ export interface QuotaBlockedSession {
 export const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
 
 /**
- * Team Sessions whose recovery gate a quota failure closed (`quotaClosedGateSql`) and that no open pause of their provider explains: while
- * the provider is paused, the pause's own alert says so. So a block that outlives the pause (its release could not resume this Session), or
+ * Team Sessions whose recovery gate a quota failure closed (`quotaClosedGateSql`) and that no open pause explains: while
+ * one stops the Session, the pause's own alert says so. So a block that outlives the pause (its release could not resume this Session), or
  * one with no pause at all, is reported here. Closed and own Sessions are left out. Those that already have their alert come last, so a
  * long list never hides a new one.
  */
@@ -119,11 +120,14 @@ export async function listQuotaBlockedSessions(db: Queryable, projectId: string)
     JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id AND s.state<>'closed'
     LEFT JOIN session_message_processing p ON g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id
     LEFT JOIN runtime_run r ON g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id
-    LEFT JOIN LATERAL (SELECT h.hold_id,h.released_at,h.release_summary FROM runtime_provider_hold h WHERE h.project_id=g.project_id AND h.provider=s.runtime_provider
+    LEFT JOIN LATERAL (SELECT h.hold_id,h.released_at,h.release_summary FROM session_provider_hold h WHERE h.project_id=g.project_id AND h.session_id=g.session_id
         AND h.state='released' AND h.released_at>=COALESCE(g.blocked_since,g.updated_at) ORDER BY h.released_at DESC LIMIT 1) h ON true
     WHERE g.project_id=$1 AND ${quotaClosedGateSql("g")}
       AND ${teamSessionSql("g.project_id", "g.session_id")}
-      AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold o WHERE o.project_id=g.project_id AND o.provider=s.runtime_provider AND o.state='held')
+      AND NOT ${sessionHeldSql("g")}
+      -- Given the model of another account just now: the service opens the gate by itself (selfOpeningGateSql).
+      AND NOT EXISTS(SELECT 1 FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id AND model_account(q.model)<>q.account
+        AND q.changed_at > now() - interval '${CHILD_LOSS_ALERT_HOLD_MS} milliseconds')
     ORDER BY alerted,4,g.session_id LIMIT 200`, [projectId])).rows;
   const iso = (value: unknown) => new Date(value as string | Date).toISOString();
   return rows.map(row => ({ sessionId: String(row.session_id), causeKind: row.cause_kind, causeId: String(row.cause_id), blockedSince: iso(row.blocked_since),
