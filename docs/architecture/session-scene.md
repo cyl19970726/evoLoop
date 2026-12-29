@@ -183,7 +183,7 @@
 
 ## 5. 检查
 
-`check` 写的是像检查的命令：测试、检查、格式、类型、构建。同一份代码上，有没过的就写没过的，都过了才写最近那次。按**程序或脚本的名字**认，不看参数，所以 `git checkout` 和 `cat login.test.ts` 不算；`command -v eslint` 只是问有没有这个程序，也不算。
+`check` 写的是像检查的命令：测试、检查、格式、类型、构建。同一份代码上，有没过的就写没过的，都过了才写最近那次。按**程序或脚本的名字**认，不看参数，所以 `git checkout` 和 `cat login.test.ts` 不算；`command -v eslint` 只是问有没有这个程序，也不算。名字里看不出的另外列着：`tsc`、`jest`、`mypy` 这类，`vite build`、`ruff check`、`go vet`、`prettier --check` 这类；只问 `--version`、`--help` 的不算。前面的 `timeout 60`、说在哪个包里跑的（`npm --prefix web test`、`pnpm --filter web test`）都认得。列不全，没认出来的不写。
 
 - `passed` 看退出码。后面接了 `| tail`、`|| true` 或 `; echo` 时，退出码不是检查自己的，给空，页面写“看不出结果”。前面用 `||` 接着、或前面有 `exit`、`return`、`exec 程序`、`eval`、`trap`、`!`、函数定义时，它可能没跑过，或结果被改过，也给空；只有 `exit 1` 这类非 0 的，整条退出码是 0 时仍算通过。放在 `if`、`{ }`、循环里的也给空。
 - 后面用 `&&` 接着别的命令时，如 `npm test && git diff --check`：整条退出码是 0，检查一定过了，算通过；不是 0，分不清是谁没过，给空。后面还有 `||`、`;`、`&` 的，和整条里带括号、花括号、`if` 这类或 `[[ … ]]` 的，照旧给空。

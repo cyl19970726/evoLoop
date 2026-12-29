@@ -2,7 +2,12 @@ import { posix } from "node:path";
 
 /** Names a check has, as part of the program or script it runs. */
 const named = /test|check|lint|typecheck|build/i;
-const runners = new Set(["npm", "pnpm", "yarn", "bun"]), builders = new Set(["make", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "dotnet", "swift", "xcodebuild", "deno", "turbo", "nx", "rake", "mix"]);
+/** Checks that do not have it in their name, and programs that are one with `--check` alone. */
+const checkers = new Set(["tsc", "vue-tsc", "jest", "mocha", "ava", "mypy", "pyright", "flake8", "rubocop", "rspec"]), formatters = new Set(["prettier", "black"]);
+const runners = new Set(["npm", "pnpm", "yarn", "bun"]), builders = new Set(["make", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "dotnet", "swift", "xcodebuild", "deno", "turbo", "nx", "rake", "mix",
+  "vite", "next", "nuxt", "astro", "ng", "playwright", "ruff", "biome"]);
+/** What a runner is told with a word of its own: where to run, or for which package. */
+const placed: Record<string, RegExp> = { npm: /^(--prefix|-C|-w|--workspace)$/, pnpm: /^(--dir|-C|--filter|-F)$/, yarn: /^--cwd$/, bun: /^(--cwd|--filter|-F)$/ };
 const interpreters = new Set(["node", "tsx", "python", "python3", "ruby", "bash", "sh", "zsh"]);
 /** Programs that only start the one after them. */
 const before = new Set(["npx", "bunx", "time", "env", "nice", "caffeinate", "command", "builtin", "exec"]);
@@ -111,6 +116,8 @@ function split(line: string): Line {
 function start(words: string[]): number {
   for (let i = 0; ; i++) {
     while (words[i] && (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(words[i]!) || words[i]!.startsWith("-"))) i++;
+    // `timeout -k 5 60 npm test`
+    if (/^g?timeout$/.test(words[i] ?? "")) { i++; while (words[i]?.startsWith("-")) i += /^-[ks]$/.test(words[i]!) ? 2 : 1; continue; }
     if (!words[i] || !before.has(words[i]!) && !reserved.has(words[i]!)) return i;
   }
 }
@@ -123,12 +130,22 @@ function isCheck(words: string[], depth = 0): boolean {
   // The last part of a `[[ … && … ]]` is none either.
   if (!program || program === "test" || program === "[" || words.includes("]]")) return false;
   if (["uv", "poetry", "bundle", "pipenv"].includes(program) && ["run", "exec"].includes(given[0] ?? "")) return isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1);
-  if (runners.has(program)) return ["exec", "dlx", "x"].includes(given[0] ?? "") ? isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1) : named.test((["run", "run-script"].includes(given[0] ?? "") ? given[1] : given[0]) ?? "");
-  if (builders.has(program)) return given.some(word => !word.includes("/") && named.test(word));
+  if (runners.has(program)) {
+    let told = args.filter((word, i) => !word.startsWith("-") && !placed[program]?.test(args[i - 1] ?? ""));
+    if (told[0] === "workspace") told = told.slice(2); else if (told[0] === "workspaces") told = told.slice(1);
+    if (["exec", "dlx", "x"].includes(told[0] ?? "")) return isCheck(args.slice(args.indexOf(told[0]!) + 1), depth + 1);
+    return ["run", "run-script"].includes(told[0] ?? "") ? named.test(told[1] ?? "") : named.test(told[0] ?? "") || /^p?npm$/.test(program) && told[0] === "t";
+  }
+  // It only tells of itself.
+  if (args.some(word => ["--version", "--help", "--init"].includes(word))) return false;
+  if (checkers.has(program)) return true;
+  if (formatters.has(program)) return args.includes("--check");
+  if (builders.has(program)) return given.some(word => !word.includes("/") && named.test(word)) || program === "go" && given[0] === "vet" || program === "cargo" && given[0] === "clippy";
   if (interpreters.has(program)) {
     if (program === "node" && args.includes("--test")) return true;
     // A program given as text may do anything.
     if (args.slice(0, args.findIndex(word => !word.startsWith("-"))).some(word => (/sh$/.test(program) ? /^-[a-z]*c[a-z]*$/ : /^(?:-[cep]|--eval|--print)$/).test(word))) return false;
+    if (given[0]?.split("/").at(-1) === "manage.py") return named.test(given[1] ?? "");
     const module = args.indexOf("-m");
     return named.test((module >= 0 ? args[module + 1] : given[0])?.split("/").at(-1) ?? "");
   }

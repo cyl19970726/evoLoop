@@ -15,6 +15,15 @@ test("a check is known by the program or script it runs, not by a word somewhere
   for (const command of ["git checkout main", "cat login.test.ts", "rg 'npm test' docs", "test -f a", "[ -f build ]", "ls build", "npm install", "echo test", "git commit -m 'fix the build; npm test'", "rm -rf build", "node server.js", "command -v eslint", "command -V xmllint; ls", "command -pv eslint"])
     assert.equal(checkOf(command, 0), null, command);
 });
+test("checks whose program does not have it in its name, that are told where to run, or for how long", () => {
+  for (const command of ["npx tsc --noEmit", "tsc -p .", "npx vue-tsc", "pnpm exec tsc", "npx jest cart", "npx mocha", "mypy .", "pyright", "npx prettier --check .", "black --check .", "ruff check .", "npx biome check", "npx playwright test", "npx vite build", "npx next build", "go vet ./...", "cargo clippy", "python manage.py test",
+    "npm t", "pnpm t", "npm --prefix web test", "npm -C web run lint", "npm -w web test", "npm --workspace web test", "npm --workspace=web test", "pnpm --filter web test", "pnpm -F web test", "pnpm -C web test", "pnpm --dir web run build", "pnpm -w test", "yarn --cwd web test", "yarn workspace web test", "yarn workspaces run test", "bun --cwd web test"])
+    assert.deepEqual([checkOf(command, 0), checkOf(command, 1)].map(found => found && [found.name, found.passed]), [[command, true], [command, false]], command);
+  for (const command of ["timeout 60 npm test", "timeout -k 5 60s npm test", "timeout -s KILL --foreground 60 npm test", "gtimeout 1m npm test", "cd web && timeout 60 npm test"]) assert.deepEqual([checkOf(command, 1)?.name, checkOf(command, 1)?.passed], ["npm test", false], command);
+  for (const command of ["tsc --version", "npx tsc --init", "eslint --help", "npx vitest --version", "npm install jest", "npm i -D prettier", "npx prettier --write .", "ruff format .", "npx vite", "npx vite preview", "npx playwright install", "npx next dev", "go run .", "cargo run", "python manage.py migrate", "npm --prefix test install", "pnpm --filter test dev",
+    "yarn workspace test start", "yarn workspace test", "npm -w build start", "timeout 60 git pull", "timeout 60", "timeout", "npm --prefix", "npm --prefix test", "cat tsc", "which tsc", "yarn t"])
+    assert.equal(checkOf(command, 0), null, command);
+});
 test("the exit code counts only where it is the check's own", () => {
   assert.deepEqual(["npm test", "cd web && npm test", "npm run build && npm test", "set -o pipefail; npm test | tail -5"].map(c => checkOf(c, 1)?.passed), [false, false, false, false]);
   for (const command of ["npm test | tail -20", "npm test 2>&1 | grep fail", "npm test || true", "npm test; echo done", "npm test &", "npm test\necho done", "npm test |& tee out"])
@@ -55,7 +64,7 @@ test("a check that may never have run, or whose result something else may have t
     ["npm run lint && \\\n  npm test", [["npm run lint && npm test", true], ["npm run lint && npm test", false]]],
     // Turned round, or ended before it.
     ["! npm test", unsure], ["! (cd web; npm test)", unsure], ["!(cd web; npm test)", unsure], ["case $x in a) exit 0;; esac\nnpm test", unsure], ["eval 'exit 0'\nnpm test", unsure], ["trap 'exit 0' EXIT; npm test", unsure],
-    ["exec git pull\nnpm test", unsure], ["exec > out.log 2>&1\nnpm test", own], ["exec npm test", own], ["exec npm run lint; npm test", unsure], ["pnpm exec tsc && npm test", ended], ["case $x in a) ls;; b) exec ls;; esac\nnpm test", unsure], ["git pull || return\nnpm test", unsure], ["git pull || exit 256\nnpm test", unsure], ["[ ! -d web ] && npm test", ended],
+    ["exec git pull\nnpm test", unsure], ["exec > out.log 2>&1\nnpm test", own], ["exec npm test", own], ["exec npm run lint; npm test", unsure], ["pnpm exec tsc && npm test", [["pnpm exec tsc && npm test", true], ["pnpm exec tsc && npm test", false]]], ["case $x in a) ls;; b) exec ls;; esac\nnpm test", unsure], ["git pull || return\nnpm test", unsure], ["git pull || exit 256\nnpm test", unsure], ["[ ! -d web ] && npm test", ended],
     // pipefail
     ["set -o pipefail; npm test | tail", own], ["set -euo pipefail\ncd web\nnpm test | tail", own], ["cd web && set -o pipefail && npm test | tail", own], ["set -o pipefail; npm test | grep fail", ended], ["set -o pipefail\nset +o pipefail\nnpm test | tail", unsure],
     ["(set -o pipefail); npm test | tail", unsure], ["false && set -o pipefail; npm test | tail", unsure], ["if false; then\nset -o pipefail\nfi\nnpm test | tail", unsure], ["set -- pipefail; npm test | tail", unsure], ["(set -o pipefail; git pull | npm test)", ended],
