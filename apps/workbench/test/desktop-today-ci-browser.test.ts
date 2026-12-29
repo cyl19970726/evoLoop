@@ -1029,7 +1029,7 @@ test("today: what nobody has been at for three days is one folded line; a line o
 
   // With no link what was read stands on both pages: no wait grows by this computer's clock, and nothing more comes to be left alone.
   await push(page, "link", { state: "offline", chat: false });
-  await page.clock.fastForward("96:00:00");
+  await page.clock.fastForward(96 * 3_600_000);
   await page.waitForTimeout(200);
   for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件"]) assert.equal(await page.getByRole("region", { name, exact: true }).count(), 1, name);
   assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天/);
