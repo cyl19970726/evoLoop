@@ -11,7 +11,7 @@ import { Buddy } from "./Buddy";
 import { anotherWayWords, goOnWords } from "./goOn";
 import type { Hold } from "./Release";
 import { stoppedWords } from "./rows";
-import { sayHint, stopCard, type Card } from "./stop";
+import { sayHint, stopCard, type Card, type Facts } from "./stop";
 import type { StopLine } from "./stopLines";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
@@ -49,15 +49,15 @@ export interface Latest {
   boxed: boolean;
 }
 
-/** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. */
-export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = ""): Card | null {
+/** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. The rest is as in `Facts`. */
+export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = "", { elsewhere = false, letGo = false }: Partial<Pick<Facts, "elsewhere" | "letGo">> = {}): Card | null {
   if (!failure && !hold) return null;
   const turn = failure?.turn ?? null, own = hold?.state === "words" || !!turn && !turn.failure && byYou;
   const words = turn ? stoppedWords(turn, own, asked) : null;
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,
     ...hold?.pausedFor && { pausedFor: hold.pausedFor },
-    own, retry: words?.retry ?? true, next: words?.next ?? "", returns: hold?.returns ?? false, tries: failure?.tries ?? null, again: failure?.again ? again : null,
+    own, retry: words?.retry ?? true, next: words?.next ?? "", returns: hold?.returns ?? false, elsewhere, letGo, tries: failure?.tries ?? null, again: failure?.again ? again : null,
   });
 }
 

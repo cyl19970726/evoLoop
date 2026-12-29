@@ -42,6 +42,10 @@ export interface Facts {
   next: string;
   /** Once the pause of the model is over there will be a button here for this person. */
   returns: boolean;
+  /** Another account has a model that can be picked here (account.ts). */
+  elsewhere: boolean;
+  /** Nothing holds the Session any more: it was let go after this stop. */
+  letGo: boolean;
   /** How many times the same words were tried; null: not known. */
   tries: number | null;
   /** The service sends them again by itself: when, in words, or "" where that is not known or has just passed. Null: it does not. */
@@ -49,10 +53,10 @@ export interface Facts {
 }
 
 /** Out of quota the button comes back by itself, once the service says it is there again. */
-const paused = (what: "quota" | "login" | undefined, returns: boolean) => what === "quota" ? { title: "额度用完了", line: `充值，或者等额度恢复${returns ? "。恢复了，这里会出现“接着做”" : ""}` }
+const paused = (what: "quota" | "login" | undefined, returns: boolean, elsewhere: boolean) => what === "quota" ? { title: "额度用完了", line: `${elsewhere ? "换个型号就能接着做，或等额度恢复" : "充值，或者等额度恢复"}${returns ? "。恢复了，这里会出现“接着做”" : ""}` }
   : { title: what ? "登录失效" : "模型暂停了", line: null };
 
-export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next, returns, tries, again }: Facts): Card {
+export function stopCard({ state, reading, cause, service, pausedFor, own, retry, next, returns, elsewhere, letGo, tries, again }: Facts): Card {
   // Their own stop is no mishap, also where it takes more than words to go on.
   const title = cause ?? "停住了", mark = own ? "amber" : "red", all = tries && tries > 1 ? `试了 ${tries} 次都没成` : null;
   if (state === "released") return { mark, title, button: null, line: "可以接着做了，正在按顺序送出。" };
@@ -65,9 +69,9 @@ export function stopCard({ state, reading, cause, service, pausedFor, own, retry
   if (reading === "late") return { mark, title, button: null, line: all };
   // Nothing to press: said once more, the words would be there twice.
   if (state === null && again !== null) return { mark: "red", title, button: null, line: [tries ? `第 ${tries} 次没成` : "", again].filter(Boolean).join("，") || null };
-  if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: retry ? all : next };
+  if (state === null) return { mark: "red", title, button: retry || letGo ? "say" : null, line: retry ? all : letGo ? "可以接着做了。" : next };
   if (state === "ready") return { mark, title, button: "release", line: all };
-  if (state === "provider") return { mark: "red", button: null, ...paused(pausedFor, returns) };
+  if (state === "provider") return { mark: "red", button: null, ...paused(pausedFor, returns, elsewhere) };
   if (state === "stuck") return { mark: "red", title, button: null, line: "上一步可能做了一半，要先核对" };
   if (state === "outdated") return { mark, title, button: { off: "服务版本旧，要先升级" }, line: null };
   if (state === "unpermitted") return { mark, title, button: { off: "要统筹来点" }, line: null };
