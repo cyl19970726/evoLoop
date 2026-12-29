@@ -133,9 +133,9 @@ export function orWithout<T>(read: () => T, without: T): T {
 const AWAY_MS = 60_000;
 /**
  * Names in the configuration are looked up in the identity file. While it cannot be read, what it last said counts, so that a wrong name is not called right
- * for it. The log says so at once and once; /health names the file, as `identityFile`, when it lasts.
+ * for it. The log says so once; /health names the file, as `identityFile`, when it lasts. `now` only goes forward: a clock set back does not end the minute.
  */
-export function againstIdentities<T>(read: () => Promise<T>, atStart: T, log: (line: string) => void) {
+export function againstIdentities<T>(read: () => Promise<T>, atStart: T, log: (line: string) => void, now: () => number = () => performance.now()) {
   let last = atStart, away: number | null = null;
   return async (problems: (identities: T) => readonly SectionProblem[]): Promise<SectionProblem[]> => {
     try {
@@ -145,14 +145,14 @@ export function againstIdentities<T>(read: () => Promise<T>, atStart: T, log: (l
     } catch (error) {
       // Its message may have a path, or what stands in the file.
       if (away === null) log(`身份文件没读到，先按上次的（${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.name : "unknown error")}）。`);
-      away ??= Date.now();
+      away ??= now();
     }
-    return [...problems(last), ...away !== null && Date.now() - away >= AWAY_MS
+    return [...problems(last), ...away !== null && now() - away >= AWAY_MS
       ? [{ section: "identityFile", state: "previous" as const, detail: "cannot be read for a minute or more; names are looked up in what it last said" }] : []];
   };
 }
 
-/** What /health says about the private configuration: names of sections only, it is open to everyone. */
+/** What /health says about the private configuration: names of sections only, and `identityFile` for the file its names are looked up in. It is open to everyone. */
 export interface ConfigurationState {
   state: "ok" | "partly" | "refused";
   /**

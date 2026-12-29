@@ -41,7 +41,7 @@
 | `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
 | `groupHarness`、`ownSessions`、`projectTimeZones` | 各有各的规矩：前两个只关自己，时区只去掉写错的那条 |
 
-**身份文件一时读不到。** 配置里点的名字要到身份文件里核。读不到，就按上次读到的核，原来写着错的照样写着；日志当场写一句“身份文件没读到，先按上次的”。满一分钟还读不到，`configuration` 里多一项 `identityFile`（`previous`），读到了就去掉。
+**身份文件一时读不到。** 配置里点的名字要到身份文件里核。每半分钟核一次，有人问 `/health` 也核一次。读不到，就按上次读到的核，原来写着错的照样写着；日志写一句“身份文件没读到，先按上次的”。满一分钟还读不到，`configuration` 里多一项 `identityFile`（`previous`），读到了就去掉。整份配置不收的时候只写 `refused`，不核身份文件。
 
 `runtime.enabled` 写成 `false`，旁边再有错也算关。加入了 Hub 的机器，目录写到准许的范围以外，只关写了它的那一段（`runtime.grants`、`runtime.delegationTemplates` 或 `repositories`）。自己开的会话不靠 `runtime.grants`，这一段关着也照常用。
 

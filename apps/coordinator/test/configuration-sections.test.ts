@@ -300,27 +300,36 @@ test("improvementTasks: a project that is not listed has nothing settled; a list
   assert.throws(() => improvementSettings(wrong, projectId, people), /improvementTasks/, "wrong is not off: it is not known");
 });
 
-test("while the identity file cannot be read, what it last said counts: nothing is called right for it, the log says so once, and /health names the file when it lasts", async t => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
+test("while the identity file cannot be read, what it last said counts: nothing is called right for it, the log says so once, and /health names the file when it lasts", async () => {
+  let passed = 5_000; const tick = (ms: number) => { passed += ms; };
   const herald = [{ actorId: "herald", projectIds: [projectId], permissions: ["task", "session"] }] as Principal[], lines: string[] = [], log = (line: string) => { lines.push(line); };
   let senderActorId = "herold", read = async (): Promise<Principal[]> => herald;
-  const identities = againstIdentities(() => read(), [] as Principal[], log);
+  const identities = againstIdentities(() => read(), [] as Principal[], log, () => passed);
   const report = configurationReport([], async () => { const loaded = await load({ improvementTasks: [{ projectId, senderActorId }] }); return { problems: await identities(known => improvementSenderProblems(loaded, known)) }; }, log);
   const said = async () => { const { state, sections } = await report(); return [state, sections.map(one => `${one.section} ${one.state}`), lines.splice(0)]; };
   const away = (code?: string) => async () => { throw Object.assign(new Error("secret/place"), code ? { code } : {}); }, sender = "improvementTasks partly", file = "identityFile previous";
   const [state, sections, first] = await said(); assert.deepEqual([state, sections, first!.length], ["partly", [sender], 1]);
   read = away("ENOENT");
   assert.deepEqual(await said(), ["partly", [sender], ["身份文件没读到，先按上次的（ENOENT）。"]]);
-  t.mock.timers.tick(59_999); assert.deepEqual(await said(), ["partly", [sender], []], "a moment: the log alone has it, and once");
-  t.mock.timers.tick(1);
+  tick(59_999); assert.deepEqual(await said(), ["partly", [sender], []], "a moment: the log alone has it, and once");
+  tick(1);
   const long = await said(); assert.deepEqual([long[0], long[1], long[2]!.length], ["partly", [sender, file], 1]); assert.match(String(long[2]), /identityFile: /); assert.doesNotMatch(String(long[2]), /secret/);
-  t.mock.timers.tick(3_661_001); assert.deepEqual(await said(), ["partly", [sender, file], []], "hours later nothing new is said");
+  tick(3_661_001); assert.deepEqual(await said(), ["partly", [sender, file], []], "hours later nothing new is said");
   // The name is right by what the file said last, not by what it said at the start; the file itself is still not read.
   senderActorId = "herald"; const alone = await said(); assert.deepEqual([alone[0], alone[1]], ["partly", [file]]);
   read = async () => herald; assert.deepEqual(await said(), ["ok", [], ["身份文件又读到了。", "Private configuration: every section is right again."]]);
   // Each time is counted from its own beginning.
   read = away(); assert.deepEqual(await said(), ["ok", [], ["身份文件没读到，先按上次的（Error）。"]]);
-  t.mock.timers.tick(60_000); assert.deepEqual((await said()).slice(0, 2), ["partly", [file]]);
+  tick(60_000); assert.deepEqual((await said()).slice(0, 2), ["partly", [file]]);
+});
+
+test("the clock of the machine is set back while the identity file cannot be read: the minute goes on, and nothing is right again", async t => {
+  const date = t.mock.method(Date, "now"), passed = t.mock.method(performance, "now", () => 0), lines: string[] = [], log = (line: string) => { lines.push(line); };
+  const identities = againstIdentities(async () => { throw new Error("away"); }, [] as Principal[], log), report = configurationReport([], async () => ({ problems: await identities(() => []) }), log);
+  assert.equal((await report()).state, "ok");
+  passed.mock.mockImplementation(() => 61_000); const named = { state: "partly", sections: [{ section: "identityFile", state: "previous" }] }; assert.deepEqual(await report(), named);
+  date.mock.mockImplementation(() => 0); assert.deepEqual(await report(), named);
+  assert.equal(lines.length, 2); assert.doesNotMatch(lines.join(), /right again/);
 });
 
 test("the identity file cannot be read from the first look on: what it said when the service started counts", async () => {
