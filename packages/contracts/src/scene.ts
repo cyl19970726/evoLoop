@@ -50,7 +50,11 @@ export interface SceneChanges {
   /** Changed or new files that could not be read (no permission, a filter that fails), and directories that could not be entered before the latest Turn (with a `/` at the end): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
   unread?: string[];
   undo: SceneUndo;
+  /** The undos of the last 7 days in a Session of one's own, the oldest first, whichever range is asked for and while a Turn runs too. Left out when there is none. */
+  undos?: SceneUndoDone[];
 }
+/** `files`: how many went back. `restored`: when they were taken back, and how many of them: fewer where a file had changed again since. */
+export interface SceneUndoDone { undoId: string; turnId: string; at: string; files: number; restored: { at: string; files: number } | null }
 
 export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
 /** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
