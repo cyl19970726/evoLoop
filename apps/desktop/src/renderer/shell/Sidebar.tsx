@@ -17,14 +17,19 @@ import { useForYou } from "../pages/today/useForYou";
 import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
 import { useUntil } from "./useUntil";
 import { useCounting, useSide } from "./side";
+import { toldApart } from "./apart";
 
-function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary", title, fresh }:
-  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
+function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-secondary", title, fresh }:
+  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; /** What tells it from another row of the same name. */ told?: string | undefined; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
   return (
     <button type="button" aria-current={here ? "page" : undefined} onClick={onOpen} title={title}
       className="selected-mark flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
       {mark}
-      <span className={`min-w-0 flex-1 truncate${fresh ? " font-medium text-foreground" : ""}`}>{name}</span>
+      <span className={`flex min-w-0 flex-1 items-center${fresh ? " font-medium text-foreground" : ""}`}>
+        {/* The name gives way first: what tells two rows apart is cut only where hardly any of the name is left. */}
+        <span className={told ? "min-w-[2em] shrink-[10000] truncate" : "truncate"}>{name}</span>
+        {told && <span className="min-w-0 truncate whitespace-pre"> · {told}</span>}
+      </span>
       {side !== undefined && <span className={`flex-none text-caption font-normal ${sideClass}`}>{side}</span>}
     </button>
   );
@@ -72,6 +77,8 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
   const showKept = (open: boolean) => change(now => ({ ...now, keptOpen: open }));
   const putAside = list.data?.filter(item => item.state === "kept") ?? [];
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
+  // Only rows that are there can be taken for each other.
+  const told = toldApart(keptOpen ? [...going, ...putAside] : going);
   // One that reads as stuck may only be waiting for the words of who stopped it.
   const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
   return (
@@ -86,7 +93,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
           const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone),
             !!seen && unreadReply(item.repliedAt, seen[item.id]));
           const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
-          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
+          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} told={told.get(item.id)} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
             mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
         })}
         {putAside.length > 0 && (
@@ -99,7 +106,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
         )}
         {keptOpen && putAside.map(item => (
           <div key={item.id} className="flex flex-none flex-col pl-3.5">
-            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={shortDay(item.lastAt, zone)}
+            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} told={told.get(item.id)} side={shortDay(item.lastAt, zone)}
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}
