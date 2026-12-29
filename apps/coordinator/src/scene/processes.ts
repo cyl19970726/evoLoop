@@ -210,8 +210,12 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   if (!root) return [];
   const all = await listProcesses("all"), self = options.servicePid ?? process.pid, terminals = new Set(options.terminalPids ?? []), children = new Map<number, number[]>();
   for (const [pid, { ppid }] of all) { const list = children.get(ppid); if (list) list.push(pid); else children.set(ppid, [pid]); }
+  // What takes in whoever lost a parent is no command, and neither is what this service itself hangs on: everything on the machine hangs on them, and when
+  // that was started again in the middle of a Turn, they began in its time as well.
+  const adopts = (pid: number) => { const what = all.get(pid); return pid <= 1 || !!what && what.ppid <= 1 && /^(\S*\/)?systemd( |$)/.test(what.args); };
+  const over = new Set<number>(); for (let at = all.get(self)?.ppid ?? 0; at > 0 && !over.has(at); at = all.get(at)?.ppid ?? 0) over.add(at);
   // What this service started itself is an engine or a helper of its own, never a command; nor is the engine such a one started for it.
-  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || inner.has(pid)) return false; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
+  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || adopts(pid) || over.has(pid) || inner.has(pid)) return false; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
   /** Its parent is gone, or it hangs on this service by way of the engine. */
   const engines = (pid: number): boolean => {
     for (let at = all.get(pid)!.ppid, first = true; ; first = false) {
@@ -219,7 +223,7 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       if (at === self) return true;
       const up = all.get(at);
       if (at <= 1 || !up) return first;
-      if (first && up.ppid <= 1 && /^(\S*\/)?systemd( |$)/.test(up.args)) return true;
+      if (first && adopts(at)) return true;
       at = up.ppid;
     }
   };
