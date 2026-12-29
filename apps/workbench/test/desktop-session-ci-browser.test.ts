@@ -980,6 +980,28 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
 
+  await t.test("in a small window a row under 接着做 keeps its name, the branch gives way first, and nothing stands out of the frame", async t => {
+    const name = "把退款记录按天导出成表格", long = "fix/export-the-refund-records-day-by-day";
+    const two = read([session(1, name, { branch: long, waitingYou: true, changes: { files: 12, added: 340, removed: 25 } }), session(2, name, { branch: long, activity: "working" })]);
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...starting, "resource:ownSessions": two } });
+    await page.keyboard.press("Meta+n");
+    const list = page.getByRole("region", { name: "接着做" }), rows = list.getByRole("button");
+    await rows.first().waitFor({ timeout: 5_000 });
+    for (const width of [760, 800, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.waitForTimeout(200);
+      const frame = (await list.boundingBox())!, columns: number[] = [];
+      for (const row of await rows.all()) {
+        const title = (await row.getByText(name).boundingBox())!, branch = (await row.getByText(long).boundingBox())!, state = (await row.getByText(/^(等你|运行中)$/).boundingBox())!;
+        columns.push(branch.x);
+        assert.ok(title.width >= 90, `at ${width} the name has ${title.width}`);
+        assert.ok(state.x + state.width <= frame.x + frame.width, `at ${width} what stands at the right is out of the frame`);
+        assert.ok(width < 1280 || branch.width >= 199, `at ${width} the branch has ${branch.width} of its column though there is room`);
+      }
+      assert.equal(columns[0], columns[1], `at ${width} the columns of the rows do not line up`);
+    }
+  });
+
   await t.test("a new one is made with what was chosen, and its page is gone into", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
     await making(page);
