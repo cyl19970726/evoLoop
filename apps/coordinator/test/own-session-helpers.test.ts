@@ -29,9 +29,10 @@ before(() => {
 after(() => { Object.assign(tools, real); rmSync(machine, { recursive: true, force: true }); });
 beforeEach(() => { sent.length = 0; });
 
+let activity = "idle";
 function session(hooks: OwnSessionHooks, over: Partial<OwnSessionServiceDeps> = {}) {
   const nudged: number[] = [], service = new OwnSessionService({ now: () => new Date().toISOString(), canWrite: () => true, nudge: () => { nudged.push(Date.now()); }, hooks, records: async () => [],
-    uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => null, modelNow: async () => null, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null } }) }, ...over } as unknown as OwnSessionServiceDeps);
+    uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => null, modelNow: async () => null, activity: async () => activity, waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null } }) }, ...over } as unknown as OwnSessionServiceDeps);
   service.own = async () => record;
   const view = () => (service as unknown as { view(record: OwnSessionRecord): Promise<OwnSession> }).view(record); service.get = view;
   return { service, nudged, view, stop: () => service.stopHelpers(me, "p", "o") };
@@ -40,6 +41,8 @@ function session(hooks: OwnSessionHooks, over: Partial<OwnSessionServiceDeps> = 
 test("one at work is said, and with none there is no such entry; the Session itself is idle all the same", async () => {
   let atWork = true; const s = session({ helpersAtWork: id => id === "s" && atWork }), during = await s.view();
   assert.deepEqual([during.helpersAtWork, during.activity], [true, "idle"]);
+  // From the first, and not only once the Session's own Turn is over: a page would show it as done in between.
+  activity = "working"; const beside = await s.view().finally(() => { activity = "idle"; }); assert.deepEqual([beside.helpersAtWork, beside.activity], [true, "working"]);
   atWork = false; assert.ok(!("helpersAtWork" in await s.view())); assert.ok(!("helpersAtWork" in await session({}).view()), "an engine that does not tell");
 });
 
