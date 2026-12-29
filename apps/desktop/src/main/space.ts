@@ -107,9 +107,9 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  */
 const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "subscriptions" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
-/** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, the team is written anew, and what a seat's engine takes is set, while nobody does. */
-const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold", "seat"]);
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold", "startable"]);
+/** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, the team is written anew, what a seat's engine takes is set, and another Session spends the quota, while nobody does. */
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold", "seat", "startable"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }, { name: "subscriptions" }];
 const untoldEveryMs = 300_000;
@@ -276,7 +276,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" || ref.name === "taskPullRequests" || ref.name === "taskTold" || ref.name === "seat" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" || ref.name === "taskPullRequests" || ref.name === "taskTold" || ref.name === "seat" || ref.name === "startable" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);

@@ -128,6 +128,8 @@ export interface ResourceTypes {
     /** The model and how hard it thinks, `effort` null when never set. Missing from a service that does not say, or a copy from before it was read. */ profile?: { model: string | null; effort: string | null } };
   /** Whether words can go into the running Turn, asked while the Session is busy. `id` is the Session's id. Null: not known. */
   interjectable: { can: boolean | null };
+  /** Whether words said now would begin a Turn. `id` is the Session's id. False also where the model is paused though nothing holds the Session itself. Null: not known. */
+  startable: { can: boolean | null };
   /** The questions its Turns asked and what was answered, newest 20. `id` is the Session's id. */
   inputs: NativeInputView[];
   /** What this identity may do that a page shows a button for. */
@@ -155,7 +157,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "subscriptions", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskAssignmentHistory", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "taskTold", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskAssignmentHistory", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "taskTold", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "startable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 
