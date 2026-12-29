@@ -24,7 +24,7 @@ export interface UndoRecord extends Plan {
   /** `restore`: the undo it takes back. */
   of?: string;
 }
-/** The undos that can be told of and still be taken back: a restore names the one it is of. */
+/** The undos of the last 7 days that came to their end and took something away, taken back since or not: a restore names the one it is of. */
 export function undosIn(journal: UndoRecord[], now: number): SceneUndoDone[] {
   return journal.filter(({ kind, done, at, changes }) => kind === "undo" && done && changes.length > 0 && now - Date.parse(at) <= RESTORE_MS).map(({ operationId, turnId, at, changes }) => {
     const back = journal.find(record => record.kind === "restore" && record.done && record.of === operationId);
