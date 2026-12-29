@@ -462,7 +462,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       return (window as any).refusal ?? { ok: true, value: { ...made as object, id: input.create.id } };
     };
   }, session(9, "接着核对口径", { model: { model: "n", name: "另一家的", runtime: "codex" }, effort: null, next: null }));
-  const goOn = async (page: any) => { await opener(page).click(); await page.getByRole("menuitem", { name: goingOn }).click(); };
+  const carryOn = async (page: any) => { await opener(page).click(); await page.getByRole("menuitem", { name: goingOn }).click(); };
   const goneOn = (page: any) => page.getByRole("heading", { name: "接着核对口径" }).waitFor({ timeout: 5_000 });
 
   await t.test("another company takes a new Session that goes on from this one: one press, into it, with the points and what was not sent", async t => {
@@ -474,7 +474,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await opener(page).click();
     await page.getByRole("menu").getByText("换到 Codex 要新开一个会话").waitFor({ timeout: 5_000 });
     await page.keyboard.press("Escape");
-    await goOn(page);
+    await carryOn(page);
     await goneOn(page);
     const [{ create }] = await sent("own.create");
     assert.deepEqual({ ...create, operationId: 0, id: 0, messageId: 0 }, { operationId: 0, id: 0, messageId: 0, mode: "branch_new", repositoryId: "r", model: "n", continues: one.id,
@@ -496,13 +496,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       assert.equal(await box.inputValue(), "这句还没发");
     };
     await refuse({ ok: false, error: { code: "OWN_SESSION_CONTINUED_BUSY", message: "它正跑着一轮。等它这一轮完，或者先停下。" } });
-    await goOn(page);
+    await carryOn(page);
     await stays("它正跑着一轮。等它这一轮完，或者先停下。");
     await refuse({ ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } });
-    await goOn(page);
+    await carryOn(page);
     await stays("没收到回话。再按一次，不会建出两个。");
     await refuse(null);
-    await goOn(page);
+    await carryOn(page);
     await goneOn(page);
     const [first, second, third] = (await sent("own.create")).map((item: any) => item.create);
     assert.notEqual(first.id, second.id);
