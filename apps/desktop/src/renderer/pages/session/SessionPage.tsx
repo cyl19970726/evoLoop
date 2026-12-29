@@ -65,8 +65,6 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
-  // Open and in front, what it has said counts as seen: the reply on record, and the answers whose words are all here.
-  useSeen(session.id, session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
   const { edits: edited, turns } = useEdited(session, chat);
   const undone = useUndone(session.sessionId, tabsOf(session).includes("changes"), session.activity === "working");
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
@@ -75,6 +73,11 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
   const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
+  // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
+  // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
+  const outOfSight = sides.aside || narrow && !read;
+  useSeen(session.id, outOfSight ? null : session.repliedAt,
+    outOfSight ? null : chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
   const opens = useOpensPreview({ session, chat, ready: read, showing: (narrow ? sides.aside : right.open) && tab === "preview", narrow, held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });

@@ -64,6 +64,37 @@ test("the desktop pages: a session that has replied since it was looked at says 
     assert.equal(await row(page, /回完了/).count(), 0);
   });
 
+  await t.test("narrowed with another tab up, a reply is not seen until 对话 is turned to", async t => {
+    const { page } = await open(t, dist, given([first, other]));
+    await page.setViewportSize({ width: 760, height: 640 });
+    await kept(page, "整理花名册", at(1));
+    await enter(page, "整理花名册");
+    await kept(page, "整理花名册", `~${at(2)}`);
+    await page.getByRole("tab", { name: /改动/ }).click();
+    await next(page, [first, replied(other, at(20))]);
+    await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
+    // Seen is written after the screen is drawn: it is still lit a moment later.
+    await page.waitForTimeout(300);
+    assert.equal(await lit(page, "整理花名册").count(), 1);
+    await page.getByRole("tab", { name: /对话/ }).click();
+    await lit(page, "整理花名册").waitFor({ state: "detached", timeout: 5_000 });
+    await kept(page, "整理花名册", at(20));
+  });
+
+  await t.test("narrowed, one left with its right side filling the page is not seen on coming into it", async t => {
+    const { page } = await open(t, dist, given([first, other], { session: JSON.stringify({ open: true, wide: true, tab: "changes", pointed: null }) }));
+    await page.setViewportSize({ width: 760, height: 640 });
+    await kept(page, "整理花名册", at(1));
+    await next(page, [first, replied(other, at(20))]);
+    await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
+    await enter(page, "整理花名册");
+    await page.getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal(await lit(page, "整理花名册").count(), 1);
+    await page.getByRole("tab", { name: /对话/ }).click();
+    await lit(page, "整理花名册").waitFor({ state: "detached", timeout: 5_000 });
+  });
+
   await t.test("a reply written down a moment after its words were seen is not new, and the next one is, however soon", async t => {
     const { page } = await open(t, dist, given([first, other]));
     await kept(page, "整理花名册", at(1));

@@ -272,6 +272,41 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
   });
 
+  await t.test("a link followed in the page: the words of the page it goes to are read as that load begins", async t => {
+    const { page, sent, stands } = await filed(t);
+    await writes(page, "<p>乙</p>");
+    // Begun after the one that stands there, and before any change seen from here on.
+    const going = { ...stands, loadedAt: stands.loadedAt + 1, going: "/demo/b.html" };
+    await push(page, "preview", { ...going, state: "loading" });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "demo/b.html"), undefined, { timeout: 5_000 });
+    await settle(page);
+    // Written while the page it went to still loads.
+    await writes(page, "<p>乙改了</p>");
+    await push(page, "preview", { ...going, path: "/demo/b.html" });
+    await settle(page);
+    await says(page, false, reply("改好了。"));
+    await rests(page, 2);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("the first read of a load, answered after the last one made, is still held against", async t => {
+    const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold });
+    await tab(page, /预览/).click();
+    const stands = { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), typedAt: null };
+    await page.evaluate(() => { const w = window as any; w.sceneReads.file = new Promise(done => { w.first = done; }); });
+    await push(page, "preview", { ...stands, state: "loading" });
+    await looked(page, 1);
+    await writes(page, "<h1>今天要买的</h1>");
+    await push(page, "preview", stands);
+    await looked(page, 2);
+    await says(page, false, reply("改好了。"));
+    await rests(page, 2);
+    await settle(page);
+    assert.deepEqual(await reloads(sent), []);
+    await page.evaluate((value: unknown) => (window as any).first(value), written("<h1>要买的</h1>"));
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
   await t.test("a later load is the one asked about later, though the clock was set back in between", async t => {
     const { page, sent, stands } = await filed(t);
     await writes(page, "<h1>今天要买的</h1>");
