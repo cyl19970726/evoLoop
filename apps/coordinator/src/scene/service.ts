@@ -442,7 +442,7 @@ export class SceneService implements TurnStarts {
       if (!cwd || !existsSync(cwd)) return { all: [], settling: false, there: false };
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest then, all of it counts, and nothing after the start.
       // Nothing of it does when the machine was started since: what it began is gone, and what runs from before this service is the owner's.
-      const before = turn && turn.from < this.since && turn.from > this.booted ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
+      const before = turn && turn.from < this.since && !(turn.from < this.booted) ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
       const all = await leftRunning(cwd, { terminalPids, nested: true, known, startedIn: (from, to) => !!doings?.ever(from, to) || helped(from, to) || !!before && to >= before.from && from <= before.to });
       return { all: told(all), settling, there: true };
     }
