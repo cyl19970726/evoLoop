@@ -93,6 +93,28 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await words_(page).isVisible(), true);
   });
 
+  await t.test("a question it stops to ask while another tab is up is marked on 对话 too, once", async t => {
+    const { page } = await entered(t, 760);
+    const question = (n: number, asks: string) => ({ id: uuid(500 + n), sessionId: uuid(801), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true,
+      reason: null, response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: asks, isOther: false, options: [{ label: "页面顶部", description: "" }] }] });
+    const wait = (...all: unknown[]) => push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: all, recentlyAnswered: [], recentlyExpired: [] }));
+    // One already waiting, seen where it was asked.
+    await wait(question(0, "按钮放哪里"));
+    await page.getByText("按钮放哪里").first().waitFor({ timeout: 5_000 });
+    await tab(page, "改动").click();
+    await settle(page);
+    assert.equal(await tab(page, /对话.*有新的/).count(), 0);
+    await wait(question(0, "按钮放哪里"), question(1, "搜索框放哪里"));
+    await tab(page, /对话.*有新的/).waitFor({ timeout: 5_000 });
+    await tab(page, /对话/).click();
+    await settle(page);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+    // Seen and still waiting: turning away again does not mark it anew.
+    await tab(page, "改动").click();
+    await settle(page);
+    assert.equal(await tab(page, /对话.*有新的/).count(), 0);
+  });
+
   await t.test("widened they are two sides again, the right one where it was; narrowed again the conversation is up", async t => {
     const { page } = await entered(t, 760, { open: false });
     await tab(page, "文件").click();
@@ -159,14 +181,17 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     const before = Date.now() - 30_000;
     await push(page, "preview", { ...own.preview, port: 3000, loadedAt: before, usedAt: before, typedAt: before });
     await serve(page, listening([3000, -30], [3001, 1]));
-    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    const waiting = page.getByRole("button", { name: "重新读取，有新的" });
+    await waiting.waitFor({ timeout: 5_000 });
+    // Not on screen, it is the tab that says it.
     await page.setViewportSize({ width: 760, height: 640 });
     await tab(page, "对话", true).waitFor({ timeout: 5_000 });
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
-    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    await waiting.waitFor({ timeout: 5_000 });
   });
 
   await t.test("an address pressed in the conversation turns to the preview", async t => {

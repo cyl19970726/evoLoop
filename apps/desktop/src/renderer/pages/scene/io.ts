@@ -75,6 +75,8 @@ export interface SceneIO {
   /** Says one sentence to whoever is at work here, by the way the chat's box goes and with nothing else: what is picked stays in the box. Null where
    * it went; else why it did not. */
   useTell(): (words: string) => Promise<string | null>;
+  /** A file of the working directory as it lies now, read once; null where it cannot be had. */
+  fileNow?(path: string): Promise<FileReadResult | null>;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
   /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */

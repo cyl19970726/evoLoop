@@ -6,6 +6,7 @@ import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
 import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
+import { waitingIn } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
 import { NotDone } from "../../shell/NotDone";
 import { Reading } from "../../shell/Reading";
@@ -35,7 +36,7 @@ import { useOpensPreview } from "./useOpens";
 import { later } from "../../../shared/replied";
 import { useSeen } from "../../shell/side";
 import { useRoot } from "./useRoot";
-import { Undone } from "./Undone";
+import { useUndone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
 
@@ -66,12 +67,14 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const working = chat.data?.session === "working";
   // Open and in front, what it has said counts as seen: the reply on record, and the answers whose words are all here.
   useSeen(session.id, session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
-  const edited = useEdited(session, chat);
+  const { edits: edited, turns } = useEdited(session, chat);
+  const undone = useUndone(session.sessionId, tabsOf(session).includes("changes"), session.activity === "working");
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
-  const sides = useSides(!coming, chat.data ? working : null, right.open && right.wide), { narrow, front } = sides;
+  const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
+  const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
   const opens = useOpensPreview({ session, chat, ready: read, showing: (narrow ? sides.aside : right.open) && tab === "preview", narrow, held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
@@ -153,9 +156,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" />
           </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} area={chatArea(sides)} covered={sides.aside}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} covered={sides.aside}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
-            {over === "kept" && tabsOf(session).includes("changes") && <div className="w-full"><Undone sessionId={session.sessionId} /></div>}
+            {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
@@ -163,12 +166,12 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
           </div> : undefined}
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,
-             // While it works nothing can be taken back or put back, and the directory is not looked at for this.
-             notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
+             // While it works nothing can be taken back or put back.
+             notice: session.activity !== "working" ? undone.foot : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

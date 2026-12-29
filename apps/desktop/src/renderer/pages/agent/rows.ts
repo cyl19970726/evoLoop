@@ -152,7 +152,9 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
 
 export interface Detail { state: "loading" | "failed" | "ready"; input: string | null; output: string | null; error: string | null; message: string | null }
 /** `withdrawn`: words taken back before they got anywhere; `question` is the words. */
-export interface Receipt { id: string; at: string; question: string; answer: string; withdrawn?: true }
+export interface Receipt { id: string; at: string; question: string; answer: string; withdrawn?: true;
+  /** An undo of the person's, not an answer: how many files went back, and how many of them were put back since (null: not put back). */
+  undone?: { files: number; restored: number | null } }
 
 /** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
 export interface Stopped { title: string; next: string; retry: boolean }
@@ -305,7 +307,7 @@ export function rowBuilder() {
       push({ kind: "task", id: `task:${taskId}`, taskId, files: sum?.turns === 1 ? sum.files : null, added: sum?.added ?? null, removed: sum?.removed ?? null }, at);
     };
     // When a question was answered: what was done before stands above its card, what was done after under it, so the steps part there.
-    const answered = receipts.filter(receipt => !receipt.withdrawn).map(receipt => Date.parse(receipt.at));
+    const answered = receipts.filter(receipt => !receipt.withdrawn && !receipt.undone).map(receipt => Date.parse(receipt.at));
     const parted = (from: string | null | undefined, to: string | null) => !!from && !!to && answered.some(at => Date.parse(from) <= at && at < Date.parse(to));
     // Where the row of each message stands.
     const sent = new Map<string, number>();
@@ -399,12 +401,18 @@ export function rowBuilder() {
       if (to > from && !rows.slice(from + 1, to).some(row => row.kind === "failure")) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
     }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
+    // An undo goes by the Turns as well where a row has no time of its own: Claude Code gives its replies and the files it changed none.
+    const begun = new Map(segments.flatMap(segment => segment.turns.map(turn => [turn.id, turn.startedAt ? Date.parse(turn.startedAt) : null] as const)));
+    const startOf = (turnId: string | null | undefined) => turnId ? begun.get(turnId) ?? null : null;
+    const turnOf = (row: Row) => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId : row.kind === "group" ? row.steps[0]?.turnId
+      : row.kind === "step" ? row.step.turnId : row.kind === "failure" ? row.turn.id : null;
+    const earliest = segments[0]?.entries.map(entry => entry.occurredAt ? Date.parse(entry.occurredAt) : startOf(entry.turnId)).find(time => time !== null) ?? null;
     for (const receipt of receipts) {
       const at = Date.parse(receipt.at);
-      if (since !== null && at < Date.parse(since)) continue;
+      if (receipt.undone ? more && (earliest === null || at < earliest) : since !== null && at < Date.parse(since)) continue;
       let place = rows.length;
       for (let index = rows.length - 1; index >= 0; index -= 1) {
-        const time = times[index];
+        const time = times[index] ?? (receipt.undone ? startOf(turnOf(rows[index]!)) : null);
         if (time !== null && time !== undefined && time <= at) break;
         if (time !== null && time !== undefined) place = index;
       }

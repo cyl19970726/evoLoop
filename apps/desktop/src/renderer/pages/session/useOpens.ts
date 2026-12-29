@@ -14,7 +14,7 @@ import { fromRoot, linkedFile } from "../agent/files";
 import { addressesWritten, linksIn } from "../agent/Markdown";
 import { stepKind } from "../agent/rows";
 import { filePath, localAddress } from "../scene/address";
-import { firstLook, isWebFile, look, take, webFile, type Address, type Found, type Look, type Watched } from "./opening";
+import { firstLook, isWebFile, look, relativeFile, take, webFile, type Address, type Found, type Look, type Watched } from "./opening";
 
 /** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. `over`: Turns
  * that have ended and been looked at for a web file, or had ended before the first look. */
@@ -72,10 +72,12 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
   const shown = useRef<PreviewState | null>(null);
   /** The port whose first page the preview stands on, nothing done in it: where a reply gives a path of that port, that is the page to show. */
   const [root, setRoot] = useState<number | null>(null);
+  /** Words typed stand in the page. */
+  const [typed, setTyped] = useState(false);
   useEffect(() => {
-    shown.current = null; setRoot(null);
+    shown.current = null; setRoot(null); setTyped(false);
     return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => {
-      shown.current = state; setKnown(true);
+      shown.current = state; setKnown(true); setTyped(!!state.typedAt);
       setRoot(state.path === "/" && state.state !== "failed" && !state.typedAt && !state.wandered ? state.port : null);
     });
   }, [spaceId, session.sessionId]);
@@ -98,7 +100,8 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
     // Found while they were away from the page they stand on: nothing new to them.
     if (onIt(pending)) return keep(kept, null);
     const go = () => { keep(kept, null); now.current.open(pending); };
-    if (!stayed || !theirs()) return go();
+    // Coming to it, words typed in the page that stands are enough to leave it; staying on it, whatever they did there.
+    if (!(stayed ? theirs() : !!shown.current?.typedAt)) return go();
     // Put over what they did only where that can no longer be reached.
     void staysPut().then(stays => { if (!stays && !now.current.gone && now.current.showing && !now.current.held && kept.pending === pending) go(); });
   }, [ready, known, showing, narrow, held, pending, key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -177,20 +180,23 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
       }
     }
   };
-  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's and another tool's are for the service to say. */
-  const writtenBy = async (turnId: string, steps: Array<Extract<WorkspaceEntry, { kind: "tool" }>>): Promise<string[]> => {
+  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's and another tool's are for the service to say.
+   * `untold`: it cannot say (no repository, as where a session only talks, or how the Turn ended is not known). */
+  const writtenBy = async (turnId: string, steps: Array<Extract<WorkspaceEntry, { kind: "tool" }>>): Promise<{ paths: string[]; untold: boolean }> => {
     const byStep = steps.flatMap(step => (step.files ?? []).flatMap(file => file.kind === "delete" ? [] : file.movedTo ?? file.path ?? []));
     const reply = await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "changes", range: "turn" } });
     const said = reply.ok ? reply.value as SceneChanges : null;
-    if (!said || said.unavailable || said.turnId !== turnId) return byStep;
+    if (!said || said.unavailable || said.turnId !== turnId) return { paths: byStep, untold: true };
     const order = new Map(byStep.map((path, index) => [path, index]));
-    return said.files.filter(file => file.change !== "delete").map(file => file.path).sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
+    return { paths: said.files.filter(file => file.change !== "delete").map(file => file.path).sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1)), untold: false };
   };
   const showFile = async (kept: Kept, turnId: string, entries: readonly WorkspaceEntry[], changed: boolean) => {
     const chosen = kept.chosen, had = kept.watched.opened.size, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
     if (!changed && !steps.some(step => step.files?.length || ["edit", "command", "tool"].includes(stepKind(step)))) return;
-    const written = await writtenBy(turnId, steps);
-    if (!written.some(isWebFile)) return;
+    const { paths: written, untold } = await writtenBy(turnId, steps);
+    const links = entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? linksIn(entry.body) : []);
+    // Where nobody can tell what was written, a web page the reply links to is taken for it: whether it is there is asked below.
+    if (!written.some(isWebFile) && !(untold && links.some(href => isWebFile(href.replace(/#.*$/, ""))))) return;
     // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
     // where the replies said, where the preview stands, and there.
     const serving = new Set(now.current.listed.map(service => service.port)), at = shown.current;
@@ -199,10 +205,11 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
       ...at && at.port !== null && at.state !== "failed" ? [{ port: at.port, path: at.path }] : [],
       ...now.current.listed.map(service => ({ port: service.port, path: "/" })),
     ].filter(address => serving.has(address.port)))) return;
-    const links = entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? linksIn(entry.body) : []);
     const tree = links.some(href => href.startsWith("/")) ? await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "tree", path: "" } }) : null;
     const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
-    const path = webFile(written, links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? []))!;
+    const linked = links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? (untold ? relativeFile(href) : null) ?? []);
+    const path = webFile(untold ? [...written, ...linked] : written, linked);
+    if (!path) return;
     const page = await firstPage([{ port: FILES, path: filePath(path) }]), stays = !!page && await staysPut();
     // Meanwhile they may have said which page, and then theirs stands; so does a server's or a reply's address gone to while this was asked.
     if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
@@ -230,12 +237,17 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
   const chose = useCallback((stay?: boolean) => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; kept.chosenIn = kept.watched.turn; if (!stay) keep(kept, null); }, [key]);
   /** The person turned to another tab, or put the right half away. */
   const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
-  /** They pressed the tab they stand on: what was found and kept from them is gone to. */
-  const go = useCallback(() => {
+  /** What was found and kept from them is gone to. */
+  const turnThere = useCallback(() => {
     const kept = memory.get(key), next = kept?.pending;
     if (!kept || !next || now.current.held) return;
     keep(kept, null);
     now.current.open(next);
   }, [key]);
-  return { mark: pending !== null, touched, chose, go };
+  /** They pressed the tab they stand on. With words typed in the page that stands it is left: 重新读取 is what turns it. */
+  const go = useCallback(() => { if (!shown.current?.typedAt) turnThere(); }, [turnThere]);
+  // On screen with words typed in it, the page waits for 重新读取, which says so; the tab, which would turn nothing, does not.
+  // While something is picked the button cannot turn there: the tab says it then.
+  const waits = pending !== null && typed && showing && !held;
+  return { mark: pending !== null && !waits, take: waits ? turnThere : null, touched, chose, go };
 }
