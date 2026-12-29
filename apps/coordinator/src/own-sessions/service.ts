@@ -706,11 +706,11 @@ export class OwnSessionService {
    */
   private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null; helpers: boolean }> {
     const look = this.deps.hooks?.leftRunning ?? (async () => []), rest = this.deps.hooks?.stopHelpers ?? (async () => true);
-    let stopped = false, rested: boolean | null = null;
+    let stopped = false, counted = false;
     for (let since = Date.now(); ;) {
-      const before = rested; rested = await rest(projectId, sessionId).catch(() => null);
+      const rested = await rest(projectId, sessionId).catch(() => null);
       // The commands have their whole time from when no helper is at work.
-      if (rested && before === false) since = Date.now();
+      if (rested && !counted) { counted = true; since = Date.now(); }
       const helpers = rested === false, seen = !rested ? null : await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
       if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
       if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left, helpers };

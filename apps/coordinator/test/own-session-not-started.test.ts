@@ -106,9 +106,9 @@ test("helpers of a stopped Turn are stopped before its commands, and while one i
   // It could not be told: no command is touched either, and it is not said that one is at work.
   hooks.stopHelpers = async () => { throw new Error("no answer"); }; assert.deepEqual(await stopLeft(0), { stopped: false, left: null, helpers: false }); assert.ok(!steps.includes("commands"));
   // One took most of the time: the commands still have theirs.
-  let asked = 0, looks = 0; hooks.stopHelpers = async () => { await new Promise(go => setTimeout(go, 300)); return ++asked > 1; };
+  let asked = 0, looks = 0; hooks.stopHelpers = async () => { if (!asked++) await new Promise(go => setTimeout(go, 1_200)); return true; };
   hooks.leftRunning = async () => ++looks > 1 ? [] : [{ pid: 2 ** 30, name: "sleep", since, port: null, owners: false, group: [{ pid: 2 ** 30, since }] }] as never[];
-  assert.deepEqual(await stopLeft(400), { stopped: true, left: [], helpers: false });
+  assert.deepEqual(await stopLeft(1_000), { stopped: true, left: [], helpers: false });
   hooks.leftRunning = async () => { steps.push("commands"); return []; };
   hooks.stopHelpers = async () => { steps.push("helpers"); return quiet.helpers; };
   assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);

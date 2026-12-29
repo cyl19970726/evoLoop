@@ -3,13 +3,13 @@ import test from "node:test";
 import { Helpers } from "../src/helpers.js";
 
 /** An engine that says what 0.170.0 says of helpers, and what was asked of it. */
-function engine(options: { refuses?: string[] } = {}) {
-  const asked: string[] = [], refuses = new Set(options.refuses);
+function engine(options: { refuses?: string[]; sessions?: string[] } = {}) {
+  const sessions = options.sessions ?? ["main", "other"], asked: string[] = [], refuses = new Set(options.refuses);
   const helpers = new Helpers(async (threadId, turnId) => {
     asked.push(`${threadId}/${turnId}`);
     if (refuses.has(threadId)) throw new Error("not now");
     helpers.notice("turn/completed", { threadId, turn: { id: turnId, status: "interrupted" } });
-  }, threadId => ["main", "other"].includes(threadId));
+  }, threadId => sessions.includes(threadId));
   const begins = (threadId: string, id: string) => helpers.notice("turn/started", { threadId, turn: { id, status: "inProgress" } });
   const ends = (threadId: string, id: string) => helpers.notice("turn/completed", { threadId, turn: { id, status: "completed" } });
   const says = (threadId: string, item: Record<string, unknown>) => { for (const method of ["item/started", "item/completed"]) helpers.notice(method, { threadId, turnId: "t", item }); };
@@ -69,6 +69,13 @@ test("the engine was started again: a helper of before is known by the Session s
   assert.equal(helpers.working("other"), false);
   helpers.stop("main"); await Promise.resolve();
   assert.deepEqual([...asked].sort(), ["nested/n1", "one/h1", "two/h2"]); assert.equal(helpers.working("main"), false);
+});
+
+test("a Session that another one named before it was opened again here is nobody's helper", async () => {
+  const sessions = ["main"], { helpers, asked, begins, opens, spawns } = engine({ sessions });
+  begins("main", "m1"); spawns("main", "other", "sendInput"); sessions.push("other"); begins("other", "o1"); opens("other", "theirs"); begins("theirs", "t1");
+  helpers.stop("main"); await Promise.resolve();
+  assert.deepEqual(asked, []); assert.deepEqual([helpers.working("main"), helpers.working("other")], [false, true]);
 });
 
 test("a stop that comes late leaves the helpers of the Session's next Turn", async () => {

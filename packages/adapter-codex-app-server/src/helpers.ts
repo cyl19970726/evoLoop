@@ -19,7 +19,7 @@ const noTurn = (error: unknown) => error instanceof RuntimeServerError && /no ac
  * The helpers a Session's Thread opened. In the engine each is a Thread of its own: interrupting the Turn that opened it leaves it at work, and when
  * its command is stopped it runs that again and goes on writing (seen on 0.170.0). Whose it is and which Turn it runs is only told on the
  * connection, so this is what was heard there. Nor does the engine stop the command of a helper that is interrupted: when each ran is kept, so that what
- * it left can be told from the owner's own, also once the engine is gone.
+ * it left can be told from the owner's own. With the adapter, which is a new one after the connection was lost, all of it is gone.
  */
 export class Helpers {
   /** By the one that named it: an engine that was started again says of a helper of before only that it is spoken to. */
@@ -51,7 +51,7 @@ export class Helpers {
   ran(threadId: string): Array<[number, number | null]> {
     return this.commands.filter(one => this.openers(one.helper).includes(threadId)).map(one => [one.from, one.to]);
   }
-  /** The engine is gone, and its helpers with it. */
+  /** The engine is gone, and its helpers with it; a command one left may not be. */
   clear(): void { for (const [helper, turnId] of [...this.running]) this.over(helper, turnId); this.stopped.clear(); }
 
   private named(helper: string, by: string): void {
@@ -61,9 +61,14 @@ export class Helpers {
     if (this.openedBy.size > KEPT) this.openedBy.delete(this.openedBy.keys().next().value!);
   }
   private atWork(threadId: string): string[] { return [...this.running.keys()].filter(helper => this.openers(helper).includes(threadId)); }
+  /** Up to its Session, which nobody opened: it may have been named by another before it was known for one. */
   private openers(helper: string): string[] {
     const found: string[] = [];
-    for (let next = this.openedBy.get(helper); next !== undefined && !found.includes(next); next = this.openedBy.get(next)) found.push(next);
+    for (let at = helper; !this.session(at); at = found.at(-1)!) {
+      const next = this.openedBy.get(at);
+      if (next === undefined || found.includes(next)) break;
+      found.push(next);
+    }
     return found;
   }
   private rest(helper: string): void { if (this.running.has(helper) && this.openers(helper).some(opener => this.stopped.has(opener))) this.ask(helper); }
