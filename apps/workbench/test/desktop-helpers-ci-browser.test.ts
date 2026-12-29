@@ -84,10 +84,13 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await form.getByRole("button", { name: "正在停" }).waitFor({ timeout: 5_000 });
     // The conversation hears of the end first, the list a moment later.
     const halted = chatOf([words("q", "分给帮手做")], [turn({ state: "interrupted", failure: { category: "interrupted", summary: "stopped", message: null } })], { session: "blocked" });
-    await push(page, `resource:recovery:${working.sessionId}`, read({ gate: { ...gate("blocked"), causeState: "interrupted", failureCategory: null, updatedAt: at(3) }, hold: null, onWords: true, halted: true }));
+    const recovery = read({ gate: { ...gate("blocked"), causeState: "interrupted", failureCategory: null, updatedAt: at(3) }, hold: null, onWords: true, halted: true });
+    await push(page, `resource:recovery:${working.sessionId}`, recovery);
     await push(page, "chat", { kind: "snapshot", snapshot: read(halted) });
     await page.getByRole("region", { name: "这一轮停了" }).waitFor({ timeout: 5_000 });
     await push(page, "resource:ownSessions", lists(helped({ activity: "blocked" })));
+    // Read by the side only from now on, and the stand-in gives a new reader what the page was opened with.
+    await push(page, `resource:recovery:${working.sessionId}`, recovery);
     await row(page, /整理花名册 运行中/).waitFor({ timeout: 5_000 });
     assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1);
     assert.equal(await page.locator(".buddy").count(), 1, "one 环环, on the card");
@@ -117,13 +120,13 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
   });
 
   await t.test("what it changed is not taken back while they write; asked for before, it opens once they are done", async t => {
-    const changes = (undo: unknown) => ({ range: "uncommitted", base: null, branch: "fix/x", files: [{ path: "roster.md", oldPath: null, change: "modified", added: 2, removed: 1, binary: false }], truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo });
-    const { page, sent } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: changes({ available: false, reason: "它开的帮手还在干。" }) } }));
+    const changes = (undo: unknown) => ({ range: "uncommitted", base: null, branch: "fix/x", files: [{ path: "roster.md", change: "update", added: 1, removed: 1, patch: "@@ -1 +1 @@\n-a\n+b\n", patchTruncated: false }], truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo });
+    const { page, sent } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: changes({ available: false, reason: "它开的帮手还在干" }) } }));
     await enter(page, title);
-    if (!await page.getByRole("tab", { name: /改动/ }).count()) await page.getByRole("button", { name: "打开右边" }).click();
-    await page.getByRole("tab", { name: /改动/ }).click();
-    await page.getByRole("button", { name: /撤销/ }).click();
-    await page.getByText(/它开的帮手还在干/).first().waitFor({ timeout: 5_000 });
+    const box = page.getByRole("group", { name: "撤销本轮前" });
+    await page.getByRole("button", { name: "撤销本轮" }).click();
+    await page.getByRole("status").filter({ hasText: "它开的帮手还在干" }).waitFor({ timeout: 5_000 });
+    assert.equal(await box.count(), 0);
     await shot(page, "helpers-no-undo");
     const reads = async () => (await sent("scene.read")).filter(item => item.read.name === "changes").length, before = await reads();
     // The directory is not looked at over and over meanwhile: the list says when they are done.
@@ -131,7 +134,8 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     assert.equal(await reads(), before);
     await page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, changes({ available: true, turnId: "t1", files: 1, paths: ["roster.md"], kept: [] }));
     await push(page, "resource:ownSessions", lists(mine()));
-    await page.getByText("roster.md").first().waitFor({ timeout: 5_000 });
-    await page.waitForFunction(() => !/它开的帮手还在干/.test(document.body.innerText), undefined, { timeout: 5_000 });
+    await box.getByText("roster.md").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("它开的帮手还在干").count(), 0);
+    assert.equal((await sent("scene.undo")).length, 0, "only the press in the box takes anything back");
   });
 });
