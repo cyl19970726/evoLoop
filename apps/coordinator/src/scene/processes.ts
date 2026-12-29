@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
+import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { browserSkill } from "@evoloop/contracts/capabilities";
 import type { SceneRunning, SceneService } from "@evoloop/contracts/scene";
@@ -171,6 +172,8 @@ async function ends(pids: number[], parentOf: (pid: number) => number | undefine
  * nothing any more, so who began it is only told by when. `holds`: it holds terminals of its own (tmux), which are opened to outlive the one they were opened in.
  */
 export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }>; loose: boolean; holds: boolean }
+/** When this machine was started, by its clock as it is now. Nothing from before runs any more. */
+export const startedUpAt = (): number => Date.now() - uptime() * 1_000;
 /** The start of one process told twice differs by less than this. */
 export const SAME_START_MS = 500;
 /**

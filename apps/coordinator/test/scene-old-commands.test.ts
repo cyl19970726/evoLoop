@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { leftRunning, listProcesses, tools } from "../src/scene/processes.js";
+import { sceneWorld } from "./scene-fixture.js";
 import { own, projectId, world } from "./scene-world.js";
 
 /** Says nothing, as `ps` does now and then on a machine that is short of everything. */
@@ -74,6 +75,21 @@ test("the record that tells of a service is dropped at the end of the first Turn
   for (let n = 0; n < 19; n += 1) await s.turn();
   // As by a version that kept no such list.
   rmSync(s.file); s.restart(); await s.turn(); assert.deepEqual(s.pids(), [web]); assert.deepEqual(await s.left(), [web]);
+});
+
+test("without a repository: a Turn that ended with the machine began nothing that runs now: what the owner began before the service was back is theirs", async t => {
+  const s = await session(t, "without a repository"); let theirs = 0, booted = 0;
+  await s.cut(async () => { await wait(100); booted = Date.now(); await wait(1_100); theirs = loose(t, "exec sleep 60", s.cwd); await wait(1_200); });
+  (s.scene() as unknown as { booted: number }).booted = booted;
+  assert.deepEqual(await s.left(), []); await wait(2_500);
+  await s.turn(); assert.deepEqual(s.pids(), [], "nor is it taken down as the agent's for good"); assert.deepEqual(await s.left(), []); assert.ok(alive(theirs));
+});
+
+test("in a worktree: the same, by the record of the Turn; one that a restart of the service alone cut off counts as before", async t => {
+  const w = sceneWorld(t), first = w.marks(); assert.ok(await first.begin("cut-off")); await wait(50); const at = Date.now(), booted = at - 25;
+  const later = (when: { since: number; booted?: number }) => Object.assign(w.marks() as unknown as { since: number; booted: number; stepAt(): Promise<(from: number, to: number) => boolean> }, when);
+  assert.equal((await later({ since: at + 1_000 }).stepAt())(at + 500, at + 600), true);
+  assert.equal((await later({ since: at + 1_000, booted }).stepAt())(at + 500, at + 600), false);
 });
 
 test("without a repository: what the Turn began that a restart cut off is found at the end of the next one as well", async t => {

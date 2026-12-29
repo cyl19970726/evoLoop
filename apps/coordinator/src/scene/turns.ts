@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { Doings } from "./doings.js";
+import { startedUpAt } from "./processes.js";
 import { SNAPSHOT_LIMITS, type Shadow, type Snapshot, type Unsaved } from "./shadow.js";
 import type { Closed, Unlisted } from "./walk.js";
 
@@ -63,6 +64,7 @@ export class TurnMarks {
   readonly doings: Doings;
   /** When this process began: a Turn on record without an end, from before then, ran while nobody was there to see its steps. */
   private readonly since = Date.now() - process.uptime() * 1_000;
+  private readonly booted = startedUpAt();
   constructor(readonly shadow: Shadow, private readonly deps: { now: () => string; note: (words: string) => void; keep?: { turns: number; bytes: number } }) { this.doings = new Doings(shadow.worktree); }
 
   /** A copy of the working tree that is kept, within what this Session may take of the disk. */
@@ -230,10 +232,11 @@ export class TurnMarks {
       const end = endOf(turn);
       if (end?.steps) { out.set(turn.ref!, end.steps); continue; }
       // No steps on record (the service was started again while it ran, or its start was not copied): all of it counts, to
-      // its end, or else to the next Turn or the start of this service, whichever came first.
-      const next = turns[i + 1]?.marks[0]!.at, from = Date.parse(turn.marks[0]!.at) - START_WAIT_MS;
+      // its end, or else to the next Turn or the start of this service, whichever came first. Nothing of it does when the machine
+      // was started since.
+      const next = turns[i + 1]?.marks[0]!.at, began = Date.parse(turn.marks[0]!.at), from = began - START_WAIT_MS;
       const to = end ? Date.parse(end.at) : Math.min(next ? Date.parse(next) : Infinity, this.since);
-      out.set(turn.ref!, to > from ? [[from, to]] : []);
+      out.set(turn.ref!, to > from && began > this.booted ? [[from, to]] : []);
     }
     return out;
   }

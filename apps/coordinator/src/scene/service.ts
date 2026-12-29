@@ -11,7 +11,7 @@ import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
 import { checkOf, innerCommand, shellOf, type CheckIn } from "./checks.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
-import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
+import { Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
 import { Whereabouts } from "./where.js";
@@ -165,6 +165,7 @@ export class SceneService implements TurnStarts {
   private readonly terminals = new Map<string, Array<{ id: string; from: number; to: number | null }>>();
   /** When this process began. */
   private readonly since = Date.now() - process.uptime() * 1_000;
+  private readonly booted = startedUpAt();
   onFiles(projectId: string, sessionId: string, turnId: string, paths: string[]): void { this.ownPlace(projectId, sessionId)?.marks.doings.files(turnId, paths, Date.now()); }
   /** A Turn of any Session began; the files it changed and the directories of its commands tell which working tree a Session is at work in (`where.ts`). */
   onTurnBegun(projectId: string, sessionId: string, turnId: string): void { if (this.follows(projectId, sessionId)) this.where.begun(projectId, sessionId, turnId); }
@@ -440,7 +441,8 @@ export class SceneService implements TurnStarts {
       const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turn = await this.deps.latestTurn?.(projectId, sessionId, this.since) ?? null, doings = this.doings(projectId, sessionId);
       if (!cwd || !existsSync(cwd)) return { all: [], settling: false, there: false };
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest then, all of it counts, and nothing after the start.
-      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
+      // Nothing of it does when the machine was started since: what it began is gone, and what runs from before this service is the owner's.
+      const before = turn && turn.from < this.since && turn.from > this.booted ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
       const all = await leftRunning(cwd, { terminalPids, nested: true, known, startedIn: (from, to) => !!doings?.ever(from, to) || helped(from, to) || !!before && to >= before.from && from <= before.to });
       return { all: told(all), settling, there: true };
     }
