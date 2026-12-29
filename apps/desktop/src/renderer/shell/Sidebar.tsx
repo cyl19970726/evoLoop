@@ -25,11 +25,11 @@ function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-seco
     <button type="button" aria-current={here ? "page" : undefined} onClick={onOpen} title={title}
       className="selected-mark flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
       {mark}
-      <span className={`flex min-w-0 flex-1 items-center${fresh ? " font-medium text-foreground" : ""}`}>
-        {/* The name gives way first: what tells two rows apart is cut only where hardly any of the name is left. */}
-        <span className={told ? "min-w-[2em] shrink-[10000] truncate" : "truncate"}>{name}</span>
-        {told && <span className="min-w-0 truncate whitespace-pre"> · {told}</span>}
-      </span>
+      {!told ? <span className={`min-w-0 flex-1 truncate${fresh ? " font-medium text-foreground" : ""}`}>{name}</span> :
+        <span className={`flex min-w-0 flex-1 items-center${fresh ? " font-medium text-foreground" : ""}`}>
+          {/* The name gives way first: what tells two rows apart is cut only where hardly any of the name is left. */}
+          <span className="min-w-[2em] shrink-[10000] truncate">{name}</span><span className="min-w-0 truncate whitespace-pre"> · {told}</span>
+        </span>}
       {side !== undefined && <span className={`flex-none text-caption font-normal ${sideClass}`}>{side}</span>}
     </button>
   );
