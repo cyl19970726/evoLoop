@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { browserSkill } from "@evoloop/contracts/capabilities";
 import type { SceneRunning, SceneService } from "@evoloop/contracts/scene";
 
 /** The programs that are asked; tests put others in their place. */
@@ -106,6 +107,8 @@ export async function listServices(worktree: string, options: { terminalPids?: n
 const TOLD_LATE_MS = 1_000;
 /** Programs with a window (an editor, a terminal) are opened by the owner. Python, and Claude's command line, only come in such a package. */
 const windowed = (program: string, root: string) => /\.app\/Contents\/MacOS\/[^/]+$|\/iTermServer-[^/]*$/.test(program) && !/\/(Python|claude)\.app\/Contents\/MacOS\/[^/]+$/.test(program) && !program.startsWith(`${root}/`);
+/** What the browser skill leaves behind to close its browser once nobody uses it. It writes nothing of the work, and looks only every 30 s whether that browser is gone. */
+const keeper = new RegExp(`^(\\S*/)?node (?!-).*/${browserSkill}\\.mjs __watchdog `);
 async function programs(pids: number[]): Promise<Map<number, string>> {
   if (process.platform !== "darwin" || !pids.length) return new Map();
   return new Map((await run(tools.ps, ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")])).split("\n").flatMap(line => { const found = /^\s*(\d+)\s+(.*)$/.exec(line); return found ? [[Number(found[1]), found[2]!] as const] : []; }));
@@ -229,7 +232,7 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
   }
   const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
   for (const pid of starts) {
-    if (windowed(orphans.get(pid) ?? "", root)) continue;
+    if (windowed(orphans.get(pid) ?? "", root) || keeper.test(all.get(pid)!.args) && !children.has(pid)) continue;
     const group = [pid]; for (let i = 0; i < group.length; i++) group.push(...children.get(group[i]!) ?? []);
     groups.push(group);
   }

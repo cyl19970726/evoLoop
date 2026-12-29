@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { leftRunning, nameOf } from "../src/scene/processes.js";
 import { own, projectId, world } from "./scene-world.js";
 
@@ -39,6 +40,14 @@ test("in a repository cloned into the directory: its commands are found, and a p
   // Begun in the directory itself, as `npm --prefix foo run dev` is; the one that holds the port is at work in the clone.
   loose(t, `(cd foo && exec '${process.execPath}' -e "${server}"); true`, dir);
   assert.equal((await eventually(at, found => found.some(([, port]) => port))).filter(([, port]) => !port).length, 0, "no part of it counts as a command without a port");
+});
+
+test("what the browser skill leaves to close its browser is no command: it is there for up to 30 s after the browser, and 30 minutes when that stays open", async t => {
+  const dir = directory(t, "left-browser-"), since = Date.now() - 500, skill = fileURLToPath(new URL("../../../.agents/skills/seat-browser/seat-browser.mjs", import.meta.url));
+  const keeper = loose(t, `exec '${process.execPath}' '${skill}' __watchdog '${dir}/.local' ${process.pid}`, dir), at = async () => (await leftRunning(dir, startedAfter(since))).map(one => one.name).sort();
+  // A command that only speaks of it, and one that starts it and goes on, are commands.
+  loose(t, `exec '${process.execPath}' -e 'setInterval(() => {}, 1e3)' '${skill}' __watchdog x`, dir); loose(t, `sleep 60; : '${skill}' __watchdog x`, dir);
+  const found = await eventually(at, names => names.length > 1); process.kill(keeper, 0); assert.deepEqual(found, ["node", "sleep"]);
 });
 
 test("an engine begun by way of a wrapper is no command, and only this directory's commands under it are", async t => {
