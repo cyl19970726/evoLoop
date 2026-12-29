@@ -27,7 +27,9 @@ test("while a Turn runs there it is refused under a name of its own, and nothing
 test("what that one has now is here, committed or not as it was there; that one goes on as it is", async () => {
   writeFileSync(join(cwd, "done.js"), "1\n"); git(cwd, "add", "-A"); git(cwd, "commit", "-qm", "done there");
   writeFileSync(join(cwd, "src/money.js"), "half done\n"); writeFileSync(join(cwd, "新的.txt"), "new\n"); before = look(cwd);
-  const request = asking(id), first = await ok("/own-sessions", request); assert.deepEqual([first.mode, first.firstMessage?.text ?? POINTS], ["branch_new", POINTS]);
+  // Under the name that one has now, whatever is said first here.
+  const { version } = await ok(`/own-sessions/${id}`); await ok(`/own-sessions/${id}/rename`, { operationId: randomUUID(), expectedVersion: version, title: "旧的那个" });
+  const request = asking(id), first = await ok("/own-sessions", request); assert.deepEqual([first.mode, first.firstMessage?.text ?? POINTS, first.title], ["branch_new", POINTS, "旧的那个"]);
   const view = await over(request.id), here = await place(request.id);
   assert.notEqual(here, cwd); assert.match(git(here, "symbolic-ref", "--short", "HEAD"), /^own\//); assert.equal(git(here, "rev-parse", "HEAD"), before[1]);
   assert.deepEqual([read(here, "done.js"), read(here, "src/money.js"), read(here, "新的.txt")], ["1\n", "half done\n", "new\n"]);

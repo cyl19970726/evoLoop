@@ -19,13 +19,34 @@ import { useWho } from "./useWho";
 /** Of those that wait too long, for as many it is read what is being done about them: each is one more thing to ask for. */
 export const asked = 20;
 
+/**
+ * What a wait is counted to. With no link no wait grows past the last time the service was heard from: what stood then is all that is known. With a
+ * link and a reading that could not be taken again, nothing has grown past the reading. The team's pages count to this; a page
+ * that writes other waits beside the open work's goes by `useHeldAt`.
+ */
+export function useCountedTo(clock: number): number {
+  const link = useLink(), read = useResource("openWork"), fresh = useTrust(read) === "fresh";
+  const readAt = read.readAt ? Date.parse(read.readAt) : 0;
+  // The open work is read again only when something in it changed, so it can be days older than the last word from the service.
+  if (link.state === "offline") return Math.max(readAt, Date.parse(link.heardAt ?? link.since) || 0) || clock;
+  return (link.state === "stopped" || !fresh) && readAt ? readAt : Math.max(clock, readAt);
+}
+
+/**
+ * What a page that goes by the clock counts its waits to: the clock, and with no link the last time the service was heard from. It writes waits
+ * that are not told by the open work as well, a question's among them, so an old reading of that must not stop them.
+ */
+export function useHeldAt(clock: number): number {
+  const counted = useCountedTo(clock);
+  return useLink().state === "offline" ? counted : clock;
+}
+
 function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
   const { read: dayRead, past } = useOfToday("teamDay", clock, ofDay || stops.length > 0);
-  const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
-  // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
-  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
+  const work = workRead.data, team = teamRead.data, map = mapRead.data;
+  const now = useCountedTo(clock), today = zone ? dayOf(now, zone) : "";
   const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
   // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
   // not be read is said to be missing, for what it would have told may be taken up already.

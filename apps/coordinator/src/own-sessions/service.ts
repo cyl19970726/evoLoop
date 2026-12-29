@@ -451,7 +451,7 @@ export class OwnSessionService {
         await records.addRole(model.runtime, roleId, at);
       }
       const record: OwnSessionRecord = { projectId, id: request.id, seatId: stepId("own-seat", projectId, request.id),
-        sessionId: stepId("own-session", projectId, request.id), roleId, title: carries?.title ?? titleOf(request.text), mode: request.mode,
+        sessionId: stepId("own-session", projectId, request.id), roleId, title: carries?.title ?? source?.title ?? titleOf(request.text), mode: request.mode,
         repository: repository ? { id: repository.id, name: repository.name, path: repository.path } : null, branch, baseRef, baseCommit,
         cwd: join(root, request.id), model: model.model, modelName: model.name, effort: request.effort ?? null, modelChange: null, runtime: model.runtime, state: "preparing", problem: null,
         endHow: null, endTree: null, removing: false, prepared: false, firstMessageId: request.messageId, owner: principal.actorId,

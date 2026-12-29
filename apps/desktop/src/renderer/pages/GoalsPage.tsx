@@ -11,6 +11,7 @@ import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { anchorOf, anchorsOf, remember, restored, spotsOf } from "./goals/anchor";
 import { useCalm } from "./goals/calm";
+import { useHeldAt } from "./team/useFlow";
 import { useStands } from "./goals/useStands";
 import { Canvas, room, roomFor, type MiniBox } from "./goals/Canvas";
 import "./goals/goals.css";
@@ -142,10 +143,11 @@ const goalOf = (map: GoalMap | null, task: GoalMapTask): string | null => map?.g
 
 const keyed = (): boolean => !!document.activeElement?.matches(":focus-visible");
 
+/** What the waits on this page are counted to; drawn again once a minute. */
 function useMinute(): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
-  return now;
+  return useHeldAt(now);
 }
 
 function Listed({ map, where, change, find, byKeys, onOpenTask }: { map: GoalMap; where: Where; change: (part: Partial<Where>) => void; find: string; byKeys: RefObject<boolean>; onOpenTask: (taskId: string) => void }) {
