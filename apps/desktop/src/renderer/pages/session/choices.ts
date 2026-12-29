@@ -7,7 +7,7 @@ import type { OwnSessionCreateRequest, OwnSessionMode } from "@evoloop/contracts
 import { ask, useSpace } from "../../data/hooks";
 
 export type Body = Omit<OwnSessionCreateRequest, "operationId" | "id" | "messageId">;
-export interface Sent { ids: Pick<OwnSessionCreateRequest, "operationId" | "id" | "messageId">; body: Body }
+export interface Sent { ids: Pick<OwnSessionCreateRequest, "operationId" | "id" | "messageId">; body: Body; /** Another way to start was picked after it left. */ repicked?: boolean | undefined }
 export interface Choices { mode: OwnSessionMode; repositoryId: string | null; branch: string | null; model: string | null; effort: string | null; sent: Sent | null }
 
 const unused: Choices = { mode: "branch_new", repositoryId: null, branch: null, model: null, effort: null, sent: null };

@@ -5,6 +5,7 @@ import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
 
@@ -167,6 +168,13 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = await this.client.query(`SELECT message_id::text AS message_id,native_turn_id,state,failure,failure_category,interrupt_operation_id IS NOT NULL AS stopped
       FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at>=$3 ORDER BY started_at DESC,processing_id LIMIT 10`, [this.projectId, sessionId, at]);
     return r.rows.map(row => ({ messageId: row.message_id, nativeTurnId: row.native_turn_id, state: row.state, failure: row.failure, failureCategory: row.failure_category, stopped: row.stopped }));
+  }
+  async repliedAt(sessionId: string) {
+    // Nothing is written on it once it is over: `updated_at` is when it ended. Words the engine never began a Turn for are none, and take no reply away.
+    const r = await this.client.query(`SELECT state,updated_at FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state IN ('completed','failed')
+        AND native_turn_id IS NOT NULL AND failure_category IS DISTINCT FROM $3
+      ORDER BY started_at DESC,updated_at DESC LIMIT 1`, [this.projectId, sessionId, NEVER_STARTED_FAILURE_CATEGORY]);
+    return r.rows[0]?.state === "completed" ? iso(r.rows[0].updated_at) : null;
   }
   async lastSaid(seatId: string) {
     const r = await this.client.query(`SELECT greatest((SELECT max(created_at) FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2),

@@ -51,8 +51,8 @@ test("changed while a Turn runs: that one goes on as it was, the next is asked w
 });
 
 test("the service starts again between the change and the next Turn", async () => {
-  await changed(SOL, "high"); await restart(); await say("接着做");
-  assert.deepEqual(asked().at(-1), [SOL, "high"]);
+  await changed(SOL, "medium"); await restart(); await say("接着做");
+  assert.deepEqual(asked().at(-1), [SOL, "medium"]);
 });
 
 test("the engine ends between the change and the next Turn, and another takes its place", async () => {

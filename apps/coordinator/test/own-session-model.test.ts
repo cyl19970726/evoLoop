@@ -24,7 +24,7 @@ function session(stands: OwnSessionModelNow | null, turns: OwnSessionTurnEnd[] =
   const work = new OwnSessionModelWork({ newId: () => "new", refresh: async () => {}, nudge: () => {}, models: async () => engine, answered: async () => false,
     uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { modelNow: async () => state.now, turnsSince: async () => turns },
       getRuntimeSession: async () => state.now && { id: "s", version: 7, executionProfile: { revision: { revisionId: "r", model: state.now.model, reasoningEffort: state.now.effort } } },
-      recovery: { getRecoveryGate: async () => gate, getActiveProviderHold: async () => null }, sessionMessages: { getSessionMessageProcessing: async () => ({ state: "failed", failureCategory: "provider_rejected" }) } }) },
+      recovery: { getRecoveryGate: async () => gate, getHoldOfSession: async () => null }, sessionMessages: { getSessionMessageProcessing: async () => ({ state: "failed", failureCategory: "provider_rejected" }) } }) },
     execute: async (_: Principal, command: Record<string, any>) => { state.commands.push(command);
       if (command.type === "runtime.session.executionProfile.revise") state.now = { ...state.now!, model: command.model, effort: command.reasoningEffort === undefined ? state.now!.effort : command.reasoningEffort, begun: false };
       return { status: "applied", operationId: "new", entityId: "s" }; }, ...more } as unknown as OwnSessionModelDeps);

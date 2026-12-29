@@ -273,7 +273,7 @@ test("what others say while it stops releases nothing, nor does a Turn that did 
 
 test("a paused model account is not this to release", async () => {
   const id = await stopped();
-  await service.uow.transaction(projectId, tx => tx.recovery!.openProviderHold({ id: randomUUID(), provider: "codex", category: "quota_exhausted",
+  await service.uow.transaction(projectId, tx => tx.recovery!.openProviderHold({ id: randomUUID(), provider: "codex", category: "quota_exhausted", model: null,
     causeSessionId: id, causeMessageId: randomUUID(), reason: "spent", quotaResetAt: null, quotaResetText: null }, now()));
   assert.equal((await view(owner, id)).resumesOnYourWords, false);
   await say(owner, id, "go on");

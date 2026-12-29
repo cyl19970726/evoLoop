@@ -18,11 +18,11 @@ function world() {
       modelChange: null as { from: { model: string } } | null, state: "open", problem: null, endHow: null, endTree: null, removing: false, prepared: true, firstMessageId: "m0", owner: "me", pullRequestMessageId: null, pullRequest: null, attempts: 0, version: 1, createdAt: now(), lastAt: now() } };
   const began = () => w.turns.filter(turn => turn.nativeTurnId), operations = new Map<string, unknown>();
   const reader = { ownSessions: { get: async () => structuredClone(w.record), update: async (next: typeof w.record) => { if (next.version !== w.record.version + 1) return false; w.record = structuredClone(next); return true; },
-      operation: async (id: string) => operations.get(id) ?? null, addOperation: async (value: { operationId: string }) => { operations.set(value.operationId, value); }, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, unreadable: async () => ({ stuck: false, hadTurn: true }),
+      operation: async (id: string) => operations.get(id) ?? null, addOperation: async (value: { operationId: string }) => { operations.set(value.operationId, value); }, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null, unreadable: async () => ({ stuck: false, hadTurn: true }),
       modelNow: async () => { const last = began().findLast(turn => turn.startedAt < w.profile.at); return { model: w.profile.model, effort: w.profile.effort, since: w.profile.at, begun: began().some(turn => turn.startedAt >= w.profile.at), rejected: false, last: last ? { ...last.asked, state: last.state } : null }; },
       turnsSince: async (_: string, at: string) => w.turns.filter(turn => turn.startedAt >= at).reverse() },
     getRuntimeSession: async () => ({ id: "s", version: w.version, executionProfile: { revision: { revisionId: w.profile.id, model: w.profile.model, reasoningEffort: w.profile.effort } } }), seats: { message: async () => null },
-    recovery: { getRecoveryGate: async () => w.gate, getActiveProviderHold: async () => null }, sessionMessages: { getSessionMessageProcessing: async (id: string) => w.turns.find(turn => turn.messageId === id) ?? null } };
+    recovery: { getRecoveryGate: async () => w.gate, getHoldOfSession: async () => null }, sessionMessages: { getSessionMessageProcessing: async (id: string) => w.turns.find(turn => turn.messageId === id) ?? null } };
   const service = new OwnSessionService({ uow: { read: async (_: string, action: (value: unknown) => unknown) => action(reader), transaction: async (_: string, action: (value: unknown) => unknown) => action(reader) },
     configuration: async () => ({ ownSessions: { projects: [{ projectId: "p", actorId: "agent", ownerActorId: "me", models, repositories: [], maxOpen: 9, terminal: false, root: "/tmp" }] }, projectOwners: [], messages: true, inputs: true }),
     identities: async () => entries, canWrite: () => true, now, newId: () => `id${++n}`, providers: ["codex"], refresh: async () => {}, nudge: () => {}, records: async () => [w.record], answered: async (_: string, __: string, turn: string) => { await w.asking(); return w.worked.has(turn); },
@@ -97,8 +97,4 @@ test("another one is chosen while the Session goes back to the one before: what 
   s.w.asking = async () => { there(); await held; };
   const back = s.look(); await asked; const { session } = await s.press("c", "low"); assert.equal(session.next!.model.name, "丙"); go(); await back;
   assert.equal(s.w.profile.model, "c"); await s.look(); assert.deepEqual(await s.says(), ["甲 null", "丙 low", null]); assert.equal(s.w.gate, null);
-});
-
-test("to go on from another Session is refused as long as nothing does it, and not begun on the main line instead", async () => {
-  const s = world(); await assert.rejects(s.service.create(s.me, "p", { operationId: "x", id: "n", mode: "branch_new", model: "a", repositoryId: "r", branchName: "work", continues: "o", firstMessage: "接着做" } as never), (error: Error & { code: string }) => error.code === "INVALID_STATE" && /还不能/.test(error.message));
 });

@@ -2,7 +2,10 @@ import { z } from 'zod';
 
 const id=z.uuid(), text=z.string().trim().min(1).max(4000), version=z.number().int().positive();
 export const providerSchema=z.enum(['codex','claude']);
-/** Failure categories that mean the account, not the work, is the problem: every Session of the provider would fail the same way. */
+/**
+ * Failure categories that mean the account, not the work, is the problem. A rejected login stops every Session of the provider; a spent quota those
+ * whose model is of the same account (migration 232): the part of its name before the slash, all names without one being the engine's own.
+ */
 export const providerHoldCategories=['quota_exhausted','authentication_failed'] as const;
 export const holdsProvider=(category:string|null|undefined):boolean=>
   !!category&&(providerHoldCategories as readonly string[]).includes(category);
@@ -119,6 +122,10 @@ export type ProviderHoldCommand=z.infer<typeof providerHoldCommands[number]>;
 
 export interface ProviderHold {
   projectId:string;id:string;provider:'codex'|'claude';state:'held'|'released';category:string;
+  /** Whose quota is spent; '' is the engine's own account. Null: it stops the whole engine. */
+  account:string|null;
+  /** What the Turn that failed was asked with; the system tries this one. Null: the engine's own default, or a pause from before migration 232. */
+  model:string|null;
   quotaResetAt:string|null;quotaResetText:string|null;
   causeSessionId:string|null;causeMessageId:string|null;reason:string;version:number;openedAt:string;
   /** When the system next tries the provider by itself; null when it will not (opened for authentication, tries used up, released). */
@@ -131,6 +138,8 @@ export interface ProviderHold {
 }
 export interface ProviderHoldImpact {
   sessionId:string;gatePhase:string|null;blockedByQuotaFailure:boolean;queuedMessages:number;
+  /** Its next Turn needs the model before to sum up, whose account another pause stops: only its closed gate says so, and the end of that pause opens it. */
+  gateKeptByAnother?:boolean;
 }
 export interface ProviderHoldView extends ProviderHold {
   /** Live for a held provider; empty once released. */
@@ -138,5 +147,7 @@ export interface ProviderHoldView extends ProviderHold {
   queuedMessages:number;
 }
 export interface ProviderHoldListing { items:ProviderHoldView[]; observedAtUtc:string }
-export const providerHeldMessage=(provider:string,category:string,nextProbeAt:string|null)=>
-  `模型服务${provider}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停该提供方的新 Turn；新消息照常保存排队。${category==='quota_exhausted'&&nextProbeAt?'到恢复时间系统会自动试调，通了就放行；也可以由账户使用者处理后，':'由账户使用者处理后，'}在“运行受阻”处一次放行。`;
+/** A pause of one account, by a model people know; one of the whole engine needs no more than its name. */
+export const heldAccountText=(hold:{account?:string|null|undefined;model?:string|null|undefined}):string=>hold.account==null?'':hold.model?`（${hold.model} 那个账号）`:'（自己那个账号）';
+export const providerHeldMessage=({provider,category,nextProbeAt,...hold}:Pick<ProviderHold,'provider'|'category'|'nextProbeAt'|'account'|'model'>)=>
+  `模型服务${provider}${heldAccountText(hold)}的${category==='authentication_failed'?'鉴权失败':'额度不足'}，已暂停${hold.account==null?'该提供方':'用这个账号'}的新 Turn；新消息照常保存排队。${category==='quota_exhausted'&&nextProbeAt?'到恢复时间系统会自动试调，通了就放行；也可以由账户使用者处理后，':'由账户使用者处理后，'}在“运行受阻”处一次放行。`;
