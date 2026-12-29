@@ -172,7 +172,8 @@ test("only what surely a helper began, with a command from before, is stopped wi
   if (alone) w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null, told: () => null });
   const id = alone ? talk : own, cwd = alone ? dir : w.wt, scene = w.state.scene, ran: Array<[number, number | null]> = []; scene.followHelpers(async () => ran);
   type Say = (step: string, running: boolean, helpers?: boolean) => void;
-  const whole = async (work: (say: Say) => Promise<void>) => { const as = (turnId: string): Say => (step, running, helpers = false) => scene.onStep(projectId, id, { id: `${turnId} ${step}`, turnId, kind: "tool", running, durationMs: null, helpers });
+  const whole = async (work: (say: Say) => Promise<void>) => { const as = (turnId: string): Say => (step, running, helpers = false) => !alone && helpers ? w.report(turnId, `${turnId} ${step}`, "tool", running ? "running" : "completed", null, "collabAgentToolCall")
+      : scene.onStep(projectId, id, { id: `${turnId} ${step}`, turnId, kind: "tool", running, durationMs: null, helpers });
     if (!alone) return void await w.turn(turnId => work(as(turnId)), "startConversationTurn", randomUUID(), true);
     const turnId = randomUUID(); await work(as(turnId)); scene.onTurn(projectId, id, turnId, false); };
   // Each begins clear of the others: when is told to the second, and may be told a second late.
