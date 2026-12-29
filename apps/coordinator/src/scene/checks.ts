@@ -197,8 +197,8 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
   if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
-  // `timeout` is not there on every machine.
-  const missing = exitCode === 127 && passed === false && names.some(i => all[i]!.words.slice(0, start(all[i]!.words)).some(word => /^g?timeout$/.test(word)));
+  // Of several it may be the one that is not there; nor is `timeout` on every machine.
+  const missing = exitCode === 127 && passed === false && names.some(i => !starts(all[i]!.words) || all[i]!.words.slice(0, start(all[i]!.words)).some(word => /^g?timeout$/.test(word)));
   return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed: missing ? null : passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
 }
 /** Whether it runs programs that it looks for itself, or stands under a path: a script, where a line in it may not have been found. */

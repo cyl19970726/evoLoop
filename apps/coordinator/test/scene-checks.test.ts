@@ -36,7 +36,9 @@ test("a program that is not there has checked nothing, though it is one that is 
   for (const command of ["ruff check .", "biome check .", "vite build", "next build", "playwright test", "tsc", "timeout 60 pytest"]) { assert.equal(checkOf(command, 127), null, command); assert.equal(checkOf(command, 1)?.passed, false, command); }
   // It may be `timeout` that is not there, or something in the script.
   for (const command of ["timeout 60 npm test", "timeout 60 npx tsc --noEmit", "npm run lint && timeout 60 npm test"]) { assert.equal(checkOf(command, 127)?.passed, null, command); assert.equal(checkOf(command, 1)?.passed, false, command); }
-  assert.equal(checkOf("npx tsc", 127)?.passed, false);
+  // One of several was not there: which, and whether another did not pass, is not told.
+  for (const command of ["tsc --noEmit && npm test", "ruff check . && pytest", "npm test && ruff check ."]) { assert.equal(checkOf(command, 127)?.passed, null, command); assert.equal(checkOf(command, 1)?.passed, false, command); }
+  for (const command of ["npx tsc", "npx tsc --noEmit && npm test"]) assert.equal(checkOf(command, 127)?.passed, false, command);
 });
 test("the exit code counts only where it is the check's own", () => {
   assert.deepEqual(["npm test", "cd web && npm test", "npm run build && npm test", "set -o pipefail; npm test | tail -5"].map(c => checkOf(c, 1)?.passed), [false, false, false, false]);
