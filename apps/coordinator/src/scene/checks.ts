@@ -161,6 +161,9 @@ function isCheck(words: string[], depth = 0): boolean {
   }
   return named.test(program);
 }
+/** The shell a line was given to, null when it does not say. */
+export type Shell = "zsh" | "bash" | "sh" | "dash" | "ksh" | null;
+export const shellOf = (command: string): Shell => (/^(?:\/[\w./-]+\/)?(zsh|bash|sh|dash|ksh)\s+-[a-z]*c[a-z]*\s/.exec(command.trim())?.[1] ?? null) as Shell;
 /** The words inside `zsh -lc '...'`, or the command as it is. The text may be quoted in several pieces. */
 export function innerCommand(command: string): string {
   const all = command.trim(), shell = /^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(?=['"])/.exec(all)?.[0], text = shell && all.slice(shell.length);
@@ -177,13 +180,13 @@ export interface CheckIn { name: string; to: string; sure: boolean }
 /**
  * Whether a command has a check in it, its name, and how it ended. `passed` is null when the exit code belongs to something else: `npm test | tail`
  * ends as `tail` does, and `|| true` always ends well. `ran`: the checks this is said of. `others`: those in the line of which nothing is known.
- * `errexit`: whether `set -e` holds where the line ran.
+ * `errexit`: whether `set -e` holds where the line ran. `shell`: which one ran it, null when that is not known.
  */
-export function checkOf(command: string, exitCode: number, errexit = true): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
+export function checkOf(command: string, exitCode: number, errexit = true, shell: Shell = null): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i) });
+  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell) });
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, ran: [one(at)], others: [] };
   const { names, passed } = cameOut(line, at, exitCode), sure = new Set(names);
   // What had to pass for the last one to run has passed with it.
@@ -210,14 +213,22 @@ function stops(all: Simple[], i: number): boolean {
     alone(i) && all.slice(0, i + 1).every(({ words, inner }) => !inner && !reserved.has(words[0]!) && !["case", "for", "select"].includes(words[0]!));
 }
 const moves = ({ words }: Simple) => words.some(word => ["cd", "pushd", "popd", "chdir"].includes(word));
-/** Whether command `j` stands in a list that ends in `&` before command `i`, in the same brackets as `j` or in deeper ones: that list runs by itself. */
-function behind(all: Simple[], j: number, i: number): boolean {
+/**
+ * Whether command `j` runs in the background, by itself, once command `i` starts; null when that hangs on the shell, and it is not known which. Of `a && b &`
+ * bash leaves all there, zsh only the last of it.
+ */
+function behind(all: Simple[], j: number, i: number, shell: Shell): boolean | null {
   const own = all[j]!.group, under = (n: number) => { let one = all[n]!.group; while (one && one !== own && one.outer !== own) one = one.outer; return one === own ? null : one; };
-  for (let n = j; n < i; n++) if ((!under(n) || under(n) !== under(n + 1)) && ["&", ";", ""].includes(all[n]!.then)) return all[n]!.then === "&";
+  let last = true;
+  for (let n = j; n < i; n++) {
+    if (under(n) && under(n) === under(n + 1)) continue;
+    const { then } = all[n]!;
+    if (then === "&") return last || (shell === null ? null : shell !== "zsh"); else if (then === ";" || then === "") return false; else if (then !== "|") last = false;
+  }
   return false;
 }
 /** Where the line is when command `i` starts. */
-function wentTo(all: Simple[], i: number): { to: string; sure: boolean } {
+function wentTo(all: Simple[], i: number, shell: Shell): { to: string; sure: boolean } {
   const lost = { to: "", sure: false }, { inner, group } = all[i]!;
   // Under an `if` it may not have gone there, and in a loop also what stands below holds for the next round.
   if (inner !== !!group || (group?.depth ?? 0) > LIMITS.depth || all.some(moves) && all.some(({ words }) => reserved.has(words[0]!) || ["case", "for", "select"].includes(words[0]!))) return lost;
@@ -225,11 +236,12 @@ function wentTo(all: Simple[], i: number): { to: string; sure: boolean } {
   let at = { to: "", sure: true };
   for (let j = 0; j < i; j++) {
     const { words, then, group: own } = all[j]!, prior = all[j - 1];
-    if (!moves(all[j]!) || !holds(own, group) || behind(all, j, i)) continue;
+    if (!moves(all[j]!) || !holds(own, group)) continue;
+    const away = behind(all, j, i, shell); if (away) continue;
     // It stands by itself, or what comes after it only runs once it went.
     const first = !prior || !holds(own, prior.group), free = first || prior.then === ";" || prior.then === "&", chained = prior?.then === "&&" && all.slice(j, i).every(one => one.then === "&&");
     const on = then === "&&" || then === ";" || then === "||" && ["exit", "return"].includes(all[j + 1]?.words[0] ?? ""), to = words[1] ?? "";
-    if (!on || !free && !chained || words.length !== 2 || words[0] !== "cd" && words[0] !== "pushd" || /^[-+]/.test(to)) { at = lost; continue; }
+    if (away === null || !on || !free && !chained || words.length !== 2 || words[0] !== "cd" && words[0] !== "pushd" || /^[-+]/.test(to)) { at = lost; continue; }
     // What the shell puts in is not known; what is written after it is.
     const parts = to.split("/"), odd = parts.findLastIndex(part => /[$`*?[\]{}()~]/.test(part)), next = odd >= 0 ? posix.join("", ...parts.slice(odd + 1)) : to.startsWith("/") ? to : posix.join(at.to, to);
     at = { to: next === "." ? "" : next.replace(/(?<=.)\/$/, ""), sure: odd < 0 && (at.sure || to.startsWith("/")) };
