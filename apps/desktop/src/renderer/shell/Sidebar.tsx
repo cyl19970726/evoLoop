@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
-import { comingBack, sinceStop, stateOfStop } from "../../shared/waiting";
+import { comingBack, sinceStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
+import { unreadReply } from "../../shared/replied";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
-import { useStops } from "../pages/today/useStops";
+import { stoppedByYou, useStops } from "../pages/today/useStops";
 import { useForYou } from "../pages/today/useForYou";
 import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
 import { useUntil } from "./useUntil";
+import { useCounting, useSide } from "./side";
 
-function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary", title }:
-  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string; title?: string | undefined }) {
+function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary", title, fresh }:
+  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
   return (
     <button type="button" aria-current={here ? "page" : undefined} onClick={onOpen} title={title}
       className="selected-mark flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
       {mark}
-      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className={`min-w-0 flex-1 truncate${fresh ? " font-medium text-foreground" : ""}`}>{name}</span>
       {side !== undefined && <span className={`flex-none text-caption font-normal ${sideClass}`}>{side}</span>}
     </button>
   );
@@ -62,9 +65,12 @@ function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
   );
 }
 
-/** One's own sessions that are still going. One that was put aside is picked up from the page of a new one. */
+/** One's own sessions that are still going, and under them, shut until pressed, those put aside. */
 function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), zone = useZone();
+  const { keptOpen, seen } = useCounting(list.data, list.freshness === "current"), { change } = useSide();
+  const showKept = (open: boolean) => change(now => ({ ...now, keptOpen: open }));
+  const putAside = list.data?.filter(item => item.state === "kept") ?? [];
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
   // One that reads as stuck may only be waiting for the words of who stopped it.
   const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
@@ -76,13 +82,27 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
       </div>
       <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto">
         {going.map(item => {
-          // Only while it reads as stuck: an earlier reading of its stop says nothing once it goes on.
-          const stopped = item.activity === "blocked" && stateOfStop(sinceStop(reads.get(item.sessionId)), true) === "words";
-          const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          const stopped = stoppedByYou(item.activity, reads.get(item.sessionId));
+          const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone),
+            !!seen && unreadReply(item.repliedAt, seen[item.id]));
           const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
-          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass}
+          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
             mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
         })}
+        {putAside.length > 0 && (
+          <button type="button" aria-expanded={keptOpen} onClick={() => showKept(!keptOpen)}
+            className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
+            {keptOpen ? <ChevronDown aria-hidden="true" size={12} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={12} className="-mx-[2px] flex-none" />}
+            <span className="min-w-0 flex-1 truncate">先留着</span>
+            <span className="flex-none text-caption">{putAside.length} 个</span>
+          </button>
+        )}
+        {keptOpen && putAside.map(item => (
+          <div key={item.id} className="flex flex-none flex-col pl-3.5">
+            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={shortDay(item.lastAt, zone)}
+              mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
+          </div>
+        ))}
         {!list.data && list.error && <p role="status" className="px-2.5 text-label text-foreground">会话没读到</p>}
       </nav>
     </div>

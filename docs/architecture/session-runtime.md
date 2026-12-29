@@ -411,18 +411,20 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
 
+**停服务的时候，排着的话留在队里。** 一收到停止，消息泵就不再开始新的一轮：还没占下的（`queued`）原样留着，不写原因，服务回来照顺序送。已经占下、引擎还没答应开这一轮的那一句退不回队里：还没问到引擎的记 `failed`，要再说一遍；接回会话或正在发的时候断的，可能记 `unknown`，照结果不明处理。照常发布先排空，一般碰不到；切回旧版、平常重启没有这一道。
+
 ### 步骤怎样实时显示
 
 会话时间线在不改变既有字段的前提下增加了可选字段（工作台可忽略）：
 
-- 消息：`blockedCode`、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
+- 消息：`blockedCode`、`retryAt`（模型服务没有容量、排着等重发的那句话，几点再发）、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
 - 工具步骤：文件改动 `files[]`（路径、改动类型、增删行数）、`filesTruncated`、`changeTotals`；网页搜索 `search`（动作、搜索词、去掉查询串的网址）；运行中命令输出的末尾 `outputTail`（最多 4000 字符）与 `outputTruncated`。
 - Turn：`failure`（类别、一句话摘要、原生报错、HTTP 状态、提供方代码；原生没报时类别为 `unreported`）和 `changes`（本页该 Turn 的文件数与增删行数）。
 - 一轮的文件改动：`GET /api/projects/:projectId/session-work/:key/turns/:turnId/changes`，按文件给增删行和统一 diff，合计不受 200 个文件的列表上限限制；它只读这一轮自己的文件改动（patch）步骤，命令（如 `sed`、`git` 拉取或合并）带来的改动不在其中，响应里的 `scope` 与 `limitations` 如实说明。不新增表，读原生历史。
 
 **经使用者同意的放宽（2026-12-15，原话“同意，只给能看详情的人”）：** 搜索词和命令输出末尾以前不进入实时流和条目。现在先脱敏（密钥、令牌格式；拼接后再脱敏，跨两段的密钥也遮得住），且只给能打开这一步原始详情的读者——有 Session 类别并在 `sessionIds` 范围内。只有项目成员身份或范围之外的读者，条目里的摘要只剩“Web search”，看不到 `search`、`outputTail` 和预览。文件改动的 diff 原文仍然只走详情读取。
 
-Claude 适配器现在也推送实时步骤（Turn 开始、正文和思考的逐字增量、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有命令的流式输出，所以 Claude 一侧的 `outputTail` 为空。
+Claude 适配器现在也推送实时步骤（Turn 开始、正文和思考的逐字增量、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有命令的流式输出：自己开的会话里，命令跑完才有 `outputTail`；团队席位一直为空。
 
 ### 一个输入 ID 只表示一个意图
 
@@ -559,7 +561,16 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 
 ### Claude 适配器账本
 
-**账本里存什么。** 适配器账本在专用 Claude 配置目录下的 `evoloop-ledger/<project>/<native-session>.jsonl`，是本机私有运行材料，不进 Git。它保存输入、回复、工具调用名，以及每个 thinking 块的可读文字，即 Claude 以 `--thinking-display summarized` 返回的摘要原文。thinking 块的签名、`redacted_thinking` 的密文都不保存，空块和加密块只记“不可读”；工具的输入与输出不保存。账本只追加、适配器不删除，所以思考文字的保留期与账本相同：随该 Session 的专用配置目录一直保留，直到运维按本机运行材料的方式清理。
+**账本里存什么。** 适配器账本在专用 Claude 配置目录下的 `evoloop-ledger/<project>/<native-session>.jsonl`，是本机私有运行材料，不进 Git。它保存输入、回复、工具调用名，以及每个 thinking 块的可读文字，即 Claude 以 `--thinking-display summarized` 返回的摘要原文。thinking 块的签名、`redacted_thinking` 的密文都不保存，空块和加密块只记“不可读”；工具的输入与输出不保存，只有自己开的会话记它跑的命令（见下一段）。账本只追加、适配器不删除，所以思考文字的保留期与账本相同：随该 Session 的专用配置目录一直保留，直到运维按本机运行材料的方式清理。
+
+**自己开的会话记 Claude 跑的命令。** 和 Codex 的命令一样看得到：命令、过没过、退出码、输出、什么时候开始、用了多久（`nativeKind: "commandExecution"`，全文用 `timeline/items/:itemId` 读）。只有开的人看得到。团队席位照旧只记工具名。写法在 `packages/adapter-claude-agent-sdk/src/command.ts`。
+
+- 先去掉密钥再截短，再写进账本。命令最多留 8 KB；输出留开头 2 KB 和末尾 6 KB，中间写明没有留下。过了的命令，Claude Code 只报很长输出的前一段，末尾从它存的那个文件里取。没过的，它自己先截到约三万字节、再挖掉中间，也不给文件：真的末尾可能不在里面的，就写“后面的可能没有留下”。挖掉的只知道几个字、不知道几个字节，照最多的算，所以有时末尾其实在，也这么写。挖断的地方，两边那半行不要，免得留下半截密钥；最后那半行，末尾肯定不在的、或像是停在密钥中间的也不要，说不准的留着。
+- 退出码是从 Claude Code 的话里认出来的，它没有单独一格。没过的，结果开头写着 `Exit code N`。`grep` 没找到、`diff` 有差别、`test` 不成立时，它不说退了几，这里就留空，不写 0。
+- 到点了或放到后台的命令，在这一轮里算还在跑，等它报跑完了再写结果。一轮说完它还没完，就写不知道：Claude Code 一轮一个进程，一轮完了它也跟着停。报来说是被停掉的，和按停时正跑着的那条，都写 `interrupted`：没过没成都说不上。
+- 一次要跑几条的，后面的要等前面的，不知道它什么时候真开始，开始时刻和用时都留空。
+- 只看主线。子代理跑的命令、别的工具（读、改、搜）的输入和输出都不记。
+- 退回旧版本读得了：旧版本不认识的格子和记录会跳过，只剩工具名。升级前跑过的命令也只有工具名。
 
 **谁能读。** 只有一条路：协调服务的会话时间线（`work timeline`、工作台智能体页），每次请求都核对读者有该项目的 Session 类别，并受 `sessionIds` 范围限制；项目普通成员只看到存在、状态和一般对话。思考内容不进入 Run 结果、Run 轨迹、普通消息回复、Leader 通知或通知包。原生 Claude 转录（`projects/*.jsonl`）由 Claude Code 自己保存，不在此范围内。
 
@@ -595,7 +606,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | MCP 服务发起的表单请求（elicitation）一律拒绝 | `mcpServer/elicitation/request` 固定回 `decline` |
 | 原生提问 `request_user_input` 默认关闭；打开后只对本服务的子进程生效，不改用户全局配置 | `runtime.nativeUserInput`，默认 `false` |
 | 哪些职责能停下来问使用者；别的职责一问就被当场回“没有人会回答” | `runtime.nativeUserInputRoles`，默认空 |
-| 一个提问最多等多久，到时回“使用者没有回答，按判断继续”（只许选预设项的题回空答案）；使用者先存的答案优先 | `runtime.nativeUserInputAnswerHours`，默认 6；见 [Codex 接入](codex-integration.md#原生提问与业务问答) |
+| 一个提问最多等多久，到时回“使用者没有回答，按判断继续”，使用者自己开的会话回“先停在这里，等他回话再做”（只许选预设项的题回空答案）；使用者先存的答案优先 | `runtime.nativeUserInputAnswerHours`，默认 6；见 [Codex 接入](codex-integration.md#原生提问与业务问答) |
 | 未配置 `codexHome` 时，与用户共用 Codex 状态目录（登录、模型设置、历史），evoLoop 创建的 Thread 会出现在用户自己的历史里；Codex 还可能为该 Session 的每个新工作目录在共用 `config.toml` 中追加信任条目，因此试用新目录会改动使用者自己的 Codex 配置；配置专用绝对路径后独立 | `runtime.codexHome`；条目格式与清理由 Codex 自己拥有 |
 | 浏览器只有实验性的只读桥，限定精确的项目、Run 和路由 | `runtime.browserRead` |
 | 受管 Thread 由 evoLoop 排他派发，不能同时从桌面客户端向同一 Thread 输入；桌面里的既有聊天只能人工转交 | 见 [Codex 接入](codex-integration.md#普通消息与业务执行共用原会话) |

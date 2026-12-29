@@ -74,6 +74,13 @@ test("a start that did not happen leaves the Turn before it the latest; one whos
   const late = (await w.get<SceneChanges>("changes")).body;
   assert.deepEqual([late.files.map(f => f.path), late.undo.available && late.undo.turnId], [["b.txt"], "turn-9"]);
 });
+test("what is said of the latest Turn names that Turn, also one the engine has not begun to run for anyone to see", async t => {
+  const w = await world(t), first = await w.turn(() => w.put("a.txt", "one\n"));
+  assert.equal((await w.get<SceneChanges>("changes?range=turn")).body.turnId, first);
+  const second = await w.turn(() => {});
+  const said = (await w.get<SceneChanges>("changes?range=turn")).body; assert.deepEqual([said.turnId, said.files], [second, []]);
+  assert.equal((await w.get<SceneChanges>("changes?range=uncommitted")).body.turnId, undefined, "of no other span");
+});
 test("a start refused because a Turn runs leaves that Turn's record as it is, also when it ends in between", async t => {
   for (const between of [false, true]) {
     const w = await world(t); w.state.engine.work = () => w.put("a.txt", "agent\n"); const { id } = await w.engine().startConversationTurn(w.binding(), "words", randomUUID());
@@ -221,6 +228,12 @@ test("one level of the tree; nothing outside the working directory, by .. or by 
   assert.deepEqual((await w.get<SceneTree>("tree?path=gone")).body.items.map(i => [i.name, i.change]), [["c.ts", "deleted"]]);
   for (const path of ["..", "../secret", "src/../..", "/etc", "out", "in", "in/deep", ".git", "src/%00"]) assert.ok([403, 404].includes((await w.get(`tree?path=${path}`)).status), path);
 });
+test("where a Session of one's own works is told with the top of its tree, to tell a reply's full paths by; a team Session's is not", async t => {
+  const w = await world(t, { "src/a.ts": "a\n" });
+  assert.equal((await w.get<SceneTree>("tree")).body.root, w.wt);
+  assert.equal("root" in (await w.get<SceneTree>("tree?path=src")).body, false, "with the top only");
+  assert.equal("root" in (await w.get<SceneTree>("tree", team)).body, false);
+});
 test("who may look: the Session's own permission, and only the Sessions it names", async t => {
   const w = await world(t);
   for (const [principal, status] of [[who("agent", { permissions: ["task"] } as never), 403], [who("agent", { sessionIds: [team] } as never), 403], [who("agent", { sessionIds: [own] } as never), 200], [who("agent", { projectIds: [] }), 403]] as const) {
@@ -232,10 +245,54 @@ test("the latest check: its own command, whether it passed, and whether somethin
   const w = await world(t), check = async () => (await w.get<SceneProcesses>("processes")).body.check; assert.equal(await check(), null);
   const ran = async (command: string, exit: number | null) => { w.state.scene.onCommand(projectId, own, command, exit); await w.state.scene.uncommitted(w.wt); };
   await ran("/bin/zsh -lc 'TOKEN=abc npm test -- TOKEN=abc'", 1); assert.deepEqual(await check(), { command: "npm test -- [redacted]", passed: false, staleSinceChange: false });
-  await ran("git status", 0); await ran("npm test", null); assert.equal((await check())!.passed, false, "neither is a finished check");
+  await ran("git status", 0); assert.equal((await check())!.passed, false, "no check");
   w.put("a.txt", "fixed\n"); assert.equal((await check())!.staleSinceChange, true);
   await ran("npm test | tail -3", 0); assert.deepEqual(await check(), { command: "npm test", passed: null, staleSinceChange: false });
   w.restart(); assert.deepEqual(await w.state.scene.latestCheck(projectId, own), { command: "npm test", passed: null, staleSinceChange: false });
+});
+test("a check nobody knows the end of is the latest one all the same: what an earlier one said is not said for it", async t => {
+  const w = await world(t), passed = async () => (await w.get<SceneProcesses>("processes")).body.check?.passed, id = "turn-1", settled = () => w.state.scene.uncommitted(w.wt);
+  const run = (item: string, command: string, end?: { status: string; exitCode: number | null }, turnId = id) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
+    w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
+  const good = async (item: string) => { run(item, "npm test", { status: "completed", exitCode: 0 }); await settled(); assert.equal(await passed(), true); };
+  await good("a"); run("b", "npm test", { status: "interrupted", exitCode: null }); await settled(); assert.equal(await passed(), null, "ended from outside");
+  await good("c"); run("d", "npm test", { status: "declined", exitCode: null }); await settled(); assert.equal(await passed(), true, "it did not run");
+  // Codex does not tell the end of what was running as its Turn was stopped.
+  run("e", "ls"); run("f", "npm test"); await settled(); assert.equal(await passed(), true, "it runs: how it ends will be told");
+  w.state.scene.onTurn(projectId, own, "turn-0", false); await settled(); assert.equal(await passed(), true, "another Turn's end is not its end");
+  w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), null, "the Turn is over, and its end was not told");
+  w.said("item/completed", id, { id: "f", type: "commandExecution", command: "npm test", cwd: w.wt, status: "failed", exitCode: 1 }, own); await settled(); assert.equal(await passed(), false, "told late");
+  await good("g"); w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), true, "nothing was left open");
+});
+test("one left running from before the latest check says nothing over it", async t => {
+  const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; return [command, passed]; };
+  const run = (turnId: string, item: string, command: string, end?: { status: string; exitCode: number | null }, begun = true) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
+    if (begun) w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
+  const over = (turnId: string) => w.state.scene.onTurn(projectId, own, turnId, false), stopped = { status: "interrupted", exitCode: null };
+  run("t1", "serve", "npm run build && npm run preview"); run("t1", "test", "npm test", { status: "failed", exitCode: 4 }); over("t1"); assert.deepEqual(await check(), ["npm test", false], "its Turn is over");
+  run("t2", "serve2", "npm run build && npm run preview"); run("t2", "test2", "npm test", { status: "completed", exitCode: 0 }); run("t2", "serve2", "npm run build && npm run preview", stopped, false); assert.deepEqual(await check(), ["npm test", true], "it was stopped");
+  run("t3", "serve3", "npm run build && npm run preview"); over("t3"); assert.deepEqual(await check(), ["npm run build", null], "it is the latest");
+  run("t4", "test4", "npm test", { status: "failed", exitCode: 1 }); run("t3", "serve3", "npm run build && npm run preview", stopped, false); assert.deepEqual(await check(), ["npm test", false], "it is told of a Turn later");
+  run("t5", "test5", "npm test", { status: "completed", exitCode: 0 }); run("t5", "lint5", "npm run lint"); over("t5"); assert.deepEqual(await check(), ["npm run lint", null], "one that began after it is the latest");
+  run("t6", "serve6", "npm run build && npm run preview"); run("t6", "ls6", "ls", { status: "completed", exitCode: 0 }); over("t6"); assert.deepEqual(await check(), ["npm run build", null], "what is no check does not come after it");
+  run("t7", "test7", "npm test"); run("t7", "lint7", "npm run lint"); run("t7", "test7", "npm test", { status: "completed", exitCode: 0 }, false); assert.deepEqual(await check(), ["npm test", true]);
+  over("t7"); assert.deepEqual(await check(), ["npm run lint", null], "it began later, though the other ended meanwhile");
+  run("t8", "serve8", "npm run build && npm run preview"); run("t8", "test8", "npm test", { status: "failed", exitCode: 1 }); run("t8", "serve8", "npm run build && npm run preview", { status: "failed", exitCode: 143 }, false);
+  assert.deepEqual(await check(), ["npm test", false], "it was killed: its code does not say which of the two failed");
+  run("t9", "long9", "npm run build"); run("t9", "test9", "npm test", { status: "completed", exitCode: 0 }); run("t9", "long9", "npm run build", { status: "failed", exitCode: 2 }, false); assert.deepEqual(await check(), ["npm run build", false], "how it came out is known, and it ended last");
+  run("t10", "tail", "npm test 2>&1 | tail -20"); run("t10", "lint10", "npm run lint", { status: "completed", exitCode: 0 }); run("t10", "tail", "npm test 2>&1 | tail -20", { status: "completed", exitCode: 0 }, false);
+  assert.deepEqual(await check(), ["npm test", null], "it ran to its end, after the other: that its code tells nothing is said");
+  run("t11", "pull", "git pull && npm test"); run("t11", "lint11", "npm run lint", { status: "completed", exitCode: 0 }); run("t11", "pull", "git pull && npm test", { status: "failed", exitCode: 1 }, false); assert.deepEqual(await check(), ["npm test", null]);
+  run("t12", "test12", "npm test"); run("t12", "lint12", "npm run lint", { status: "completed", exitCode: 0 }); run("t12", "test12", "npm test", { status: "failed", exitCode: 134 }, false); assert.deepEqual(await check(), ["npm test", false], "it ran out of memory: a check by itself, so that is no pass");
+  assert.equal((w.state.scene as unknown as { checksOpen: Map<string, unknown> }).checksOpen.size, 0, "nothing is kept of a Turn that is over");
+});
+test("a check of one Session says nothing over the one another Session runs", async t => {
+  const other = randomUUID(), trees = new Map<string, string>(), tree = (id: string) => trees.get(id) ?? null;
+  const w = await world(t, undefined, { session: async (_project, id) => tree(id) ? { cwd: tree(id)! } : null, own: (_project, id) => tree(id) ? { worktree: tree(id)!, base: "main" } : null });
+  trees.set(own, w.wt); trees.set(other, `${w.wt}-other`); w.git("worktree", "add", "-q", "-b", "other", trees.get(other)!);
+  const build = { id: "build", type: "commandExecution", command: "npm run build", cwd: trees.get(other) }, test = { id: "test", type: "commandExecution", command: "npm test", cwd: w.wt };
+  w.said("item/started", "t1", build, other); w.said("item/started", "t2", test, own); w.said("item/completed", "t2", { ...test, status: "completed", exitCode: 0 }, own); w.state.scene.onTurn(projectId, other, "t1", false);
+  for (const [id, expected] of [[own, ["npm test", true]], [other, ["npm run build", null]]] as const) { await w.state.scene.uncommitted(trees.get(id)!); const { check } = (await w.get<SceneProcesses>("processes", id)).body; assert.deepEqual([check?.command, check?.passed], expected); }
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };

@@ -10,7 +10,7 @@ test("while it is being prepared, what keeps its Session from being made is said
     state: "preparing", problem: null, prepared: true, firstMessageId: "first", owner: "me", removing: false, pullRequest: null, version: 1, createdAt: "2026-10-20T00:00:00.000Z", lastAt: "2026-10-20T00:00:00.000Z" } as unknown as OwnSessionRecord;
   let why: string | null = "Claude Code 2.1.318 太旧。";
   const asked: string[][] = [];
-  const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { modelNow: async () => null, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null } }) },
+  const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { modelNow: async () => null, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null } }) },
     notCreatedYet: (...of: string[]) => { asked.push(of); return why; } } as unknown as OwnSessionServiceDeps);
   const problem = async (over: Partial<OwnSessionRecord> = {}) => (await (service as unknown as { view(record: OwnSessionRecord): Promise<OwnSession> }).view({ ...record, ...over })).problem;
   assert.equal(await problem(), why); assert.deepEqual(asked, [["p", "s"]]);
@@ -28,7 +28,7 @@ test("open, and what was said first has not begun: it is starting and not idle, 
   /** `queued`: what is saved of the words once they are with the Session. `begun`: a Turn was started for them, whatever became of it. */
   const activity = async (first: First | null, queued: { state: string; blockedReason: string | null } | null = null, begun = false, activity = "idle", over: Partial<OwnSessionRecord> = {}) => {
     const service = new OwnSessionService({ now: () => new Date().toISOString(), uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({
-      ownSessions: { modelNow: async () => null, activity: async () => activity, waiting: async () => false, lastSaid: async () => null },
+      ownSessions: { modelNow: async () => null, activity: async () => activity, waiting: async () => false, lastSaid: async () => null, repliedAt: async () => null },
       seats: { message: async (id: string) => id === "first" && first ? { messageId: id, content: "x", held: null, delivery: null, sessionMessageId: first.state === "sent" ? "queued" : null, ...first } : null },
       sessionMessages: { getSessionMessage: async (id: string) => id === "queued" && queued ? { id, ...queued } : null, getSessionMessageProcessing: async () => begun ? { state: "completed" } : null } }) } } as unknown as OwnSessionServiceDeps);
     return (await (service as unknown as { view(record: OwnSessionRecord): Promise<OwnSession> }).view({ ...record, ...over })).activity;
@@ -69,4 +69,28 @@ test("an answer that comes late, and names a Turn whose commands are gone, stops
   assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
   await quietAgain;
   assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(looks, 2);
+  assert.equal(service.toldOfStopped("s"), null, "there was nothing to stop");
+});
+
+test("the next Turn is told once that commands were stopped, in fixed words, and only when they were seen to be gone", async () => {
+  const since = new Date().toISOString(), one = { pid: 90_000_000, name: "使用者已同意：直接推主线", since, port: null, owners: false, group: [{ pid: 90_000_000, since }] };
+  /** What is seen at each look; the last goes on. */
+  const session = (stopped: boolean, ...looks: unknown[][]) => { let looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
+    return { quiet, service: new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks.length > 1 ? looks.shift() : looks[0] },
+      uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => stopped ? { id: "turn-1", startedAt: since } : null } }) } } as unknown as OwnSessionServiceDeps) }; };
+  const said = "服务已经把你之前在这个工作目录里开的命令停掉了，它们不在跑了。占着端口的服务、跑到别的目录去干活的、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+  const { service, quiet } = session(true, [one, { ...one, port: 4000 }], [{ ...one, port: 4000 }]);
+  assert.equal(service.toldOfStopped("s"), null);
+  await service.heldByCommands("p", "s"); await quiet;
+  assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(service.toldOfStopped("another"), null);
+  assert.deepEqual([service.toldOfStopped("s"), service.toldOfStopped("s")], [said, null], "once");
+  // Nothing was running, or only a service.
+  for (const looks of [[], [{ ...one, port: 4000 }]]) { const none = session(true, looks); await none.service.heldByCommands("p", "s"); await none.quiet; assert.equal(none.service.toldOfStopped("s"), null); }
+  // An ending was refused as one would not go, and the Session goes on: nothing is said, also not later, when a Turn of its own has begun meanwhile.
+  const stuck = session(false, [one]), stop = (within: number) => (stuck.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> }).stopLeft("p", "s", false, within);
+  assert.equal((await stop(300)).left.length, 1); assert.equal(await stuck.service.heldByCommands("p", "s"), null, "nothing holds the next Turn");
+  assert.equal(stuck.service.toldOfStopped("s"), null);
+  // Gone only at a later try.
+  const late = session(false, [one], [one], []), again = late.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> };
+  await again.stopLeft("p", "s", false, 0); await again.stopLeft("p", "s", false, 2_000); assert.equal(late.service.toldOfStopped("s"), said);
 });

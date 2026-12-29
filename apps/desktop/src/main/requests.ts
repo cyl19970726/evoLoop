@@ -1,6 +1,6 @@
 import { requestSchemas, topicSchema, type Failure, type Reply, type RequestName, type RequestValues, type Topic } from "../shared/bridge";
 import type { z } from "zod";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
 import { previewOpener } from "./preview-outside";
@@ -115,6 +115,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
     "own.pullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSession>(`/own-sessions/${id}/pull-request`, body)),
     "own.create": input => flat(input.spaceId, space => space.engine.actOnSession("/own-sessions", input.create)),
+    "own.model": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSessionModelReply>(`/own-sessions/${id}/model`, body)),
     "own.retry": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/retry`, body)),
     "own.resume": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/resume`, body)),
     "own.find": input => flat(input.spaceId, space => space.engine.findOwn(input.id)),
@@ -131,8 +132,9 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "preview.show": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.show(spaceId, sessionId, input); return null; }),
     "preview.hide": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.hide(spaceId, sessionId); return null; }),
     "preview.go": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.go(spaceId, sessionId, input); return null; }),
+    "preview.probe": async ({ spaceId, sessionId, ...input }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.probe(spaceId, sessionId, input) ?? false } : { ok: false, error: gone },
     "preview.back": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.back(spaceId, sessionId); return null; }),
-    "preview.reload": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.reload(spaceId, sessionId); return null; }),
+    "preview.reload": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.reload(spaceId, sessionId, input); return null; }),
     "preview.live": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.live(spaceId, sessionId); return null; }),
     "preview.still": async ({ spaceId, sessionId }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.still(spaceId, sessionId) ?? null } : { ok: false, error: gone },
     "preview.at": async ({ spaceId, sessionId, ...point }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.at(spaceId, sessionId, point) ?? null } : { ok: false, error: gone },
