@@ -551,6 +551,13 @@ export interface RuntimePort {
   startTurn(binding: RuntimeBinding, input: string, operationId: string,
     executionProfile?: ExecutionProfileSnapshot | null, extra?: { images?: string[] }): Promise<RuntimeTurn>;
   interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void>;
+  /**
+   * Stops the helpers a Thread opened, which outlive its Turn in an engine that has this; says whether none is at work any more. `interruptTurn` asks
+   * them too and does not wait. True for a Thread the engine does not run.
+   */
+  stopHelpers?(nativeThreadId: string): Promise<boolean>;
+  /** When each command of those helpers ran, `null` for one that still does. The engine leaves the command of one that is stopped at work. */
+  helperCommands?(nativeThreadId: string): Array<[number, number | null]>;
   /** Optional native archive; an acknowledgement alone never proves archival. */
   archiveThread?(binding: RuntimeBinding): Promise<void>;
   /** True only after the exact owned identity appears in native archived history. */

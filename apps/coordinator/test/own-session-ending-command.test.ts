@@ -2,7 +2,8 @@
 // at work would let the shell around it go on to its next step.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { at, mine, ok, rows, until, wait } from "./own-session-harness.js";
 
@@ -10,11 +11,11 @@ import { at, mine, ok, rows, until, wait } from "./own-session-harness.js";
 const written = (cwd: string) => existsSync(cwd) ? readdirSync(cwd).filter(name => name.endsWith(".txt")).sort() : [];
 const loop = "for i in $(seq 1 20); do echo $i > step-$i.txt; sleep 3; done";
 
-async function running(script: string, first: string) {
+async function running(script: string, first: string, text = "跑脚本") {
   writeFileSync(at("command.sh"), script);
   const id = randomUUID();
-  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "跑脚本", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "working");
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && (text !== "跑脚本" || value.activity === "working"));
   const [record] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]);
   const cwd = record!.cwd;
   await until("the script writes", async () => written(cwd), names => names.includes(first));
@@ -46,6 +47,15 @@ for (const [shape, script, first] of SHAPES) test(`put aside: ${shape} is stoppe
   assert.equal(reply.body.state, "kept");
   await quiet(session.cwd);
   assert.deepEqual(written(session.cwd).filter(name => ["b.txt", "c.txt", "late.txt"].includes(name)), [], `a later step ran: ${written(session.cwd)}`);
+});
+
+test("put aside: a helper still at work, whose Turn is long over, is stopped with its command and does not run it again", async () => {
+  const session = await running(loop, "step-2.txt", "放个帮手");
+  await until("the Turn is over", () => ok(`/own-sessions/${session.id}`), value => value.activity === "idle");
+  const reply = await end(session.id, "keep", null);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body)); assert.equal(reply.body.state, "kept");
+  // Run again, it would write its first step anew.
+  rmSync(join(session.cwd, "step-1.txt")); await quiet(session.cwd);
 });
 
 for (const how of ["discard", "pull_request"] as const) test(`${how}: the loop is stopped as a whole, then the way goes on`, async () => {

@@ -94,3 +94,25 @@ test("the next Turn is told once that commands were stopped, in fixed words, and
   const late = session(false, [one], [one], []), again = late.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> };
   await again.stopLeft("p", "s", false, 0); await again.stopLeft("p", "s", false, 2_000); assert.equal(late.service.toldOfStopped("s"), said);
 });
+
+test("helpers of a stopped Turn are stopped before its commands, and while one is at work nothing else begins", async () => {
+  const since = new Date().toISOString(), steps: string[] = [], quiet = { helpers: false }; let looked = () => {}; const done = new Promise<void>(go => { looked = go; });
+  const hooks = { stopHelpers: async () => { steps.push("helpers"); return quiet.helpers; }, leftRunning: async () => { steps.push("commands"); return []; } };
+  const service = new OwnSessionService({ now: () => since, nudge: () => looked(), hooks,
+    uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => ({ id: "turn-1", startedAt: since }) } }) } } as unknown as OwnSessionServiceDeps);
+  const stopLeft = (within: number) => (service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ stopped: boolean; left: unknown[] | null; helpers: boolean }> }).stopLeft("p", "s", false, within);
+  // A helper that sees its command go runs it again: no command is touched while one is at work.
+  assert.deepEqual(await stopLeft(300), { stopped: false, left: null, helpers: true }); assert.ok(steps.length > 1); assert.ok(!steps.includes("commands"), steps.join(" "));
+  // It could not be told: no command is touched either, and it is not said that one is at work.
+  hooks.stopHelpers = async () => { throw new Error("no answer"); }; assert.deepEqual(await stopLeft(0), { stopped: false, left: null, helpers: false }); assert.ok(!steps.includes("commands"));
+  // One took most of the time: the commands still have theirs.
+  let asked = 0, looks = 0; hooks.stopHelpers = async () => { await new Promise(go => setTimeout(go, 300)); return ++asked > 1; };
+  hooks.leftRunning = async () => ++looks > 1 ? [] : [{ pid: 2 ** 30, name: "sleep", since, port: null, owners: false, group: [{ pid: 2 ** 30, since }] }] as never[];
+  assert.deepEqual(await stopLeft(400), { stopped: true, left: [], helpers: false });
+  hooks.leftRunning = async () => { steps.push("commands"); return []; };
+  hooks.stopHelpers = async () => { steps.push("helpers"); return quiet.helpers; };
+  assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
+  quiet.helpers = true; steps.length = 0; await done;
+  assert.deepEqual(steps.slice(-2), ["helpers", "commands"]); assert.equal(await service.heldByCommands("p", "s"), null);
+  assert.equal((service as unknown as { stillWords(left: unknown[] | null, helpers: boolean): string | null }).stillWords(null, true), "它开的帮手停不下来");
+});

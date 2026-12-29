@@ -260,6 +260,15 @@ export class RuntimeRunner {
     const native=runtimeForProvider(this.runtime,provider);
     return native?.listModels ? native.listModels() : null;
   }
+  /** Whether no helper the Session's engine opened is at work any more; each is asked to stop. */
+  async stopHelpers(session:RuntimeSessionRecord):Promise<boolean>{
+    const native=runtimeForProvider(this.runtime,sessionProvider(session));
+    return !session.nativeThreadId||(await native?.stopHelpers?.(session.nativeThreadId)??true);
+  }
+  /** When the commands of those helpers ran. */
+  helperCommands(session:RuntimeSessionRecord):Array<[number,number|null]>{
+    return session.nativeThreadId?runtimeForProvider(this.runtime,sessionProvider(session))?.helperCommands?.(session.nativeThreadId)??[]:[];
+  }
   /** One smallest request to one driven runtime; null when this coordinator does not drive it or it cannot be probed. */
   async probeModelFor(provider:RuntimeProvider,spec:{model:string|null;cwd:string}):Promise<ProviderProbeResult|null>{
     const native=runtimeForProvider(this.runtime,provider);

@@ -40,6 +40,8 @@ export interface OwnSessionHooks {
   openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
   latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
+  /** Stops the helpers its engine opened for the Session; says whether none is at work. */
+  stopHelpers?(projectId: string, sessionId: string): Promise<boolean>;
   /** What the Session's commands left running in its directory; throws while that cannot be told. */
   leftRunning?(projectId: string, sessionId: string): Promise<Left[]>;
   /** Told when some of them were stopped after a stop. */
@@ -369,7 +371,7 @@ export class OwnSessionService {
     // Stopped, as the refusal says to: what the Turn began writes on until it is stopped as well.
     if (await this.heldByCommands(projectId, record.sessionId)) {
       await this.quieted.get(record.sessionId)?.work;
-      if (await this.heldByCommands(projectId, record.sessionId)) fail(ownSessionContinuedBusy, "它上一轮开的命令还没停下来，停好了再来。");
+      if (await this.heldByCommands(projectId, record.sessionId)) fail(ownSessionContinuedBusy, "它上一轮的活还没停干净，停好了再来。");
     }
     if (await repo.outOfReach(record.cwd)) fail("INVALID_STATE", "要接着的那个会话的目录现在读不到。");
     if (!await repo.directoryExists(record.cwd)) fail("INVALID_STATE", "要接着的那个会话的目录不在了。");
@@ -688,26 +690,30 @@ export class OwnSessionService {
       this.deps.nudge();
       await delay(200);
     }
-    const commands = await this.stopLeft(record.projectId, record.sessionId, everything), still = this.stillWords(commands.left);
+    const commands = await this.stopLeft(record.projectId, record.sessionId, everything), still = this.stillWords(commands.left, commands.helpers);
     if (still) fail("STILL_RUNNING", `${still}。会话没有结束，改动都还在；过一会儿再点。`);
     return stopped || commands.stopped;
   }
-  private stillWords(left: Left[] | null): string | null {
+  private stillWords(left: Left[] | null, helpers: boolean): string | null {
+    if (helpers) return "它开的帮手停不下来";
     if (!left) return "没看清它开的命令停没停";
     return left.length ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}` : null;
   }
   /**
    * Stops the commands the agent left; with `everything` also services on a port and what may be the owner's. `ready`: which of them may be stopped already, out of
-   * everything that was seen. Says whether any was stopped, and what is left when the time is up: null when that cannot be told.
+   * everything that was seen. Says whether any was stopped, and what is left when the time is up: null when that cannot be told. Its helpers go first:
+   * one that sees its command stopped runs it again. `helpers`: one is still at work, and no command was touched since.
    */
-  private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null }> {
-    const look = this.deps.hooks?.leftRunning;
-    let stopped = false;
-    if (!look) return { stopped, left: [] };
-    for (const since = Date.now(); ;) {
-      const seen = await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
+  private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null; helpers: boolean }> {
+    const look = this.deps.hooks?.leftRunning ?? (async () => []), rest = this.deps.hooks?.stopHelpers ?? (async () => true);
+    let stopped = false, rested: boolean | null = null;
+    for (let since = Date.now(); ;) {
+      const before = rested; rested = await rest(projectId, sessionId).catch(() => null);
+      // The commands have their whole time from when no helper is at work.
+      if (rested && before === false) since = Date.now();
+      const helpers = rested === false, seen = !rested ? null : await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
       if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
-      if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left };
+      if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left, helpers };
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         stopped = true;
@@ -750,9 +756,10 @@ export class OwnSessionService {
       return ({ group: [first] }: Left) => Date.parse(first!.since) >= now.began - 1_000 || Date.now() - now.without.get(first!.pid)!.at >= SERVICE_BACK_MS;
     };
     try {
-      const { stopped, left } = await this.stopLeft(projectId, sessionId, false, now.tried ? COMMAND_RETRY_MS : COMMAND_STOP_MS, ready);
+      const { stopped, left, helpers } = await this.stopLeft(projectId, sessionId, false, now.tried ? COMMAND_RETRY_MS : COMMAND_STOP_MS, ready);
       if (stopped) this.deps.hooks?.commandsStopped?.(projectId, sessionId);
       if (left?.length === 0) { now.quiet = true; this.deps.nudge(); return; }
+      if (helpers) { now.why = "上一轮开的帮手还没停下来"; return; }
       const names = left && [...new Set(left.map(one => one.name))];
       now.why = names ? `上一条命令还没停下来：${names.slice(0, 3).join("、")}${names.length > 3 ? ` 等 ${names.length} 个` : ""}` : "没看清上一轮开的命令停没停，看清了就送";
     } finally { now.tried = Date.now(); now.work = null; }
@@ -1181,7 +1188,7 @@ export class OwnSessionService {
     // Whatever was begun since the press, by the Turn of its pull request for one: nothing is looked at or taken away while it
     // runs, a service on a port included. Every round of an ending comes by here, also after a restart.
     // A directory without a repository stays, and a service in it goes on.
-    const still = this.stillWords((await this.stopLeft(record.projectId, record.sessionId, !!record.repository)).left);
+    const { left, helpers } = await this.stopLeft(record.projectId, record.sessionId, !!record.repository), still = this.stillWords(left, helpers);
     if (still) { await this.trouble(record, `${still}。${record.repository ? "工作树没删，改动都还在" : "目录和里面的东西都还在"}，会再试。`); return; }
     const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
     // Also where the owner was shown none, the directory being gone, and it is there again.

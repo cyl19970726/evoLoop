@@ -19,6 +19,8 @@ export const SCENES = {
   "跑长命令": "一条不会自己结束的命令，每秒往工作树里写一行。中途按停住：这一轮结束了，命令还在跑",
   "跑脚本": "照试场里 command.sh 写的跑一段 shell。中途按停住：这一轮结束了，整条命令还在跑",
   "留个命令": "照试场里 command.sh 写的在后台开一段 shell，这一轮照常结束",
+  "开个帮手": "开一个帮手去跑 command.sh，自己等着。帮手的命令没了，它就再跑一遍；只停这一轮，它还在干",
+  "放个帮手": "跟“开个帮手”一样，只是这一轮不等它，马上就说完了",
   "停不下": "一个一个写六个文件，一秒一个；这一轮里引擎对中断回错误",
   "慢慢改": "一个一个改二十个文件，两秒一个，好让你中途停住、断网、停服务",
   "改坏了": "改出一处语法错误，测试不过，这一轮以出错结束",
@@ -31,7 +33,7 @@ export const SCENES = {
 /** The keyword the message has, or null. */
 export const sceneOf = text => text.includes(ownSessionPullRequestText) || /创建\s*(一个\s*)?PR/i.test(text) ? "创建 PR" : Object.keys(SCENES).find(word => word !== "创建 PR" && text.includes(word)) ?? (text.includes("有哪些场面") ? "help" : null);
 
-export async function playScene(name, { root, thread, turnId, item, say, note, pause, stopped, refuseStop }) {
+export async function playScene(name, { root, thread, turnId, item, say, note, pause, stopped, refuseStop, helps }) {
   if (name === "help") { say(`试场认得这些话：\n\n${Object.entries(SCENES).map(([word, what]) => `- **${word}**：${what}`).join("\n")}`); return {}; }
   const home = realpathSync(root);
   const inside = path => path === home || path.startsWith(home + sep);
@@ -178,6 +180,27 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     item("item/completed", { ...value, status: "completed", aggregatedOutput: "", exitCode: 0, durationMs: 500 });
   };
   if (name === "留个命令") { await leave(); return done("命令在后台开着。"); }
+  if (name === "开个帮手" || name === "放个帮手") {
+    // As a real engine does: the helper is a Thread of its own. It goes on when this Turn is interrupted, and runs a command that was stopped again.
+    const helper = randomUUID(), its = randomUUID(), working = helps(helper, its), told = (method, status) => note(method, { threadId: helper, turnId: undefined, turn: { id: its, status } });
+    const ran = (method, id, more) => note(method, { threadId: helper, turnId: its, item: { type: "commandExecution", id, command: "bash command.sh", cwd: thread.cwd, status: "inProgress", aggregatedOutput: null, exitCode: null, durationMs: null, ...more } });
+    item("item/completed", { type: "subAgentActivity", id: `open-${helper}`, kind: "started", agentThreadId: helper, agentPath: "/root/helper" });
+    told("turn/started", "inProgress");
+    let back = false;
+    void (async () => {
+      for (let child = null; !working.stop && existsSync(thread.cwd) && child?.exitCode !== 0;) {
+        const id = `run-${randomUUID()}`, began = Date.now(); ran("item/started", id);
+        child = spawn("/bin/bash", ["-c", readFileSync(join(root, "command.sh"), "utf8")], { cwd: thread.cwd, detached: true, stdio: "ignore", env: { PATH: process.env.PATH } });
+        child.unref(); writeDown(root, child.pid, "长命令");
+        child.on("exit", code => ran("item/completed", id, { status: code ? "failed" : "completed", exitCode: code ?? 137, durationMs: Date.now() - began }));
+        while (!working.stop && child.exitCode === null && child.signalCode === null) await pause(50);
+      }
+      back = working.over = true; told("turn/completed", working.stop ? "interrupted" : "completed");
+    })();
+    if (name === "放个帮手") return done("帮手在干了。");
+    while (!stopped() && !back) await pause(50);
+    return done(stopped() ? "" : "帮手回来了。");
+  }
   if (name === "停不下") {
     refuseStop();
     for (let n = 1; n <= 6; n += 1) { await change([{ path: `停不下/第 ${n} 个.txt`, content: `第 ${n} 个\n` }]); await pause(1000); }

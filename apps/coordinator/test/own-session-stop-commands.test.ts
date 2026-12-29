@@ -167,3 +167,15 @@ for (const mode of ["branch_new", "talk"] as const) test(`killed right after the
   await until("the command is gone", async () => alive(first), there => !there);
 });
 
+test("stopped: the helper it opened stops too, and does not run its command again", async () => {
+  const session = await open("先说一句"); await over(session.id);
+  const own = command("exec sleep 600");
+  await say(session, "开个帮手");
+  const first = await own.nth(1);
+  await press(session);
+  await until("its command is gone", async () => alive(first), there => !there);
+  const words = await say(session, "跑脚本"), next = await own.nth(2);
+  await until("the next Turn has begun", () => turns(session, "跑脚本"), count => count === 1); assert.equal(await waitOf(words), null);
+  // Were the helper at work it would have begun another by now.
+  await wait(1_000); assert.equal(own.all().length, 2, "one of the helper, one of the next Turn"); assert.ok(alive(next));
+});
