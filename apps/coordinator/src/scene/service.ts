@@ -237,7 +237,8 @@ export class SceneService implements TurnStarts {
   private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
     const ref = (await place.shadow.refs("refs/check")).at(0);
     if (!ref) return null;
-    const { text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit]);
+    // 128: Git is there and says that what the name stands for is broken.
+    const { code, text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit], { answers: [0, 128] }); if (code) return null;
     try {
       const kept = JSON.parse(text) as { tree: string; command: string; passed: boolean | null; open?: OpenCheck[] }, { command, passed } = kept;
       // An earlier version kept only the latest, and not where it ran.

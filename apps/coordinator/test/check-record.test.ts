@@ -1,6 +1,7 @@
 // What the page says of the checks that ran on one and the same code: a later one that passed does not stand for one that did not.
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
@@ -75,8 +76,11 @@ test("where one ran is not known: what is known of the path decides, and else it
   // The end of the path is told by the line itself.
   for (const line of ['cd "$ROOT/web" && npm test', 'cd "$(git rev-parse --show-toplevel)/web" && npm test', "cd ~/tree/web && npm test", "cd $A/b/../web && npm test", "cd $A && cd ../web && npm test"])
     for (const [cwd, ends] of [["", false], ["api", false], ["web", true]] as const) await said([[line, 1, ["npm test", false]], ["npm test", 0, ["npm test", ends], cwd]]);
+  // What is left running in the background goes there by itself.
+  for (const [line, ends] of [["cd web && npm run dev & npm test", false], ["cd web && (npm run dev) & npm test", false], ["cd web && (ls; npm run dev) & npm test", false], ["cd api && ls & cd web && npm test", true], ["cd web & npm test", false], ["cd web; npm run dev & npm test", true], ["cd web && (npm run dev &) && npm test", true]] as const)
+    await said([["npm test", 1, ["npm test", false], "web"], [line, 0, ["npm test", ends]]]);
   // Nothing of it is: also where a `cd` may not have run, or more than once.
-  for (const line of ['cd "$WEB" && npm test', 'cd "$(dirname a/b)" && npm test', "cd - && npm test", "cd && npm test", "cd web api && npm test", "popd && npm test", "cd a || cd b; npm test", "cd web || ls; npm test", "ls && cd web; npm test", "ls || cd web && npm test", "ls | cd web; npm test", "cd web & npm test", "command cd web; npm test",
+  for (const line of ['cd "$WEB" && npm test', 'cd "$(dirname a/b)" && npm test', "cd - && npm test", "cd && npm test", "cd web api && npm test", "popd && npm test", "cd a || cd b; npm test", "cd web || ls; npm test", "ls && cd web; npm test", "ls || cd web && npm test", "ls | cd web; npm test", "command cd web; npm test",
     "if ls; then ls; cd web; fi; npm test", "for d in 1 2; do ls; cd web; done; npm test", "(ls) && cd web; npm test"])
     for (const cwd of ["", "web", "api"]) await said([["npm test", 1, ["npm test", false], cwd], [line, 0, ["npm test", true]]]);
   // A directory that is gone by now: one that passed ran there, and that is no other one. One that failed may never have got there.
@@ -115,13 +119,16 @@ test("in the service: on the same code a check that passes does not cover one th
   run("npm test -- TOKEN=abc", 1); run("npm test -- TOKEN=def", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", true]);
   const second = join(w.root, "second-name"); symlinkSync(w.wt, second); run("npm run build", 1, second); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true]);
   // A record of an earlier version has no list of them, and one that cannot be read is none.
-  const place = (w.state.scene as unknown as { place(worktree: string): { shadow: { commit(tree: string, data: unknown): Promise<string>; setRef(name: string, commit: string): Promise<void>; run(args: string[], options?: { input: string }): Promise<{ text: string }>; look<T>(use: (view: { snapshot(): Promise<{ tree: string }> }) => Promise<T>): Promise<T>; refs(prefix: string): Promise<unknown> } } }).place(w.wt), { shadow } = place;
+  const place = (w.state.scene as unknown as { place(worktree: string): { dir: string; shadow: { commit(tree: string, data: unknown): Promise<string>; setRef(name: string, commit: string): Promise<void>; run(args: string[], options?: { input: string }): Promise<{ text: string }>; look<T>(use: (view: { snapshot(): Promise<{ tree: string }> }) => Promise<T>): Promise<T>; refs(prefix: string): Promise<Array<{ commit: string }>> } } }).place(w.wt), { shadow, dir } = place;
   const record = async (data: unknown) => shadow.setRef("refs/check", await shadow.commit((await shadow.run(["mktree"], { input: "" })).text.trim(), data)), { tree } = await shadow.look(view => view.snapshot());
   await record({ tree, command: "npm test && npm run lint", passed: false }); run("npm run build", 0); assert.deepEqual(await check(), ["npm test && npm run lint", false]);
   run("npm run lint", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm test && npm run lint", false]); run("npm test", 0); assert.deepEqual(await check(), ["npm test", true]);
   await record({ tree, command: "npm test", passed: true }); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true]);
   const none = (await shadow.run(["mktree"], { input: "" })).text.trim(); await shadow.setRef("refs/check", (await shadow.run(["commit-tree", none, "-m", "cut o"])).text.trim());
   run("npm run lint", 0); assert.deepEqual(await check(), ["npm run lint", true]);
+  // Nor is there one where the machine lost its power as it was written: the next check is kept again.
+  const { commit } = (await shadow.refs("refs/check"))[0]!, object = execFileSync("find", [dir, "-path", `*/${commit.slice(0, 2)}/${commit.slice(2)}`], { encoding: "utf8" }).trim(); rmSync(object); writeFileSync(object, "");
+  assert.equal((await w.get<SceneProcesses>("processes")).status, 200); run("npm run lint", 0); assert.deepEqual(await check(), ["npm run lint", true]);
   // Where the record cannot be got at, nothing is said over it.
   run("npm test", 1); assert.deepEqual(await check(), ["npm test", false]);
   const refs = shadow.refs.bind(shadow); shadow.refs = async prefix => { if (prefix === "refs/check") throw new Error("git took too long"); return refs(prefix); };

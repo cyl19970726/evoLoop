@@ -2,10 +2,13 @@ import { posix } from "node:path";
 
 /** Names a check has, as part of the program or script it runs. */
 const named = /test|check|lint|typecheck|build/i;
-/** Checks that do not have it in their name, and programs that are one with `--check` alone. */
-const checkers = new Set(["tsc", "vue-tsc", "jest", "mocha", "ava", "mypy", "pyright", "flake8", "rubocop", "rspec"]), formatters = new Set(["prettier", "black"]);
-const runners = new Set(["npm", "pnpm", "yarn", "bun"]), builders = new Set(["make", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "dotnet", "swift", "xcodebuild", "deno", "turbo", "nx", "rake", "mix",
-  "vite", "next", "nuxt", "astro", "ng", "playwright", "ruff", "biome"]);
+/** Checks that do not have it in their name, and the options with which they check nothing: they only tell something, clean up, or watch and do not end. */
+const checkers: Record<string, RegExp> = { tsc: /^(?:-[hvw]|--(?:all|showConfig|listFilesOnly|clean|watch))$/, "vue-tsc": /^(?:-[hvw]|--(?:all|showConfig|listFilesOnly|clean|watch))$/, jest: /^(?:-[hv]|--(?:listTests|clearCache|showConfig|watch|watchAll))$/, mocha: /^(?:-[hVw]|--(?:list-\w+|watch))$/,
+  ava: /^(?:-w|--watch|reset-cache)$/, mypy: /^-[hV]$/, pyright: /^(?:-[hw]|--watch)$/, flake8: /^(?:-h|--bug-report)$/, rubocop: /^(?:-[hvVL]|--(?:verbose-version|show-cops|list-target-files))$/, rspec: /^(?:-[hv]|--dry-run)$/ };
+/** Programs that are a check with the one or the other word right after them, or only with one of these options. */
+const told: Record<string, RegExp> = { vite: /^build$/, next: /^(?:build|lint)$/, nuxt: /^(?:build|typecheck)$/, astro: /^(?:build|check)$/, ng: /^(?:build|test|lint)$/, playwright: /^test$/, ruff: /^check$/, biome: /^(?:check|lint|ci)$/ };
+const formatters: Record<string, RegExp> = { prettier: /^(?:-c|--check|-l|--list-different)$/, black: /^--check$/, ruff: /^--check$/ };
+const runners = new Set(["npm", "pnpm", "yarn", "bun"]), builders = new Set(["make", "just", "task", "cargo", "go", "gradle", "gradlew", "mvn", "dotnet", "swift", "xcodebuild", "deno", "turbo", "nx", "rake", "mix"]);
 /** What a runner is told with a word of its own: where to run, or for which package. */
 const placed: Record<string, RegExp> = { npm: /^(--prefix|-C|-w|--workspace)$/, pnpm: /^(--dir|-C|--filter|-F)$/, yarn: /^--cwd$/, bun: /^(--cwd|--filter|-F)$/ };
 const interpreters = new Set(["node", "tsx", "python", "python3", "ruby", "bash", "sh", "zsh"]);
@@ -117,7 +120,7 @@ function start(words: string[]): number {
   for (let i = 0; ; i++) {
     while (words[i] && (/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(words[i]!) || words[i]!.startsWith("-"))) i++;
     // `timeout -k 5 60 npm test`
-    if (/^g?timeout$/.test(words[i] ?? "")) { i++; while (words[i]?.startsWith("-")) i += /^-[ks]$/.test(words[i]!) ? 2 : 1; continue; }
+    if (/^g?timeout$/.test(words[i] ?? "")) { i++; while (words[i]?.startsWith("-")) i += /^(?:-[ks]|--signal|--kill-after)$/.test(words[i]!) ? 2 : 1; continue; }
     if (!words[i] || !before.has(words[i]!) && !reserved.has(words[i]!)) return i;
   }
 }
@@ -131,15 +134,21 @@ function isCheck(words: string[], depth = 0): boolean {
   if (!program || program === "test" || program === "[" || words.includes("]]")) return false;
   if (["uv", "poetry", "bundle", "pipenv"].includes(program) && ["run", "exec"].includes(given[0] ?? "")) return isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1);
   if (runners.has(program)) {
-    let told = args.filter((word, i) => !word.startsWith("-") && !placed[program]?.test(args[i - 1] ?? ""));
-    if (told[0] === "workspace") told = told.slice(2); else if (told[0] === "workspaces") told = told.slice(1);
-    if (["exec", "dlx", "x"].includes(told[0] ?? "")) return isCheck(args.slice(args.indexOf(told[0]!) + 1), depth + 1);
-    return ["run", "run-script"].includes(told[0] ?? "") ? named.test(told[1] ?? "") : named.test(told[0] ?? "") || /^p?npm$/.test(program) && told[0] === "t";
+    let said = args.filter((word, i) => !word.startsWith("-") && !placed[program]?.test(args[i - 1] ?? ""));
+    if (said[0] === "workspace") said = said.slice(2); else if (said[0] === "workspaces") said = said.slice(1);
+    const first = said[0] ?? "";
+    if (["exec", "dlx", "x"].includes(first)) return isCheck(args.slice(args.indexOf(first) + 1), depth + 1);
+    // All but npm start a program of the project without a word more.
+    if (program !== "npm" && [checkers, told, formatters].some(known => Object.hasOwn(known, first))) return isCheck(args.slice(args.indexOf(first)), depth + 1);
+    return ["run", "run-script"].includes(first) ? named.test(said[1] ?? "") : named.test(first) || /^p?npm$/.test(program) && first === "t";
   }
-  // It only tells of itself.
-  if (args.some(word => ["--version", "--help", "--init"].includes(word))) return false;
-  if (checkers.has(program)) return true;
-  if (formatters.has(program)) return args.includes("--check");
+  // It only tells of itself. To a script of one's own the same words may mean anything, and so may what stands after `--`.
+  const known = Object.hasOwn(checkers, program), own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  if ((known || !rest[0]!.includes("/")) && !interpreters.has(program) && own.some((word, i) => word === "--help" || word === "--init" || word === "--version" && !/^[^-]/.test(own[i + 1] ?? ""))) return false;
+  if (known) return !own.some(word => checkers[program]!.test(word));
+  if (Object.hasOwn(told, program) && told[program]!.test(args[0] ?? "")) return true;
+  if (Object.hasOwn(formatters, program)) return (program !== "ruff" || args[0] === "format") && args.some(word => formatters[program]!.test(word));
+  if (Object.hasOwn(told, program)) return false;
   if (builders.has(program)) return given.some(word => !word.includes("/") && named.test(word)) || program === "go" && given[0] === "vet" || program === "cargo" && given[0] === "clippy";
   if (interpreters.has(program)) {
     if (program === "node" && args.includes("--test")) return true;
@@ -147,6 +156,7 @@ function isCheck(words: string[], depth = 0): boolean {
     if (args.slice(0, args.findIndex(word => !word.startsWith("-"))).some(word => (/sh$/.test(program) ? /^-[a-z]*c[a-z]*$/ : /^(?:-[cep]|--eval|--print)$/).test(word))) return false;
     if (given[0]?.split("/").at(-1) === "manage.py") return named.test(given[1] ?? "");
     const module = args.indexOf("-m");
+    if (module >= 0 && Object.hasOwn(checkers, args[module + 1] ?? "")) return isCheck(args.slice(module + 1), depth + 1);
     return named.test((module >= 0 ? args[module + 1] : given[0])?.split("/").at(-1) ?? "");
   }
   return named.test(program);
@@ -184,7 +194,9 @@ export function checkOf(command: string, exitCode: number, errexit = true): { na
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
   if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
-  return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
+  // `timeout` is not there on every machine.
+  const missing = exitCode === 127 && passed === false && names.some(i => all[i]!.words.slice(0, start(all[i]!.words)).some(word => /^g?timeout$/.test(word)));
+  return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed: missing ? null : passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
 }
 /** Whether it runs programs that it looks for itself, or stands under a path: a script, where a line in it may not have been found. */
 function starts(words: string[]): boolean {
@@ -198,6 +210,12 @@ function stops(all: Simple[], i: number): boolean {
     alone(i) && all.slice(0, i + 1).every(({ words, inner }) => !inner && !reserved.has(words[0]!) && !["case", "for", "select"].includes(words[0]!));
 }
 const moves = ({ words }: Simple) => words.some(word => ["cd", "pushd", "popd", "chdir"].includes(word));
+/** Whether command `j` stands in a list that ends in `&` before command `i`, in the same brackets as `j` or in deeper ones: that list runs by itself. */
+function behind(all: Simple[], j: number, i: number): boolean {
+  const own = all[j]!.group, under = (n: number) => { let one = all[n]!.group; while (one && one !== own && one.outer !== own) one = one.outer; return one === own ? null : one; };
+  for (let n = j; n < i; n++) if ((!under(n) || under(n) !== under(n + 1)) && ["&", ";", ""].includes(all[n]!.then)) return all[n]!.then === "&";
+  return false;
+}
 /** Where the line is when command `i` starts. */
 function wentTo(all: Simple[], i: number): { to: string; sure: boolean } {
   const lost = { to: "", sure: false }, { inner, group } = all[i]!;
@@ -207,7 +225,7 @@ function wentTo(all: Simple[], i: number): { to: string; sure: boolean } {
   let at = { to: "", sure: true };
   for (let j = 0; j < i; j++) {
     const { words, then, group: own } = all[j]!, prior = all[j - 1];
-    if (!moves(all[j]!) || !holds(own, group)) continue;
+    if (!moves(all[j]!) || !holds(own, group) || behind(all, j, i)) continue;
     // It stands by itself, or what comes after it only runs once it went.
     const first = !prior || !holds(own, prior.group), free = first || prior.then === ";" || prior.then === "&", chained = prior?.then === "&&" && all.slice(j, i).every(one => one.then === "&&");
     const on = then === "&&" || then === ";" || then === "||" && ["exit", "return"].includes(all[j + 1]?.words[0] ?? ""), to = words[1] ?? "";

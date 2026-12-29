@@ -19,10 +19,24 @@ test("checks whose program does not have it in its name, that are told where to 
   for (const command of ["npx tsc --noEmit", "tsc -p .", "npx vue-tsc", "pnpm exec tsc", "npx jest cart", "npx mocha", "mypy .", "pyright", "npx prettier --check .", "black --check .", "ruff check .", "npx biome check", "npx playwright test", "npx vite build", "npx next build", "go vet ./...", "cargo clippy", "python manage.py test",
     "npm t", "pnpm t", "npm --prefix web test", "npm -C web run lint", "npm -w web test", "npm --workspace web test", "npm --workspace=web test", "pnpm --filter web test", "pnpm -F web test", "pnpm -C web test", "pnpm --dir web run build", "pnpm -w test", "yarn --cwd web test", "yarn workspace web test", "yarn workspaces run test", "bun --cwd web test"])
     assert.deepEqual([checkOf(command, 0), checkOf(command, 1)].map(found => found && [found.name, found.passed]), [[command, true], [command, false]], command);
-  for (const command of ["timeout 60 npm test", "timeout -k 5 60s npm test", "timeout -s KILL --foreground 60 npm test", "gtimeout 1m npm test", "cd web && timeout 60 npm test"]) assert.deepEqual([checkOf(command, 1)?.name, checkOf(command, 1)?.passed], ["npm test", false], command);
+  for (const command of ["timeout 60 npm test", "timeout -k 5 60s npm test", "timeout -s KILL --foreground 60 npm test", "timeout --signal KILL 60 npm test", "timeout --kill-after 5 60 npm test", "timeout --signal=KILL 60 npm test", "gtimeout 1m npm test", "cd web && timeout 60 npm test"]) assert.deepEqual([checkOf(command, 1)?.name, checkOf(command, 1)?.passed], ["npm test", false], command);
   for (const command of ["tsc --version", "npx tsc --init", "eslint --help", "npx vitest --version", "npm install jest", "npm i -D prettier", "npx prettier --write .", "ruff format .", "npx vite", "npx vite preview", "npx playwright install", "npx next dev", "go run .", "cargo run", "python manage.py migrate", "npm --prefix test install", "pnpm --filter test dev",
-    "yarn workspace test start", "yarn workspace test", "npm -w build start", "timeout 60 git pull", "timeout 60", "timeout", "npm --prefix", "npm --prefix test", "cat tsc", "which tsc", "yarn t"])
+    "yarn workspace test start", "yarn workspace test", "npm -w build start", "timeout 60 git pull", "timeout 60", "timeout", "npm --prefix", "npm --prefix test", "cat tsc", "which tsc", "yarn t", "yarn tsc --version", "python -m mypy --version", "python -m http.server"])
     assert.equal(checkOf(command, 0), null, command);
+  for (const command of ["pnpm tsc --noEmit", "yarn tsc", "yarn jest cart", "pnpm vite build", "python -m mypy .", "ruff format --check .", "npx prettier -c .", "npx jest -w 2", "mypy -v .", "flake8 -v"]) assert.equal(checkOf(command, 1)?.passed, false, command);
+});
+test("one that only asks, cleans up or goes on watching checks nothing; of a script of one's own the words are its own", () => {
+  for (const command of ["npx tsc -v", "tsc -h", "npx tsc --showConfig", "npx tsc -b --clean", "npx tsc -w", "tsc --watch", "npx jest --listTests", "npx jest --clearCache", "npx jest -v", "npx jest --watchAll", "mypy -V", "rubocop -V", "rspec --init", "cargo test --help", "npx eslint --init",
+    "ruff format src tests", "ruff format test_api.py", "npx biome format --write tests", "npx vite preview --outDir build", "npx vite --mode test", "vite --config vite.test.config.ts", "npx vite --outDir build", "npx ng generate component checkout", "npx playwright show-report test-report", "npx next start"]) {
+    assert.equal(checkOf(command, 0), null, command); assert.deepEqual([checkOf(`${command}; npm test`, 0)?.name, checkOf(`${command}; npm test`, 0)?.others], ["npm test", []], command);
+  }
+  for (const command of ["./build.sh --version 1.2.3", "./build.sh --version", "node scripts/build.mjs --version 1.2.3", "python scripts/build.py --version 2.0", "bash test.sh --init", "bash test.sh --help", "cargo test -- --help", "make build --version 3"]) assert.equal(checkOf(command, 1)?.passed, false, command);
+});
+test("a program that is not there has checked nothing, though it is one that is told what to check, or sets the time for another", () => {
+  for (const command of ["ruff check .", "biome check .", "vite build", "next build", "playwright test", "tsc", "timeout 60 pytest"]) { assert.equal(checkOf(command, 127), null, command); assert.equal(checkOf(command, 1)?.passed, false, command); }
+  // It may be `timeout` that is not there, or something in the script.
+  for (const command of ["timeout 60 npm test", "timeout 60 npx tsc --noEmit", "npm run lint && timeout 60 npm test"]) { assert.equal(checkOf(command, 127)?.passed, null, command); assert.equal(checkOf(command, 1)?.passed, false, command); }
+  assert.equal(checkOf("npx tsc", 127)?.passed, false);
 });
 test("the exit code counts only where it is the check's own", () => {
   assert.deepEqual(["npm test", "cd web && npm test", "npm run build && npm test", "set -o pipefail; npm test | tail -5"].map(c => checkOf(c, 1)?.passed), [false, false, false, false]);
