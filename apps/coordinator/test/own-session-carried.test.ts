@@ -86,6 +86,13 @@ test("what did not get here is named, whatever git had against it: outside of a 
   assert.equal(now.missing, "没带过来：far/new、far/old，还在原来那个会话的目录里。"); assert.deepEqual(status(now.here), [" M kept"]);
 });
 
+test("where git checks submodules out by itself (submodule.recurse), one that points elsewhere there is named, and all else is here", async () => {
+  const library = at("library12"); mkdirSync(library); git(library, "init", "-q", "-b", "main"); put(library, "f", "1"); git(library, "add", "-A"); git(library, "commit", "-qm", "one"); put(library, "f", "2"); git(library, "commit", "-qam", "two");
+  const from = there(), { repository, cwd } = from; git(repository, "submodule", "add", "-q", library, "moved"); git(join(repository, "moved"), "checkout", "-q", "HEAD~1"); git(repository, "add", "-A"); git(repository, "commit", "-qm", "at one");
+  git(cwd, "merge", "-q", "--no-edit", "main"); git(cwd, "submodule", "update", "-q", "--init"); git(join(cwd, "moved"), "checkout", "-q", "main"); git(repository, "config", "submodule.recurse", "true"); put(cwd, "kept", "changed");
+  const { here, missing } = await goOn(from, "new12"); assert.deepEqual([missing, had(here, "kept"), status(here)], ["没带过来：moved，还在原来那个会话的目录里。", "changed", [" M kept"]]);
+});
+
 test("what is ignored and was added all the same is here, and git knows of it here too", async () => {
   const from = there(); put(from.cwd, "a [b].log", "wanted"); put(from.cwd, "other.log", "not wanted"); git(from.cwd, "add", "-f", "--", ":(literal)a [b].log"); const { here, missing } = await goOn(from, "new8");
   assert.deepEqual([missing, had(here, "a [b].log"), existsSync(join(here, "other.log")), status(here), (await workingState(here)).changes.files], [null, "wanted", false, [' A "a [b].log"'], 1]);
@@ -122,6 +129,6 @@ test("a file that is here is not named for the way git would store it now; one t
 case "$*" in *"read-tree --reset"*) '${real}' "$@" || exit; printf 'one\\r\\n' > cut.txt; touch -t 200101010101 crlf.txt run.txt; exit;; esac
 exec '${real}' "$@"
 `, { mode: 0o755 });
-  const commit = await carry(cwd, "new12", from.branch); process.env.PATH = `${bin}:${path}`;
-  try { const here = await begin(from.repository, "new12", commit); assert.deepEqual([had(here, "crlf.txt"), await notCarried(here)], ["one\r\ntwo\r\n", "没带过来：cut.txt，还在原来那个会话的目录里。"]); } finally { process.env.PATH = path; }
+  const commit = await carry(cwd, "stored12", from.branch); process.env.PATH = `${bin}:${path}`;
+  try { const here = await begin(from.repository, "stored12", commit); assert.deepEqual([had(here, "crlf.txt"), await notCarried(here)], ["one\r\ntwo\r\n", "没带过来：cut.txt，还在原来那个会话的目录里。"]); } finally { process.env.PATH = path; }
 });

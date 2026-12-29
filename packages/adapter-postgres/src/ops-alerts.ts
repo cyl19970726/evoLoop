@@ -125,9 +125,9 @@ export async function listQuotaBlockedSessions(db: Queryable, projectId: string)
     WHERE g.project_id=$1 AND ${quotaClosedGateSql("g")}
       AND ${teamSessionSql("g.project_id", "g.session_id")}
       AND NOT ${sessionHeldSql("g")}
-      -- Given the model of another account just now: the service opens the gate by itself (selfOpeningGateSql).
+      -- Given the model of another account, and closed, just now: the service opens the gate by itself (selfOpeningGateSql).
       AND NOT EXISTS(SELECT 1 FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id AND model_account(q.model)<>q.account
-        AND q.changed_at > now() - interval '${CHILD_LOSS_ALERT_HOLD_MS} milliseconds')
+        AND q.changed_at IS NOT NULL AND GREATEST(q.changed_at,g.blocked_since) > now() - interval '${CHILD_LOSS_ALERT_HOLD_MS} milliseconds')
     ORDER BY alerted,4,g.session_id LIMIT 200`, [projectId])).rows;
   const iso = (value: unknown) => new Date(value as string | Date).toISOString();
   return rows.map(row => ({ sessionId: String(row.session_id), causeKind: row.cause_kind, causeId: String(row.cause_id), blockedSince: iso(row.blocked_since),
