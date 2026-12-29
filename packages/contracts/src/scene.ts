@@ -45,6 +45,8 @@ export interface SceneChanges {
   tree: string | null;
   /** One sentence when this range cannot be given; `files` is then empty. */
   unavailable: string | null;
+  /** Of range `turn` of a Session of one's own: the Turn this speaks of. It may be one that has only just been begun. Left out when not known. */
+  turnId?: string;
   /** Changed or new files that could not be read (no permission, a filter that fails), and directories that could not be entered before the latest Turn (with a `/` at the end): to be shown by name as not read. Everything else is there as usual. Left out when there is none. */
   unread?: string[];
   undo: SceneUndo;
@@ -53,7 +55,8 @@ export interface SceneChanges {
 export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
 /** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
  * `truncated`: the level holds more than was returned. */
-export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean }
+/** `root`: the directory the engine was given, with the top level of a Session of one's own only: a full path in a reply is told from one outside it by it. */
+export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean; root?: string }
 
 /** `include`: paths among the `mixed` ones that the owner names to be undone as well. `exclude`: paths among `undo.paths` that stay as they are; anything else in
  * it, a path that is also in `include`, and nothing left to undo are refused. */
@@ -72,13 +75,15 @@ export interface SceneCommand {
   entryId: string; turnId: string | null; nativeItemId: string | null;
   command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
   startedAt: string | null; endedAt: string | null;
+  /** It is not known how it came out, or it was ended from outside. `state` then says `failed`, for a client that does not know this. */
+  unsure?: true;
 }
 /** `terminal`: started from the owner's terminal, so not one of the agent's. */
 export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
-/** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
+/** The latest command that looks like a check and is over. Read from its exit code, never counted or guessed. */
 export interface SceneCheck {
   command: string;
-  /** Null when the exit code is not the check's own (piped on, or `|| true`). */
+  /** Null when the exit code is not the check's own (piped on, or `|| true`), or how it ended is not known. */
   passed: boolean | null;
   /** The working tree differs from what it was when the check ended. */
   staleSinceChange: boolean;

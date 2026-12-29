@@ -11,12 +11,17 @@ type Timeline = { page(principal: Principal, projectId: string, key: string, que
 type Diffs = { read(principal: Principal, projectId: string, sessionId: string, turnId: string): Promise<TurnDiffRead> };
 type Rest = Omit<SceneDeps, "session" | "busy" | "others" | "turnDiff" | "commands" | "latestTurn">;
 
-/** The commands of the latest part of the record, oldest first. The text is the timeline's: one line, cut, without credentials. */
+/**
+ * The commands of the latest part of the record, oldest first. The text is the timeline's: cut, without credentials. Where it leaves out a text given to the command,
+ * the command's own start stands here, a tab for each new line: the client makes one line of a new line and would no longer know the command it was given, and takes a
+ * tab for nothing that can be run again.
+ */
 export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCommand[] {
   return page.entries.flatMap((entry): SceneCommand[] => entry.kind !== "tool" || entry.nativeKind !== "commandExecution" ? [] : [{
-    entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.preview ?? entry.summary, exitCode: entry.exitCode,
+    entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart?.replaceAll("\n", "\t") ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
-    endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null }]);
+    endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null,
+    ...(entry.state === "unknown" || entry.state === "interrupted" ? { unsure: true } : {}) }]);
 }
 /** The service with what it reads from the rest of the coordinator. The timeline is made after the runtimes, so it is asked for late. */
 export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline, diffs: () => Diffs, rest: Rest): SceneService {
@@ -69,7 +74,12 @@ export function followRuntimes(scene: SceneService, runner: {
       if (!item || !done && method !== "item/started") return;
       // Told as it begins too: one that serves a page does not end.
       if (item.type === "commandExecution" && typeof turnId === "string" && typeof item.id === "string" && typeof item.cwd === "string") scene.onCommandAt(projectId, sessionId, turnId, item.id, item.cwd);
-      if (done && item.type === "commandExecution" && typeof item.command === "string") scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null);
+      if (item.type === "commandExecution" && typeof item.command === "string" && typeof item.id === "string") {
+        if (!done) scene.onCommandBegun(projectId, sessionId, typeof turnId === "string" ? turnId : "", item.id, item.command);
+        // One that was not allowed did not run.
+        else if (item.status === "declined") scene.onCommandEnded(projectId, sessionId, item.id);
+        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id);
+      }
       if (done && item.type === "fileChange" && typeof turnId === "string" && Array.isArray(item.changes)) {
         const paths = (item.changes as Array<{ path?: unknown; kind?: { move_path?: unknown } }>).flatMap(change => [change?.path, change?.kind?.move_path]).filter(path => typeof path === "string");
         scene.onFiles(projectId, sessionId, turnId, paths);

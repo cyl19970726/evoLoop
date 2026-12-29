@@ -2,7 +2,7 @@
 // from a stand-in pool.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot, SERVICE_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
+import { CLAUDE_SERVICE_INSTRUCTIONS, LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot, SERVICE_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
 import { PULL_REQUEST_FORMAT } from "../src/own-sessions/pull-request-words.js";
 
 const projectId = "project-1", at = new Date().toISOString();
@@ -53,5 +53,22 @@ test("a Session that writes in a repository is told how to run and stop a servic
   state.tried = []; await snapshot.refresh();
   assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+});
+
+test("one on Claude is told to start a service apart from the command: what that engine keeps in its own background ends with the Turn", async () => {
+  const state = { fail: false }, inRepository = { repository_id: "app", repository_name: "示例", repository_path: "/tmp/app", runtime_provider: "claude" };
+  const rows = [{ ...row("one", "session-claude", "branch_new"), ...inRepository }, { ...row("look", "session-look", "look"), ...inRepository }];
+  const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0], async () => [projectId]);
+  await snapshot.refresh();
+  assert.equal(snapshot.instructionsOf(projectId, "session-claude"), `${CLAUDE_SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`);
+  assert.equal(snapshot.instructionsOf(projectId, "session-look"), LOOK_ONLY_INSTRUCTIONS);
+  state.fail = true; await assert.rejects(snapshot.refresh());
+  assert.equal(snapshot.instructionsOf(projectId, "session-claude"), `${CLAUDE_SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, "nor is it taken for one of the other engine while the records cannot be read");
+  assert.ok(CLAUDE_SERVICE_INSTRUCTIONS.includes("nohup") && CLAUDE_SERVICE_INSTRUCTIONS.includes("run_in_background"));
+  assert.ok(!CLAUDE_SERVICE_INSTRUCTIONS.includes("不要放到后台"), "true of the other engine only");
+  // Everything else is the same for both.
+  assert.deepEqual(CLAUDE_SERVICE_INSTRUCTIONS.split("\n").slice(1), SERVICE_INSTRUCTIONS.split("\n").slice(1));
+  const [ours, theirs] = [CLAUDE_SERVICE_INSTRUCTIONS, SERVICE_INSTRUCTIONS].map(text => text.split("\n")[0]!.split("开好以后自己打开一次地址"));
+  assert.equal(ours![1], theirs![1]); assert.notEqual(ours![0], theirs![0]);
 });

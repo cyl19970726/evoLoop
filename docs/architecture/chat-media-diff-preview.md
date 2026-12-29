@@ -30,8 +30,8 @@
 **大小与类型**：图片 ≤ 10 MB，只收 PNG、JPEG、GIF、WebP，按文件头判断而不信扩展名与上传的 `Content-Type`；其他文件 ≤ 20 MB，只能作为附件下载，不内联显示。每个 Session 合计 ≤ 256 MB，整个实例合计 ≤ 8 GB（同一份字节只算一次），媒体根所在磁盘剩余空间低于 2 GB 时也不再写入；超出时新条目记为 `skipped` 并写明原因，上传则被拒绝并说明（`MEDIA_QUOTA`、`MEDIA_DISK_LOW`）。检查、写文件和写行在同一把锁里依次做，两个同时到的上传不会都通过只够一个的检查。**相同内容只存一份**：按内容哈希，新行指向已有文件；文件只在最后一行消失时才删除。插入失败时刚写的文件立即删除。尺寸由文件头解析。缩略图（长边约 320）由本机 `sips` 生成；机器上没有时，缩略图读取退回原图并在响应头 `X-Evoloop-Thumbnail: original` 里说明。
 
 **入库来源**
-1. `imageView`：协调服务订阅执行器转发的原生事件（`runner.onRuntimeEvent`，即适配器的 `onEvent`），在 `item/completed` 时按条目里的路径复制；工作目录取自 Session 记录。Agent 本来就读过这张图，所以路径不限于工作目录，但必须是普通文件、文件头是图片、≤ 10 MB。
-2. 回复文本里的本地图片：Agent 消息完成时取其中 Markdown 图片的本地路径，**只**接受解析符号链接后仍在 Session 工作目录内的；外部 URL 一律不抓取。
+1. `imageView`：协调服务订阅执行器转发的原生事件（`runner.onRuntimeEvent`，即适配器的 `onEvent`），在 `item/completed` 时按条目里的路径复制；工作目录取自 Session 记录。Agent 本来就读过这张图，所以路径不限于工作目录，但必须是普通文件、文件头是图片、≤ 10 MB。会话里画的图（`imageGeneration`）也走这一条：引擎画完把图存在它自己的目录里，条目里的 `savedPath` 是地址，来源同样记成 `viewed`。没画成的没有 `savedPath`，不入库。
+2. 回复文本里的本地图片：Agent 消息完成时取其中 Markdown 图片的本地路径，**只**接受解析符号链接后仍在 Session 工作目录内的；在目录外、但这一轮已经照第 1 条收下、之后没再改过的那张，不再记一行“没有保存”；外部 URL 一律不抓取。
 3. 上传：`POST …/sessions/:sessionId/attachments`。
 
 **读取**

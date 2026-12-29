@@ -5,6 +5,7 @@ import { connect, type Socket } from "node:net";
 import test, { type TestContext } from "node:test";
 import { WebSocket } from "ws";
 import { isLocalName, isPrivate, startProxy, type PreviewProxy } from "../src/main/preview-proxy";
+import { noPreview, typing } from "../src/shared/preview";
 import { duplexOver, Refused } from "../src/main/tunnel";
 import type { PreviewHost } from "../src/main/preview-host";
 import { requestHandler } from "../src/main/requests";
@@ -100,6 +101,15 @@ test("the development server is reached over the session's own tunnel, which car
   assert.equal(tunnels[0]!.origin, undefined);
   // A WebSocket of the page's, or https of its own machine, asks to be connected.
   assert.match(await joined(proxy, `localhost:${port}`), /答 \/socket/);
+});
+
+test("the files of the working directory are asked for over a way of the service's own", async t => {
+  const { port, proxy, tunnels } = await scene(t);
+  await through(proxy, "http://page.localhost/index.html");
+  assert.ok(tunnels[0]!.path.endsWith(`/sessions/${session}/scene/page/tunnel`), tunnels[0]!.path);
+  // With a port it is a name of this computer like any other: a server that names its sites by it is reached as before.
+  assert.equal((await through(proxy, `http://page.localhost:${port}/`)).status, 200);
+  assert.ok(tunnels[1]!.path.endsWith(`/scene/ports/${port}/tunnel`), tunnels[1]!.path);
 });
 
 test("without the password nothing is done, and another port, another machine or plain http outside are refused", async t => {
@@ -204,7 +214,7 @@ test("what a page asks of the preview reaches the view, as checked, and leaving 
   assert.deepEqual(await ask("preview.show", { ...of, port: 5173, rect, width: 390 }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.go", { ...of, port: 5173, path: "/登录?x=1" }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.at", { ...of, x: 5, y: 6 }), { ok: true, value: null });
-  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 0, rect, width: null }]] as const)
+  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 65_536, rect, width: null }]] as const)
     assert.equal((await ask(bad[0], bad[1]) as { ok: boolean }).ok, false);
   assert.deepEqual(calls, [["show", spaceId, session, { port: 5173, rect, width: 390 }], ["go", spaceId, session, { port: 5173, path: "/登录?x=1" }], ["at", spaceId, session, { x: 5, y: 6 }]]);
   await app.logout(spaceId, true);
@@ -229,4 +239,9 @@ test("a tunnel that is refused is told in the service's words, and one taken bac
   stream.resume();
   await new Promise(done => stream.once("close", done));
   assert.equal(over, 2);
+});
+
+test("a key pressed in the view is typing, a click or scrolling is not, and a session starts with none", () => {
+  assert.deepEqual(["keyDown", "rawKeyDown", "mouseDown", "mouseWheel", "keyUp"].map(typing), [true, true, false, false, false]);
+  assert.equal(noPreview.typedAt, null);
 });

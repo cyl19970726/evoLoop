@@ -1,17 +1,17 @@
 /** Where everything on the canvas of 目标与任务 stands, in its own pixels (canvas boards Goals and GoalZoom). Only arithmetic: what is drawn there is in the page. */
-import { goalTitle, placesInOrder, type GoalMap, type GoalMapGoal, type GoalMapStage, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
+import { goalTitle, pileOf, pilesInOrder, type GoalMap, type GoalMapGoal, type GoalMapStage, type GoalMapTask, type Pile } from "../../../shared/goal-map";
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface Line { key: string; x1: number; y1: number; x2: number; y2: number; width: number; /** Null: grey, it says nothing about a place. */ place: TaskPlace | null }
+export interface Line { key: string; x1: number; y1: number; x2: number; y2: number; width: number; /** Null: grey, it says nothing about a place. */ place: Pile | null }
 /** `onlyOpen`: without those really used, and without the cancelled ones. */
 export interface Shown { onlyOpen: boolean }
 export const isShown = (task: GoalMapTask, { onlyOpen }: Shown): boolean => !onlyOpen || task.place !== "used" && task.place !== "cancelled";
 
 /** Of all Tasks of a goal, whatever is shown now. */
-export interface Numbers { used: number; handedOver: number; /** Without the cancelled ones. */ all: number; at: Record<TaskPlace, number> }
+export interface Numbers { used: number; handedOver: number; /** Without the cancelled ones. */ all: number; at: Record<Pile, number> }
 export function numbersOf(tasks: readonly GoalMapTask[]): Numbers {
-  const at = Object.fromEntries(placesInOrder.map(place => [place, 0])) as Record<TaskPlace, number>;
-  for (const task of tasks) at[task.place] += 1;
+  const at = Object.fromEntries(pilesInOrder.map(place => [place, 0])) as Record<Pile, number>;
+  for (const task of tasks) at[pileOf(task)] += 1;
   return { used: at.used, handedOver: at.handed_over, all: tasks.length - at.cancelled, at };
 }
 
@@ -27,8 +27,8 @@ const standing = (task: GoalMapTask): number => task.since === null ? Infinity :
 /** The longest standing first, those of which it is not known last. Equal ones keep the order of the service. */
 export const longestFirst = (tasks: readonly GoalMapTask[]): GoalMapTask[] => [...tasks].sort((a, b) => { const [x, y] = [standing(a), standing(b)]; return x === y ? 0 : x - y; });
 /** What needs something done comes before what is over. */
-const squareOrder: readonly TaskPlace[] = ["rework", "waiting_you", "waiting_other", "doing", "not_started", "handed_over", "used", "cancelled"];
-const inOrder = (tasks: readonly GoalMapTask[]): GoalMapTask[] => longestFirst(tasks).sort((a, b) => squareOrder.indexOf(a.place) - squareOrder.indexOf(b.place));
+const squareOrder: readonly Pile[] = ["rework", "waiting_you", "stale", "waiting_other", "doing", "not_started", "handed_over", "used", "cancelled"];
+const inOrder = (tasks: readonly GoalMapTask[]): GoalMapTask[] => longestFirst(tasks).sort((a, b) => squareOrder.indexOf(pileOf(a)) - squareOrder.indexOf(pileOf(b)));
 
 /** An S from one point to another, for the `d` of a path. */
 export const curve = ({ x1, y1, x2, y2 }: Pick<Line, "x1" | "y1" | "x2" | "y2">): string => { const middle = (x1 + x2) / 2; return `M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`; };
@@ -50,7 +50,7 @@ const longTitle = (goal: GoalMapGoal | null): boolean => !!goal && [...goalTitle
 
 export interface GoalRow { goal: GoalMapGoal | null; card: Box; tasksBox: Box; squares: Array<{ task: GoalMapTask; x: number; y: number }>; /** How many squares there are. */ shown: number; numbers: Numbers }
 export interface PlaceCard {
-  place: TaskPlace; box: Box; count: number;
+  place: Pile; box: Box; count: number;
   /** Listed by name, the longest standing first. Of those handed over only the ones that wait for the reader. */
   rows: GoalMapTask[];
   /** How many more there are than the names. 0 where names are not listed at all. */
@@ -73,8 +73,9 @@ function sorted(map: GoalMap, show: Shown) {
     rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at,
       // A line more where the number the goal is watched by is said.
       lines: (longTitle(goal) ? 2 : 1) + (map.measures && goal ? 1 : 0) }; }),
-    places: placesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used")).map(place => {
-      const here = shown.filter(task => task.place === place);
+    // 放着没动 has a card only while something is in it: it is no step on the way, and the window has no room to spare.
+    places: pilesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used") && !(place === "stale" && !shown.some(task => task.stale))).map(place => {
+      const here = shown.filter(task => pileOf(task) === place);
       return { place, count: here.length, named: place === "not_started" || place === "used" ? [] : longestFirst(place === "handed_over" ? here.filter(task => task.forYou) : here) };
     }),
   };
@@ -112,7 +113,7 @@ function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof s
     return { key: `stem:${row.goal?.id ?? ""}`, x1: cards.x + cards.w, y1: middle, x2: frameAt.x, y2: middle, width: Math.max(2, row.shown * stemOf), place: null }; });
   const counts = goals.map(row => row.counts);
   const most = Math.max(widest, ...counts.flatMap(count => places.map(({ place }) => count[place])));
-  const reach = new Map(places.map(({ place }) => [place, counts.filter(count => count[place]).length])), arrived = new Map<TaskPlace, number>();
+  const reach = new Map(places.map(({ place }) => [place, counts.filter(count => count[place]).length])), arrived = new Map<Pile, number>();
   const lines = rows.flatMap((row, n) => {
     const used = places.filter(({ place }) => counts[n]![place]), middle = row.card.y + row.card.h / 2;
     return used.map(({ place, box }, m): Line => {

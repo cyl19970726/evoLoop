@@ -135,6 +135,8 @@ export interface OwnSessionReader {
   modelNow(sessionId: string): Promise<OwnSessionModelNow | null>;
   /** Those begun since then, newest first and at most ten. */
   turnsSince(sessionId: string, at: string): Promise<OwnSessionTurnEnd[]>;
+  /** When the last Turn that is over ended, if it completed. */
+  repliedAt(sessionId: string): Promise<string | null>;
   /** When something was last said to the seat. */
   lastSaid(seatId: string): Promise<string | null>;
   /** A question of this Session waits for the owner. */

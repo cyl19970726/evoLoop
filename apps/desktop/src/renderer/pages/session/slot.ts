@@ -12,17 +12,25 @@ export interface SceneProps {
   wide: boolean;
   onWide(wide: boolean): void;
   close(): void;
-  /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. */
-  address?: { port: number; path: string } | null;
+  /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. `keep`: found by itself, not pressed. */
+  address?: { port: number; path: string; keep?: boolean } | null;
   went?(): void;
-  /** A changed file pressed in the chat, to be shown in the changes; null path: only the changes are turned to. `sought` once it has been. */
-  file?: { path: string | null } | null;
+  /** A file pressed in the chat, to be shown in the changes, or with `whole` among the files; null path: only the changes are turned to. `sought` once it has been. */
+  file?: { path: string | null; whole?: boolean } | null;
   sought?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;
   /** The person went to write in the chat's box with the small one empty: there is none for this pick. */
   away: boolean;
+  /** The changes Turns made (session/edited.ts): a page of the preview's older than one is read again. */
+  edited?: readonly { at: number; since: number; unsure?: true }[];
+  /** The preview has something new that was not turned to: its tab is marked. */
+  news?: boolean;
+  /** The person said which page of the preview to look at: by a port in the terminal or on the task's page, or in the preview itself. */
+  chose?(stay?: boolean): void;
+  /** The preview says while an element is being picked in it. */
+  picking?(on: boolean): void;
   /** A tab says when a small box comes to stand on it, and when it goes. */
   boxed(stands: boolean): void;
   /** The small box says whether words are in it; what it said last stands while a long list has it out of the page. */

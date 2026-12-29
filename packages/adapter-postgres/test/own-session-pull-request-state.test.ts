@@ -484,10 +484,9 @@ test("one that is there with something left out of it is not said to be whole, u
   await own.pullRequest(owner, projectId, view.id, randomUUID());
   await turnOver(view.sessionId, () => { push(tree, branch); number = opens(tree, branch); writeFileSync(join(tree, "left.txt"), "落下的\n"); });
   await own.kick(projectId, view.id);
-  assert.equal(await said(), "没建成 PR：还有没提交的改动。");
-  await look();
-  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, "PR 没更新成：还有没提交的改动。"], "it is there, and that file is not in it");
-  await look(); assert.equal(await said(), "PR 没更新成：还有没提交的改动。");
+  const beside = "PR 开好了，还有 1 个文件没提交：left.txt。";
+  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, beside], "it is there, and that file is not in it");
+  await look(); assert.equal(await said(), beside);
   await saidAndDone(view, () => { git(tree, "add", "-A"); push(tree, branch); });
   await look(); assert.equal(await said(), null, "nobody pressed again");
   // What was said of the one before is not said of the next.
