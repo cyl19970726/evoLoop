@@ -15,7 +15,7 @@ import { takingBack } from "../task/send";
 import { ask, chatDraftKey, editMessage, useChat, useLink, useOffline, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
 import "./agent.css";
-import { letGoSince, useOtherAccount } from "./account";
+import { letGoSince, useLetGo, useOtherAccount } from "./account";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
@@ -193,7 +193,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
   // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);
-  const elsewhere = useOtherAccount(sessionId, hold?.pausedFor === "quota"), letGo = !!failure && view?.session !== "blocked" && letGoSince(recovery?.gate, failure.turn.completedAt);
+  const elsewhere = useOtherAccount(sessionId, hold?.pausedFor === "quota"), letGo = useLetGo(sessionId, !!failure && view?.session !== "blocked" && letGoSince(recovery?.gate, failure.turn.completedAt));
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "", { elsewhere, letGo });
   const told = failure?.retryAt && !hold ? failure.again : null;
   const { go, another } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);

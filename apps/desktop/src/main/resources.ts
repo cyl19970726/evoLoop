@@ -84,15 +84,18 @@ export const canInterject = (able: DirectInputCapability): boolean | null =>
  * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
  */
 const askAgain = [300, 300, 1000, 2000, 4000];
-/** Asked while it is busy. An answer that says neither leaves what was known, after a few more tries and no more until something happens. */
-const readInterjectable: Source["read"] = async (api, projectId, id, before) => {
+/** Null: busy for a moment, or not up yet. Any other answer than that it would begin one is a no. */
+const canStart = (able: DirectInputCapability): boolean | null =>
+  able.available && able.mode === "start" ? true : able.reasonCode === "SESSION_INPUT_BUSY" || able.reasonCode === "NATIVE_UNAVAILABLE" ? null : false;
+/** An answer that says neither is asked for a few more times, and no more until something happens: then it is `otherwise`. */
+const readAble = (says: (able: DirectInputCapability) => boolean | null, otherwise: (before: unknown) => { can: boolean | null }): Source["read"] => async (api, projectId, id, before) => {
   const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
-    const can = able ? canInterject(able) : null;
+    const can = able ? says(able) : null;
     if (can !== null) return { can };
     const wait = askAgain[tries - 1];
-    if (wait === undefined) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
+    if (wait === undefined) return otherwise(before);
     await new Promise(done => setTimeout(done, wait));
   }
 };
@@ -183,7 +186,9 @@ export const sources: Record<ResourceName, Source> = {
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && (body.causeTaskId === undefined || body.halted === undefined) },
-  interjectable: { read: readInterjectable },
+  // Asked while it is busy: what was known stays.
+  interjectable: { read: readAble(canInterject, before => before as ResourceTypes["interjectable"] | undefined ?? { can: null }) },
+  startable: { read: readAble(canStart, () => ({ can: null })) },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },
@@ -213,7 +218,7 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
 function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
   // A stop, a release and an answer are each reported only as something of the Session's.
-  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }, { name: "interjectable", id }) : [];
+  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }, { name: "interjectable", id }, { name: "startable", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
   if (event.kind === "session.state") return [...session(event.sessionId), ...stale({ name: "teamDay" })];
   const { objectId: id, revision: version } = event;

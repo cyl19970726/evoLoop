@@ -36,7 +36,7 @@ test("which stops a release ends, and which it does not", () => {
 });
 
 // What the card of a stop shows, one case for each row of the table it was decided in.
-const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, elsewhere: false, letGo: false, tries: null, again: null, ...given });
+const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, elsewhere: null, letGo: false, tries: null, again: null, ...given });
 
 test("a stop of one's own: that it was stopped and no command, and the button says go on", () => {
   assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
@@ -55,10 +55,10 @@ test("quota or login paused: named when the service says which, and never a butt
     assert.deepEqual(stopCard(facts({ state: "provider", ...pausedFor && { pausedFor } })), { mark: "red", title, button: null, line });
 });
 
-test("out of quota where another account's model can be picked: that is said first", () => {
-  const line = (given: Partial<Facts>) => stopCard(facts({ state: "provider", pausedFor: "quota", elsewhere: true, ...given })).line;
-  assert.equal(line({}), "换个型号就能接着做，或等额度恢复。恢复了，这里会出现“接着做”");
-  assert.equal(line({ returns: false }), "换个型号就能接着做，或等额度恢复");
+test("out of quota where another account's model can be picked: that one is named first", () => {
+  const line = (given: Partial<Facts>) => stopCard(facts({ state: "provider", pausedFor: "quota", elsewhere: "小模型", ...given })).line;
+  assert.equal(line({}), "换成“小模型”就能接着做，或等额度恢复。恢复了，这里会出现“接着做”");
+  assert.equal(line({ returns: false }), "换成“小模型”就能接着做，或等额度恢复");
   assert.equal(line({ pausedFor: "login" }), null, "a rejected login stops the whole engine, whatever the model");
 });
 
@@ -66,27 +66,28 @@ test("whose quota a model uses is said by its name, and only a model of another 
   const model = (model: string, runtime = "codex") => ({ model, name: model, runtime }) as OwnSession["model"];
   const own = (more: Partial<OwnSession> = {}) => ({ state: "open", effort: null, next: null, model: model("one/a"), ...more }) as OwnSession;
   const helps = (session: OwnSession | undefined, ...models: OwnSession["model"][]) => otherAccount(session, models);
-  assert.equal(helps(own(), model("one/a"), model("two/b")), true);
-  assert.equal(helps(own(), model("one/a"), model("one/b")), false, "the same account");
-  assert.equal(helps(own(), model("plain")), true); assert.equal(helps(own({ model: model("plain") }), model("other")), false, "without a slash they are all the engine's own");
-  assert.equal(helps(own({ model: model("plain") }), model("/odd")), false, "nor is there one before a slash that comes first");
-  assert.equal(helps(own(), model("two/b", "claude")), false, "another company takes a new session");
-  // What the next Turn is asked with counts, as the service has it.
-  assert.equal(helps(own({ next: { model: model("two/b"), effort: null } }), model("one/a"), model("two/b")), true);
-  assert.equal(helps(own({ next: { model: model("two/b"), effort: null } }), model("two/b")), false);
+  assert.equal(helps(own(), model("one/a"), model("one/b"), model("two/b")), "two/b", "not the one that shares the account, which the menu does not tell");
+  assert.equal(helps(own(), model("one/a"), model("one/b")), null, "the same account");
+  assert.equal(helps(own(), model("plain")), "plain"); assert.equal(helps(own({ model: model("plain") }), model("other")), null, "without a slash they are all the engine's own");
+  assert.equal(helps(own({ model: model("plain") }), model("/odd")), null, "nor is there one before a slash that comes first");
+  assert.equal(helps(own(), model("two/b", "claude")), null, "another company takes a new session");
+  // Changed and held all the same: that account is spent as well, and going back to the one before is no way out.
+  const waits = own({ next: { model: model("two/b"), effort: null } });
+  assert.equal(helps(waits, model("one/a"), model("two/b")), null); assert.equal(helps(waits, model("one/a"), model("two/b"), model("three/c")), "three/c");
   // Not where the service would not change it, or has just said that it did not work.
-  assert.equal(helps(undefined, model("two/b")), false); assert.equal(otherAccount(own(), undefined), false);
-  assert.equal(helps(own({ state: "kept" }), model("two/b")), false);
-  const { effort: _, ...older } = own(); assert.equal(helps(older as OwnSession, model("two/b")), false);
+  assert.equal(helps(undefined, model("two/b")), null); assert.equal(otherAccount(own(), undefined), null);
+  assert.equal(helps(own({ state: "kept" }), model("two/b")), null);
+  const { effort: _, ...older } = own(); assert.equal(helps(older as OwnSession, model("two/b")), null);
   const refused = (code: string | null) => own({ modelRefused: { model: model("two/b"), effort: null, code } });
-  assert.equal(helps(refused(ownSessionOldModelSpent), model("two/b"), model("three/c")), false, "the model before has to sum up first, and has no quota for it");
-  assert.equal(helps(refused(null), model("two/b")), false); assert.equal(helps(refused(null), model("two/b"), model("three/c")), true);
+  assert.equal(helps(refused(ownSessionOldModelSpent), model("two/b"), model("three/c")), null, "the model before has to sum up first, and has no quota for it");
+  assert.equal(helps(refused(null), model("two/b")), null); assert.equal(helps(refused(null), model("two/b"), model("three/c")), "three/c");
 });
 
 test("once the Session was let go after that stop it can go on, whatever stopped it; before, what would help is said", () => {
   const spent = { state: null, retry: false, cause: "模型额度用完了", next: "要给模型账号充值，或等额度恢复；在那之前再发也会停在这里。" } as const;
   assert.deepEqual(stopCard(facts({ ...spent, letGo: true })), { mark: "red", title: "模型额度用完了", button: "say", line: "可以接着做了。" });
   assert.deepEqual([stopCard(facts(spent)).button, stopCard(facts(spent)).line], [null, spent.next]);
+  assert.deepEqual([stopCard(facts({ ...spent, letGo: null })).button, stopCard(facts({ ...spent, letGo: null })).line], [null, null], "neither is said while it is asked");
   assert.equal(stopCard(facts({ state: null, letGo: true })).line, null, "one that could be said again anyhow reads as it did");
   assert.equal(stopCard(facts({ state: "provider", pausedFor: "quota", retry: false, letGo: true })).button, null, "held again, there is nothing to press");
   const open = (updatedAt: string, phase = "open") => ({ phase, updatedAt }) as SessionRecoveryGate;
@@ -97,7 +98,29 @@ test("once the Session was let go after that stop it can go on, whatever stopped
   const card = (more?: Parameters<typeof cardOf>[5]) => cardOf(null, failure, false, false, "", more);
   assert.deepEqual([card()?.button, card({ letGo: true })?.button, card({ letGo: true })?.line], [null, "say", "可以接着做了。"]);
   const held = { state: "provider", reading: "read", cause: null, service: null, pausedFor: "quota", returns: true } as unknown as Parameters<typeof cardOf>[0];
-  assert.match(cardOf(held, failure, false, false, "", { elsewhere: true })?.line ?? "", /^换个型号就能接着做/); assert.match(cardOf(held, failure, false)?.line ?? "", /^充值/);
+  assert.match(cardOf(held, failure, false, false, "", { elsewhere: "小模型" })?.line ?? "", /^换成“小模型”就能接着做/); assert.match(cardOf(held, failure, false)?.line ?? "", /^充值/);
+});
+
+test("whether words would begin a Turn is the service's to say: a paused account is a no though nothing holds the Session, and one not told of is no yes", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  const able = (reasonCode: string, more: object = {}) => ({ status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode, observedAt: new Date().toISOString(), ...more } });
+  const ready = able("READY_TO_START", { available: true, mode: "start" });
+  let answer = ready, asked = 0, busyFirst = 0;
+  from.routes = (_method, path) => path !== `/sessions/${sessionId}/direct-input-capability` ? null : (asked += 1, busyFirst-- > 0 ? able("SESSION_INPUT_BUSY") : answer);
+  const ref = { name: "startable", id: sessionId } as const, spaceId = await signedIn(app, from), read = see<ResourceTypes["startable"]>(app, spaceId, ref);
+  await read.until(item => item.data?.can === true);
+  const moved = () => from.emit({ kind: "session.state", sessionId, seatId: null, state: "idle" } as never);
+  for (const [next, can] of [[able("PROVIDER_HELD"), false], [ready, true], [able("DIRECT_GRANT_MISSING"), false], [ready, true], [able("READY_TO_STEER", { available: true, mode: "steer" }), false], [ready, true]] as const) {
+    answer = next; busyFirst = 1; asked = 0; moved();
+    await read.until(item => item.freshness === "current" && item.data?.can === can);
+    assert.equal(asked, 2, "busy for a moment is asked again, a no is not");
+  }
+  // Another Session spends the account and nothing is said of this one: looked at anew, it is asked again whatever is held here.
+  read.leave();
+  answer = able("PROVIDER_HELD"); asked = 0;
+  const again = see<ResourceTypes["startable"]>(app, spaceId, ref);
+  await again.until(item => item.freshness === "current" && asked > 0);
+  assert.equal(again.last!.data!.can, false);
 });
 
 test("an outcome nobody knows: no button, and what has to be done first", () => {

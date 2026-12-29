@@ -50,7 +50,7 @@ export interface Latest {
 }
 
 /** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. The rest is as in `Facts`. */
-export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = "", { elsewhere = false, letGo = false }: Partial<Pick<Facts, "elsewhere" | "letGo">> = {}): Card | null {
+export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = "", { elsewhere = null, letGo = false }: Partial<Pick<Facts, "elsewhere" | "letGo">> = {}): Card | null {
   if (!failure && !hold) return null;
   const turn = failure?.turn ?? null, own = hold?.state === "words" || !!turn && !turn.failure && byYou;
   const words = turn ? stoppedWords(turn, own, asked) : null;

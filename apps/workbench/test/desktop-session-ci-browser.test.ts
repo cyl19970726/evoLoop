@@ -457,26 +457,33 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const recovery = (gated: Record<string, unknown>, hold: unknown) => read({ gate: { ...gate("blocked"), failureCategory: "quota_exhausted", updatedAt: at(2), ...gated }, hold, causeTaskId: null, halted: false, profile: { model: "one/a", effort: null } });
     const heldBy = { code: "PROVIDER_HELD", reason: "模型额度用完了。", canRelease: false, pausedFor: "quota" };
     const { page, sent } = await open(t, dist, { chat: spent("blocked"), resources: { "resource:ownOptions": offers([one, other]), "resource:ownSessions": asked(),
-      "resource:me": read({ mayRelease: true, mayMessage: true }), [`resource:recovery:${sessionId}`]: recovery({}, heldBy) } });
+      "resource:me": read({ mayRelease: true, mayMessage: true }), [`resource:recovery:${sessionId}`]: recovery({}, heldBy), [`resource:startable:${sessionId}`]: read({ can: false }) } });
     await enter(page, "核对口径");
     const card = page.getByRole("region", { name: "这一轮停了" }), go = card.getByRole("button", { name: "接着做", exact: true });
-    await card.getByText("换个型号就能接着做，或等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
+    await card.getByText("换成“小模型”就能接着做，或等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await go.count(), 0);
     await shot(page, "no-quota-other-model");
     // Only models of the same account: they have none either.
     await push(page, "resource:ownOptions", offers([one, model("one/c", "同一家账号的")]));
     await card.getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
-    // Changed: the service lets it go, and what is on the card is no longer that saying more would stop again.
+    // Changed to one whose account is spent as well: it is held as before, and is not sent back to the first.
     await push(page, "resource:ownOptions", offers([one, other]));
-    await push(page, "resource:ownSessions", asked({ version: 2, activity: "idle", next: { model: other, effort: null } }));
+    await push(page, "resource:ownSessions", asked({ version: 2, next: { model: other, effort: null } }));
+    await card.getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
+    // Let go, and another Session has spent the account since: it says what would help, and nothing to press.
     await push(page, `resource:recovery:${sessionId}`, recovery({ phase: "open", version: 4, updatedAt: at(3) }, null));
     await push(page, "chat", { kind: "snapshot", snapshot: read(spent("idle")) });
+    await card.getByText(/再发也会停在这里/).waitFor({ timeout: 5_000 });
+    assert.equal(await go.count(), 0);
+    // Words would begin a Turn: what is on the card is no longer that saying more would stop again.
+    await push(page, "resource:ownSessions", asked({ version: 2, activity: "idle", next: { model: other, effort: null } }));
+    await push(page, `resource:startable:${sessionId}`, read({ can: true }));
     await card.getByText("可以接着做了。", { exact: true }).waitFor({ timeout: 5_000 });
-    assert.equal(await card.getByText(/再发也会停|充值|换个型号/).count(), 0);
+    assert.equal(await card.getByText(/再发也会停|充值|换成/).count(), 0);
     await shot(page, "no-quota-changed");
     await stood(page); await go.click();
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
-    assert.deepEqual((await sent("chat.send")).map((item: any) => item.content), ["接着做"]);
+    assert.deepEqual((await sent("chat.send")).map((item: any) => item.content), ["接着刚才停下的地方做完。"]);
   });
 
   await t.test("who answers keeps inside the box however narrow it is, and lies over none of its buttons", async t => {
