@@ -11,7 +11,7 @@ import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolErr
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
-import { backgroundEnd, endOf, keptCommand, liveTail, type CommandEnd, type CommandText, type LedgerCommand } from "./command.js";
+import { backgroundEnd, endOf, keptCommand, liveTail, mayMove, type CommandEnd, type CommandText, type LedgerCommand } from "./command.js";
 import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, systemPromptOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
@@ -118,7 +118,7 @@ export interface ClaudeAgentSdkAdapterOptions {
 }
 
 /** A tool call with no result yet, or a command left running. `ran`: the command of an own Session; its `line`, as it was run, is never written down. */
-interface OpenTool { item: RuntimeHistoryItem; ran?: { line: string; command: LedgerCommand; words: CommandText; notice?: BackgroundNotice } }
+interface OpenTool { item: RuntimeHistoryItem; ran?: { line: string; /** Null when it is not known. */ cwd: string | null; command: LedgerCommand; words: CommandText; notice?: BackgroundNotice } }
 interface BackgroundNotice { tool_use_id?: string; status?: unknown; summary?: unknown; output_file?: unknown }
 
 interface LiveTurn {
@@ -147,6 +147,8 @@ interface LiveTurn {
   settled: boolean;
   /** Tool calls seen in this Turn and not yet answered, by call ID, so the result can complete the step the live stream showed running. */
   openTools: Map<string, OpenTool>;
+  /** A command may have gone elsewhere: a `cd` that went well holds for the next one as well, and Claude does not tell where it is then. Each Turn begins in the Session's directory. */
+  moved?: boolean;
   /** The text and thinking blocks the model is writing, and the names of the finished ones. */
   blocks: StreamedBlocks;
   /** The last Item written to the ledger; the final answer usually repeats it. */
@@ -869,7 +871,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     live.openTools.delete(open.item.id);
     await this.commandEnded(binding, live, open.item, open.ran, await backgroundEnd(message, before, open.ran.words));
   }
-  private async commandEnded(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, { line, command }: NonNullable<OpenTool["ran"]>, end: CommandEnd): Promise<void> {
+  private async commandEnded(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, { line, cwd, command }: NonNullable<OpenTool["ran"]>, end: CommandEnd): Promise<void> {
     const at = this.now();
     command.end = { ...end, at };
     try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "command.ended", at, turnId: live.turnId, itemId: item.id, end }); }
@@ -878,11 +880,11 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (entry.kind === "tool" && end.output) { const tail = liveTail(end.output); entry.outputTail = tail.value; entry.outputTruncated = tail.truncated || !!end.cut; }
     this.emitWorkspace(binding, live, { kind: "entry", entry });
     if (end.state === "background") return;
-    this.commandTold(binding, live, "item/completed", { id: item.id, command: line, exitCode: end.exitCode, status: end.state });
+    this.commandTold(binding, live, "item/completed", cwd, { id: item.id, command: line, exitCode: end.exitCode, status: end.state });
   }
-  /** Without the directory: a `cd` that went well holds for the next command as well, and Claude does not tell where it is then. */
-  private commandTold(binding: RuntimeBinding, live: LiveTurn, method: "item/started" | "item/completed", item: { id: string; command: string; exitCode?: number | null; status?: string }): void {
-    const event: RuntimeEvent = { method, projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId, item: { type: "commandExecution", ...item } } };
+  /** `errexit`: Claude Code runs a line as `eval '…' && …`, and there zsh does not end at what failed after `set -e`. */
+  private commandTold(binding: RuntimeBinding, live: LiveTurn, method: "item/started" | "item/completed", cwd: string | null, item: { id: string; command: string; exitCode?: number | null; status?: string }): void {
+    const event: RuntimeEvent = { method, projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId, item: { type: "commandExecution", ...item, errexit: false, ...(cwd === null ? {} : { cwd }) } } };
     for (const listener of this.events) try { listener(event); } catch { /* an observer cannot break the Turn */ }
   }
 
@@ -910,14 +912,15 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     for (const item of items) {
       const at = this.now(), line = words && lines.get(item.id), kept = words && line ? keptCommand(line, words) : undefined;
       if (kept && [...live.openTools.values()].some(open => !open.ran?.command.end)) kept.waited = true;
-      const ran = words && line && kept ? { line, words, command: { ...kept, startedAt: at, end: null } } : undefined;
+      const ran = words && line && kept ? { line, cwd: live.moved ? null : live.binding.cwd, words, command: { ...kept, startedAt: at, end: null } } : undefined;
       try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at, turnId: live.turnId, item, ...(kept ? { command: kept } : {}) }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
+      if (item.type === "toolCall" && mayMove(item.name, line)) live.moved = true;
       live.lastItem = item;
       if (binding) {
         if (item.type === "toolCall") live.openTools.set(item.id, { item, ...(ran ? { ran } : {}) });
         this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed", ran?.command) });
-        if (ran) this.commandTold(binding, live, "item/started", { id: item.id, command: ran.line });
+        if (ran) this.commandTold(binding, live, "item/started", ran.cwd, { id: item.id, command: ran.line });
       }
     }
   }

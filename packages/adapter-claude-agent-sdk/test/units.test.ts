@@ -8,6 +8,7 @@ import { classifyResult, turnCost, usageOf } from "../src/classify.js";
 import { TurnLedger } from "../src/ledger.js";
 import { carriesUserMessage } from "../src/process.js";
 import { observeInit } from "../src/context.js";
+import { mayMove } from "../src/command.js";
 
 const plain = { assistantError: null, interruptRequested: false };
 
@@ -110,4 +111,10 @@ test("an API status reported by the SDK is read as a structured fact: 402 and 40
   // The SDK's own class still leads; the status only fills in when the class says nothing specific.
   assert.equal(fail(402, "unknown_future_class")?.category, "quota_exhausted");
   assert.equal(fail(500, "rate_limit")?.category, "rate_limited");
+});
+
+test("where the next command begins is not known after a `cd`, or another working tree", () => {
+  for (const line of ["cd web && npm test", "npm test; cd web", "(cd web && ls)", "pushd web\nls", "popd", "eval 'cd web'"]) assert.equal(mayMove("Bash", line), true, line);
+  for (const line of ["npm test", "npm run abcd", "ls cdn", "git worktree add ../base"]) assert.equal(mayMove("Bash", line), false, line);
+  assert.deepEqual(["EnterWorktree", "ExitWorktree", "Read", null].map(tool => mayMove(tool)), [true, true, false, false]);
 });
