@@ -192,7 +192,8 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     const { page, sent } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: changes({ available: false, reason: "它开的帮手还在干" }) } }));
     await enter(page, title);
     const box = page.getByRole("group", { name: "撤销本轮前" });
-    await page.getByRole("button", { name: "撤销本轮" }).click();
+    // Dimmed, with its reason; it still takes a press, which the test's own click would wait for in vain.
+    await page.getByRole("button", { name: "撤销本轮" }).click({ force: true });
     await page.getByRole("status").filter({ hasText: "它开的帮手还在干" }).waitFor({ timeout: 5_000 });
     assert.equal(await box.count(), 0);
     await shot(page, "helpers-no-undo");
