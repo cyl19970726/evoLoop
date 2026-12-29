@@ -215,6 +215,13 @@ export class TurnMarks {
     await (this.recalled ??= (async () => { for (const times of (await this.times()).values()) this.doings.recall(times); })().catch(error => { this.recalled = null; throw error; }));
     return (from, to) => this.doings.within(from, to);
   }
+  private recalled: Promise<void> | null = null;
+  /** The same steps before their records go, only for what they left running (`doings.ts`): an undo would be refused more often with them. */
+  private async lookBack(): Promise<void> {
+    if (await this.recalled?.then(() => true, () => false)) return;
+    await (this.backed ??= (async () => { for (const times of (await this.times()).values()) this.doings.recallOlder(times); })().catch(error => { this.backed = null; throw error; }));
+  }
+  private backed: Promise<void> | null = null;
   /** For each record of a Turn, but the current one's, when its steps were. */
   private async times(): Promise<Map<string, Array<[number, number]>>> {
     const turns: TurnRecord[] = [], out = new Map<string, Array<[number, number]>>();
@@ -230,7 +237,6 @@ export class TurnMarks {
     }
     return out;
   }
-  private recalled: Promise<void> | null = null;
   private async read({ ref, commit }: { ref: string; commit: string }): Promise<TurnRecord> {
     const marks = (await this.shadow.run(["log", "--reverse", "-z", "--format=%B", commit])).text.split("\0").filter(text => text.trim()).map(text => JSON.parse(text) as Mark);
     return { ref, commit, operationId: marks[0]!.operationId, turnId: marks.at(-1)!.turnId, marks };
@@ -244,8 +250,8 @@ export class TurnMarks {
     const gone = [...new Set([...old, ...over])];
     // Copies made between the marks (somebody looked while it worked) are named by nothing and go as well.
     if (!short && !gone.length && ++this.sincePrune < 10) return;
-    // What one of their steps began may still run, and nobody may have looked at them since this service began.
-    if (gone.length && !await this.recalled?.then(() => true, () => false)) await this.times().then(times => { for (const { ref } of gone) this.doings.recallOlder(times.get(ref) ?? []); }, () => undefined);
+    // What one of their steps began may still run, and nobody may have looked since this service began.
+    if (gone.length) await this.lookBack().catch(error => this.deps.note(`the steps of earlier Turns could not be read before their records went: ${words(error)}`));
     for (const { ref } of gone) await this.shadow.setRef(ref, null);
     const left = new Set(refs.filter(item => !gone.includes(item)).map(({ ref }) => ref.slice(prefix.length)));
     for (const { ref } of await this.shadow.refs(lists)) if (!left.has(ref.slice(lists.length))) await this.shadow.setRef(ref, null);

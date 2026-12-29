@@ -147,7 +147,7 @@ export class SceneService implements TurnStarts {
     const key = `${projectId}:${sessionId}`;
     this.remembering.set(key, Promise.all([after, this.remembering.get(key)]).then(async () => {
       if (this.closed || !this.deps.canWrite()) return;
-      const at = Date.now(), { all, there } = await this.left(projectId, sessionId); if (!there) return;
+      const at = Date.now(), { all, there } = await this.left(projectId, sessionId, true); if (!there) return;
       await this.living.keep(projectId, sessionId, livingOf(all)); this.doings(projectId, sessionId)?.looked(at);
     }).catch(error => this.deps.note(`what a Turn left running was not kept: ${words(error)}`)));
   }
@@ -423,8 +423,10 @@ export class SceneService implements TurnStarts {
   private helperCommands: HelperCommands = async () => [];
   /** Who knows when the commands of the helpers a Session's engine opened ran: those are no steps of its own Turns. Made after the runtimes are. */
   followHelpers(commands: HelperCommands): void { this.helperCommands = commands; }
-  /** `settling`: a step was cut off so shortly ago that what it began may not show yet. `theirs`: it began while a terminal of this Session was at work. `there`: so is the directory. */
-  private async left(projectId: string, sessionId: string): Promise<{ all: Array<LeftRunning & { theirs: boolean }>; settling: boolean; there: boolean }> {
+  /** `settling`: a step was cut off so shortly ago that what it began may not show yet. `theirs`: it began while a terminal of this Session was at work. `there`: so is the directory.
+   * `over`: asked at the end of a Turn and not by somebody. The records of earlier Turns are not read for that: they are looked at before they go (`turns.ts`),
+   * and an undo, which goes by all that was read of them, would be refused more often. */
+  private async left(projectId: string, sessionId: string, over = false): Promise<{ all: Array<LeftRunning & { theirs: boolean }>; settling: boolean; there: boolean }> {
     const [helpers, kept] = await Promise.all([this.helperCommands(projectId, sessionId), this.living.of(projectId, sessionId)]), spans = this.terminals.get(sessionId) ?? [];
     const helped = (from: number, to: number) => helpers.some(one => to >= one[0] && from <= (one[1] ?? Date.now())), cut = helpers.some(one => one[1] !== null && one[1] > Date.now());
     const known = (pid: number, since: string) => !!keptOf(kept, pid, since), told = (all: LeftRunning[]) => all.map(one => {
@@ -444,7 +446,7 @@ export class SceneService implements TurnStarts {
     }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
     if (!existsSync(place.worktree)) return { all: [], settling: false, there: false };
-    const settling = cut || place.marks.doings.settling(Date.now()), stepAt = await place.marks.stepAt();
+    const settling = cut || place.marks.doings.settling(Date.now()), stepAt = over ? () => false : await place.marks.stepAt();
     const all = await leftRunning(place.worktree, { terminalPids, nested: true, known, startedIn: (from, to) => stepAt(from, to) || place.marks.doings.ever(from, to) || helped(from, to) });
     return { all: told(all), settling, there: true };
   }

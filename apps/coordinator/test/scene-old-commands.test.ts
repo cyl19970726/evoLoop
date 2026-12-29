@@ -153,9 +153,16 @@ test("what holds terminals is not kept: stopped with everything in it, it may by
   await s.turn(undefined, 510); assert.deepEqual(await s.left(), [web]); assert.ok(alive(holds));
 });
 
-for (const seen of ["at the end of its Turn", "not at the end of its Turn"] as const) test(`an undo is offered as before: a command of so long ago does not stand in its way, what runs was told ${seen}`, async t => {
-  const s = await session(t, "in a worktree"), mute = silent(t); await s.turn(async () => { loose(t, "exec sleep 60", s.cwd); await wait(300); }); await wait(2_500);
-  mute(seen.startsWith("not")); await s.turn(() => { s.w.put("a.txt", "agent\n"); }, 510); mute(false); await wait(2_100);
-  const { body } = await s.w.get<{ undo: { available: boolean; reason?: string } }>("changes"); assert.equal(body.undo.available, true, body.undo.reason);
-  assert.equal((await s.left()).length, 1);
+/** The page is open: read after each Turn. Whether an undo is offered then. */
+const offered = async (s: Awaited<ReturnType<typeof session>>) => { const { body } = await s.w.get<{ undo: { available: boolean; reason?: string } }>("changes"); return body.undo.available ? "offered" : body.undo.reason!; };
+for (const told of [true, false]) test(`an undo is offered as before: a command of more than 500 steps ago does not stand in its way, also when what runs could ${told ? "" : "not "}be told at the end of the Turn`, async t => {
+  const s = await session(t, "in a worktree"), mute = silent(t); await s.turn(async () => { s.w.put("a.txt", "agent 0\n"); loose(t, "exec sleep 60", s.cwd); await wait(300); }); assert.match(await offered(s), /命令还在跑/); await wait(2_500);
+  mute(!told); await s.turn(() => { s.w.put("a.txt", "agent\n"); }, 510); mute(false); await wait(2_100);
+  assert.equal(await offered(s), "offered"); assert.equal((await s.left()).length, 1);
+});
+for (const [before, after] of [[0, 21], [10, 12]] as const) test(`an undo is offered as before: ${before} Turns, a restart and ${after} more after the one that began a command`, async t => {
+  const s = await session(t, "in a worktree"); await s.turn(async () => { loose(t, "exec sleep 60", s.cwd); await wait(300); }); await wait(2_500);
+  for (let n = 0; n < before; n += 1) await s.turn();
+  s.restart(); for (let n = 1; n < after; n += 1) await s.turn();
+  await s.turn(() => { s.w.put("a.txt", "agent\n"); }); await wait(2_100); assert.equal(await offered(s), "offered"); assert.equal((await s.left()).length, 1);
 });
