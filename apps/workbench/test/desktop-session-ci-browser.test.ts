@@ -34,6 +34,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await foot.waitFor({ state: "detached", timeout: 5_000 });
   });
 
+  await t.test("a service that lists the undos has each said where it happened, and it stays there while the talk goes on", async t => {
+    const undo = (n: number, minute: number, files: number, back: number | null) => ({ undoId: uuid(900 + n), turnId: "t1", at: at(minute), files, restored: back === null ? null : { at: at(minute), files: back } });
+    const talk = chatOf([words("q", "改一下"), { ...words("again", "再改一处", "t2"), occurredAt: at(10) }], [turn(), turn({ id: "t2", startedAt: at(10), completedAt: at(12) })]);
+    const listed = { range: "uncommitted", base: null, branch: "fix/x", files: [], truncated: false, asOf: at(12), tree: "tree-2", unavailable: null,
+      undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: uuid(902), at: at(4), files: 3 } }, undos: [undo(1, 3, 2, null), undo(2, 4, 3, 2), undo(3, 14, 1, 1), undo(4, 16, 4, 0)] };
+    const { page } = await open(t, dist, { chat: talk, clock: at(20), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: listed } });
+    await enter(page, "核对口径");
+    await page.getByText("已撤销 1 个文件").waitFor({ timeout: 5_000 });
+    const said = (await page.locator('[aria-label="对话"]').innerText()).replace(/\s+/g, " ");
+    const places = ["改一下", "已撤销 2 个文件", "已撤销 3 个文件 后来恢复了 2 个", "再改一处", "已撤销 1 个文件 后来恢复了", "已撤销 4 个文件 恢复过，没放回来"].map(words => said.indexOf(words));
+    assert.ok(places.every(place => place >= 0), said);
+    assert.deepEqual([...places].sort((a, b) => a - b), places, said);
+    // Nothing is said a second time at the foot.
+    assert.equal(await page.locator("form").getByText("已撤销").count(), 0);
+  });
+
   await t.test("it is said as well over one put aside, and a reading of it that fails is asked again", async t => {
     const taken = { range: "uncommitted", base: null, branch: "fix/x", files: [], truncated: false, asOf: at(2), tree: "tree-2", unavailable: null,
       undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: uuid(900), at: at(2), files: 3 } } };
@@ -464,6 +480,42 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, "resource:ownSessions", read([{ ...one as object, version: 3, model: { model: "s", name: "小模型", runtime: "claude" } }]));
     await page.getByText("下一轮起").waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 小模型 低");
+  });
+
+  await t.test("out of quota: a model of another account is named first where there is one; once the session was let go it can go on", async t => {
+    const model = (model: string, name: string) => ({ model, name, runtime: "claude" }), one = model("one/a", "示例模型"), other = model("two/b", "小模型");
+    const asked = (more: Record<string, unknown> = {}) => read([changeable({ sessionId, sessionKey: `owned:${sessionId}`, model: one, activity: "blocked", ...more })]);
+    const spent = (session: string) => chatOf([words("q", "看一下")], [turn({ state: "failed", failure: { category: "quota_exhausted", summary: "spent", message: null } })], { session });
+    const recovery = (gated: Record<string, unknown>, hold: unknown) => read({ gate: { ...gate("blocked"), failureCategory: "quota_exhausted", updatedAt: at(2), ...gated }, hold, causeTaskId: null, halted: false, profile: { model: "one/a", effort: null } });
+    const heldBy = { code: "PROVIDER_HELD", reason: "模型额度用完了。", canRelease: false, pausedFor: "quota" };
+    const { page, sent } = await open(t, dist, { chat: spent("blocked"), resources: { "resource:ownOptions": offers([one, other]), "resource:ownSessions": asked(),
+      "resource:me": read({ mayRelease: true, mayMessage: true }), [`resource:recovery:${sessionId}`]: recovery({}, heldBy), [`resource:startable:${sessionId}`]: read({ can: false }) } });
+    await enter(page, "核对口径");
+    const card = page.getByRole("region", { name: "这一轮停了" }), go = card.getByRole("button", { name: "接着做", exact: true });
+    await card.getByText("换成“小模型”就能接着做，或等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await go.count(), 0);
+    await stood(page); await shot(page, "no-quota-other-model");
+    // Only models of the same account: they have none either.
+    await push(page, "resource:ownOptions", offers([one, model("one/c", "同一家账号的")]));
+    await card.getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
+    // Changed to one whose account is spent as well: it is held as before, and is not sent back to the first.
+    await push(page, "resource:ownOptions", offers([one, other]));
+    await push(page, "resource:ownSessions", asked({ version: 2, next: { model: other, effort: null } }));
+    await card.getByText("充值，或者等额度恢复。恢复了，这里会出现“接着做”", { exact: true }).waitFor({ timeout: 5_000 });
+    // Let go, and another Session has spent the account since: it says what would help, and nothing to press.
+    await push(page, `resource:recovery:${sessionId}`, recovery({ phase: "open", version: 4, updatedAt: at(3) }, null));
+    await push(page, "chat", { kind: "snapshot", snapshot: read(spent("idle")) });
+    await card.getByText(/再发也会停在这里/).waitFor({ timeout: 5_000 });
+    assert.equal(await go.count(), 0);
+    // Words would begin a Turn: what is on the card is no longer that saying more would stop again.
+    await push(page, "resource:ownSessions", asked({ version: 2, activity: "idle", next: { model: other, effort: null } }));
+    await push(page, `resource:startable:${sessionId}`, read({ can: true }));
+    await card.getByText("可以接着做了。", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card.getByText(/再发也会停|充值|换成/).count(), 0);
+    await stood(page); await shot(page, "no-quota-changed");
+    await go.click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map((item: any) => item.content), ["接着刚才停下的地方做完。"]);
   });
 
   // Another company is a new Session that goes on from this one (canvas board 103).
@@ -1078,6 +1130,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByText("想多深").count(), 0);
     assert.equal(await page.getByRole("menuitemradio").count(), 0);
     await page.keyboard.press("Escape");
+    // The menu hands the focus back to its button a moment after it has shut: Enter pressed before that lands on the button and opens it again.
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("模型："));
     await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     assert.equal("effort" in (await sent("own.create"))[0].create, false);

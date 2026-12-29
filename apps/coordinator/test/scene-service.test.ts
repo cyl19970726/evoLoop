@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { RuntimeNotSentError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
 import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { followRuntimes } from "../src/scene/compose.js";
+import { Doings } from "../src/scene/doings.js";
 import { withTurnCopies } from "../src/scene/runtime.js";
 import type { SceneChanged } from "../src/scene/service.js";
+import type { UndoRecord } from "../src/scene/undo.js";
 import { lines } from "./scene-fixture.js";
 import { own, owner, projectId, team, who, world } from "./scene-world.js";
 
@@ -157,6 +161,37 @@ test("an undo can still be taken back after Turns that changed no file, until a 
   assert.deepEqual([w.read("a.txt"), w.read("new.txt")], ["agent\n", "agent\n"]);
   const back = (await look()).undo; assert.equal(!back.available && back.restore, null, "it was taken back: that is over");
 });
+test("every undo of the last 7 days is told: when, of which Turn, how many files, and what of it was taken back", async t => {
+  const w = await world(t), look = async (range = "turn") => (await w.get<SceneChanges>(`changes?range=${range}`)).body;
+  const undo = async (turnId: string) => { const { body, status } = await w.post<{ undoId: string }>("undo", { operationId: randomUUID(), turnId, expectedTree: (await look()).tree }); assert.equal(status, 200); return body.undoId; };
+  assert.equal("undos" in await look(), false, "none yet");
+  const one = await w.turn(() => { w.put("a.txt", "one\n"); w.put("new.txt", "one\n"); }), first = await undo(one), [told] = (await look()).undos!;
+  assert.deepEqual(told, { undoId: first, turnId: one, at: told!.at, files: 2, restored: null }); assert.ok(Math.abs(Date.now() - Date.parse(told!.at)) < 60_000);
+  // Later Turns come and change files, and one runs: it is told all the same.
+  const two = await w.turn(() => w.put("c.txt", "two\n")); assert.deepEqual((await look()).undos, [told]);
+  w.busy.now = "working"; assert.deepEqual((await look()).undos, [told]); w.busy.now = null;
+  const second = await undo(two); w.put("a.txt", "the owner's since\n");
+  // Taken back but for the file that is another one by now.
+  const back = await w.post<{ restored: string[] }>(`undo/${first}/restore`, { operationId: randomUUID(), expectedTree: (await look()).tree }); assert.deepEqual([back.status, back.body.restored], [200, ["new.txt"]]);
+  const all = (await look()).undos!; assert.deepEqual(all.map(({ undoId, turnId, files, restored }) => [undoId, turnId, files, restored?.files ?? null]), [[first, one, 2, 1], [second, two, 1, null]]); assert.ok(Date.parse(all[0]!.restored!.at) >= Date.parse(all[1]!.at));
+  w.restart(); for (const range of ["turn", "uncommitted", "branch"]) assert.deepEqual((await look(range)).undos, all, range);
+  const week = t.mock.method(Date, "now", () => Date.parse(all[0]!.at) + 7 * 24 * 60 * 60_000 + 1), late = (await look()).undos; week.mock.restore();
+  assert.deepEqual(late, [all[1]], "what cannot be taken back any longer is not told"); assert.equal("undos" in (await w.get<SceneChanges>("changes", team)).body, false); assert.deepEqual(w.notes, []);
+});
+test("an undo is told once it has come to its end, and one that cannot be read does not take the changes away", async t => {
+  const w = await world(t), look = async (range = "turn") => (await w.get<SceneChanges>(`changes?range=${range}`));
+  const turnId = await w.turn(() => w.put("a.txt", "agent\n")), done = await w.post("undo", { operationId: randomUUID(), turnId, expectedTree: (await look()).body.tree }); assert.equal(done.status, 200);
+  type Journal = { list(): Promise<Array<UndoRecord & { ref: string }>>; save(ref: string, record: UndoRecord): Promise<void> };
+  const place = () => (w.state.scene as unknown as { place(worktree: string): { dir: string; journal: Journal; shadow: { refs(prefix: string): Promise<Array<{ commit: string }>> } } }).place(w.wt);
+  const { ref, ...record } = (await place().journal.list())[0]!, told = (await look()).body.undos; assert.equal(told!.length, 1);
+  // Cut off, looked at, and then finished under the same name.
+  await place().journal.save(ref, { ...record, done: false }); assert.equal("undos" in (await look()).body, false); await place().journal.save(ref, record); assert.deepEqual((await look()).body.undos, told);
+  // The machine lost its power as it was written.
+  const { commit } = (await place().shadow.refs("refs/undo/"))[0]!, object = execFileSync("find", [place().dir, "-path", `*/${commit.slice(0, 2)}/${commit.slice(2)}`], { encoding: "utf8" }).trim(); rmSync(object); writeFileSync(object, "");
+  w.busy.now = "working"; assert.deepEqual((await look()).body.undos, told, "it has been read before"); w.busy.now = null; w.restart(); w.put("c.txt", "later\n");
+  for (const range of ["turn", "uncommitted", "branch"]) { const { status, body } = await look(range); assert.deepEqual([range, status, "undos" in body, body.undo.available], [range, 200, false, false]); if (range === "uncommitted") assert.deepEqual(body.files.map(file => file.path), ["c.txt"]); }
+  const notes = w.notes.splice(0).filter(words => words.startsWith("the undos were not read: ")); assert.equal(notes.length, 1, "said once, not at every look");
+});
 test("an undo holds the admission for a Turn's start from the first look to the last file", async t => {
   const w = await world(t); let during: unknown = "not asked", checked = false;
   const turnId = await w.turn(() => w.put("a.txt", "agent\n")), { tree } = (await w.get<SceneChanges>("changes")).body, request = { operationId: randomUUID(), turnId, expectedTree: tree };
@@ -165,6 +200,39 @@ test("an undo holds the admission for a Turn's start from the first look to the 
   w.state.scene.subscribe(() => { checked = true; assert.ok(!w.lock.isBusy(projectId, own), "given back afterwards"); });
   const watch = setInterval(() => { if (w.lock.isBusy(projectId, own)) during = w.lock.tryAcquire(projectId, own); }, 0);
   assert.equal((await w.post("undo", request)).status, 200); clearInterval(watch); assert.equal(during, null); assert.ok(checked);
+});
+test("a command of an earlier Turn that ends in this one takes nothing from what this one did", async t => {
+  const w = await world(t, { "a.txt": "base\n", "b.txt": "base\n", "c.txt": "base\n" }), look = async () => (await w.get<SceneChanges>("changes")).body, pause = () => new Promise(done => setTimeout(done, 350));
+  const first = await w.turn(async id => { w.report(id, "server", "tool", "running"); await pause(); }, "startConversationTurn", randomUUID(), true);
+  // It changes two files, one by itself and one in a command, and starts the server anew: the old one ends now, under the number of its own Turn.
+  const second = await w.turn(async id => {
+    w.put("a.txt", "agent\n"); w.patched(id, ["a.txt"]); await w.command(id, () => w.put("b.txt", "agent\n")); await pause(); w.put("c.txt", "whose\n"); await pause();
+    w.report(first, "server", "tool", "completed", 60_000); w.report(first, "late", "message", "completed"); w.patched(first, ["c.txt"]); w.report(id, "server-2", "tool", "running"); await pause();
+  }, "startConversationTurn", randomUUID(), true);
+  await new Promise(done => setTimeout(done, 2_100));
+  const { undo, tree } = await look(); assert.deepEqual(undo.available && [undo.turnId, undo.paths, undo.kept], [second, ["a.txt", "b.txt"], [{ path: "c.txt", why: "mixed" }]], "while the old one alone ran, nothing is this Turn's");
+  const { status } = await w.post("undo", { operationId: randomUUID(), turnId: second, expectedTree: tree }); assert.deepEqual([status, w.read("a.txt"), w.read("b.txt"), w.read("c.txt")], [200, "base\n", "base\n", "whose\n"]);
+});
+test("each Turn is told by itself: what comes late from an earlier one is over at once, and what it did stays its own", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evoloop-doings-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const one = new Doings(dir), say = (turnId: string, id: string, running: boolean, at: number, durationMs: number | null = null) => one.step({ id, turnId, kind: "tool", running, durationMs, at }), now = Date.now();
+  writeFileSync(join(dir, "a.txt"), "a\n"); one.files("first", ["a.txt"], now + 1_000);
+  say("first", "server", true, now); say("second", "edit", true, now + 100); say("first", "late", true, now + 60_000);
+  assert.ok(one.within(now + 60_000, now + 60_000) && !one.within(now + 70_000, now + 70_000 + 1), "a late one is not at work for good");
+  assert.deepEqual([one.settling(now + 61_000), one.settling(now + 63_000)], [true, false]);
+  say("second", "edit", false, now + 80_000); assert.ok(one.within(now + 79_000, now + 79_500), "the one of this Turn went on until its own end");
+  assert.deepEqual(await one.unsure("first", ["a.txt"], now - 1_000, now + 80_000), [], "the Turn before is still known");
+  assert.deepEqual(await one.unsure("none", ["a.txt"], now - 1_000, now + 80_000), ["a.txt"]);
+  // What the Turn before says while a command of this one is at it does not end that one: the file it writes after it is still its own.
+  const other = new Doings(dir); for (const [turnId, id, kind, running, at] of [["first", "server", "tool", true, now - 90_000], ["second", "long", "tool", true, now - 9_000], ["first", "server", "tool", false, now - 8_000], ["first", "said", "words", false, now - 7_000], ["second", "long", "tool", false, now + 5_000]] as const)
+    other.step({ id, turnId, kind, running, durationMs: null, at });
+  assert.deepEqual(await other.unsure("second", ["a.txt"], now - 1_000, now + 80_000), []);
+  // The Turn is over: neither what comes late of it nor of the one before stays open.
+  one.endOf("second", now + 81_000);
+  for (const [turnId, at] of [["second", now + 100_000], ["first", now + 200_000]] as const) {
+    say(turnId, `${turnId} after`, true, at); assert.ok(one.within(at, at) && !one.within(at + 10_000, at + 10_001), turnId); assert.deepEqual([one.settling(at + 1_000), one.settling(at + 3_000)], [true, false], turnId);
+  }
+  say("third", "edit", true, now + 300_000); assert.deepEqual(await one.unsure("first", ["a.txt"], now - 1_000, now + 300_000), ["a.txt"], "two Turns later its files are let go");
 });
 test("undo is refused with a reason", async t => {
   const w = await world(t), turnId = await w.turn(() => w.put("a.txt", "agent\n")), look = async () => (await w.get<SceneChanges>("changes")).body, seen = await look();
@@ -265,7 +333,8 @@ test("a check nobody knows the end of is the latest one all the same: what an ea
   await good("g"); w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), true, "nothing was left open");
 });
 test("one left running from before the latest check says nothing over it", async t => {
-  const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; return [command, passed]; };
+  // The code is another one after each look: on the same one a check that did not pass is still said (`check-record.test.ts`).
+  let looks = 0; const w = await world(t), check = async () => { await w.state.scene.uncommitted(w.wt); const { command, passed } = (await w.get<SceneProcesses>("processes")).body.check!; w.put("a.txt", `${++looks}\n`); return [command, passed]; };
   const run = (turnId: string, item: string, command: string, end?: { status: string; exitCode: number | null }, begun = true) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
     if (begun) w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
   const over = (turnId: string) => w.state.scene.onTurn(projectId, own, turnId, false), stopped = { status: "interrupted", exitCode: null };

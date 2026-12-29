@@ -15,6 +15,7 @@ import { takingBack } from "../task/send";
 import { ask, chatDraftKey, editMessage, useChat, useLink, useOffline, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
 import "./agent.css";
+import { letGoSince, useLetGo, useOtherAccount } from "./account";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
@@ -95,9 +96,11 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, composer, opening, footer, area = "" }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, marks, composer, opening, footer, area = "", covered = false }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
   /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
   onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
+  /** What else happened here, each a line where it happened. */
+  marks?: readonly Receipt[] | undefined;
   /** What the box of this page has beyond words. */
   composer?: ComposerExtras;
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
@@ -105,7 +108,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   /** Stands where the box does, on a page where nothing can be said now. */
   footer?: ReactNode;
   /** More of how the part above the box is laid out, on a page that lays something over it. */
-  area?: string }) {
+  area?: string;
+  /** Something is over the part above the box just now: what stands there is not seen. */
+  covered?: boolean }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -165,7 +170,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
   // Done is said once the service has said that nothing waits, and at once: that the Session itself is idle can be heard a moment later.
   const rests = !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
-  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
+  const built = builder.current(segments, memo, marks?.length ? [...receipts, ...marks] : receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
@@ -194,7 +199,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
   // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);
-  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "");
+  const elsewhere = useOtherAccount(sessionId, hold?.pausedFor === "quota"), letGo = useLetGo(sessionId, !!failure && view?.session !== "blocked" && letGoSince(recovery?.gate, failure.turn.completedAt));
+  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "", { elsewhere, letGo });
   const told = failure?.retryAt && !hold ? failure.again : null;
   const { go, another } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   // Held with no stopped Turn to say it on: a card of its own says so.
@@ -315,8 +321,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Offline is told at the head. */}
       {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label`}>没读到它有没有在问你</p>}
       {footer ?? (maySpeak
-        // The button is in the box when the card's head is not in sight, or there is no card. Never while it works.
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} go={!busy && (sight === "none" || sight === "away") ? go : null} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach}
+        // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
+        // covered the card is not seen though its head still reads as in sight.
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} go={!busy && (covered || sight === "none" || sight === "away") ? go : null} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach}
           carry={carrying ? { sessionId: view?.uploadsTo?.sessionId ?? null, takesImages: view?.uploadsTo?.takesImages, outgoing: view?.outgoing ?? [], dragging } : undefined} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </div>

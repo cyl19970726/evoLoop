@@ -1,7 +1,7 @@
 /** One resident agent (canvas boards Agent, AgentWide, States): the conversation fills the page; its right half is opened from the head. */
 import { useCallback, useState } from "react";
 import { fitted, writePointed, type Pointed } from "../../shared/pointed";
-import type { TeamMember } from "../../shared/team";
+import { waitingIn, type TeamMember } from "../../shared/team";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "../shell/icons";
 import { PageHead } from "../shell/PageHead";
@@ -24,7 +24,8 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const session = panel && member.chat ? member.sessionId : null;
   const open = !!session && right.open;
   // Narrowed, the two sides are one row of tabs.
-  const sides = useSides(!!session, member.chat ? member.state === "working" : null, open && right.wide), { narrow, front } = sides;
+  const asked = waitingIn(useResource("decisions").data, member.sessionIds);
+  const sides = useSides(!!session, member.chat ? member.state === "working" : null, asked, open && right.wide), { narrow, front } = sides;
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
@@ -53,7 +54,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(open, right.wide)}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
-            taskHere={taskHere} above={above} area={chatArea(sides)} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
+            taskHere={taskHere} above={above} area={chatArea(sides)} covered={sides.aside} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
         </OpenFile.Provider></OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={member.lead ? "它现在没有开着的会话" : "它现在没有开着的会话，等统筹给它开一个"} /></>}
       </div>

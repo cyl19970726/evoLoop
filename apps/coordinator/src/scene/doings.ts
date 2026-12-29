@@ -11,6 +11,8 @@ const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
 /** Steps kept in memory; and at most of the older ones, when for long it could not be told what they left running. */
 const KEPT_STEPS = 500, MOST_STEPS = 10_000;
+/** What was told of one Turn: its steps, and the files the engine changed itself, with when. */
+interface Told { spans: Span[]; known: Set<string>; patched: Map<string, number>; lastBegin: number }
 /** One thing the agent does, as either engine reports it. */
 export interface Step { id: string; turnId: string; kind: "tool" | "words"; running: boolean; durationMs: number | null; at: number }
 
@@ -19,21 +21,22 @@ export interface Step { id: string; turnId: string; kind: "tool" | "words"; runn
  * tool of it ran was changed by somebody else, or by something it left running.
  */
 export class Doings {
+  /** The latest Turn. */
   private turnId: string | null = null;
-  private spans: Span[] = [];
-  private known = new Set<string>();
-  private readonly patched = new Map<string, number>();
-  private lastBegin = 0;
+  /** Each Turn by itself: what an earlier one left running may still end while this one is at work, and is told under its own Turn then. Of those before the last two only that they were. */
+  private readonly turns = new Map<string, Told>();
   /** Every step so far with when it really ended, also of the Turns before: what a step started may outlive its Turn. */
   private steps: Span[] = [];
   /** Those before them, until it was looked at what they left running (`looked`). */
   private older: Span[] = [];
   constructor(private readonly worktree: string) {}
 
-  private in(turnId: string): void {
-    if (turnId === this.turnId) return;
+  private in(turnId: string): Told {
+    const known = this.turns.get(turnId); if (known) return known;
     this.close(Date.now());
-    this.turnId = turnId; this.spans = []; this.known = new Set(); this.patched.clear(); this.lastBegin = 0;
+    for (const [id, old] of this.turns) if (id !== this.turnId) { old.spans = []; old.known = new Set(); old.patched = new Map(); }
+    const told: Told = { spans: [], known: new Set(), patched: new Map(), lastBegin: 0 }; this.turns.set(turnId, told); this.turnId = turnId;
+    return told;
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
   close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.older = [...this.older, ...this.steps.slice(0, -KEPT_STEPS)].slice(-MOST_STEPS); this.steps = this.steps.slice(-KEPT_STEPS); }
@@ -56,35 +59,35 @@ export class Doings {
   /** Also by one of those older ones. */
   ever(from: number, to: number): boolean { return this.within(from, to) || this.within(from, to, this.older); }
   step({ id, turnId, kind, running, durationMs, at }: Step): void {
-    this.in(turnId);
-    const first = !this.known.has(id); this.known.add(id);
+    const told = this.in(turnId), first = !told.known.has(id); told.known.add(id);
     // The model goes on: what still runs was left in the background, and what it does from here on is not a step any more.
-    if (first && (kind === "words" || running && at - this.lastBegin > TOGETHER_MS)) for (const span of this.spans) if (span.to === null) span.to = at;
+    if (first && (kind === "words" || running && at - told.lastBegin > TOGETHER_MS)) for (const span of told.spans) if (span.to === null) span.to = at;
     if (kind === "words") return;
-    if (first && running) { this.lastBegin = at; this.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: null });
-      if (this.over === turnId) this.close(at); } // Told after its Turn was over.
+    // Told after its Turn was over.
+    const over = turnId !== this.turnId || this.over === turnId;
+    if (first && running) { told.lastBegin = at; told.spans.push({ id, from: at, to: null }); this.steps.push({ id, from: at, to: over ? at + SHOWS_MS : null }); if (over) this.cutAt = at; }
     if (!running) {
-      const span = this.spans.find(item => item.id === id), from = durationMs === null ? at : at - durationMs;
+      const span = told.spans.find(item => item.id === id), from = durationMs === null ? at : at - durationMs;
       const step = this.steps.findLast(item => item.id === id); if (step) { step.from = Math.min(step.from, from); step.to ??= at; } else this.steps.push({ id, from, to: at });
-      if (!span) this.spans.push({ id, from, to: at });
+      if (!span) told.spans.push({ id, from, to: at });
       // Told late that it began. One that went to the background keeps the end it was given.
       else if (span.to === null) { span.from = Math.min(span.from, from); span.to = at; }
     }
   }
   /** Files the engine reports as changed by itself, as it names them. */
   files(turnId: string, paths: string[], at: number): void {
-    this.in(turnId);
+    const { patched } = this.in(turnId);
     let real = this.worktree; try { real = realpathSync(this.worktree); } catch { /* it is gone, and so is what was in it */ }
     for (const path of paths) {
       const inside = isAbsolute(path) ? [this.worktree, real].map(root => relative(root, path)).find(name => !name.startsWith("..")) : path;
-      if (inside !== undefined) this.patched.set(inside.normalize("NFC"), at);
+      if (inside !== undefined) patched.set(inside.normalize("NFC"), at);
     }
   }
   /** Among what changed in this Turn, what cannot be put down to the agent. */
   async unsure(turnId: string, paths: string[], startedAt: number, now: number): Promise<string[]> {
-    const spans = this.turnId === turnId ? this.spans.map(span => ({ from: span.from - EARLY_MS, to: (span.to ?? now) + LATE_MS })) : [], out: string[] = [];
+    const told = this.turns.get(turnId), spans = (told?.spans ?? []).map(span => ({ from: span.from - EARLY_MS, to: (span.to ?? now) + LATE_MS })), out: string[] = [];
     for (const path of paths) {
-      const at = await this.changedAt(path, startedAt), reported = this.turnId === turnId ? this.patched.get(path) : undefined;
+      const at = await this.changedAt(path, startedAt), reported = told?.patched.get(path);
       if (!(spans.some(span => at >= span.from && at <= span.to) || reported !== undefined && at <= reported + LATE_MS)) out.push(path);
     }
     return out;

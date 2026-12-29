@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useId, useMemo, useRef, useState
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X } from "lucide-react";
+import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -437,6 +437,15 @@ function StillRunning({ sessionId, last }: { sessionId: string; last: Extract<Ro
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
   if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
+  const { undone } = receipt;
+  if (undone) return (
+    <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
+      <Undo2 size={14} aria-hidden="true" className="flex-none text-warning" />
+      <span className="min-w-0 flex-1 truncate">已撤销 {undone.files} 个文件</span>
+      {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored === 0 ? "恢复过，没放回来" : undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
+      <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
+    </div>
+  );
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />

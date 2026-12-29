@@ -1,0 +1,178 @@
+// What the page says of the checks that ran on one and the same code: a later one that passed does not stand for one that did not.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import type { SceneProcesses } from "@evoloop/contracts/scene";
+import { own, projectId, world } from "./scene-world.js";
+import { checkOf, shellOf } from "../src/scene/checks.js";
+import { placed, withCheck, type OpenCheck } from "../src/scene/check-record.js";
+
+/** Each step: a line, how it ended, and what is said of the checks after it. All of it on the same code, each line begun in `cwd` below the working tree; null: not known. */
+async function said(steps: Array<[line: string, exit: number, wanted: [string, boolean | null], cwd?: string | null]>): Promise<void> {
+  let open: OpenCheck[] = [];
+  for (const [line, exit, wanted, cwd = ""] of steps) {
+    const found = checkOf(line, exit); assert.ok(found, line);
+    const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), found.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
+    const now = withCheck(open, { command: found.name, passed: found.passed, ran: await keys(found.ran), others: await keys(found.others) }); open = now.open;
+    assert.deepEqual([now.command, now.passed], wanted, `after ${line}`);
+  }
+}
+
+test("one that did not pass stays until it is run again itself and passes", async () => {
+  await said([["npm test", 1, ["npm test", false]], ["npm run typecheck", 0, ["npm test", false]], ["npm run build", 0, ["npm test", false]], ["npm test", 0, ["npm test", true]], ["npm run build", 0, ["npm run build", true]]]);
+  await said([["npm test", 1, ["npm test", false]], ["node --test test/cart.test.js", 0, ["npm test", false]], ["npm test -- cart", 0, ["npm test", false]]]);
+  // Where only a part is run again, the line that did not pass is still told whole: which of them it was is not known.
+  const all = "npm test && npm run typecheck && npm run build";
+  await said([[all, 1, [all, false]], ["npm run typecheck && npm run build", 0, [all, false]], ["npm test", 0, ["npm test", true]]]);
+  await said([["npm test", 1, ["npm test", false]], [all, 0, [all, true]]]);
+  await said([["npm test", 1, ["npm test", false]], ["npm test && git status && npm run build", 0, ["npm run build", true]]]);
+  // The latest of those that did not pass, and after it the one before.
+  await said([["npm test", 1, ["npm test", false]], ["npm run lint", 1, ["npm run lint", false]], ["npm run lint", 0, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
+});
+
+test("nor does one that passed stand for one of which it is not known; what is known to have failed comes first", async () => {
+  await said([["npm test 2>&1 | tail -20", 0, ["npm test", null]], ["npm run build", 0, ["npm test", null]], ["npm test", 0, ["npm test", true]]]);
+  await said([["npm test", 1, ["npm test", false]], ["npm run lint | tail", 0, ["npm test", false]], ["npm test", 0, ["npm run lint", null]]]);
+  // Run again without its end being told, it has not passed.
+  await said([["npm test", 1, ["npm test", false]], ["npm test | tail", 0, ["npm test", false]]]);
+  await said([["npm test | tail", 0, ["npm test", null]], ["npm test", 1, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
+});
+
+test("a line of several checks tells how the last came out, and of the others that it is not known", async () => {
+  await said([["npm test; npm run build", 0, ["npm test", null]], ["npm test", 0, ["npm test", true]]]);
+  await said([["npm test | tail -5; npm run lint | tail -5; npm run build", 0, ["npm run lint", null]]]);
+  await said([["npm test; npm run build", 1, ["npm run build", false]], ["npm run build", 0, ["npm test", null]]]);
+  // Here each had to pass for the next to run.
+  for (const line of ["set -e; npm test; npm run build", "set -euo pipefail\nnpm test\nnpm run build"]) await said([[line, 0, ["npm run build", true]]]);
+  // What goes into a pipe may have failed.
+  for (const line of ["npm run lint && npm test | ls | npm run build", "set -e; npm run lint && npm test | npm run build", "npm run lint && (npm test && ls) | npm run build", "ls | (npm run lint && npm test && (ls)) | npm run build"])
+    assert.ok(checkOf(line, 0)!.others.some(({ name }) => name === "npm test"), line);
+  // Nor where it is not sure that the first had to pass, or ran at all.
+  for (const line of ["set -e; npm test | tail; npm run build", "false && set -e; npm test; npm run build", "set -e; if npm test; then ls; fi; npm run build", "ls x || npm test && git status && npm run build"]) await said([[line, 0, ["npm test", null]]]);
+});
+
+test("where `set -e` does not hold, what stands before the last one may have failed", () => {
+  const line = "set -e\nnpm test\nnpm run build", named = (all: Array<{ name: string }>) => all.map(({ name }) => name);
+  for (const [errexit, ran, others] of [[true, ["npm test", "npm run build"], []], [false, ["npm run build"], ["npm test"]]] as const) { const found = checkOf(line, 0, errexit)!; assert.deepEqual([named(found.ran), named(found.others)], [ran, others]); }
+  assert.deepEqual(named(checkOf("npm test && npm run build", 0, false)!.ran), ["npm test", "npm run build"], "`&&` holds everywhere");
+});
+
+test("the same name in another directory is another check", async () => {
+  await said([["cd web && npm test", 1, ["npm test", false]], ["cd api && npm test", 0, ["npm test", false]], ["npm test", 0, ["npm test", false]], ["npm test", 0, ["npm test", true], "web"]]);
+  await said([["npm test", 1, ["npm test", false], "web"], ["cd web; npm test", 0, ["npm test", true]]]);
+  await said([["cd web && npm test", 1, ["npm test", false]], ["(cd api && ls); cd web && npm test", 0, ["npm test", true]]]);
+  const web = ["(cd web && npm test)", "( cd web; npm test )", "cd web && (npm test)", "(cd api && ls); (cd web && npm test)", "pushd web && npm test", "cd web || exit 1; npm test", "cd web || exit 1\nnpm test", "ls && cd web && npm test", "cd ./api/../web/ && npm test",
+    "cd /tree/web && npm test", "cd $X && cd /tree/second-name && npm test", "ls | cat; cd web; npm test", "sleep 1 & cd web; npm test", "ls && (cd web; npm test)"];
+  for (const line of web) for (const [cwd, ends] of [["", false], ["api", false], ["web", true]] as const) await said([["npm test", 1, ["npm test", false], cwd], [line, 0, ["npm test", ends]]]);
+});
+
+test("where one ran is not known: what is known of the path decides, and else its name", async () => {
+  // Claude does not tell where a line begins: one may have gone somewhere before. `web` and `api` are two directories wherever that is.
+  for (const [failed, passes, ends] of [["cd web && npm test", "cd api && npm test", false], ["(cd web && npm test)", "(cd ../api && npm test)", false], ["cd web && npm test", "npm test", true], ["npm test", "cd /tree/web && npm test", true], ["cd web && npm test", "cd ../web && npm test", true],
+    ["cd /tree/web && npm test", "cd /tree/api && npm test", false], ["cd /tree/apps/web && npm test", "cd web && npm test", true], ["cd /tree/second-name && npm test", "cd web && npm test", true], ["cd /tree/cobweb && npm test", "cd web && npm test", false], ["cd apps/web && npm test", "cd web && npm test", true], ["cd web && npm test", "cd apps/web && npm test", true]] as const)
+    await said([[failed, 1, ["npm test", false], null], [passes, 0, ["npm test", ends], null]]);
+  // The end of the path is told by the line itself.
+  for (const line of ['cd "$ROOT/web" && npm test', 'cd "$(git rev-parse --show-toplevel)/web" && npm test', "cd ~/tree/web && npm test", "cd $A/b/../web && npm test", "cd $A && cd ../web && npm test"])
+    for (const [cwd, ends] of [["", false], ["api", false], ["web", true]] as const) await said([[line, 1, ["npm test", false]], ["npm test", 0, ["npm test", ends], cwd]]);
+  // Nothing of it is: also where a `cd` may not have run, or more than once.
+  for (const line of ['cd "$WEB" && npm test', 'cd "$(dirname a/b)" && npm test', "cd - && npm test", "cd && npm test", "cd web api && npm test", "popd && npm test", "cd a || cd b; npm test", "cd web || ls; npm test", "ls && cd web; npm test", "ls || cd web && npm test", "ls | cd web; npm test", "command cd web; npm test",
+    "if ls; then ls; cd web; fi; npm test", "for d in 1 2; do ls; cd web; done; npm test", "(ls) && cd web; npm test"])
+    for (const cwd of ["", "web", "api"]) await said([["npm test", 1, ["npm test", false], cwd], [line, 0, ["npm test", true]]]);
+  // A directory that is gone by now: one that passed ran there, and that is no other one. One that failed may never have got there.
+  for (const cwd of ["", "web"]) await said([["npm test", 1, ["npm test", false], cwd], ["cd none && npm test && cd - && rm -r none", 0, ["npm test", false]], ["npm test", 0, ["npm test", true], cwd]]);
+  await said([["cd none; npm test", 1, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
+  // In a loop the `cd` below holds for the next round.
+  await said([["for d in 1 2; do npm run lint; cd web; done; npm test", 0, ["npm run lint", null]], ["npm run lint", 0, ["npm run lint", true], "web"]]);
+});
+
+test("what is left running in the background may have gone there by itself: in bash all of `a && b &`, in zsh only `b`", () => {
+  const web = "web", here = "", lost = null;
+  for (const [line, zsh, bash, either] of [["cd web && npm run dev & npm test", web, here, lost], ["cd web && (ls; npm run dev) & npm test", web, here, lost], ["cd web && ls | cat & npm test", web, here, lost], ["cd web && cd api & npm test", web, here, lost], ["cd web && cd api && ls & npm test", lost, here, lost],
+    ["cd web & npm test", here, here, here], ["cd web | cat & npm test", here, here, here], ["ls && cd web & npm test", here, here, here], ["(cd web && ls) & npm test", here, here, here], ["cd web; npm run dev & npm test", web, web, web], ["cd web && (npm run dev &) && npm test", web, web, web], ["cd api && ls & cd /web && npm test", "/web", "/web", "/web"], ["cd web && npm test & ls", web, web, web]] as const)
+    for (const [shell, to] of [["zsh", zsh], ["bash", bash], ["sh", bash], [null, either]] as const) { const found = checkOf(line, 0, true, shell)!, one = [...found.ran, ...found.others][0]!; assert.deepEqual([one.to, one.sure], to === null ? ["", false] : [to, true], `${shell}: ${line}`); }
+  assert.deepEqual(["/bin/zsh -lc 'npm test'", "bash -c \"npm test\"", "/bin/sh -c 'npm test'", "npm test", "zsh run.sh"].map(shellOf), ["zsh", "bash", "sh", null, null]);
+});
+
+test("a program that is not there has checked nothing", () => {
+  assert.equal(checkOf("python -m pytest", 127), null); assert.equal(checkOf("cd web && pytest", 127), null);
+  // Here it may be a line inside it that was not found.
+  for (const line of ["npm test", "make check", "./bin/check", "bash test.sh", "npx eslint .", "uv run pytest", "python -m pytest"]) assert.equal(checkOf(line, line.startsWith("python") ? 1 : 127)?.passed, false, line);
+  // Of the one before it is not known.
+  assert.deepEqual(checkOf("npm test; pytest", 127)?.others.map(({ name }) => name), ["npm test"]);
+});
+
+test("of very many that did not pass, the latest 100 are kept", () => {
+  let open: OpenCheck[] = [];
+  for (let i = 0; i < 130; i++) open = withCheck(open, { command: `npm run lint:${i}`, passed: false, ran: [{ name: `npm run lint:${i}`, dir: "", whole: true }], others: [] }).open;
+  assert.deepEqual([open.length, open[0]!.command, open.at(-1)!.command], [100, "npm run lint:30", "npm run lint:129"]);
+});
+
+test("in the service: on the same code a check that passes does not cover one that did not; once the code changes it is counted anew; also after a restart", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; assert.deepEqual(Object.keys(check!).sort(), ["command", "passed", "staleSinceChange"]); return [check!.command, check!.passed]; };
+  const run = (command: string, exitCode: number, cwd = w.wt) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  run("npm test", 1); run("npm run build", 0); assert.deepEqual(await check(), ["npm test", false]);
+  w.restart(); assert.deepEqual(await check(), ["npm test", false]);
+  run("npm run lint", 0); assert.deepEqual(await check(), ["npm test", false]);
+  w.put("web/a.txt", "changed\n"); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true], "the code is another one");
+  run("npm test", 1, `${w.wt}/web`); run("npm test", 0); assert.deepEqual(await check(), ["npm test", false], "that was another directory");
+  run("npm test -- TOKEN=abc", 1); run("npm test", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm test -- [redacted]", false]);
+  run("npm test -- TOKEN=abc", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", true]);
+  // Nothing secret is kept: with another token it is the same check. Nor is a directory another one for its second name.
+  run("npm test -- TOKEN=abc", 1); run("npm test -- TOKEN=def", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", true]);
+  const second = join(w.root, "second-name"); symlinkSync(w.wt, second); run("npm run build", 1, second); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true]);
+  // A record of an earlier version has no list of them, and one that cannot be read is none.
+  const place = (w.state.scene as unknown as { place(worktree: string): { dir: string; shadow: { commit(tree: string, data: unknown): Promise<string>; setRef(name: string, commit: string): Promise<void>; run(args: string[], options?: { input: string }): Promise<{ text: string }>; look<T>(use: (view: { snapshot(): Promise<{ tree: string }> }) => Promise<T>): Promise<T>; refs(prefix: string): Promise<Array<{ commit: string }>> } } }).place(w.wt), { shadow, dir } = place;
+  const record = async (data: unknown) => shadow.setRef("refs/check", await shadow.commit((await shadow.run(["mktree"], { input: "" })).text.trim(), data)), { tree } = await shadow.look(view => view.snapshot());
+  await record({ tree, command: "npm test && npm run lint", passed: false }); run("npm run build", 0); assert.deepEqual(await check(), ["npm test && npm run lint", false]);
+  run("npm run lint", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm test && npm run lint", false]); run("npm test", 0); assert.deepEqual(await check(), ["npm test", true]);
+  await record({ tree, command: "npm test", passed: true }); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true]);
+  const none = (await shadow.run(["mktree"], { input: "" })).text.trim(); await shadow.setRef("refs/check", (await shadow.run(["commit-tree", none, "-m", "cut o"])).text.trim());
+  run("npm run lint", 0); assert.deepEqual(await check(), ["npm run lint", true]);
+  // Nor is there one where the machine lost its power as it was written: the next check is kept again.
+  const { commit } = (await shadow.refs("refs/check"))[0]!, object = execFileSync("find", [dir, "-path", `*/${commit.slice(0, 2)}/${commit.slice(2)}`], { encoding: "utf8" }).trim(); rmSync(object); writeFileSync(object, "");
+  assert.equal((await w.get<SceneProcesses>("processes")).status, 200);
+  // Another check: said again within the same second it would be the very same commit, which Git does not write anew.
+  run("npm run typecheck", 0); assert.deepEqual(await check(), ["npm run typecheck", true]);
+  // Where the record cannot be got at, nothing is said over it.
+  run("npm test", 1); assert.deepEqual(await check(), ["npm test", false]);
+  const refs = shadow.refs.bind(shadow); shadow.refs = async prefix => { if (prefix === "refs/check") throw new Error("git took too long"); return refs(prefix); };
+  run("npm run build", 0); await w.state.scene.uncommitted(w.wt); shadow.refs = refs; assert.deepEqual(await check(), ["npm test", false]); assert.match(w.notes.splice(0).join(), /^a check was not kept: .*git took too long$/);
+  run("npm test", 0);
+  // One that was passed by is not told as the latest when its Turn ends.
+  const long = { id: "long", type: "commandExecution", command: "npm run build && npm run preview", cwd: w.wt }; w.said("item/started", id, long, own); run("npm test", 0); w.state.scene.onTurn(projectId, own, id, false); assert.deepEqual(await check(), ["npm test", true]);
+  // Its Turn was stopped while it ran.
+  w.said("item/started", id, { id: "open", type: "commandExecution", command: "npm run lint", cwd: w.wt }, own); w.state.scene.onTurn(projectId, own, id, false); assert.deepEqual(await check(), ["npm run lint", null]);
+  run("npm run build", 0); assert.deepEqual(await check(), ["npm run lint", null]); run("npm run lint", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm run lint", null], "that was another directory"); assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a check outside the working tree says nothing of it, nor does Claude's `set -e`", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  // The second begins as the working tree does.
+  const base = join(w.root, "base"), beside = `${w.wt}-base`; mkdirSync(base, { recursive: true }); mkdirSync(beside); symlinkSync(w.wt, join(w.root, "second-name"));
+  // The base of the branch, looked at beside this one, and gone again before its line ended.
+  run("npm test", 1); run("git worktree add ../gone main && cd ../gone && npm test && cd - && git worktree remove ../gone", 0); assert.deepEqual(await check(), ["npm test", false]);
+  run(`cd ${base} && npm test`, 0); assert.deepEqual(await check(), ["npm test", false]);
+  run("npm test", 0); run(`cd ${base} && npm test`, 1); assert.deepEqual(await check(), ["npm test", true], "it did not pass there");
+  run(`cd ${beside} && npm test`, 1); assert.deepEqual(await check(), ["npm test", true]);
+  // Nor is it the latest, or one that has to pass; nothing at all is known where only such ran.
+  run(`cd ${base} && npm run lint`, 0); assert.deepEqual(await check(), ["npm test", true]);
+  w.put("web/a.txt", "changed\n"); run(`cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm test", true]); run(`npm test | tail; cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm test", null]); run("npm test", 0); assert.deepEqual(await check(), ["npm test", true]);
+  // Gone, but of this working tree: by the name it was written under, or its first one.
+  run("mkdir made && cd made && npm test && cd .. && rm -r made", 0); run(`cd ${w.wt}/made && npm run lint && cd .. && rm -r made`, 0); assert.deepEqual(await check(), ["npm run lint", true]);
+  // The working tree may itself be told under its second name.
+  const place = (w.state.scene as unknown as { place(worktree: string): { worktree: string } }).place(w.wt), second = join(w.root, "second-name"); place.worktree = second;
+  run("npm run build", 0, { cwd: second }); assert.deepEqual(await check(), ["npm run build", true]);
+  run("mkdir made && cd made && npm test && cd .. && rm -r made", 0, { cwd: second }); assert.deepEqual(await check(), ["npm test", true]); place.worktree = w.wt;
+  // Of a line that went to both only what ran here.
+  run(`npm run lint && cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm run lint && npm run lint", null], "which of the two is not known"); run("npm run lint", 0, { cwd: join(w.root, "second-name") }); assert.deepEqual(await check(), ["npm run lint", true]);
+  run(`npm run lint && cd ${base} && npm run lint`, 0); assert.deepEqual(await check(), ["npm run lint && npm run lint", true]);
+  // Where the engine tells which shell it was.
+  run("npm test", 1); run("/bin/zsh -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", false]); run("/bin/bash -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", true]);
+  run("npm test", 1, { errexit: false }); run("set -e\nnpm test\nnpm run build", 0, { errexit: false }); assert.deepEqual(await check(), ["npm test", false]);
+  run("set -e\nnpm test\nnpm run build", 0); assert.deepEqual(await check(), ["npm run build", true]); assert.deepEqual(w.notes, []);
+});
