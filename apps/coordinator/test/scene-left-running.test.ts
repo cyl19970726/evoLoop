@@ -169,7 +169,7 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
 // Side by side: most of it is waiting.
 test("only what surely a helper began, with a command from before, is stopped with the helpers", { concurrency: 2 }, t => Promise.all((["in a worktree", "without a repository"] as const).map(place => t.test(place, async t => {
   const talk = randomUUID(), dir = directory(t, "left-by-helper-"), alone = place === "without a repository", w = await world(t, undefined, alone ? { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => null } : {});
-  if (alone) w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
+  if (alone) w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null, told: () => null });
   const id = alone ? talk : own, cwd = alone ? dir : w.wt, scene = w.state.scene, ran: Array<[number, number | null]> = []; scene.followHelpers(async () => ran);
   type Say = (step: string, running: boolean, helpers?: boolean) => void;
   const whole = async (work: (say: Say) => Promise<void>) => { const as = (turnId: string): Say => (step, running, helpers = false) => scene.onStep(projectId, id, { id: `${turnId} ${step}`, turnId, kind: "tool", running, durationMs: null, helpers });
