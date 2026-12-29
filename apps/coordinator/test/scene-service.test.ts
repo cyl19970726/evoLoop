@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { followRuntimes } from "../src/scene/compose.js";
 import { withTurnCopies } from "../src/scene/runtime.js";
 import type { SceneChanged } from "../src/scene/service.js";
+import type { UndoRecord } from "../src/scene/undo.js";
 import { lines } from "./scene-fixture.js";
 import { own, owner, projectId, team, who, world } from "./scene-world.js";
 
@@ -156,6 +158,37 @@ test("an undo can still be taken back after Turns that changed no file, until a 
   assert.equal((await w.post(`undo/${done.undoId}/restore`, { operationId: randomUUID(), expectedTree: now.tree })).status, 200);
   assert.deepEqual([w.read("a.txt"), w.read("new.txt")], ["agent\n", "agent\n"]);
   const back = (await look()).undo; assert.equal(!back.available && back.restore, null, "it was taken back: that is over");
+});
+test("every undo of the last 7 days is told: when, of which Turn, how many files, and what of it was taken back", async t => {
+  const w = await world(t), look = async (range = "turn") => (await w.get<SceneChanges>(`changes?range=${range}`)).body;
+  const undo = async (turnId: string) => { const { body, status } = await w.post<{ undoId: string }>("undo", { operationId: randomUUID(), turnId, expectedTree: (await look()).tree }); assert.equal(status, 200); return body.undoId; };
+  assert.equal("undos" in await look(), false, "none yet");
+  const one = await w.turn(() => { w.put("a.txt", "one\n"); w.put("new.txt", "one\n"); }), first = await undo(one), [told] = (await look()).undos!;
+  assert.deepEqual(told, { undoId: first, turnId: one, at: told!.at, files: 2, restored: null }); assert.ok(Math.abs(Date.now() - Date.parse(told!.at)) < 60_000);
+  // Later Turns come and change files, and one runs: it is told all the same.
+  const two = await w.turn(() => w.put("c.txt", "two\n")); assert.deepEqual((await look()).undos, [told]);
+  w.busy.now = "working"; assert.deepEqual((await look()).undos, [told]); w.busy.now = null;
+  const second = await undo(two); w.put("a.txt", "the owner's since\n");
+  // Taken back but for the file that is another one by now.
+  const back = await w.post<{ restored: string[] }>(`undo/${first}/restore`, { operationId: randomUUID(), expectedTree: (await look()).tree }); assert.deepEqual([back.status, back.body.restored], [200, ["new.txt"]]);
+  const all = (await look()).undos!; assert.deepEqual(all.map(({ undoId, turnId, files, restored }) => [undoId, turnId, files, restored?.files ?? null]), [[first, one, 2, 1], [second, two, 1, null]]); assert.ok(Date.parse(all[0]!.restored!.at) >= Date.parse(all[1]!.at));
+  w.restart(); for (const range of ["turn", "uncommitted", "branch"]) assert.deepEqual((await look(range)).undos, all, range);
+  const week = t.mock.method(Date, "now", () => Date.parse(all[0]!.at) + 7 * 24 * 60 * 60_000 + 1), late = (await look()).undos; week.mock.restore();
+  assert.deepEqual(late, [all[1]], "what cannot be taken back any longer is not told"); assert.equal("undos" in (await w.get<SceneChanges>("changes", team)).body, false); assert.deepEqual(w.notes, []);
+});
+test("an undo is told once it has come to its end, and one that cannot be read does not take the changes away", async t => {
+  const w = await world(t), look = async (range = "turn") => (await w.get<SceneChanges>(`changes?range=${range}`));
+  const turnId = await w.turn(() => w.put("a.txt", "agent\n")), done = await w.post("undo", { operationId: randomUUID(), turnId, expectedTree: (await look()).body.tree }); assert.equal(done.status, 200);
+  type Journal = { list(): Promise<Array<UndoRecord & { ref: string }>>; save(ref: string, record: UndoRecord): Promise<void> };
+  const place = () => (w.state.scene as unknown as { place(worktree: string): { dir: string; journal: Journal; shadow: { refs(prefix: string): Promise<Array<{ commit: string }>> } } }).place(w.wt);
+  const { ref, ...record } = (await place().journal.list())[0]!, told = (await look()).body.undos; assert.equal(told!.length, 1);
+  // Cut off, looked at, and then finished under the same name.
+  await place().journal.save(ref, { ...record, done: false }); assert.equal("undos" in (await look()).body, false); await place().journal.save(ref, record); assert.deepEqual((await look()).body.undos, told);
+  // The machine lost its power as it was written.
+  const { commit } = (await place().shadow.refs("refs/undo/"))[0]!, object = execFileSync("find", [place().dir, "-path", `*/${commit.slice(0, 2)}/${commit.slice(2)}`], { encoding: "utf8" }).trim(); rmSync(object); writeFileSync(object, "");
+  w.busy.now = "working"; assert.deepEqual((await look()).body.undos, told, "it has been read before"); w.busy.now = null; w.restart(); w.put("c.txt", "later\n");
+  for (const range of ["turn", "uncommitted", "branch"]) { const { status, body } = await look(range); assert.deepEqual([range, status, "undos" in body, body.undo.available], [range, 200, false, false]); if (range === "uncommitted") assert.deepEqual(body.files.map(file => file.path), ["c.txt"]); }
+  const notes = w.notes.splice(0).filter(words => words.startsWith("the undos were not read: ")); assert.equal(notes.length, 1, "said once, not at every look");
 });
 test("an undo holds the admission for a Turn's start from the first look to the last file", async t => {
   const w = await world(t); let during: unknown = "not asked", checked = false;

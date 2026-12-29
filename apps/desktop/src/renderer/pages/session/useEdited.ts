@@ -10,7 +10,8 @@ import { changedBy, firstWatch, watch, type Edited, type StepSeen, type TurnSeen
 
 const memory = new Map<string, Watch>();
 
-export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): readonly Edited[] {
+/** The changes Turns made, and the Turns as seen here: when the latest one was first seen at work, and how many are over. */
+export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): { edits: readonly Edited[]; turns: { began: number | null; over: number } } {
   const { id: spaceId } = useSpace(), key = `${spaceId}:${session.id}`, offline = useOffline(chat);
   const [edits, setEdits] = useState<readonly Edited[]>(() => memory.get(key)?.edits ?? []);
   useEffect(() => {
@@ -42,5 +43,6 @@ export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): readon
       });
     }
   }, [offline, chat.freshness, chat.data, key, spaceId, session.sessionId]);
-  return edits;
+  const kept = memory.get(key);
+  return { edits, turns: { began: kept?.began ?? null, over: kept?.over.size ?? 0 } };
 }

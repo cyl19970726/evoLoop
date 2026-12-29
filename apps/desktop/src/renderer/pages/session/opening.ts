@@ -66,6 +66,13 @@ export function look(watched: Watched, { turn, services, replies }: Look): Found
   return found;
 }
 
+/** A link that names a file from the working directory's top, as that path; null for an address, a full path, and one that leads out. */
+export function relativeFile(href: string): string | null {
+  let bare = href.replace(/#.*$/, "").replace(/(:\d+)+$/, "").replace(/^\.\//, "");
+  if (!bare || bare.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(bare)) return null;
+  try { bare = decodeURIComponent(bare); } catch { /* taken as it is written */ }
+  return bare.split("/").includes("..") ? null : bare;
+}
 /** A page that can be shown as it lies in the working directory. */
 export const isWebFile = (path: string): boolean => /\.html?$/i.test(path);
 /**

@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
-import { toLoad, watchLoading, watchTyping } from "./preview-page";
+import { toLoad, watchLoading, watchStart, watchTyping } from "./preview-page";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
@@ -275,11 +275,8 @@ export class Previews implements PreviewHost {
       if (history.getActiveIndex() > 0 && history.getEntryAtIndex(0)?.url === "about:blank") history.clear();
     };
     const where = (value: string) => { const url = local(value); return url ? { port: ofFiles(url) ? FILES : Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
-    contents.on("did-start-navigation", details => {
-      if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
-      entry.refusal = null;
-      say({ state: "loading", message: null, external: null });
-    });
+    contents.on("did-start-navigation", details => { if (details.isMainFrame && !details.isSameDocument && local(details.url)) entry.refusal = null; });
+    watchStart(contents, loading, local, say);
     /** Gone elsewhere after they had clicked or typed: it stands where they took it. */
     const taken = (to: { port?: number; path?: string }) => entry.state.usedAt !== null && (to.port !== entry.state.port || to.path !== entry.state.path) ? { wandered: true } : {};
     contents.on("did-navigate", (_event, url, status) => {
