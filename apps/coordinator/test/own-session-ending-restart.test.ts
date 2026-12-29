@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { at, crash, mine, ok, origin, over, projectId, restart, rows, tokens, until } from "./own-session-harness.js";
+import { at, crash, mine, ok, origin, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
 
 const alive = (pid: number) => { try { return !execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)]).toString().trim().startsWith("Z"); } catch { return false; } };
 /** An id is given to somebody else once its process is gone. With when it started, it is that very process or none. */
@@ -76,8 +76,8 @@ test("without a repository: a command of the Turn that a restart cut off is stop
   await crash(); assert.ok(alive(pid), "the command goes on over the restart");
   // A Turn that was cut off counts as failed, and its owner says to go on.
   const { sessionId } = await until("the Turn counts as failed", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "blocked");
-  // As when it could not be told just after the start what runs: it is told by the time of that Turn, not of the latest one.
-  const kept = at(`scene/living/${projectId}.${sessionId}`); await until("looked at after the start", async () => existsSync(kept), value => value); rmSync(kept);
+  // Told in whole seconds, what begins just before a step may be that step's: the next Turn comes later than that.
+  await wait(2_500);
   const { gate } = await ok(`/runtime/sessions/${sessionId}/recovery`), reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
     body: JSON.stringify({ type: "runtime.session.recovery.resume", operationId: randomUUID(), projectId, sessionId, expectedVersion: gate.version, expectedCauseId: gate.causeId, resumeMessageId: gate.resumeMessageId, evidenceRef: "fixture://grant", reason: "接着做" }) }), said = await reply.json() as { status?: string };
   assert.equal(said.status, "applied", JSON.stringify(said)); await say("还在吗"); const view = await over(id); assert.ok(alive(pid));
