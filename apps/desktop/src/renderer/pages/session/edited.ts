@@ -22,6 +22,8 @@ export interface Watch {
   newest: string;
   /** Turns the service is being asked about: what to take if it says files changed. */
   asked: Map<string, Edited>;
+  /** When the latest Turn seen at work, or new, was first seen. */
+  began?: number;
   /** Every change, not the last alone: the page may have seen none of them. A new list each time one is added. */
   edits: readonly Edited[];
 }
@@ -39,7 +41,10 @@ export function firstWatch(turns: readonly TurnSeen[], steps: readonly StepSeen[
 /** Takes in what the conversation holds now. Answers the Turns that ended with only commands run: what they changed is for the service to say. */
 export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly StepSeen[], now: number): string[] {
   for (const turn of turns) {
-    if (!kept.over.has(turn.id) && !kept.open.has(turn.id) && (turn.running || (turn.startedAt ?? "") > kept.newest)) kept.open.set(turn.id, { since: now, at: null, commandAt: null });
+    if (!kept.over.has(turn.id) && !kept.open.has(turn.id) && (turn.running || (turn.startedAt ?? "") > kept.newest)) {
+      kept.open.set(turn.id, { since: now, at: null, commandAt: null });
+      kept.began = now;
+    }
   }
   for (const step of steps) {
     const open = kept.open.get(step.turnId);

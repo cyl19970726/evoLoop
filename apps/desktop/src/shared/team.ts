@@ -91,6 +91,11 @@ export function sessionsWaitingForYou(decisions: DecisionsForMe | null): Set<str
   for (const item of decisions?.items ?? []) if (item.kind === "decision_request" && item.sessionId) waiting.add(item.sessionId);
   return waiting;
 }
+/** What waits for the person in these sessions, each by its id. */
+export const waitingIn = (decisions: DecisionsForMe | null, sessions: readonly string[]): string[] => [
+  ...(decisions?.sessionQuestions ?? []).filter(question => sessions.includes(question.sessionId)).map(question => question.id),
+  ...(decisions?.items ?? []).flatMap(item => item.kind === "decision_request" && item.sessionId && sessions.includes(item.sessionId) ? [item.id] : []),
+];
 /** The questions of running Turns that have something to answer. */
 export const askedNow = (decisions: DecisionsForMe) => (decisions.sessionQuestions ?? []).filter(question => question.questions.length > 0);
 /** How many things wait for this person: the number beside 今天, and what 今天 draws under 等你. */
