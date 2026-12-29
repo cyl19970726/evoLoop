@@ -41,7 +41,7 @@ export const turn = (more: Record<string, unknown> = {}) => ({ id: "t1", state: 
 export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) =>
   ({ title: "开发甲", segments: [{ sessionKey, handover: null, entries, turns }], older: "end", outgoing: [], session: "idle", ...more });
 
-export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
+export interface Scene { /** With the bars that scroll drawn, as a browser is told not to when nobody looks at it. */ bars?: boolean; chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
   /** Where this computer is; the runner's own place when not said. */ timezoneId?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
   /** The Document handed in: its words, and the pictures attached to that revision. `html`: it is of web format, or these of them are. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean | string[] };
@@ -201,14 +201,16 @@ export function held(t: TestContext) {
   return mine;
 }
 
-let browsing: Promise<any> | null = null;
-after(async () => { if (browsing) await (await browsing).close(); });
+const browsing = new Map<boolean, Promise<any>>();
+after(async () => { for (const one of browsing.values()) await (await one).close(); });
 /** One browser for a file's tests; every opening has a context of its own, so nothing is carried from one to the next. */
-function browser(): Promise<any> {
-  return browsing ??= (async () => {
+function browser(bars: boolean): Promise<any> {
+  const started = browsing.get(bars) ?? (async () => {
     const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
-    return chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    return chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}), ...bars ? { ignoreDefaultArgs: ["--hide-scrollbars"] } : {} });
   })();
+  browsing.set(bars, started);
+  return started;
 }
 
 /** The built pages in a browser, signed in to one project with one agent, on that agent's page. */
@@ -224,7 +226,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   const { closing, problems } = held(t);
   closing.push(() => server.close());
-  const context = await (await browser()).newContext({ viewport: { width: 1280, height: 800 }, ...scene.timezoneId ? { timezoneId: scene.timezoneId } : {} }); closing.push(() => context.close());
+  const context = await (await browser(scene.bars ?? false)).newContext({ viewport: { width: 1280, height: 800 }, ...scene.timezoneId ? { timezoneId: scene.timezoneId } : {} }); closing.push(() => context.close());
   const page = await context.newPage();
   page.on("pageerror", (error: Error) => problems.push(error.message));
   const spaceId = "a".repeat(32);
