@@ -52,6 +52,7 @@ import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
 import { useStill } from "./task/still";
+import { useCountedTo } from "./team/useFlow";
 import { triedOf, useWho } from "./team/useWho";
 
 type Back = { name: string; go: () => void };
@@ -98,7 +99,7 @@ function useNow(): number {
 
 function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
   full: boolean; onFull: (on: boolean) => void }) {
-  const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
+  const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online", countedTo = useCountedTo(now);
   const taskId = live.task.id;
   const members = useResource("team").data?.members ?? [], naming = useWho(members), teamFile = useResource("teamFile").data;
   const stages = useResource("stages").data, goals = useResource("goals").data;
@@ -407,9 +408,9 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
-        <Track steps={full ? spreadSteps : !alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={now} day={day} /></div>
+        <Track steps={full ? spreadSteps : !alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={alone ? countedTo : now} day={day} /></div>
       {awaited && !full && <div className="flex-none px-5 pt-3">
-        <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
+        <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, countedTo)} next={next} dot={placeDot(colourOf(alone!.standing))}
           whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? toChat() : onOpenAgent(memberId)} /></div>}
       {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
@@ -470,7 +471,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         </Tabs>
       </div>
       </div>
-      {full && <Full key={turned} detail={detail} standing={standing} steps={spreadSteps} now={now} day={day} name={name} complaint={complaint}
+      {full && <Full key={turned} detail={detail} standing={standing} steps={spreadSteps} now={alone ? countedTo : now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, steps.find(step => step.state === "now")?.name === "试" ? tried : undefined)}
         people={peopleOf(detail, readRevisions, id => knownName(id, me, members, teamFile))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}

@@ -19,13 +19,22 @@ import { useWho } from "./useWho";
 /** Of those that wait too long, for as many it is read what is being done about them: each is one more thing to ask for. */
 export const asked = 20;
 
+/**
+ * What a wait is counted to. Read some time ago and not since, the open work tells only how things stood then: with no link, or nothing read since, no
+ * wait has grown longer than that. Every page that writes how long something has waited counts to this.
+ */
+export function useCountedTo(clock: number): number {
+  const link = useLink().state, read = useResource("openWork"), fresh = useTrust(read) === "fresh";
+  const readAt = read.readAt ? Date.parse(read.readAt) : 0;
+  return (link === "offline" || link === "stopped" || !fresh) && readAt ? readAt : Math.max(clock, readAt);
+}
+
 function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
   const { read: dayRead, past } = useOfToday("teamDay", clock, ofDay || stops.length > 0);
-  const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
-  // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
-  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
+  const work = workRead.data, team = teamRead.data, map = mapRead.data;
+  const now = useCountedTo(clock), today = zone ? dayOf(now, zone) : "";
   const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
   // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
   // not be read is said to be missing, for what it would have told may be taken up already.
