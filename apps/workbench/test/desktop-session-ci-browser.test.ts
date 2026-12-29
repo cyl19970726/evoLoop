@@ -1182,7 +1182,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await clear("a long branch");
   });
 
-  await t.test("with a long model and a long repository in a small window, 怎么开 keeps its words and the repository gives way to its icon", async t => {
+  await t.test("with a long model and a long repository in a small window, the repository gives way to its icon and 怎么开 keeps a width to be read", async t => {
     const name = "the-shop-front-and-everything-behind-the-counter", wordy = "名字特别长的示例型号 Max 长上下文预览版";
     const stepped = read({ ...offered([{ id: "r", name, defaultBranch: "main" }]).data, models: [
       { model: "m", name: wordy, runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "high" }] });
@@ -1194,7 +1194,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     for (const width of [760, 800]) {
       await page.setViewportSize({ width, height: 560 });
       const [first, second, third, last] = [(await repository.boundingBox())!, (await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
-      assert.ok(await how.getByText("另开一份代码改").evaluate((part: HTMLElement) => part.scrollWidth <= part.clientWidth), `at ${width} the words of 怎么开 are cut`);
+      assert.ok(second.width >= 90, `at ${width} 怎么开 is ${second.width} wide`);
+      if (width === 800) assert.ok(await how.getByText("另开一份代码改").evaluate((part: HTMLElement) => part.scrollWidth <= part.clientWidth), "the words of 怎么开 are cut though there is room");
       assert.ok(first.width <= 48, `at ${width} the repository is ${first.width} wide`);
       assert.ok(first.x + first.width <= second.x + 0.5 && second.x + second.width <= third.x + 0.5 && third.x + third.width <= last.x + 0.5, `at ${width} the buttons lie over one another`);
       assert.ok((await model.getByText(wordy, { exact: true }).boundingBox())!.width >= 30, `at ${width} the name of the model is squeezed out`);

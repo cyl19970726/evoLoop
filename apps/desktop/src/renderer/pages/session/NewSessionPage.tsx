@@ -157,6 +157,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
+        {/* A small window gives way on this row in turn: the repository down to its icon, then the model's name, then 怎么开 down to its least. */}
         <div className="flex min-w-0 items-center gap-2">
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
             // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
@@ -166,13 +167,12 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={pickMode} />}
-          <span className="flex-1" />
           {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" whole wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
             <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
-            className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
+            className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
             {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
           </button>
           {sending && <Spoken what="正在建" />}
@@ -188,7 +188,8 @@ function Pick({ label, shown, children, align = "start", wide, whole, onClose }:
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className={`flex h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "max-w-[min(280px,60%)]" : "min-w-[47px] max-w-[280px] shrink-[100]"}`}>
+        {/* The model's is a grid so that the least it takes counts three letters of the name, not all of it and not none. */}
+        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] shrink-[100] grid-cols-[auto_minmax(3em,auto)_auto_auto]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
@@ -206,8 +207,8 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
   return (
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
-        {/* Only a branch name can be long: it gives way first, but keeps as much as the longest of the other words. */}
-        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${shown.length > 7 ? "min-w-[calc(7em+2.5rem)] shrink-[10000]" : "flex-none"}`}>
+        {/* A branch name can be long, and gives way before anything else; the other words only after everything else. */}
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected${mode === "branch_existing" && branch ? " shrink-[1000000]" : ""}`}>
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
