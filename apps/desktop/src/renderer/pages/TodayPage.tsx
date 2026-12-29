@@ -286,7 +286,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     cards.titles.set(key, task.title);
     // Still waiting but not listed here: a decision about it is, and nothing more is said of it.
     const gone = askedIds.includes(id) ? null : forThePerson(task) ? { place: null, words: "" } : { place: colourOf(task), words: placeOf(task) };
-    return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, now) : "", gone };
+    return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, countedTo) : "", gone };
   };
   const openTask = (key: string, keyboard: boolean) => {
     const id = key.slice("task:".length);
@@ -347,7 +347,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             renderStop={stop => <StopCard stop={stop} chat={stop.member.chat!} slots={releases} onOpenAgent={onOpenAgent} />}
             said={new Map(late.map(item => [item.id, item.answer]))}
             gone={(id, name) => (id.startsWith("stop:") ? releasedSeen(id, name) : answeredSeen(id)).line}
-            now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
+            now={countedTo} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
           {/* Nothing is read while the keychain keeps the client waiting: that is said in the place of how the reading stands. */}

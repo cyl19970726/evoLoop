@@ -20,13 +20,16 @@ import { useWho } from "./useWho";
 export const asked = 20;
 
 /**
- * What a wait is counted to. Read some time ago and not since, the open work tells only how things stood then: with no link, or nothing read since, no
- * wait has grown longer than that. Every page that writes how long something has waited counts to this.
+ * What a wait is counted to. With no link no wait grows past the last time the service was heard from: what stood then is all that is known. With a
+ * link and a reading that could not be taken again, nothing has grown past the reading. Every page that writes how long something has waited counts
+ * to this.
  */
 export function useCountedTo(clock: number): number {
-  const link = useLink().state, read = useResource("openWork"), fresh = useTrust(read) === "fresh";
+  const link = useLink(), read = useResource("openWork"), fresh = useTrust(read) === "fresh";
   const readAt = read.readAt ? Date.parse(read.readAt) : 0;
-  return (link === "offline" || link === "stopped" || !fresh) && readAt ? readAt : Math.max(clock, readAt);
+  // The open work is read again only when something in it changed, so it can be days older than the last word from the service.
+  if (link.state === "offline") return Math.max(readAt, Date.parse(link.heardAt ?? link.since) || 0) || clock;
+  return (link.state === "stopped" || !fresh) && readAt ? readAt : Math.max(clock, readAt);
 }
 
 function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {

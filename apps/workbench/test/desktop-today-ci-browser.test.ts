@@ -282,6 +282,16 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     return found;
   };
 
+  await t.test("today: with no link a question has waited what it had when the service was last heard from", async t => {
+    const { page } = await three(t, 1280);
+    const waited = () => asked(page, 1).getByText(/^等了/).innerText();
+    const heard = await page.evaluate(() => new Date().toISOString()), before = await waited();
+    await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await page.clock.fastForward(96 * 3_600_000);
+    await page.waitForTimeout(200);
+    assert.equal(await waited(), before);
+  });
+
   for (const [name, width] of [["side by side", 1280], ["in one column", 900]] as const) {
     await t.test(`today, ${name}: the first answered, a wait, then over to the second: the second is what is answered`, async t => {
       const { page, sent } = await three(t, width);

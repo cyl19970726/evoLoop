@@ -46,7 +46,7 @@ export const square = 17, squareGap = 6, listRow = 24;
  */
 interface Columns { side: number; goal: number; before: number; tasks: number; after: number; place: number }
 const board: Columns = { side: 20, goal: 268, before: 42, tasks: 296, after: 70, place: 270 };
-const closest: Columns = { side: 12, goal: 176, before: 22, tasks: 164, after: 30, place: 204 };
+const closest: Columns = { side: 10, goal: 170, before: 22, tasks: 160, after: 26, place: 222 };
 const across = ({ side, goal, before, tasks, after, place }: Columns): number => side + goal + before + tasks + after + place + side;
 /** A goal's card with its title on one line, and what a second line adds. The window's height is what limits how large the whole is drawn: nothing here is higher than it has to be. */
 const top = 56, rowGap = 10, leastRow = 88, secondLine = 21, titleFits = 15.5;

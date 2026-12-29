@@ -39,13 +39,15 @@ export function useCarry(session: OwnSession, words: () => string, onOpen: (id: 
 
   const open = async (to: Pick<OwnSessionModel, "model" | "runtime">, effort: string | null, repositoryId: string): Promise<string | null> => {
     const key = carriedKey(session.id, to.runtime);
-    let asked = read(await draftText(spaceId, key));
+    // The version before wrote the numbers under the Session alone, whichever company they were for, and kept them only while unanswered.
+    let asked = read(await draftText(spaceId, key)) ?? read(await draftText(spaceId, `carried:${session.id}`));
     if (asked) {
       const before = await ask("own.find", { spaceId, id: asked.id });
       if (!before.ok) return asked.made ? "没问到带过去的那个还在不在。再按一次。" : "没问到上一次建成了没有。再按一次。";
       const there = before.value;
-      // Over, or gone: nothing to go back into. One that was never built is gone into once, so that why is seen.
-      const spent = there ? there.state === "ended" || there.state === "ending" || there.state === "failed" && !!asked.made : !!asked.made;
+      // Over, gone, or of another company: nothing to go back into. One that was never built is gone into once, so that why is seen. One on its
+      // way to an end is not over yet: it may come back.
+      const spent = there ? there.model.runtime !== to.runtime || there.state === "ended" || there.state === "failed" && !!asked.made : !!asked.made;
       if (there && !spent) { await goInto(key, asked, there); return null; }
       if (spent) asked = null;
     }
