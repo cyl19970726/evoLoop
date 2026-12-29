@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
-import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
+import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndoDone, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
@@ -17,7 +17,7 @@ import { Whereabouts } from "./where.js";
 import type { TurnStarts } from "./runtime.js";
 import { Shadow, type Snapshot } from "./shadow.js";
 import { endOf, startOf, TurnMarks, type TurnRecord } from "./turns.js";
-import { plan, planTurn, RESTORE_MS, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
+import { plan, planTurn, RESTORE_MS, undosIn, UndoJournal, type Plan, type UndoRecord } from "./undo.js";
 
 /** An own Session's working tree and what its branch is compared with. */
 /** `base`: the branch its own is compared with; null for the default one of `origin`. */
@@ -57,7 +57,9 @@ interface Place { worktree: string; dir: string; shadow: Shadow; marks: TurnMark
   /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
   stuck: { since: number; times: number; why: string } | null;
   /** Why it could not be told last time whether something of the agent's still runs. */
-  unclear: string | null }
+  unclear: string | null;
+  /** Why the undos could not be told last time. */
+  untold: string | null }
 interface Look { projectId: string; sessionId: string; place: Place | null; at: number; watcher: FSWatcher | null; timer: NodeJS.Timeout | null; comparing: boolean; again: boolean; last: number; rest: number; seen: string | null; services: string | null;
   /** Services looked at sooner than every SERVICES_MS (a terminal at work): when, and the one timer for all of it. */
   soon: number[]; soonTimer: NodeJS.Timeout | null; checking: boolean }
@@ -275,8 +277,9 @@ export class SceneService implements TurnStarts {
       const now = await view.snapshot();
       this.look(projectId, sessionId, cwd, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
+      const undos = own ? await this.undos(place) : [];
       const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
-      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo };
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo, ...undos.length ? { undos } : {} };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
         const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);
@@ -443,6 +446,11 @@ export class SceneService implements TurnStarts {
     const key = `${projectId} ${sessionId}`; if (this.again.has(key)) return;
     this.again.set(key, setTimeout(() => { this.again.delete(key); this.emit(projectId, sessionId, ["changes"]); }, AGAIN_MS).unref());
   }
+  /** The undos told along with the changes. One that cannot be read is no reason to show no changes. */
+  private async undos(place: Place): Promise<SceneUndoDone[]> {
+    try { const all = undosIn(await place.journal.list(), Date.now()); place.untold = null; return all; }
+    catch (error) { const why = words(error); if (place.untold !== why) this.deps.note(`the undos were not read: ${why}`); place.untold = why; return []; }
+  }
   private async undoState(projectId: string, sessionId: string, own: OwnScene | null, place: Place, shadow: Shadow, turn: TurnRecord | null, now: Snapshot): Promise<{ undo: SceneUndo; plan: Plan | null; undone: Set<string> | null }> {
     const no = (reason: string, last?: UndoRecord, undone = false) => ({ undo: { available: false as const, reason, restore: last ? { undoId: last.operationId, at: last.at, files: last.changes.length } : null }, plan: null,
       undone: last && undone ? new Set(last.changes.map(c => c.path)) : null });
@@ -473,7 +481,7 @@ export class SceneService implements TurnStarts {
     let place = this.places.get(worktree);
     if (!place) {
       const dir = join(this.deps.root, createHash("sha256").update(worktree).digest("hex").slice(0, 32)), shadow = new Shadow(worktree, dir);
-      place = { worktree, dir, shadow, marks: new TurnMarks(shadow, { now: this.deps.now, note: this.deps.note }), journal: new UndoJournal(shadow), stuck: null, unclear: null };
+      place = { worktree, dir, shadow, marks: new TurnMarks(shadow, { now: this.deps.now, note: this.deps.note }), journal: new UndoJournal(shadow), stuck: null, unclear: null, untold: null };
       this.places.set(worktree, place);
     }
     return place;
