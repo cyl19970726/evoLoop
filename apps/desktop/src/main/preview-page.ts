@@ -1,6 +1,6 @@
 /** What a session's preview view does with its page, kept apart from Electron so that it can be tried without one. */
 import type { PreviewState } from "../shared/preview";
-import { typing } from "../shared/preview";
+import { ofFiles, typing } from "../shared/preview";
 
 /** The path to load when `port` is to be shown, or null: what stands there is left. `asked`: the port last asked of this view, null before the first. */
 export function toLoad(asked: number | null, state: Pick<PreviewState, "port" | "path">, port: number): string | null {
@@ -32,9 +32,11 @@ export function watchLoading(contents: { on(event: string, listener: (...args: a
  * A load of a page of this machine begins: said with when it did, which stays the load's time once it is done. A file shown is read as it is being
  * loaded, to be told later from what it has become (pages/scene/Preview.tsx). `loading` is watchLoading's, attached before this.
  */
-export function watchStart(contents: { on(event: string, listener: (...args: any[]) => void): unknown }, loading: () => number, local: (url: string) => unknown,
-  say: (more: Pick<PreviewState, "state" | "loadedAt" | "message" | "external">) => void): void {
+export function watchStart(contents: { on(event: string, listener: (...args: any[]) => void): unknown }, loading: () => number, local: (url: string) => URL | null,
+  say: (more: Pick<PreviewState, "state" | "loadedAt" | "message" | "external" | "going">) => void): void {
   contents.on("did-start-navigation", (details: { isMainFrame: boolean; isSameDocument: boolean; url: string }) => {
-    if (details.isMainFrame && !details.isSameDocument && local(details.url)) say({ state: "loading", loadedAt: loading(), message: null, external: null });
+    const to = details.isMainFrame && !details.isSameDocument ? local(details.url) : null;
+    // Where it stands is left as it was until it gets there: going elsewhere is told by the difference.
+    if (to) say({ state: "loading", loadedAt: loading(), message: null, external: null, going: ofFiles(to) ? to.pathname + to.search : null });
   });
 }

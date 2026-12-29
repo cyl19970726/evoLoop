@@ -47,11 +47,11 @@ test("a load that begins is said at once with the time it keeps when done", () =
   const contents = new EventEmitter(), said: unknown[] = [];
   let now = 1_000;
   const began = watchLoading(contents, () => now);
-  watchStart(contents, began, url => url.startsWith("http://localhost:"), more => said.push(more));
+  watchStart(contents, began, url => url.startsWith("http://localhost:") || url.startsWith("http://page.localhost/") ? new URL(url) : null, more => said.push(more));
   const start = (more: object) => contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: "http://localhost:5173/", ...more });
   now = 2_000;
   start({});
-  assert.deepEqual(said, [{ state: "loading", loadedAt: 2_000, message: null, external: null }]);
+  assert.deepEqual(said, [{ state: "loading", loadedAt: 2_000, message: null, external: null, going: null }]);
   assert.equal(began(), 2_000);
   // A move within the page, a frame's own, and an address outside, which is not followed: nothing is said.
   now = 3_000;
@@ -59,4 +59,7 @@ test("a load that begins is said at once with the time it keeps when done", () =
   start({ isMainFrame: false });
   start({ url: "https://example.com/" });
   assert.equal(said.length, 1);
+  // A page of the files says which one it is on its way to, before the view stands there.
+  start({ url: "http://page.localhost/demo/b.html?x=1" });
+  assert.equal(said.at(-1)?.going, "/demo/b.html?x=1");
 });
