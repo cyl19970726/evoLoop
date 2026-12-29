@@ -189,12 +189,16 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
 
   await t.test("what it changed is not taken back while they write; asked for before, it opens once they are done", async t => {
     const changes = (undo: unknown): any => ({ range: "uncommitted", base: null, branch: "fix/x", files: [{ path: "roster.md", change: "update", added: 1, removed: 1, patch: "@@ -1 +1 @@\n-a\n+b\n", patchTruncated: false }], truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo });
-    const { page, sent } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: changes({ available: false, reason: "它开的帮手还在干" }) } }));
-    await enter(page, title);
-    const box = page.getByRole("group", { name: "撤销本轮前" });
-    // Dimmed, with its reason; it still takes a press, which the test's own click would wait for in vain.
-    await page.getByRole("button", { name: "撤销本轮" }).click({ force: true });
-    await page.getByRole("status").filter({ hasText: "它开的帮手还在干" }).waitFor({ timeout: 5_000 });
+    const wished = async () => {
+      const opened = await open(t, dist, given(helped(), over(), { sceneReads: { changes: changes({ available: false, reason: "它开的帮手还在干" }) } })), { page } = opened;
+      await enter(page, title);
+      // Dimmed, with its reason; it still takes a press, which the test's own click would wait for in vain.
+      await page.getByRole("button", { name: "撤销本轮" }).click({ force: true });
+      await page.getByRole("status").filter({ hasText: "它开的帮手还在干" }).waitFor({ timeout: 5_000 });
+      return { ...opened, box: page.getByRole("group", { name: "撤销本轮前" }) };
+    };
+    const offers = (page: any) => page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, changes({ available: true, turnId: "t1", files: 1, paths: ["roster.md"], kept: [] }));
+    const { page, sent, box } = await wished();
     assert.equal(await box.count(), 0);
     await shot(page, "helpers-no-undo");
     const reads = async () => (await sent("scene.read")).filter(item => item.read.name === "changes").length, before = await reads();
@@ -202,15 +206,22 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await holdClock(page);
     await pass(page, 25_000);
     assert.equal(await reads(), before);
-    // They are done: it is read at once, with no time gone by, and until the service has settled once more a little later.
+    // They are done, but the service has not settled yet: it is asked once more a little later.
     await push(page, "resource:ownSessions", lists(mine()));
     await page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "changes").length > n, before, { timeout: 5_000 });
     assert.equal(await box.count(), 0);
-    await page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, changes({ available: true, turnId: "t1", files: 1, paths: ["roster.md"], kept: [] }));
+    await offers(page);
     await pass(page, 1_600);
     await box.getByText("roster.md").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByText("它开的帮手还在干").count(), 0);
     assert.equal((await sent("scene.undo")).length, 0, "only the press in the box takes anything back");
+
+    // Settled by the time the list says so: it opens at once, with no time gone by.
+    const settled = await wished();
+    await holdClock(settled.page);
+    await offers(settled.page);
+    await push(settled.page, "resource:ownSessions", lists(mine()));
+    await settled.box.getByText("roster.md").waitFor({ timeout: 5_000 });
   });
 
   await t.test("what was taken back is put back only once they are done", async t => {

@@ -174,7 +174,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
   // Done is said once the service has said that nothing waits, and at once: that the Session itself is idle can be heard a moment later.
-  const rests = !helped && !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
+  const rests = !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   const built = builder.current(segments, memo, marks?.length ? [...receipts, ...marks] : receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests,
