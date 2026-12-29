@@ -8,7 +8,8 @@ import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
-import { checkOf, innerCommand } from "./checks.js";
+import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
+import { checkOf, innerCommand, type CheckIn } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
@@ -49,6 +50,9 @@ export interface SceneDeps {
   note(words: string): void;
 }
 export type SceneChanged = { projectId: string; sessionId: string; what: Array<"changes" | "files" | "processes"> };
+/** Where a line began, null when that is not known, and whether `set -e` holds there. */
+interface RanIn { cwd: string | null; errexit: boolean }
+const NOT_TOLD: RanIn = { cwd: null, errexit: true };
 interface Place { worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
   /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
   stuck: { since: number; times: number; why: string } | null;
@@ -127,7 +131,7 @@ export class SceneService implements TurnStarts {
     const place = this.ownPlace(projectId, sessionId);
     if (!running) this.doings(projectId, sessionId)?.endOf(turnId, Date.now());
     if (!place) return;
-    if (!running) for (const [id, open] of this.checksOpen) if (open.sessionId === sessionId && open.turnId === turnId) { this.checksOpen.delete(id); if (!open.passedBy) this.keepCheck(projectId, sessionId, open.command, null); }
+    if (!running) for (const [id, open] of this.checksOpen) if (open.sessionId === sessionId && open.turnId === turnId) { this.checksOpen.delete(id); if (!open.passedBy) this.keepCheck(projectId, sessionId, open.command, null, open.ran); }
     if (running) place.marks.seen(turnId); else void place.marks.ended(turnId).then(() => this.emit(projectId, sessionId, ["changes", "files"]));
   }
   /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
@@ -168,29 +172,36 @@ export class SceneService implements TurnStarts {
    * The checks that run, by their item, in the order they began: Codex does not tell the end of one that ran as its Turn was stopped. `passedBy`: one that
    * began later has ended. That is the latest then: `npm run build && npm run preview`, left running, says nothing of the `npm test` after it.
    */
-  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; passedBy: boolean }>();
-  onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string): void {
-    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, passedBy: false });
+  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; ran: RanIn; passedBy: boolean }>();
+  onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string, ran: RanIn = NOT_TOLD): void {
+    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, ran, passedBy: false });
   }
   onCommandEnded(projectId: string, sessionId: string, itemId: string): void { this.checksOpen.delete(`${sessionId}:${itemId}`); this.emit(projectId, sessionId, ["processes"]); }
   /**
    * A command of any Session ended. One whose end nobody saw, or that a signal stopped, says nothing over a check that began later and has ended; one that
    * ran to its end is the latest check, also where its code does not tell how it came out.
    */
-  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = ""): void {
+  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = "", ran: RanIn = NOT_TOLD): void {
     const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode)?.passed == null;
-    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode))
+    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
-  /** A check is kept with the working tree it ran on. */
-  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null): boolean {
-    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0);
+  /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn): boolean {
+    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit), passed = exitCode === null ? null : check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
-      const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
-      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: exitCode === null ? null : check.passed }));
+      const { tree } = await place.shadow.look(view => view.snapshot()), last = await this.checkRecord(place);
+      const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
+      const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
+      const keys = async (all: CheckIn[], passed = false) => (await Promise.all(all.map(one => placed({ ...one, name: redact(one.name) }, cwd, passed, real)))).filter(here);
+      const ran = await keys(check.ran, passed === true), others = await keys(check.others);
+      if (!ran.length && !others.length) return;
+      const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed, ran, others });
+      const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
     return true;
   }
@@ -218,11 +229,21 @@ export class SceneService implements TurnStarts {
   async latestCheck(projectId: string, sessionId: string): Promise<SceneCheck | null> {
     const place = this.ownPlace(projectId, sessionId);
     if (!place || !this.deps.canWrite()) return null;
+    const kept = await this.checkRecord(place);
+    if (!kept) return null;
+    const now = await place.shadow.look(view => view.snapshot());
+    return { command: kept.command, passed: kept.passed, staleSinceChange: now.tree !== kept.tree };
+  }
+  /** Null where there is none, or one that cannot be read. Throws where it cannot be got at: it may tell of one that did not pass. */
+  private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
     const ref = (await place.shadow.refs("refs/check")).at(0);
     if (!ref) return null;
-    const { tree, ...saved } = JSON.parse((await place.shadow.run(["log", "-1", "--format=%B", ref.commit])).text) as { tree: string; command: string; passed: boolean | null };
-    const now = await place.shadow.look(view => view.snapshot());
-    return { ...saved, staleSinceChange: now.tree !== tree };
+    const { text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit]);
+    try {
+      const kept = JSON.parse(text) as { tree: string; command: string; passed: boolean | null; open?: OpenCheck[] }, { command, passed } = kept;
+      // An earlier version kept only the latest, and not where it ran.
+      return { ...kept, open: kept.open ?? (passed === true ? [] : [{ command, passed, ran: command.split(" && ").map(name => ({ name, dir: "", whole: false })) }]) };
+    } catch { return null; }
   }
   /** What listens on a port from inside the Session's working directory. Throws where that cannot be found out. */
   async services(projectId: string, sessionId: string): Promise<SceneServiceEntry[]> {

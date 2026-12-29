@@ -210,7 +210,7 @@ function turn(message) {
     ran("left", "npm run watch", "Command running in background with ID: 3", false, plain("", { backgroundTaskId: "3" })); notice("left", "stopped", 'Background command "x" was stopped');
     // Over before it is said to be in the background; and the program writes a line of its own to the file.
     writeFileSync(`${process.cwd()}/early.output`, "one\ntwo\n[exited with code 0]\n");
-    assistant([{ type: "tool_use", id: "early", name: "Bash", input: { command: "npm run quick" } }]); notice("early", "completed", 'Background command "x" completed (exit code 0)', `${process.cwd()}/early.output`);
+    assistant([{ type: "tool_use", id: "early", name: "Bash", input: { command: "cd web && npm run quick" } }]); notice("early", "completed", 'Background command "x" completed (exit code 0)', `${process.cwd()}/early.output`);
     said("early", "one", false, plain("one", { backgroundTaskId: "4", timedOutAfterMs: 1000 }));
     ran("tested", "npm run all", "one\nCommand did not complete within its 120s timeout and was moved to the background", false, plain("one", { backgroundTaskId: "2", timedOutAfterMs: 120000 }));
     writeFileSync(`${process.cwd()}/tested.output`, "one\nAPI_KEY=abc two\n");

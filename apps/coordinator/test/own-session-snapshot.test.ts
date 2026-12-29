@@ -53,7 +53,7 @@ test("a Session that writes in a repository is told how to run and stop a servic
   state.tried = []; await snapshot.refresh();
   assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己用 curl 请求一次地址，拿到页面了再说开好了", "不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己用 curl 请求一次地址，拿到页面了再说开好了", "不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜", "不要跟别的命令接在一条里，后面也不要接 `| tail`", "几样检查之间用 `&&` 接着跑可以"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
 });
 
 test("every own Session is told to ask with the tool that asks; one that is not only looking, to run the command it was given", async () => {
