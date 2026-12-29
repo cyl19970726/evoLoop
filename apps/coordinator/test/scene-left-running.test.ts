@@ -184,8 +184,8 @@ test("while a helper is at work there is no undo and no taking back; nor while a
   const during = await seen(); assert.equal(during.undo, "它开的帮手还在干");
   const ask = () => ({ operationId: randomUUID(), turnId, expectedTree: during.tree }), refused = await w.post("undo", ask());
   assert.deepEqual([refused.status, refused.body.code, refused.body.message], [409, "UNDO_UNAVAILABLE", "它开的帮手还在干"]); assert.equal(readFileSync(join(w.wt, "made.txt"), "utf8"), "one\n");
-  // They have stopped, and what one of them began runs on.
-  helpers.atWork = false; const from = Date.now() - 100, pid = loose(t, "exec sleep 60", w.wt); helpers.ran = [[from, null]]; await wait(200);
+  // They have stopped, and what one of them began runs on. It began in none of the Session's own steps: when is known to the second only.
+  await wait(2_100); helpers.atWork = false; const from = Date.now() - 100, pid = loose(t, "exec sleep 60", w.wt); helpers.ran = [[from, null]]; await wait(200);
   assert.match((await seen()).undo!, /^它开的命令还在跑：sleep（进程 \d+）。/);
   // One that was only just begun when its helper was stopped may not show yet.
   process.kill(pid, "SIGKILL"); await wait(200); helpers.ran = [[from, Date.now() + 1_500]]; assert.match((await seen()).undo!, /^没看清它开的命令停没停/); await wait(1_600);
