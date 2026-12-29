@@ -4,6 +4,7 @@
  */
 import { useMemo, useRef } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { FileReadResult } from "@evoloop/contracts/session-media";
 import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
 import { useDraft, useResource, useSceneRead, useSpace } from "../../data/hooks";
@@ -71,6 +72,10 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
     };
     return {
       useRead: (name, input) => useReading(sessionId, name, input),
+      fileNow: async path => {
+        const reply = await ask("scene.read", { spaceId, sessionId, read: { name: "file", path } });
+        return reply.ok ? reply.value as FileReadResult : null;
+      },
       command: async (turnId, nativeItemId) => {
         if (!sessionKey) return { message: missing };
         const reply = await ask("chat.entry", { spaceId, sessionKey, turnId, nativeItemId });

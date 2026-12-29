@@ -103,3 +103,6 @@ async function partsOfFile(path: string): Promise<string | Parts | null> {
     } finally { await file.close(); }
   } catch { return null; }
 }
+
+/** Whether what comes after this call may begin in another directory: a `cd` holds on, and Claude has tools that change the working tree. */
+export const mayMove = (tool: unknown, line = ""): boolean => /\b(?:cd|pushd|popd|chdir)\b/.test(line) || /Worktree$/.test(String(tool));

@@ -1,7 +1,7 @@
 /** One resident agent (canvas boards Agent, AgentWide, States): the conversation fills the page; its right half is opened from the head. */
 import { useCallback, useState } from "react";
 import { fitted, writePointed, type Pointed } from "../../shared/pointed";
-import type { TeamMember } from "../../shared/team";
+import { waitingIn, type TeamMember } from "../../shared/team";
 import { ask, useLink, useResource, useSpace } from "../data/hooks";
 import { LineIcon } from "../shell/icons";
 import { PageHead } from "../shell/PageHead";
@@ -24,7 +24,8 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const session = panel && member.chat ? member.sessionId : null;
   const open = !!session && right.open;
   // Narrowed, the two sides are one row of tabs.
-  const sides = useSides(!!session, member.chat ? member.state === "working" : null, open && right.wide), { narrow, front } = sides;
+  const asked = waitingIn(useResource("decisions").data, member.sessionIds);
+  const sides = useSides(!!session, member.chat ? member.state === "working" : null, asked, open && right.wide), { narrow, front } = sides;
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);

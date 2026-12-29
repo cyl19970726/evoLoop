@@ -118,9 +118,12 @@ test("a command shows as it runs, under the identity the history keeps", async (
     // For the checks, which are told by the whole line: in this process only, and not under a thread, which would put them down to the Codex connection.
     assert.deepEqual(t.events.map(({ method, projectId, sessionId, threadId, turnId, params }) => ({ method, projectId, sessionId, threadId, turnId, item: (params as { item: Record<string, unknown> }).item })).slice(0, 2), [{
       method: "item/started", projectId: t.binding.projectId, sessionId: t.binding.sessionId, threadId: undefined, turnId: t.turn.id,
-      item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd } }, {
+      item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", errexit: false, cwd: t.binding.cwd } }, {
       method: "item/completed", projectId: t.binding.projectId, sessionId: t.binding.sessionId, threadId: undefined, turnId: t.turn.id,
-      item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd, exitCode: 0, status: "completed" } }]);
+      item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", errexit: false, cwd: t.binding.cwd, exitCode: 0, status: "completed" } }]);
+    // The one that goes elsewhere still begins in the Session's directory; where those after it do is not known.
+    const began = t.events.map(event => (event.params as { item: { id: string; cwd?: string } }).item), from = began.findIndex(({ id }) => id === "early");
+    assert.ok(from > 0); assert.deepEqual(began.filter(({ cwd }, i) => cwd !== (i < from || began[i]!.id !== "tested" ? t.binding.cwd : undefined)), []); assert.deepEqual(began.filter(({ id }) => id === "tested").map(({ cwd }) => cwd), [undefined, undefined]);
     assert.deepEqual(t.events.filter(({ method }) => method === "item/completed").map(event => { const { item } = event.params as { item: { id: string; exitCode: number | null } }; return `${item.id} ${item.exitCode}`; }), ["passed 0", "broke 2", "silent 7",
       "nothing null", "refused null", "denied null", "hooked null", "aborted null", "stopped null", "picture 0", "long 0", "huge 0", "lost 0",
       "short-of-it 1", "more-of-it 1", "chinese-middle 1", "half-quoted 1", "half-key 1", "with-ticks 1", "one-line 1", "chinese 1", "ahead 0", "behind 0", "slow 0", "left null", "early 0", "tested 4"], "one that goes on in the background is not over");

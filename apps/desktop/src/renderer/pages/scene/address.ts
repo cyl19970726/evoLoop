@@ -7,6 +7,12 @@ export function fileShown(path: string): string {
   try { return decodeURIComponent(bare); } catch { return bare; }
 }
 
+/** The file the server of files gives for a page's path: a directory's is its index.html. */
+export function fileAt(path: string): string {
+  const shown = fileShown(path);
+  return !shown || shown.endsWith("/") ? `${shown}index.html` : shown;
+}
+
 /** What is typed into the preview's address bar: a path of the server that is shown, or another port of the service's machine. */
 export function readAddress(value: string, port: number): { port: number; path: string } | null {
   const text = value.trim().replace(/^https?:\/\//i, "");

@@ -1114,6 +1114,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByText("想多深").count(), 0);
     assert.equal(await page.getByRole("menuitemradio").count(), 0);
     await page.keyboard.press("Escape");
+    // The menu hands the focus back to its button a moment after it has shut: Enter pressed before that lands on the button and opens it again.
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("模型："));
     await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     assert.equal("effort" in (await sent("own.create"))[0].create, false);
