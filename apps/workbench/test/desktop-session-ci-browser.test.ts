@@ -1206,6 +1206,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).map(part => part.textContent);
       });
       assert.deepEqual(spilled, [], `at ${width} out of the button of the model`);
+      assert.ok(await model.getByText("Claude Code", { exact: true }).evaluate((mark: HTMLElement) => mark.scrollHeight <= mark.clientHeight), `at ${width} the company's name is broken in two`);
     }
     // Where there is room the repository says its name again.
     await page.setViewportSize({ width: 1280, height: 640 });

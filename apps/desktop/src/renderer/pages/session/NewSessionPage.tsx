@@ -189,7 +189,7 @@ function Pick({ label, shown, children, align = "start", wide, whole, onClose }:
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {/* The model's is a grid so that the least it takes counts three letters of the name, not all of it and not none. */}
-        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] shrink-[100] grid-cols-[auto_minmax(3em,auto)_auto_auto]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
+        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] shrink-[100] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
