@@ -292,6 +292,18 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     assert.equal(await waited(), before);
   });
 
+  await t.test("today: with a link, a reading of the open work that could not be taken again does not cut a question's wait short", async t => {
+    const { page } = await three(t, 1280);
+    const waited = () => asked(page, 1).getByText(/^等了/).innerText();
+    await page.clock.fastForward(3 * 3_600_000);
+    await page.waitForTimeout(200);
+    const before = await waited();
+    assert.doesNotMatch(before, /不到/);
+    await push(page, "resource:openWork", { data: { tasks: [], more: false }, readAt: at(-10_000), freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } });
+    await page.waitForTimeout(200);
+    assert.equal(await waited(), before);
+  });
+
   for (const [name, width] of [["side by side", 1280], ["in one column", 900]] as const) {
     await t.test(`today, ${name}: the first answered, a wait, then over to the second: the second is what is answered`, async t => {
       const { page, sent } = await three(t, width);

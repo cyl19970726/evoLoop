@@ -52,7 +52,7 @@ import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
 import { useStill } from "./task/still";
-import { useCountedTo } from "./team/useFlow";
+import { useHeldAt } from "./team/useFlow";
 import { triedOf, useWho } from "./team/useWho";
 
 type Back = { name: string; go: () => void };
@@ -99,7 +99,7 @@ function useNow(): number {
 
 function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull }: { detail: TaskDetail; back: Back; age: ReactNode; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string, spread?: boolean) => void;
   full: boolean; onFull: (on: boolean) => void }) {
-  const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online", countedTo = useCountedTo(now);
+  const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online", countedTo = useHeldAt(now);
   const taskId = live.task.id;
   const members = useResource("team").data?.members ?? [], naming = useWho(members), teamFile = useResource("teamFile").data;
   const stages = useResource("stages").data, goals = useResource("goals").data;

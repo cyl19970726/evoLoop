@@ -21,8 +21,8 @@ export const asked = 20;
 
 /**
  * What a wait is counted to. With no link no wait grows past the last time the service was heard from: what stood then is all that is known. With a
- * link and a reading that could not be taken again, nothing has grown past the reading. Every page that writes how long something has waited counts
- * to this.
+ * link and a reading that could not be taken again, nothing has grown past the reading. The team's pages count to this; a page
+ * that writes other waits beside the open work's goes by `useHeldAt`.
  */
 export function useCountedTo(clock: number): number {
   const link = useLink(), read = useResource("openWork"), fresh = useTrust(read) === "fresh";
@@ -30,6 +30,15 @@ export function useCountedTo(clock: number): number {
   // The open work is read again only when something in it changed, so it can be days older than the last word from the service.
   if (link.state === "offline") return Math.max(readAt, Date.parse(link.heardAt ?? link.since) || 0) || clock;
   return (link.state === "stopped" || !fresh) && readAt ? readAt : Math.max(clock, readAt);
+}
+
+/**
+ * What a page that goes by the clock counts its waits to: the clock, and with no link the last time the service was heard from. It writes waits
+ * that are not told by the open work as well, a question's among them, so an old reading of that must not stop them.
+ */
+export function useHeldAt(clock: number): number {
+  const counted = useCountedTo(clock);
+  return useLink().state === "offline" ? counted : clock;
 }
 
 function useStanding(clock: number, /** The Turns of the day are wanted though nobody is stopped. */ ofDay: boolean) {

@@ -34,7 +34,7 @@ import { newest } from "./task/model";
 import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList, type Stuck } from "./today/Stopped";
-import { useCountedTo, useStoppedTasks } from "./team/useFlow";
+import { useHeldAt, useStoppedTasks } from "./team/useFlow";
 import { stoppedByYou, useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
@@ -71,7 +71,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap"), map = useStands(mapRead.data);
   const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
   // With no zone heard of, no day is called today.
-  const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null, countedTo = useCountedTo(now);
+  const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null, countedTo = useHeldAt(now);
   const isToday = (at: string) => !!zone && dayOf(at, zone) === today;
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
