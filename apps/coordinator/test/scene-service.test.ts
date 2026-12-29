@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { RuntimeNotSentError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
 import { CodexAppServerAdapter } from "@evoloop/adapter-codex-app-server";
 import { followRuntimes } from "../src/scene/compose.js";
+import { Doings } from "../src/scene/doings.js";
 import { withTurnCopies } from "../src/scene/runtime.js";
 import type { SceneChanged } from "../src/scene/service.js";
 import { lines } from "./scene-fixture.js";
@@ -156,6 +158,35 @@ test("an undo can still be taken back after Turns that changed no file, until a 
   assert.equal((await w.post(`undo/${done.undoId}/restore`, { operationId: randomUUID(), expectedTree: now.tree })).status, 200);
   assert.deepEqual([w.read("a.txt"), w.read("new.txt")], ["agent\n", "agent\n"]);
   const back = (await look()).undo; assert.equal(!back.available && back.restore, null, "it was taken back: that is over");
+});
+test("a command of an earlier Turn that ends in this one takes nothing from what this one did", async t => {
+  const w = await world(t, { "a.txt": "base\n", "b.txt": "base\n", "c.txt": "base\n" }), look = async () => (await w.get<SceneChanges>("changes")).body, pause = () => new Promise(done => setTimeout(done, 350));
+  const first = await w.turn(async id => { w.report(id, "server", "tool", "running"); await pause(); }, "startConversationTurn", randomUUID(), true);
+  // It changes two files, one by itself and one in a command, and starts the server anew: the old one ends now, under the number of its own Turn.
+  const second = await w.turn(async id => {
+    w.put("a.txt", "agent\n"); w.patched(id, ["a.txt"]); await w.command(id, () => w.put("b.txt", "agent\n")); await pause(); w.put("c.txt", "whose\n"); await pause();
+    w.report(first, "server", "tool", "completed", 60_000); w.report(first, "late", "message", "completed"); w.patched(first, ["c.txt"]); w.report(id, "server-2", "tool", "running"); await pause();
+  }, "startConversationTurn", randomUUID(), true);
+  await new Promise(done => setTimeout(done, 2_100));
+  const { undo, tree } = await look(); assert.deepEqual(undo.available && [undo.turnId, undo.paths, undo.kept], [second, ["a.txt", "b.txt"], [{ path: "c.txt", why: "mixed" }]], "while the old one alone ran, nothing is this Turn's");
+  const { status } = await w.post("undo", { operationId: randomUUID(), turnId: second, expectedTree: tree }); assert.deepEqual([status, w.read("a.txt"), w.read("b.txt"), w.read("c.txt")], [200, "base\n", "base\n", "whose\n"]);
+});
+test("each Turn is told by itself: what comes late from an earlier one is over at once, and what it did stays its own", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "evoloop-doings-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const one = new Doings(dir), say = (turnId: string, id: string, running: boolean, at: number, durationMs: number | null = null) => one.step({ id, turnId, kind: "tool", running, durationMs, at }), now = Date.now();
+  writeFileSync(join(dir, "a.txt"), "a\n"); one.files("first", ["a.txt"], now + 1_000);
+  say("first", "server", true, now); say("second", "edit", true, now + 100); say("first", "late", true, now + 60_000);
+  assert.ok(one.within(now + 60_000, now + 60_000) && !one.within(now + 70_000, now + 70_000 + 1), "a late one is not at work for good");
+  assert.deepEqual([one.settling(now + 61_000), one.settling(now + 63_000)], [true, false]);
+  say("second", "edit", false, now + 80_000); assert.ok(one.within(now + 79_000, now + 79_500), "the one of this Turn went on until its own end");
+  assert.deepEqual(await one.unsure("first", ["a.txt"], now - 1_000, now + 80_000), [], "the Turn before is still known");
+  assert.deepEqual(await one.unsure("none", ["a.txt"], now - 1_000, now + 80_000), ["a.txt"]);
+  // The Turn is over: neither what comes late of it nor of the one before stays open.
+  one.endOf("second", now + 81_000);
+  for (const [turnId, at] of [["second", now + 100_000], ["first", now + 200_000]] as const) {
+    say(turnId, `${turnId} after`, true, at); assert.ok(one.within(at, at) && !one.within(at + 10_000, at + 10_001), turnId); assert.deepEqual([one.settling(at + 1_000), one.settling(at + 3_000)], [true, false], turnId);
+  }
+  say("third", "edit", true, now + 300_000); assert.deepEqual(await one.unsure("first", ["a.txt"], now - 1_000, now + 300_000), ["a.txt"], "two Turns later its files are let go");
 });
 test("an undo holds the admission for a Turn's start from the first look to the last file", async t => {
   const w = await world(t); let during: unknown = "not asked", checked = false;
