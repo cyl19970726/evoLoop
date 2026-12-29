@@ -157,7 +157,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
-        {/* A small window gives way on this row in turn: the repository down to its icon, then the model's name, then 怎么开 down to its least. */}
+        {/* A small window gives way on this row in turn: the repository down to its icon, then 怎么开 down to its least, and only then the model's name. */}
         <div className="flex min-w-0 items-center gap-2">
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
             // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
@@ -184,12 +184,12 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
 
 const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
 
-function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it first, and what it says is never cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
+function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it, and what it says is never cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {/* The model's is a grid so that the least it takes counts three letters of the name, not all of it and not none. */}
-        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] shrink-[100] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
+        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
@@ -208,7 +208,7 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
         {/* A branch name can be long, and gives way before anything else; the other words only after everything else. */}
-        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected${mode === "branch_existing" && branch ? " shrink-[1000000]" : ""}`}>
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[1000000]" : "shrink-[100]"}`}>
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>

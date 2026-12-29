@@ -1170,7 +1170,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         const card = (await page.getByRole("textbox", { name: "第一句话" }).locator("..").boundingBox())!;
         assert.ok(after.x + after.width <= card.x + card.width - 8, `${said} at ${width} 发送 is pushed out of the box`);
         assert.ok(before.x + before.width <= own.x + 0.5 && own.x + own.width <= after.x + 0.5, `${said} at ${width} the buttons lie over one another`);
-        assert.ok((await model.getByText("示例模型", { exact: true }).boundingBox())!.width >= 30, `${said} at ${width} the name of the model is squeezed out`);
+        assert.ok(await model.getByText("示例模型", { exact: true }).evaluate((part: HTMLElement) => part.scrollWidth <= part.clientWidth), `${said} at ${width} the name of the model is cut`);
       }
     };
     await model.waitFor({ timeout: 5_000 });
@@ -1195,7 +1195,6 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await page.setViewportSize({ width, height: 560 });
       const [first, second, third, last] = [(await repository.boundingBox())!, (await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
       assert.ok(second.width >= 90, `at ${width} 怎么开 is ${second.width} wide`);
-      if (width === 800) assert.ok(await how.getByText("另开一份代码改").evaluate((part: HTMLElement) => part.scrollWidth <= part.clientWidth), "the words of 怎么开 are cut though there is room");
       assert.ok(first.width <= 48, `at ${width} the repository is ${first.width} wide`);
       assert.ok(first.x + first.width <= second.x + 0.5 && second.x + second.width <= third.x + 0.5 && third.x + third.width <= last.x + 0.5, `at ${width} the buttons lie over one another`);
       assert.ok((await model.getByText(wordy, { exact: true }).boundingBox())!.width >= 30, `at ${width} the name of the model is squeezed out`);
