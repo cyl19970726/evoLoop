@@ -17,7 +17,7 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), kit = taskKit();
   const task = kit.detail({ task: { id: taskId, title: "把导出改对", state: "in_progress", owner: dev, content: "## 出了什么事\n导出对不上", currentRevisionId: "rev", version: 4 },
-    revision: { id: "rev", content: "## 出了什么事\n导出对不上", acceptance: "1. 选好日期就下载\n2. 表格里有单价\n3. 十秒下完", createdAt: at(1), basisSetId: null },
+    revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "## 出了什么事\n导出对不上", acceptance: "1. 选好日期就下载\n2. 表格里有单价\n3. 十秒下完", createdAt: at(1), basisSetId: null },
     proposal: { consumer: tester, acceptanceMode: "independent", completionBoundary: "used",
       acceptanceItems: [{ how: "选好日期", expect: "就下载" }, { how: "打开表格", expect: "有单价" }, { how: "导一千条", expect: "十秒下完" }] },
     deliveries: [{ ...kit.delivery, createdAt: at(3) }], completion: { boundary: "used", met: false, handedOver: null, pullRequest: 12, liveUse: { plan: null, records: [] } } });
