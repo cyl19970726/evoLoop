@@ -73,6 +73,9 @@ export interface OwnSession {
   firstMessage: { messageId: string; text: string } | null;
   /** `starting` until a Turn was begun for the first words, also when the Session is open by then; not when something keeps those words. */
   activity: ProjectSessionState; waitingYou: boolean;
+  /** A helper its engine opened for it is at work, also when its own Turn is over (`activity` says nothing of them). Left out when none is, and when
+   * that is not known, as after the service was started. `POST …/own-sessions/:id/stop-helpers` stops them. */
+  helpersAtWork?: true;
   /** Absent when there is none. */
   troubles?: SessionTrouble[];
   /** Not committed; null without a worktree. */

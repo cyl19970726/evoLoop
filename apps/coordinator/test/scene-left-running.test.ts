@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { leftRunning, nameOf } from "../src/scene/processes.js";
+import type { SceneChanges } from "@evoloop/contracts/scene";
 import { own, projectId, world } from "./scene-world.js";
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -159,4 +160,33 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   loose(t, "exec sleep 60", cwd); await wait(200);
   assert.deepEqual(await names([]), [], "the owner's, for all that is known"); assert.deepEqual(await names([[from - 9_000, from - 5_000]]), []);
   assert.deepEqual(await names([[from, null]]), ["sleep"]); assert.deepEqual(await names([[from, from + 2_000]]), ["sleep"]);
+  // Whether it was a helper that began it, or whether it may as well have been the Session itself.
+  const whose = async () => (await w.state.scene.leftRunning(projectId, id)).map(one => one.helpers); assert.deepEqual(await whose(), [true]);
+  if (place === "in a worktree") await w.turn(turnId => w.command(turnId, async () => { loose(t, "exec sleep 61", cwd); await wait(100); }), "startConversationTurn", randomUUID(), true);
+  else { w.state.scene.onStep(projectId, talk, { id: "a", turnId: "turn", kind: "tool", running: true, durationMs: null }); loose(t, "exec sleep 61", dir); await wait(200); }
+  w.state.scene.followHelpers(async () => [[from, null]]); assert.equal((await whose()).filter(one => !one).length >= 1, true, "begun while both ran a command: not surely a helper's");
+  w.state.scene.followHelpers(async () => []); assert.ok((await whose()).every(one => !one));
+});
+
+test("while a helper is at work there is no undo and no taking back; nor while a command one left still runs", async t => {
+  const w = await world(t), helpers = { ran: [] as Array<[number, number | null]>, atWork: false }, told: string[][] = [];
+  w.state.scene.followHelpers(async () => helpers.ran, (project, session) => project === projectId && session === own && helpers.atWork);
+  const off = w.state.scene.subscribe(event => { if (event.sessionId === own) told.push(event.what); }); t.after(off);
+  const seen = async () => { const { body } = await w.get<SceneChanges>("changes"); return { tree: body.tree, undo: body.undo.available ? "offered" : body.undo.reason }; };
+  const turnId = await w.turn(() => { writeFileSync(join(w.wt, "made.txt"), "one\n"); });
+  assert.equal((await seen()).undo, "offered");
+  helpers.atWork = true; told.length = 0; w.state.scene.helpersChanged(projectId, own); assert.deepEqual(told, [["changes"]]);
+  const during = await seen(); assert.equal(during.undo, "它开的帮手还在干");
+  const ask = () => ({ operationId: randomUUID(), turnId, expectedTree: during.tree }), refused = await w.post("undo", ask());
+  assert.deepEqual([refused.status, refused.body.code, refused.body.message], [409, "UNDO_UNAVAILABLE", "它开的帮手还在干"]); assert.equal(readFileSync(join(w.wt, "made.txt"), "utf8"), "one\n");
+  // They have stopped, and what one of them began runs on.
+  helpers.atWork = false; const from = Date.now() - 100, pid = loose(t, "exec sleep 60", w.wt); helpers.ran = [[from, null]]; await wait(200);
+  assert.match((await seen()).undo!, /^它开的命令还在跑：sleep（进程 \d+）。/);
+  // One that was only just begun when its helper was stopped may not show yet.
+  process.kill(pid, "SIGKILL"); await wait(200); helpers.ran = [[from, Date.now() + 1_500]]; assert.match((await seen()).undo!, /^没看清它开的命令停没停/); await wait(1_600);
+  const last = await seen(); assert.equal(last.undo, "offered");
+  const undone = await w.post<{ undoId: string; tree: string }>("undo", { ...ask(), expectedTree: last.tree }); assert.equal(undone.status, 200); assert.ok(!existsSync(join(w.wt, "made.txt")));
+  helpers.atWork = true; const back = () => w.post(`undo/${undone.body.undoId}/restore`, { operationId: randomUUID(), expectedTree: undone.body.tree }), not = await back();
+  assert.deepEqual([not.status, not.body.message], [409, "它开的帮手还在干"]); assert.ok(!existsSync(join(w.wt, "made.txt")));
+  helpers.atWork = false; assert.equal((await back()).status, 200); assert.ok(existsSync(join(w.wt, "made.txt")));
 });

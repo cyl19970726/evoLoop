@@ -16,6 +16,7 @@ import { onlyMainAdded } from "../own-sessions/git.js";
 import { PullRequestWork } from "../own-sessions/work.js";
 import type { acceptanceCapabilityProblemsFor } from "../acceptance-relay/capability.js";
 import { openQuestions } from "@evoloop/adapter-postgres/own-session-questions";
+import { repeatSessionState } from "@evoloop/adapter-postgres/project-events";
 import { OwnSessionQuestionService } from "../own-sessions/questions.js";
 import { postAttentionMessage } from "../session-attention/pump.js";
 import { fixedId } from "../task-attention/recheck.js";
@@ -125,10 +126,15 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     hooks: { closeTerminals: (projectId, sessionId, why) => terminalManager.closeSession(projectId, sessionId, why),
       openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
       latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
-      ...(runner ? { stopHelpers: async (projectId: string, sessionId: string) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session); } } : {}),
+      ...(runner ? { stopHelpers: async (projectId: string, sessionId: string, besideTurn?: boolean) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session, besideTurn); },
+        helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
       leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
-  if (runner) scene.followHelpers(async (projectId, sessionId) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return session ? runner.helperCommands(session) : []; });
+  if (runner) {
+    scene.followHelpers(async (projectId, sessionId) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return session ? runner.helperCommands(session) : []; }, (_projectId, sessionId) => runner.helpersAtWork(sessionId));
+    // Of the team's Sessions nobody is told.
+    runner.onHelpers(({ projectId, sessionId }) => { if (ownSessionSnapshot.openerOf(projectId, sessionId) === null) return; ownSessions.helpersChanged(projectId, sessionId); scene.helpersChanged(projectId, sessionId); });
+  }
   // The one place where the next Turn waits for the commands of the one that was stopped, whatever begins it.
   scene.holdStarts({ mine: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) !== null, tree: (projectId, sessionId) => ownSessionSnapshot.hasTree(projectId, sessionId), held: (projectId, sessionId) => ownSessions.heldByCommands(projectId, sessionId),
     told: sessionId => ownSessions.toldOfStopped(sessionId) });
