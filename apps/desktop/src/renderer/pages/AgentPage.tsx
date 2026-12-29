@@ -53,7 +53,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(open, right.wide)}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
-            taskHere={taskHere} above={above} area={chatArea(sides)} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
+            taskHere={taskHere} above={above} area={chatArea(sides)} covered={sides.aside} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
         </OpenFile.Provider></OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={member.lead ? "它现在没有开着的会话" : "它现在没有开着的会话，等统筹给它开一个"} /></>}
       </div>
