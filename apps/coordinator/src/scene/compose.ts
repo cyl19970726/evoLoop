@@ -64,7 +64,8 @@ export function followRuntimes(scene: SceneService, runner: {
       // The owner's own words said into a Turn are not a step of the agent's.
       if (event.kind === "entry" && event.entry.turnId && !(event.entry.kind === "message" && event.entry.role === "input"))
         scene.onStep(event.projectId, event.sessionId, { id: event.entry.id, turnId: event.entry.turnId, kind: event.entry.kind === "tool" ? "tool" : "words",
-          running: event.entry.kind === "tool" && event.entry.state === "running", durationMs: event.entry.kind === "tool" ? event.entry.durationMs : null });
+          running: event.entry.kind === "tool" && event.entry.state === "running", durationMs: event.entry.kind === "tool" ? event.entry.durationMs : null,
+          helpers: event.entry.kind === "tool" && event.entry.nativeKind === "collabAgentToolCall" });
     }),
     runner.onWorkspaceDisconnect(() => scene.runtimeLost()),
     // As the engine said it: the timeline has only the first line of a command, and no path outside the directory the Session was given.

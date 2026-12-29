@@ -416,7 +416,7 @@ export class SceneService implements TurnStarts {
   /**
    * The same list for whoever stops them: after a stop, or before the worktree goes or the Session ends on its content; throws when it cannot be told yet.
    * `owners`: it may as well be the owner's. It hangs on nothing any more and holds terminals (tmux), or began while a terminal of this Session was at work.
-   * `helpers`: a helper began it, and not the Session itself: no step of its own ran then.
+   * `helpers`: a helper began it, and surely not the Session itself: no step of its own ran then that could have.
    */
   async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean; helpers: boolean }>> {
     const { all, settling } = await this.left(projectId, sessionId);
@@ -440,11 +440,11 @@ export class SceneService implements TurnStarts {
    * and an undo, which goes by all that was read of them, would be refused more often. */
   private async left(projectId: string, sessionId: string, over = false): Promise<{ all: Array<LeftRunning & { theirs: boolean; helpers: boolean }>; settling: boolean; there: boolean }> {
     const [{ helped, cut }, kept] = await Promise.all([this.helped(projectId, sessionId), this.living.of(projectId, sessionId)]), spans = this.terminals.get(sessionId) ?? [];
-    /** `step`: by a step of the Session's own. */
-    const look = async (cwd: string, step: (from: number, to: number) => boolean) => (await leftRunning(cwd, { terminalPids, nested: true, known: (pid, since) => !!keptOf(kept, pid, since),
+    /** `step`: by a step of the Session's own. `itself`: by one that may begin a command. */
+    const look = async (cwd: string, step: (from: number, to: number) => boolean, itself: (from: number, to: number) => boolean) => (await leftRunning(cwd, { terminalPids, nested: true, known: (pid, since) => !!keptOf(kept, pid, since),
       startedIn: (from, to) => step(from, to) || helped(from, to) })).map(one => {
       const { pid, since } = one.group[0]!, from = Date.parse(since), to = from + STARTED_WITHIN_MS;
-      return { ...one, theirs: !!keptOf(kept, pid, since)?.owners || spans.some(span => to >= span.from && from <= (span.to ?? Date.now())), helpers: helped(from, to) && !step(from, to) };
+      return { ...one, theirs: !!keptOf(kept, pid, since)?.owners || spans.some(span => to >= span.from && from <= (span.to ?? Date.now())), helpers: helped(from, to) && !itself(from, to) };
     });
     const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
     if (!place) {
@@ -455,12 +455,13 @@ export class SceneService implements TurnStarts {
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest then, all of it counts, and nothing after the start.
       // Nothing of it does when the machine was started since: what it began is gone, and what runs from before this service is the owner's.
       const before = turn && turn.from < this.since && !(turn.from < this.booted) ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = cut || !!doings?.settling(Date.now());
-      return { all: await look(cwd, (from, to) => !!doings?.ever(from, to) || !!before && to >= before.from && from <= before.to), settling, there: true };
+      const cutOff = (from: number, to: number) => !!before && to >= before.from && from <= before.to;
+      return { all: await look(cwd, (from, to) => !!doings?.ever(from, to) || cutOff(from, to), (from, to) => !!doings?.itself(from, to) || cutOff(from, to)), settling, there: true };
     }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
     if (!existsSync(place.worktree)) return { all: [], settling: false, there: false };
     const settling = cut || place.marks.doings.settling(Date.now()), stepAt = over ? () => false : await place.marks.stepAt();
-    return { all: await look(place.worktree, (from, to) => stepAt(from, to) || place.marks.doings.ever(from, to)), settling, there: true };
+    return { all: await look(place.worktree, (from, to) => stepAt(from, to) || place.marks.doings.ever(from, to), (from, to) => place.marks.doings.itself(from, to)), settling, there: true };
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {

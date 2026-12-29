@@ -162,9 +162,13 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   assert.deepEqual(await names([[from, null]]), ["sleep"]); assert.deepEqual(await names([[from, from + 2_000]]), ["sleep"]);
   // Whether it was a helper that began it, or whether it may as well have been the Session itself.
   const whose = async () => (await w.state.scene.leftRunning(projectId, id)).map(one => one.helpers); assert.deepEqual(await whose(), [true]);
+  // While the Session waits for its helpers it begins nothing itself; on record it is a step all the same.
+  const waits = (running: boolean) => w.state.scene.onStep(projectId, id, { id: "wait", turnId: "turn", kind: "tool", running, durationMs: null, helpers: true });
+  waits(true); loose(t, "exec sleep 62", cwd); await wait(200); waits(false); assert.deepEqual(await whose(), [true, true]);
+  const kept = w.state.scene; kept.followHelpers(async () => []); assert.equal((await kept.leftRunning(projectId, id)).length >= 1, true); kept.followHelpers(async () => [[from, null]]);
   if (place === "in a worktree") await w.turn(turnId => w.command(turnId, async () => { loose(t, "exec sleep 61", cwd); await wait(100); }), "startConversationTurn", randomUUID(), true);
   else { w.state.scene.onStep(projectId, talk, { id: "a", turnId: "turn", kind: "tool", running: true, durationMs: null }); loose(t, "exec sleep 61", dir); await wait(200); }
-  w.state.scene.followHelpers(async () => [[from, null]]); assert.equal((await whose()).filter(one => !one).length >= 1, true, "begun while both ran a command: not surely a helper's");
+  w.state.scene.followHelpers(async () => [[from, null]]); assert.ok((await whose()).includes(false), "begun while both ran a command: not surely a helper's");
   w.state.scene.followHelpers(async () => []); assert.ok((await whose()).every(one => !one));
 });
 
