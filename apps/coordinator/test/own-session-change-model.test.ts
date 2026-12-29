@@ -88,7 +88,8 @@ test("the service starts again, or is killed, between the change and the next Tu
 
 test("the engine does not take the new model: the Session stays with the one before, says so, and goes on taking words", async () => {
   await change(SOL, "low"); await words("不收这个型号");
-  const refused = await until("back", view, value => value.modelProblem !== null && value.activity === "idle");
+  // Once it says so its gate is open as well: others would open it too, some time later.
+  const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.activity, "idle");
   assert.deepEqual([refused.model, refused.effort, refused.next, refused.modelRefused], [kimi, "high", null, { model: sol, effort: "low", code: null }]); assert.match(refused.modelProblem, /^没换成，还在用 Kimi：GPT /);
   await say("接着做"); assert.deepEqual((await asked()).slice(-2), [[SOL, "low"], [KIMI, "high"]]);
   assert.equal((await rows("SELECT p.state FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 ORDER BY p.started_at DESC LIMIT 1", [id]))[0]!.state, "completed");
@@ -117,7 +118,7 @@ test("no quota left: another account answers at once, with the words that waited
   await words("还在吗"); await ok(`/seats/${there}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "你呢" });
   // Behind its closed gate the first keeps them at the seat; the other was handed them, and says why they wait.
   await until("both wait", () => rows(`SELECT w.content, w.state, m.state AS there, m.blocked_reason FROM agent_seat_message w LEFT JOIN session_message m ON m.project_id=w.project_id AND m.message_id=w.session_message_id
-    WHERE w.content IN ('还在吗','你呢')`), both => both.length === 2 && both.every(one => one.state === "held" || one.there === "queued" && /^PROVIDER_HELD/.test(one.blocked_reason ?? "")));
+    WHERE w.content IN ('还在吗','你呢')`), both => both.length === 2 && both.every(one => one.content === "还在吗" ? one.state === "held" : one.there === "queued" && /^PROVIDER_HELD/.test(one.blocked_reason ?? "")));
   // With the press itself: others would open it as well, some time later.
   await change(KIMI, "low"); assert.notEqual((await rows("SELECT g.phase FROM session_recovery_gate g JOIN own_session o ON o.project_id=g.project_id AND o.session_id=g.session_id WHERE o.own_session_id=$1", [id]))[0]!.phase, "blocked");
   await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);

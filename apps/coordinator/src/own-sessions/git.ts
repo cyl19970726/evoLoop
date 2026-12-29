@@ -721,7 +721,7 @@ export async function layOut(cwd: string, id: string): Promise<void> {
   const kept = await line(cwd, ["for-each-ref", "--format=%(objectname)", `${CARRIED}/${id}`]);
   if (!kept) return;
   // Not `-m`: to git a file can be changed as soon as it is checked out, its line endings for one, and that would refuse the whole of it.
-  await git(cwd, ["read-tree", "--reset", "-u", "HEAD", kept], { timeoutMs: 600_000 });
+  await git(cwd, ["read-tree", "--reset", "-u", "--no-recurse-submodules", "HEAD", kept], { timeoutMs: 600_000 });
   await git(cwd, ["reset", "--quiet"], { timeoutMs: 120_000 });
   const { inner, notes } = JSON.parse(await line(cwd, ["log", "-1", "--format=%b", kept])) as { inner: string[]; notes: string[] };
   const differ = async () => (await changedBetween(cwd, kept, (await workingState(cwd)).tree)).filter(name => !inner.includes(name));

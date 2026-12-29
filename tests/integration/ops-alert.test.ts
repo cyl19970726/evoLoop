@@ -893,16 +893,19 @@ test("with no pause at all a quota block alerts directly; after it is resumed, a
 
 test("given the model of another account, a quota block opens by itself: it is told only when it is still there minutes later", async t => {
   const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
-  const blocked = async (model: string, minutesAgo: number) => {
+  const blocked = async (model: string, minutesAgo: number, closedMinutesAgo = minutesAgo) => {
     const sessionId = await bareSession(h, h.role, 20), uow = new PostgresUnitOfWork(h.pool); await failedMessage(h, sessionId, "quota_exhausted", 10);
     await uow.transaction(h.projectId, async tx => {
       const session = (await tx.getRuntimeSession(sessionId))!, before = session.executionProfile!.revision;
       await tx.recovery!.adoptExecutionProfile({ ...before, revisionId: randomUUID(), previousRevisionId: before.revisionId, version: before.version + 1, model, provenance: "revised", operationId: randomUUID(),
         reason: "another model", evidenceRef: "fixture://grant", createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() }, session.version, { appliesNextTurn: true });
     });
+    await h.pool.query(`ALTER TABLE session_recovery_gate DISABLE TRIGGER session_gate_stamp_blocked; UPDATE session_recovery_gate SET blocked_since=now()-interval '${closedMinutesAgo} minutes' WHERE session_id='${sessionId}';
+      ALTER TABLE session_recovery_gate ENABLE TRIGGER session_gate_stamp_blocked`);
     return sessionId;
   };
-  await blocked("kimi-code/k", 1); const [late, same] = [await blocked("kimi-code/k", 4), await blocked("gpt-6-luna", 1)];
+  // The last one was given it while its Turn ran, and that one has failed only now.
+  await blocked("kimi-code/k", 1); await blocked("kimi-code/k", 8, 0); const [late, same] = [await blocked("kimi-code/k", 4), await blocked("gpt-6-luna", 1)];
   await h.pump().tick();
   assert.deepEqual(h.received.map(m => [m.kind, m.event, m.facts.sessionId]).sort(), [late, same].map(id => ["session_quota_block", "opened", id]).sort());
 });
