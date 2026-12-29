@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
+import { commandPreview } from "@evoloop/adapter-codex-app-server";
 import { terminalOpenRequest } from "@evoloop/contracts/terminal";
 import { commandsOf } from "../src/scene/compose.js";
 
@@ -16,6 +17,12 @@ test("a command whose preview leaves a text out is listed as it was written, and
   assert.deepEqual(listed, ["cat > cat.css <<'EOF'\tbody { color: red }\tEOF", "cat > cat.css <<'EOF'\tbody { color: blue }\tEOF", "npm test"]);
   assert.deepEqual(listed.map(again), [false, false, true]);
   assert.ok(listed.every(text => !text.includes("\n")), "the client makes one line of it, and what was picked of its output would no longer be known as this command's");
+});
+
+test("only a command that is told whole can be run again", () => {
+  const listed = commandsOf({ entries: ["npm test", "rm -rf dist\nnpm run build", "cat /example/private/notes.md", `rm -rf ${"a".repeat(200)}`].map((line, n) => command(String(n), commandPreview(`/bin/zsh -lc '${line}'`))) }).map(item => item.command);
+  assert.deepEqual(listed.slice(0, 3), ["npm test", "rm -rf dist\tnpm run build", "cat notes.md\t…"]);
+  assert.deepEqual(listed.map(again), [true, false, false, false]);
 });
 
 test("a command of which it is not known how it came out, or that was ended from outside, is listed and said to be one", () => {

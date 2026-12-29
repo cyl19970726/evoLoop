@@ -13,7 +13,7 @@ export interface WhereDeps {
   note(words: string): void;
 }
 /** One Turn: the working tree a file it changed was last in, its commands counted once each, and how many ran in which working tree. */
-interface Turn { id: string; files: string | null; commands: Set<string>; trees: Map<string, { count: number; last: number }>; known: Set<string> }
+interface Turn { id: string; files: string | null; commands: Set<string>; /** How many reports of changed files there were as each command began. */ begun: Map<string, number>; reports: number; trees: Map<string, { count: number; last: number }>; known: Set<string> }
 
 const there = (path: string) => lstat(path).then(() => true, () => false);
 /** The nearest directory from here up that holds a `.git`, as the system writes it: a working tree, or another repository inside one. */
@@ -39,7 +39,7 @@ const pathOf = (path: string, cwd: string): string | null => {
 /**
  * Which working tree a Session that is not the owner's own is at work in. The directory it was given is one thing; for a task it often makes another
  * working tree and changes the files there. Told from what its engine reports, one Turn after another, by the first of these that answers:
- *   1 the files it changed with its own tool in this Turn: the latest that lies in a working tree; one that lies elsewhere is passed over;
+ *   1 the files it changed in this Turn, with its own tool or a patch in a command: the latest that lies in a working tree; one that lies elsewhere is passed over;
  *   2 the directories its commands were given in this Turn, except the Session's own: the working tree with the most, of two alike the later;
  *   3 what it was before this Turn; the Session's own directory while nothing was ever told.
  * Only a working tree that the Session's own repository lists and that is still there. One small file for each Session keeps it over a restart.
@@ -52,18 +52,21 @@ export class Whereabouts {
 
   begun(projectId: string, sessionId: string, turnId: string): void {
     const key = `${projectId}.${sessionId}`;
-    if (this.turns.get(key)?.id !== turnId) this.turns.set(key, { id: turnId, files: null, commands: new Set(), trees: new Map(), known: new Set() });
+    if (this.turns.get(key)?.id !== turnId) this.turns.set(key, { id: turnId, files: null, commands: new Set(), begun: new Map(), reports: 0, trees: new Map(), known: new Set() });
   }
-  files(projectId: string, sessionId: string, turnId: string, paths: string[]): void {
+  /** `by`: a command changed them before it ended, nobody knows when: what was told of other files since it began may be later, and stands. */
+  files(projectId: string, sessionId: string, turnId: string, paths: string[], by?: string): void {
     this.during(projectId, sessionId, turnId, async (turn, cwd) => {
+      if (by !== undefined && turn.reports > (turn.begun.get(by) ?? turn.reports)) return null;
       let last: string | null = null;
       for (const path of paths) { const at = pathOf(path, cwd); last = at && await this.tree(cwd, await standing(dirname(at)), turn.known) || last; }
-      if (last) turn.files = last;
+      if (last) { turn.files = last; turn.reports++; }
       return last;
     });
   }
   command(projectId: string, sessionId: string, turnId: string, id: string, dir: string): void {
     this.during(projectId, sessionId, turnId, async (turn, cwd, home) => {
+      if (!turn.begun.has(id)) turn.begun.set(id, turn.reports);
       if (turn.files && await there(turn.files) || turn.commands.has(id)) return null;
       turn.commands.add(id);
       const at = pathOf(dir, cwd), tree = at && await this.tree(cwd, at, turn.known);

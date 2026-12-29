@@ -1,8 +1,10 @@
+import { realpathSync } from 'node:fs';
 import { relative, resolve, isAbsolute, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
-import { withoutTexts } from './command-text.js';
+import { inner as writtenIn, withoutTexts } from './command-text.js';
+import { patchesOf } from './command-patches.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
 const obj=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -23,6 +25,11 @@ const path=(v:unknown,cwd:string):string|null=>{
   // Collapsed summaries use only unambiguous project paths; original paths stay in authorized detail.
   if(rel.split(sep).some(part=>/^(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|.*(?:secret|token|credential|private.?key|auth.?key).*)$/i.test(part)))return null;
   return rel;
+};
+/** Another directory than this one, which may go by two names. */
+const elsewhere=(dir:string,other:string):boolean=>{
+  const real=(at:string):string=>{try{return realpathSync(at);}catch{return at;}};
+  const at=resolve(dir,other);return at!==resolve(dir)&&real(at)!==real(dir);
 };
 const author=(kind:'native'|'session',binding:RuntimeBinding)=>({kind,id:kind==='session'?binding.sessionId:null,label:kind==='session'?'Agent':'Native input'} as const);
 const marker=/^\[evoloop-(run|message)-operation:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\n/;
@@ -60,7 +67,8 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
-export function commandPreview(value:unknown):{preview:string;commandStart?:string}{
+/** `elsewhere`: it ran in another directory than the one a terminal opens in. A preview that is not the command to run again comes with how the command starts. */
+export function commandPreview(value:unknown,elsewhere=false):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
@@ -71,8 +79,8 @@ export function commandPreview(value:unknown):{preview:string;commandStart?:stri
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
       (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.'));
-  const short=withoutTexts(command,displayFileName);
-  return short===null?{preview:previewText(clean(inner))}:{preview:previewText(clean(short)),commandStart:startText(clean(inner))};
+  const short=withoutTexts(command,displayFileName),preview=previewText(clean(short??inner));
+  return !elsewhere&&preview===writtenIn(command)?{preview}:{preview,commandStart:startText(clean(inner))};
 }
 function fileChangePreview(changes:unknown,totals?:WorkspaceFileChangeTotals):string{
   if(!Array.isArray(changes)||!changes.length)return '';
@@ -99,7 +107,7 @@ function diffCounts(kind:WorkspaceFileChange['kind'],diff:string):{added:number;
   return {added,removed};
 }
 /**
- * The files of a `fileChange` Item with their added and removed line counts. The list stops at 200 files and the diffs (only when `detail`) at 20 KB a file
+ * The files of a `fileChange` Item, or of the patches in a command (command-patches.ts), with their added and removed line counts. The list stops at 200 files and the diffs (only when `detail`) at 20 KB a file
  * and 200 KB in all; the totals always cover every file, so a cut list still draws a correct summary.
  */
 export function mapFileChanges(changes:unknown,cwd:string,detail:boolean):{files:WorkspaceFileChange[];truncated:boolean;totals:WorkspaceFileChangeTotals}{
@@ -223,8 +231,11 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     }else if(item.type==='webSearch'){name='Web search';search=mapWebSearch(item);summary=webSearchSummary(search);}
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
-    const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):null;
-    const command=item.type==='commandExecution'?commandPreview(item.command):null;
+    // Over, whichever way: a command that failed may have patched files before it did.
+    const patches=item.type==='commandExecution'&&['completed','failed'].includes(state(item.status))
+      ?patchesOf(str(item.command)??'',str(item.aggregatedOutput),resolve(binding.cwd,str(item.cwd)??'')):null;
+    const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):patches?.changes.length?mapFileChanges(patches.changes,binding.cwd,detail):null;
+    const command=item.type==='commandExecution'?commandPreview(item.command,str(item.cwd)!==null&&elsewhere(binding.cwd,item.cwd as string)):null;
     const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'
@@ -239,7 +250,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
       ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
-      ...(search?{search}:{})};
+      ...(patches?.trouble?{patch:patches.trouble}:{}),...(search?{search}:{})};
   }
   if(item.type==='imageView'){
     const imageName=displayFileName(item.path);

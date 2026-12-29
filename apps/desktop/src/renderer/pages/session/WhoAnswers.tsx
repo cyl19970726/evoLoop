@@ -3,7 +3,7 @@
  * on. The box says the new one only once the service has answered. Where nothing can be changed it is said as it always was. Another company takes a
  * new Session that goes on from this one.
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Clock3, LoaderCircle, SquarePen } from "lucide-react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { ownSessionOldModelSpent, type OwnSession } from "@evoloop/contracts/own-sessions";
@@ -11,6 +11,7 @@ import { ask, useResource, useSpace } from "../../data/hooks";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Depth, depthOf, Models } from "../agent/ModelMenu";
+import { useFloating } from "../scene/cover";
 import { effortSaid, engineNames, type Engine } from "../agent/who";
 import { useAskForDepths } from "./depths";
 import { useCarry } from "./useCarry";
@@ -30,6 +31,8 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
   const unanswered = useRef<{ what: string; operationId: string } | null>(null), root = useRef<HTMLDivElement>(null);
   const box = useMemo(() => ({ get current() { return root.current?.closest("form")?.querySelector<HTMLTextAreaElement>("textarea[data-composer]") ?? null; } }), []);
   const back = useBackToBox(box);
+  // In a narrow window the preview is right above the box: its page steps aside for the menu.
+  const [open, setOpen] = useFloating();
 
   // What the next Turn gets; with nothing waiting, what answers now.
   const wanted = session.next ? { model: session.next.model, effort: session.next.effort } : { model: session.model, effort: session.effort ?? null };
@@ -50,6 +53,8 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
   const changeable = session.effort !== undefined && session.state === "open" && (same.some(item => item.model !== wanted.model.model) || depth.efforts.length > 1 || !!elsewhere);
   // The engine has the model before sum up what was said first, and its quota is spent: a new Session on the one picked needs nothing of it.
   const spent = session.state === "open" && session.repository && session.modelRefused?.code === ownSessionOldModelSpent ? session.modelRefused : null;
+  // Nothing left to press while the menu is up: it goes with its button, and the page it keeps aside comes back.
+  useEffect(() => { if (open && !changeable) setOpen(false); }, [open, changeable, setOpen]);
   if (!changeable && !session.next && !said) return plain;
 
   const change = async (model: string, effort: string | null) => {
@@ -89,7 +94,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
       {said && <p role={said.role} className="order-first w-full text-label">{said.words}</p>}
       {spent && <Button variant="secondary" size="compact" className="order-first" disabled={asking} onClick={() => void goOn(spent.model.model, spent.effort)}>带着要点新开一个</Button>}
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
-        {!changeable ? written : <DropdownMenu>
+        {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
             <button type="button" disabled={asking} className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
               {written}

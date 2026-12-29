@@ -1,7 +1,7 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { Check, ChevronDown, ChevronRight, CircleHelp, Minus, Redo2, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, Undo2, X } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -209,6 +209,9 @@ type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId:
  * again, soon at first (the push of a Turn's end comes a moment before the state has settled), then this often. Each asking takes a picture of the
  * whole directory, so no other reason is asked about. */
 const passing = /还在跑|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
+/** Said of a Turn that cannot be undone any more, not by waiting either. */
+const over = /已经提交过|换了分支|已经撤销了|退不回去|没有改文件|没有能退的|还没有跑过一轮/;
+const mayBeWorking = (activity: string | undefined): boolean => activity === "working" || activity === "unknown" || activity === "starting";
 /** What goes back, a line each: the two names of a file that was only renamed are one line, left or taken together. */
 function goingBack({ paths = [], moved = [] }: Offered): { label: string; names: string[] }[] {
   const to = new Map(moved.map(move => [move.from, move.to])), second = new Set(to.values());
@@ -251,23 +254,76 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   }, [passes, again]);
 
   const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); setUnheard(false); const result = await work(); setBusy(false); if (refused(result)) { setTrouble(result.message); setUnheard(!!result.unanswered); } return result; };
-  const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); } };
+  // Pressed while it cannot be undone: why is written over the button, and the box opens by itself once it can. Nothing is undone by that, which
+  // takes the press in the box. `busyThen`: a Turn was going on already at the press, so that only one begun since puts the wish away.
+  const [wanted, setWanted] = useState(false), busyThen = useRef(false);
+  // Why the box, or a press that waited, was put away: true of the Turn it was said of, and gone with it (`of`).
+  const [closed, setClosed] = useState<{ words: string; unknown: boolean; of: string } | null>(null);
+  // What the undo's own press was told, and whether it got no answer: the other buttons at the foot have theirs, which stay.
+  const refusal = useRef<string | null>(null), noAnswer = useRef(false);
+  // Opened by itself it leaves what another press at the foot was told: only a press of one's own takes that away.
+  const openBox = (of: Offered, tree: string) => { noAnswer.current = false; waited.current = false; looked.current = of.paths ?? []; setWanted(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...of, tree }); };
+  const press = () => {
+    if (undo && data?.tree) { setTrouble(null); setUnheard(false); setClosed(null); openBox(undo, data.tree); }
+    else if (withheld) { busyThen.current = mayBeWorking(own?.activity); setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
+  };
   const doUndo = async () => {
     if (!asked) return;
     const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include], ...out.length ? { exclude: out } : {} }));
-    if (refused(result) && result.noExclude) { setAlone(true); setLeft(new Set()); setUnseen("勾选都不算了：下面这几个会整份退回。"); return setTrouble("这个服务还不能单独留下文件，什么都没退。"); }
+    refusal.current = refused(result) ? result.message : null; noAnswer.current = refused(result) && !!result.unanswered;
+    if (refused(result) && result.noExclude) { refusal.current = "这个服务还不能单独留下文件，什么都没退。"; setAlone(true); setLeft(new Set()); setUnseen("勾选都不算了：下面这几个会整份退回。"); return setTrouble(refusal.current); }
     if (refused(result)) setStale(true); else setAsked(null);
     again();
   };
+  // The box that is open is not put away because the service, read again, offers nothing for the moment: it says why and cannot be pressed until
+  // it can again. It is put away, with a line, only when the Turn it lists cannot be undone any more. What the service says of the undo counts
+  // also where the range on screen cannot be read.
+  const no = data && !data.undo.available ? data.undo.reason : null;
+  const held = (asked || wanted) && !undo ? no || data?.unavailable || "现在读不到能退哪些" : null;
+  const saidOf = undo?.turnId ?? no ?? "";
+  // That it is not known whether anything was undone stays until another Turn can be undone, whatever the service says in between.
+  useEffect(() => { if (data && closed && closed.of !== saidOf && (!closed.unknown || undo)) setClosed(null); }, [saidOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const putAway = (words: string | null, unknown = false) => { setTrouble(was => was === refusal.current ? null : was); setClosed(words === null ? null : { words, unknown, of: saidOf }); };
+  // The list as the person last looked at it, and whether the box has waited since.
+  const looked = useRef<readonly string[]>([]), waited = useRef(false);
   useEffect(() => {
-    if (asked && !undo && !busy) return setAsked(null);
-    if (!stale || !asked || !undo || !data?.tree || data.tree === asked.tree) return;
-    // What was unticked stays unticked; a file not seen before is ticked and marked.
-    const before = new Set(asked.paths), after = new Set(undo.paths), gone = [...before].filter(path => !after.has(path));
+    if (!wanted) return;
+    const working = own?.activity === "working", begun = working && !busyThen.current;
+    // Only seen at rest is it over: a state that could not be told is no Turn's end.
+    if (working || !mayBeWorking(own?.activity)) busyThen.current = working;
+    // Another Turn since: the press was about the one before.
+    if (begun) return setWanted(false);
+    if (undo && data?.tree) return openBox(undo, data.tree);
+    // Not by waiting either: said once, and no longer waited for.
+    if (no && over.test(no)) { setWanted(false); putAway(restorable ? null : no); }
+  }, [wanted, undo, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!asked || busy) return;
+    // The list of Sessions can be behind what is read here: a new Turn is taken for one only where the service says so too.
+    const gone = undo && undo.turnId !== asked.turnId ? "后来又跑过一轮"
+      : own?.activity === "working" && /这一轮还在跑/.test(no ?? "") ? "又开始了新的一轮" : no && over.test(no) ? no : null;
+    if (gone) {
+      setAsked(null); setStale(false);
+      // Undone from elsewhere, the foot says so by itself where it can. After a press nobody answered, what became of it is not known.
+      if (/已经撤销了/.test(gone)) return putAway(restorable ? null : gone);
+      return putAway(`${noAnswer.current ? "没收到回话，不知道撤没撤" : "没有撤销"}：${gone}`, noAnswer.current);
+    }
+    if (!undo || !data?.tree) { waited.current = true; return; }
+    const back = waited.current; waited.current = false;
+    // What was said of a press that came too early is over with the wait.
+    if (back && trouble && passing.test(trouble)) setTrouble(null);
+    const listOf = (of: Offered) => JSON.stringify([of.paths, of.kept, of.moved]), same = listOf(asked) === listOf(undo);
+    if (data.tree === asked.tree) { if (same) return; }
+    // A press on an older picture of the files is turned down by the service; on the same picture with another list it is not.
+    else if (!stale && !back) return;
+    // Back after a wait with the same names in it: nothing to look at again.
+    else if (!stale && same) return setAsked({ ...undo, tree: data.tree });
+    // What was unticked stays unticked; a file not seen before is ticked and marked, against the list as it was last looked at.
+    const before = new Set(looked.current), after = new Set(undo.paths), gonePaths = [...before].filter(path => !after.has(path));
     setArrived(new Set([...after].filter(path => !before.has(path))));
-    setUnseen(`名单变了，看过再撤。${gone.length ? `少了：${gone.join("、")}。` : ""}`);
+    setUnseen(`名单变了，看过再撤。${gonePaths.length ? `少了：${gonePaths.join("、")}。` : ""}`);
     setStale(false); setInclude(new Set()); setAsked({ ...undo, tree: data.tree });
-  }, [asked, undo, busy, stale, data?.tree]);
+  }, [asked, undo, busy, stale, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
   const restore = async () => { if (restorable) { await run(() => io.restore({ undoId: restorable.undoId, expectedTree: restorable.tree })); again(); } };
   const lines = asked ? goingBack(asked) : [];
   const unticked = (line: { names: string[] }) => line.names.some(name => left.has(name));
@@ -282,11 +338,14 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
   const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  if (!said && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
+  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-warning" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
-      {trouble && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
-      {asked && undo && (
+      {!asked && waiting && <div className="px-4">{waiting}</div>}
+      {closed && <NotDone unknown={closed.unknown} className="px-4 pt-2 text-small">{closed.words}</NotDone>}
+      {trouble && trouble !== held && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
+      {asked && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
           <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部，可能有你自己改的" : "会退回这些，可能有你自己改的"}</p>
           {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
@@ -314,9 +373,10 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             </>}
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small">它的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完可能又写文件</p>}
-          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={14} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => setUnseen(null)}>看过了</Button></div>}
+          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={14} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
+          {waiting}
           <div className="flex gap-2 pt-2">
-            <Button variant="primary" size="compact" disabled={busy || !back || !!unseen} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
+            <Button variant="primary" size="compact" disabled={busy || !back || !!unseen || !!held} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
             <Button variant="ghost" size="compact" onClick={() => setAsked(null)}>不撤</Button>
           </div>
         </div>
@@ -330,7 +390,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : (undo || withheld) && <Why words={undo ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
+            : !asked && (undo || withheld) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
           {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
         </span>
       </div>

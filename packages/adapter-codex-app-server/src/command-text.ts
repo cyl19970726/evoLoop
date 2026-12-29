@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 /** Longer or deeper than anybody writes: such a line is not read. */
 const LIMITS = { chars: 200_000, depth: 20 };
 /** With one of these in front of a command, taking commands out would make another line of it. */
@@ -8,12 +10,12 @@ const quiet = /^(?:cd|pushd|popd|set|exit|return|true|:)(?:\s|$)/;
 const alone = /^(?:\S*\/)?apply_?patch(?:\s+(?:\d*|&)>{1,2}(?:&\d|\s*[^\s&|;>][^\s&|;]*))*$/;
 
 /** One command of a line, without the texts it is given, and what joins it to the next. */
-interface Part { text: string; joint: string; given: string[] }
+interface Part { text: string; joint: string; given: string[]; /** The shell fills in what stands in a text it is given: nothing quotes the word that ends it. */ filled?: boolean }
 /** The line is not surely read. */
 class Unsure extends Error {}
 
 /** The words behind `zsh -lc`, or the command as it is. They may be quoted in several pieces. */
-function inner(command: string): string {
+export function inner(command: string): string {
   const all = command.trim(), shell = /^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(?=['"])/.exec(all)?.[0], text = shell && all.slice(shell.length);
   if (!text || !/^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\;&|<>()])+$/.test(text)) return all;
   return text.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g, (_, single?: string, double?: string, one?: string) =>
@@ -56,7 +58,7 @@ class Reader {
         const end = mark[2]!.replace(/['"\\]/g, "");
         waiting.push({ tabs: mark[1] === "-", end, plain: end === mark[2], part }); this.at += mark[0].length; this.found = true;
       }
-      else if (c === "\n") { this.at++; for (const { end, tabs, plain, part: to } of waiting.splice(0)) to.given.push(this.given(end, tabs, plain)); close("\n"); }
+      else if (c === "\n") { this.at++; for (const { end, tabs, plain, part: to } of waiting.splice(0)) { to.given.push(this.given(end, tabs, plain)); to.filled ||= plain; } close("\n"); }
       else if (c === ">" && (next === "&" || next === "|") || c === "<" && next === "&" || c === "&" && next === ">") take(2);
       else if (c === ";" || c === "&" || c === "|") {
         const joint = /^(?:&&|\|\||\|&|;;|[;&|])/.exec(rest())![0];
@@ -123,6 +125,32 @@ function patched(part: Part, before: string): string[] | null {
   if (!text || part.given.length > 1 || !alone.test(part.text) || !/^\s*\*\*\* Begin Patch\s*$/.test(text.split("\n", 1)[0]!) || before.startsWith("|") || part.joint.startsWith("|")) return null;
   // What a patch puts into a file starts with a sign or a space.
   return [...text.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map(([, name]) => name!.trim());
+}
+
+/** A patch on a line. `dir`: where the line had gone before it, from where it began; null when that is not sure. `told`: what it prints is not sent elsewhere, and names its files as the patch does. */
+export interface PatchGiven { text: string; dir: string | null; told: boolean }
+const goes = /^(?:cd|pushd|popd)(?:\s|$)/, plainly = /^cd\s+(?:'([^']+)'|"([^"$`\\]+)"|([^\s'"$`\\*?~<>(){}[\]-][^\s'"$`\\*?<>(){}[\]]*))$/;
+/** The patches of a line, in their order. None when the line is not surely read. */
+export function patchesIn(command: string): PatchGiven[] {
+  if (command.length > LIMITS.chars || !command.includes("<<")) return [];
+  try {
+    const all = new Reader(inner(command)).parts(), found: PatchGiven[] = [];
+    if (all.some(part => reserved.test(part.text))) return [];
+    // `loose`: a `cd` that only ran if what stands before it went well.
+    let dir: string | null = "", loose = false;
+    for (const [n, part] of all.entries()) {
+      const before = all[n - 1]?.joint ?? "";
+      if (loose && before !== "&&") { dir = null; loose = false; }
+      const names = patched(part, before);
+      if (names) found.push({ text: part.given[0]!, dir, told: !part.text.replace(/2>&1/g, "").includes(">") && !(part.filled && names.some(name => /[$`\\]/.test(name))) });
+      // In a pipe or in the background it only moves itself.
+      if (!goes.test(part.text) || before === "|" || before === "|&" || ["|", "|&", "&"].includes(part.joint)) continue;
+      const to = plainly.exec(part.text), name = to && (to[1] ?? to[2] ?? to[3])!;
+      loose ||= before === "&&";
+      dir = !name || before === "||" ? null : posix.isAbsolute(name) ? name : dir === null ? null : posix.join(dir, name);
+    }
+    return found;
+  } catch (error) { if (error instanceof Unsure) return []; throw error; }
 }
 
 /**

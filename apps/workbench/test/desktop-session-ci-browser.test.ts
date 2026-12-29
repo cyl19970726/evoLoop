@@ -166,13 +166,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       return { page, panel };
     };
     const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
+    // Narrowed, the conversation is up: the changes are a tab of the one row.
     await page.setViewportSize({ width: 760, height: 800 });
+    await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: /^改动/ }).click();
     const line = panel.getByRole("button", { name: "检查没过", exact: true });
     await line.waitFor({ timeout: 5_000 });
     const [region, words_] = [await panel.boundingBox(), await line.boundingBox()];
     assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width && words_!.height < 40, "on one line, inside");
     // Nothing of it is cut short: squeezed, the words would be hidden inside a box of their own.
     assert.equal(await line.evaluate((element: HTMLElement) => [element, ...element.querySelectorAll<HTMLElement>("*")].every(node => node.scrollWidth <= node.clientWidth || node.clientWidth === 0)), true);
+    // And beside the conversation at the narrowest there are two sides.
+    await page.setViewportSize({ width: 980, height: 800 });
+    await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+    await stood(page);
+    const [half, there] = [await panel.boundingBox(), await line.boundingBox()];
+    assert.ok(there!.x >= half!.x && there!.x + there!.width <= half!.x + half!.width && there!.height < 40, "on one line, inside, at 980");
     const none = await seen(null);
     await stood(none.page);
     assert.equal(await none.panel.getByText(/检查|过没过/).count(), 0);
@@ -301,6 +310,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
     await enter(page, "核对口径");
     await page.setViewportSize({ width, height: 700 });
+    if (width < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     const side = page.getByRole("region", { name: "现场" });
     await side.getByRole("tab", { name: "文件" }).click();
     const body = side.getByRole("region", { name: notes });
@@ -316,8 +326,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
 
   await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
-    // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440.
-    for (const [width, narrow] of [[760, true], [900, true], [1000, true], [1440, false]] as const) {
+    // The right side has less than the list and 360 for the file at 760 and 1000, and both at 1440. At 900 the two sides are one row of tabs, so it
+    // has all but the column at the left, which holds both.
+    for (const [width, narrow] of [[760, true], [900, false], [1000, true], [1440, false]] as const) {
       const { page, body, list, back } = await reading(t, width);
       await inside(body.getByText(stepLine), width, `at ${width} the words`);
       assert.ok((await body.boundingBox())!.width >= 150, `at ${width} the file has no room`);
@@ -349,20 +360,24 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  await t.test("放大 widens the right side in a narrow window too: the conversation makes way for it", async t => {
-    const { page, side, body, list, back } = await reading(t, 760);
+  await t.test("放大 widens the right side where there is just room for two sides; narrowed under that it stays up, without the button", async t => {
+    const { page, side, body, list, back } = await reading(t, 1000);
     const box = page.getByRole("textbox", { name: "给它发消息" }), before = (await side.boundingBox())!.width;
     await side.getByRole("button", { name: "放大右半边" }).click();
     await box.waitFor({ state: "hidden", timeout: 5_000 });
     assert.ok((await side.boundingBox())!.width >= before + 300, "no wider than it was");
-    await inside(side, 760, "the right side");
-    await inside(body.getByText(stepLine), 760, "the words");
-    await shot(page, "narrow-760-widened");
-    // Wider still, there is room for both beside each other.
-    await page.setViewportSize({ width: 900, height: 700 });
+    await inside(side, 1000, "the right side");
+    await inside(body.getByText(stepLine), 1000, "the words");
     await list.waitFor({ timeout: 5_000 });
-    assert.equal(await body.isVisible(), true);
     assert.equal(await back.isVisible(), false);
+    await shot(page, "narrow-1000-widened");
+    // One row of tabs: what filled the page is what stays up, the box under it, and there is nothing to widen or put away.
+    await page.setViewportSize({ width: 900, height: 700 });
+    await box.waitFor({ timeout: 5_000 });
+    await body.getByText(stepLine).waitFor({ timeout: 5_000 });
+    assert.equal(await side.getByRole("button", { name: /放大右半边|缩回右半边|收起右半边/ }).count(), 0);
+    // Widened again it is as it was left, and can be put back.
+    await page.setViewportSize({ width: 1000, height: 700 });
     await side.getByRole("button", { name: "缩回右半边" }).click();
     await box.waitFor({ timeout: 5_000 });
   });
@@ -775,19 +790,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  await t.test("in the windows it was tried in, beside an open right side, each way is a word one can read", async t => {
-    for (const [window, height, enlarged] of [[1440, 900, true], [900, 700, false], [760, 480, false]] as const) {
+  await t.test("in the windows it was tried in, each way is a word one can read: a short one where the right side squeezes the box", async t => {
+    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, false]] as const) {
       const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
       await enter(page, "核对口径");
       // The right side of a session of one's own is open until it is closed.
       await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
       if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
       await page.setViewportSize({ width: window, height });
+      // Under 968 the page draws itself again as one row of tabs: the words are read once it has.
+      if (window < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
       await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
       await stood(page);
       const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
       assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${window} something is wider than the box`);
-      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const) assert.equal((await way(page, name).innerText()).trim(), short, `at ${window}`);
+      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const)
+        assert.equal((await way(page, name).innerText()).trim().split("\n")[0], squeezed ? short : name, `at ${window}`);
       const send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
       assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${window} stop and send are not on one line`);
       assert.ok(send.x >= 0 && send.x + send.width <= window, `at ${window} send is out of the window`);
