@@ -6,7 +6,7 @@ import { applySessionRecovery } from './session-recovery.js';
 /**
  * One decision frees what a hold stops: it is released and every Session of it whose gate was closed by a quota or
  * authentication failure is resumed through the same audited recovery path an individual resume uses, so each Session
- * keeps its own decision record. A Session that cannot resume (busy, changed, not ready) is reported with the refusal
+ * keeps its own decision record. One whose next Turn needs a model that another hold stops, to sum up, is left to the release of that one: its gate open, nothing stops it any more, and what waits there would go out and fail. A Session that cannot resume (busy, changed, not ready) is reported with the refusal
  * code and stays blocked for its own explicit resume; it does not block the others.
  */
 export async function applyProviderHoldRelease(tx: Transaction, principal: Principal, command: ProviderHoldCommand,
@@ -29,7 +29,7 @@ export async function applyProviderHoldRelease(tx: Transaction, principal: Princ
   // read are picked up by reading again, a bounded number of times, before the hold is released.
   const seen = new Set<string>();
   for (let pass = 0; pass < 3; pass++) {
-    const pending = (await recovery.providerHoldImpact(hold.id)).filter(item => item.blockedByQuotaFailure && !seen.has(item.sessionId));
+    const pending = (await recovery.providerHoldImpact(hold.id)).filter(item => item.blockedByQuotaFailure && !item.gateKeptByAnother && !seen.has(item.sessionId));
     if (!pending.length) break;
     for (const impact of pending) {
       seen.add(impact.sessionId);

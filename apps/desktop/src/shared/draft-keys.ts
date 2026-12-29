@@ -16,4 +16,7 @@ export const unservedKey = (taskId: string, deliveryId: string): string => `${un
 /** Begins the record of words that went to the lead about one of the team: until the service has them they are the outbox's, and counted there. */
 export const aboutSentPrefix = "about-sent:";
 export const aboutSentKey = (memberId: string): string => `${aboutSentPrefix}${memberId}`;
-export const isWordsKept = (key: string): boolean => ![aboutSentPrefix, askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix].some(prefix => key.startsWith(prefix));
+/** Begins what was asked for of a Session to go on from another, until it is answered: not words the person wrote. */
+export const carriedPrefix = "carried:";
+export const carriedKey = (sessionId: string): string => `${carriedPrefix}${sessionId}`;
+export const isWordsKept = (key: string): boolean => ![aboutSentPrefix, askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix, carriedPrefix].some(prefix => key.startsWith(prefix));
