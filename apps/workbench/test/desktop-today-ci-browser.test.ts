@@ -282,6 +282,28 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     return found;
   };
 
+  await t.test("today: with no link a question has waited what it had when the service was last heard from", async t => {
+    const { page } = await three(t, 1280);
+    const waited = () => asked(page, 1).getByText(/^等了/).innerText();
+    const heard = await page.evaluate(() => new Date().toISOString()), before = await waited();
+    await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await page.clock.fastForward(96 * 3_600_000);
+    await page.waitForTimeout(200);
+    assert.equal(await waited(), before);
+  });
+
+  await t.test("today: with a link, a reading of the open work that could not be taken again does not cut a question's wait short", async t => {
+    const { page } = await three(t, 1280);
+    const waited = () => asked(page, 1).getByText(/^等了/).innerText();
+    await page.clock.fastForward(3 * 3_600_000);
+    await page.waitForTimeout(200);
+    const before = await waited();
+    assert.doesNotMatch(before, /不到/);
+    await push(page, "resource:openWork", { data: { tasks: [], more: false }, readAt: at(-10_000), freshness: "failed", error: { code: "INTERNAL", message: "读不到。" } });
+    await page.waitForTimeout(200);
+    assert.equal(await waited(), before);
+  });
+
   for (const [name, width] of [["side by side", 1280], ["in one column", 900]] as const) {
     await t.test(`today, ${name}: the first answered, a wait, then over to the second: the second is what is answered`, async t => {
       const { page, sent } = await three(t, width);
@@ -1026,6 +1048,33 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
   for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件", "返工 0 件"]) await page.getByRole("region", { name, exact: true }).waitFor({ timeout: 5_000 });
   assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天[\s\S]*订单导出成表格/);
+
+  // With no link what was read stands on both pages: no wait grows by this computer's clock, and nothing more comes to be left alone.
+  await push(page, "link", { state: "offline", chat: false });
+  await page.clock.fastForward(96 * 3_600_000);
+  await page.waitForTimeout(200);
+  for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件"]) assert.equal(await page.getByRole("region", { name, exact: true }).count(), 1, name);
+  assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天/);
+  await toToday(page);
+  assert.match(await fold.innerText(), /放着没动\s*3 件，最久 13 天/);
+  if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
+  assert.match((await rest.getByRole("listitem").first().innerText()).replace(/\s+/g, " "), /订单导出成表格 .*13 天/);
+  assert.match(await region("等别人").getByRole("listitem").innerText(), /首页换成冬天的花\s*等独立体验试[\s\S]*1 天/);
+
+  // Linked for three more days with nothing read again, the waits have grown; when the link goes they stay as they then were.
+  await push(page, "link", { state: "online", chat: false });
+  await page.clock.fastForward(72 * 3_600_000);
+  // The record of the day is read again when the day turns; without it the page does not say that nobody is at anything.
+  const day = await page.evaluate(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" }));
+  await push(page, "resource:teamDay", read({ day, zone: "Asia/Shanghai", turns: [], said: [], owners: {}, after: { task: null, message: null }, whole: true }));
+  await page.waitForTimeout(200);
+  const grown = await fold.innerText();
+  assert.doesNotMatch(grown, /最久 13 天/);
+  const heard = await page.evaluate(() => new Date().toISOString());
+  await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+  await page.clock.fastForward(96 * 3_600_000);
+  await page.waitForTimeout(200);
+  assert.equal(await fold.innerText(), grown);
 });
 
 test("today: what somebody is at, or a card asks the person about, is not left alone; what stands under a pile's name is what 目标与任务 has there", { skip, timeout: 120_000 }, async t => {

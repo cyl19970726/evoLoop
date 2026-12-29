@@ -34,7 +34,7 @@ import { newest } from "./task/model";
 import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList, type Stuck } from "./today/Stopped";
-import { useStoppedTasks } from "./team/useFlow";
+import { useHeldAt, useStoppedTasks } from "./team/useFlow";
 import { stoppedByYou, useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
@@ -71,7 +71,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap"), map = useStands(mapRead.data);
   const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
   // With no zone heard of, no day is called today.
-  const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null;
+  const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null, countedTo = useHeldAt(now);
   const isToday = (at: string) => !!zone && dayOf(at, zone) === today;
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
@@ -286,7 +286,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     cards.titles.set(key, task.title);
     // Still waiting but not listed here: a decision about it is, and nothing more is said of it.
     const gone = askedIds.includes(id) ? null : forThePerson(task) ? { place: null, words: "" } : { place: colourOf(task), words: placeOf(task) };
-    return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, now) : "", gone };
+    return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, countedTo) : "", gone };
   };
   const openTask = (key: string, keyboard: boolean) => {
     const id = key.slice("task:".length);
@@ -347,7 +347,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             renderStop={stop => <StopCard stop={stop} chat={stop.member.chat!} slots={releases} onOpenAgent={onOpenAgent} />}
             said={new Map(late.map(item => [item.id, item.answer]))}
             gone={(id, name) => (id.startsWith("stop:") ? releasedSeen(id, name) : answeredSeen(id)).line}
-            now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
+            now={countedTo} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
           {/* Nothing is read while the keychain keeps the client waiting: that is said in the place of how the reading stands. */}
@@ -367,7 +367,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && (() => {
-                const rows = (tasks: typeof underWay, as?: "waiting" | "stale", own: typeof sessions = []) => <Doing as={as} memberNamed={memberNamed} sessions={own} onOpenSession={onOpenSession} tasks={tasks} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />;
+                const rows = (tasks: typeof underWay, as?: "waiting" | "stale", own: typeof sessions = []) => <Doing as={as} memberNamed={memberNamed} sessions={own} onOpenSession={onOpenSession} tasks={tasks} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} waitedTo={countedTo} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />;
                 const cut = (tasks: typeof underWay) => allDoing ? tasks : tasks.slice(0, doingShown);
                 const rest = (tasks: typeof underWay) => <More rest={tasks.length - doingShown} more={false} open={allDoing} onToggle={() => setAllDoing(value => !value)} />;
                 const missedWork = workMissed || workOld;
@@ -381,7 +381,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                   {again.length > 0 && <Section name="返工" count={doingWhole ? again.length : undefined}>{rows(cut(again))}{rest(again)}</Section>}
                   {/* 目标与任务 counts under this name those closed with no use of them as well: no number is given here. */}
                   {handed.length > 0 && <Section name={placeNames.handed_over}>{rows(cut(handed))}{rest(handed)}</Section>}
-                  {atRest.length > 0 && <Stale count={doingWhole ? atRest.length : undefined} oldest={atRest[0]!.at?.since ? since(atRest[0]!.at.since, now) : ""} open={openRest} onToggle={() => setOpenRest(value => !value)}>{rows(atRest, "stale")}</Stale>}
+                  {atRest.length > 0 && <Stale count={doingWhole ? atRest.length : undefined} oldest={atRest[0]!.at?.since ? since(atRest[0]!.at.since, countedTo) : ""} open={openRest} onToggle={() => setOpenRest(value => !value)}>{rows(atRest, "stale")}</Stale>}
                 </>;
               })()}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
