@@ -18,7 +18,7 @@ const serviceInstructions = (start: string) => `要给人看的服务，${start}
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。
 ${TALK_INSTRUCTIONS}
 停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务；他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑。
-测试、类型检查、打包这类检查，不要跟别的命令接在一条里，后面也不要接 \`| tail\`：接了别的，过没过页面上可能看不出来。先 \`cd\`、先设环境可以，几样检查之间用 \`&&\` 接着跑可以。`;
+你自己跑测试、类型检查、打包这类检查，不要跟别的命令接在一条里，后面也不要接 \`| tail\`：接了别的，过没过页面上可能看不出来。先 \`cd\`、先设环境可以，几样检查之间用 \`&&\` 接着跑可以。他给了原样命令的，照他的跑。`;
 /** What an own Session that writes in a repository is told about the services and the checks it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const SERVICE_INSTRUCTIONS = serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。");
 /** One on Claude: each Turn is a process of its own there, and what its shell tool holds, in the background too, ends with it a few seconds after the Turn. */

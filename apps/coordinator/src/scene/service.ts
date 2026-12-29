@@ -9,7 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
-import { checkOf, innerCommand, type CheckIn } from "./checks.js";
+import { checkOf, innerCommand, shellOf, type CheckIn } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
@@ -191,7 +191,7 @@ export class SceneService implements TurnStarts {
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
   private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn): boolean {
-    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit), passed = exitCode === null ? null : check?.passed ?? null;
+    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shellOf(command)), told = exitCode === null ? null : check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
@@ -199,8 +199,10 @@ export class SceneService implements TurnStarts {
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
       const keys = async (all: CheckIn[], passed = false) => (await Promise.all(all.map(one => placed({ ...one, name: redact(one.name) }, cwd, passed, real)))).filter(here);
-      const ran = await keys(check.ran, passed === true), others = await keys(check.others);
+      const ran = await keys(check.ran, told === true), others = await keys(check.others);
       if (!ran.length && !others.length) return;
+      // It may be the one elsewhere that did not pass.
+      const passed = told === false && ran.length < check.ran.length ? null : told;
       const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed, ran, others });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
@@ -240,7 +242,8 @@ export class SceneService implements TurnStarts {
   private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
     const ref = (await place.shadow.refs("refs/check")).at(0);
     if (!ref) return null;
-    const { text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit]);
+    // 128: Git is there and says that what the name stands for is broken.
+    const { code, text } = await place.shadow.run(["log", "-1", "--format=%B", ref.commit], { answers: [0, 128] }); if (code) return null;
     try {
       const kept = JSON.parse(text) as { tree: string; command: string; passed: boolean | null; open?: OpenCheck[] }, { command, passed } = kept;
       // An earlier version kept only the latest, and not where it ran.
