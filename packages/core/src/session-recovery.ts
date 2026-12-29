@@ -155,7 +155,7 @@ export const OWN_STOP_REASON = '所有者停下后又说了一句';
  * unconfirmed model settings, a paused model account.
  */
 export async function releasedByWords(reader: {
-    recovery?: Pick<NonNullable<Transaction['recovery']>, 'getActiveProviderHold'> | undefined;
+    recovery?: Pick<NonNullable<Transaction['recovery']>, 'getHoldOfSession'> | undefined;
     sessionMessages?: Pick<NonNullable<Transaction['sessionMessages']>, 'getSessionMessageProcessing'> | undefined;
   }, principal: Principal,
   session: RuntimeSessionRecord, gate: SessionRecoveryGate | null): Promise<boolean> {
@@ -169,7 +169,7 @@ export async function releasedByWords(reader: {
   // The adapters give an interrupt they were asked for no failure of its own, so this is the whole of what is recorded for one.
   if (!turn || turn.sessionId !== session.id || turn.state !== 'failed' || turn.interruptActorId !== principal.actorId ||
     turn.failure !== 'Native Turn interrupted' || turn.failureCategory) return false;
-  return !await reader.recovery?.getActiveProviderHold(session.runtimeProvider ?? 'codex');
+  return !await reader.recovery?.getHoldOfSession(session.id);
 }
 
 /**

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
-import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -31,6 +31,36 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(groupSummary(steps, true).words, "读了 2 个文件，跑了 1 条命令");
   assert.equal(duration(400), "不到 1 秒");
   assert.equal(duration(3_600_000), "1 小时");
+});
+
+test("a command that patched files before it went on: it stays a command, and the files count with the others", () => {
+  const files = (...paths: string[]) => ({ nativeKind: "commandExecution", files: paths.map(path => ({ path, kind: "update", added: 1, removed: 0 })), changeTotals: { files: paths.length, added: paths.length, removed: 0 } });
+  const mixed = ran("lsof -ti :8080", 1, "Command", files("web/cat.css")), alone = ran("b", 2, "Command", { ...files("a.ts"), preview: "apply_patch a.ts" });
+  assert.deepEqual(groupSummary([mixed], false).words, "跑了 1 条命令，改了 1 个文件，用时 1 秒");
+  assert.deepEqual(groupSummary([mixed, alone], true).words, "跑了 1 条命令，改了 2 个文件");
+  assert.equal(stepTarget(mixed), "lsof -ti :8080");
+  assert.deepEqual([patchTrouble({ ...mixed, patch: "failed" } as Step), patchTrouble({ ...mixed, patch: "incomplete" } as Step), patchTrouble(mixed)], ["补丁没打上", "补丁没全打上", null]);
+  // It opens to what it printed, also when a patch is all there is to it: why that did not go in stands there.
+  assert.deepEqual([listedFiles(mixed), listedFiles(alone), listedFiles({ ...alone, nativeKind: "fileChange", name: "File change" } as Step)?.length], [undefined, undefined, 1]);
+  const lost = (patch: "failed" | "incomplete", preview = "apply_patch a.ts") => ran("b", 3, "Command", { nativeKind: "commandExecution", preview, patch });
+  assert.deepEqual([[lost("failed")], [lost("incomplete")], [lost("failed"), alone], [lost("failed", "npm test")]].map(steps => groupSummary(steps, true).words), ["补丁没打上", "补丁没全打上", "改了 1 个文件", "跑了 1 条命令"]);
+});
+
+test("steps at the same time count once in how long a group took", () => {
+  const waited = ran("b", 1, "Command", { durationMs: 40_000 }), said = (...steps: Step[]) => groupSummary(steps, false).words;
+  assert.equal(said(waited, ran("c", 2, "Command", { durationMs: 40_000 })), "跑了 2 条命令，用时 41 秒");
+  assert.equal(said(waited, ran("c", 2, "Command", { durationMs: 2_000 })), "跑了 2 条命令，用时 40 秒", "the last to begin is not the last to end");
+});
+
+test("how long a group took is not said where it is not known; what Claude reads, changes and thinks has no time, and the commands beside it have", () => {
+  const untimed = { occurredAt: null, durationMs: null, exitCode: null }, said = (...steps: Step[]) => groupSummary(steps, false).words;
+  const thought = (id: string, second: number | null) => ({ ...common(id, second ?? 0), kind: "reasoning", body: "想", ...second === null ? { occurredAt: null } : {} }) as unknown as Step;
+  const long = ran("b", 1, "Command", { durationMs: 40_000 }), after = ran("d", 50, "Command", { durationMs: 22_000 });
+  assert.equal(said(thought("t", null), long, ran("c", 0, "Read", untimed), ran("e", 0, "Edit", untimed), ran("g", 0, "Grep", untimed), after), "读了 1 个文件，查了 1 次，跑了 2 条命令，改了 1 个文件，用时 1 分 11 秒");
+  for (const name of ["Command", "WebFetch", "Agent"]) assert.doesNotMatch(said(long, ran("c", 0, name, untimed)), /用时/, name);
+  assert.equal(said(ran("a", 1, "Command", { occurredAt: null, durationMs: 40_000 })), "跑了 1 条命令");
+  assert.equal(said(long, ran("c", 0, "Read", { occurredAt: null, durationMs: 9_000 })), "读了 1 个文件，跑了 1 条命令", "it took a while, and nobody knows when");
+  assert.equal(said(thought("t", 1), thought("u", 30)), "想了 2 次");
 });
 
 test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
@@ -72,6 +102,10 @@ test("a turn that was stopped keeps the last words it said and how many files it
   // One patch that names a file twice changed one.
   assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), ["", 1]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
+  // The engine does not count what a command patched before it went on, also when the command failed afterwards.
+  const mixed = (id: string, more: object = {}) => ran(id, 4, "Command", { nativeKind: "commandExecution", preview: "npm test", files: [{ path: "web/cat.css", kind: "update", added: 1, removed: 0 }], ...more });
+  assert.deepEqual(stop([mixed("m", { state: "failed", exitCode: 1 })]), ["", 1]);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), mixed("m")], { ...off, diffSummary: { filesChanged: 1, added: 1, removed: 0, truncated: false } }), ["", 2]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
 });
@@ -357,8 +391,8 @@ test("words the model had no room for: one card under them, which try it was and
 test("while it is being stopped: words from before the press wait for others of the person's, and with those all go", () => {
   const me = "me", pending = (id: string, by = me) => ({ ...said(`message:${id}`, 5, "input", "话"), turnId: null, state: "pending", author: { kind: "actor", id: by, label: by } }) as unknown as WorkspaceEntry;
   const rowsOf = (entries: WorkspaceEntry[]) => rowBuilder()([segment(entries)], closed, [], true);
-  const sent = (messageId: string, state: string, other = false) => ({ messageId, state, other });
-  const waited = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me));
+  const sent = (messageId: string, state: string, other = false) => ({ messageId, state, other, createdAt: at(6) });
+  const waited = new Set(ownWaiting(rowsOf([pending("a"), pending("x", "someone")]), [sent("b", "waiting"), sent("y", "waiting", true)], me).map(item => item.id));
   assert.deepEqual([...waited], ["a", "b"]);
   const says = (entries: WorkspaceEntry[], outgoing: Array<ReturnType<typeof sent>>, run = false) => whileStopping({ waited, run }, ownWaiting(rowsOf(entries), outgoing, me));
   assert.equal(says([pending("a")], [sent("b", "waiting")]), "先排着，你再说一句就送");
@@ -370,6 +404,32 @@ test("while it is being stopped: words from before the press wait for others of 
   assert.equal(says([pending("a"), pending("c")], []), "停好就送");
   // A Task's run: no words let that go on, said before or after.
   for (const entries of [[pending("a")], [pending("a"), pending("c")]]) assert.equal(says(entries, [], true), "先排着，等它接着做了才送");
+});
+
+test("once it stands, what waits says what sets it going, by what the service says of the stop; and no more once that was said", () => {
+  type Held = Partial<NonNullable<Parameters<typeof whileStopped>[0]>>;
+  const heard = (readAt: string | null, hold: Held, boxed: boolean, ...waiting: Array<string | null>) => whileStopped({ state: "ready", runStopped: false, ...hold }, readAt, waiting.map((time, index) => ({ id: `${index}`, at: time })), boxed);
+  const says = (hold: Held, ...waiting: Array<string | null>) => heard(at(10), hold, true, ...waiting);
+  assert.equal(whileStopped(null, at(10), [], true), null);
+  assert.equal(says({ state: "words" }, at(5), at(9)), "先排着，你再说一句就送");
+  // Said since the service was asked: that may have let it go on. Asked again, and words still do: what was said was none of those that count.
+  assert.equal(says({ state: "words" }, at(5), at(11)), null);
+  assert.equal(heard(at(12), { state: "words" }, true, at(5), at(11)), "先排着，你再说一句就送");
+  // When it was said, or when that was read, is not always known.
+  assert.equal(says({ state: "words" }, null), "先排着，你再说一句就送");
+  assert.equal(heard(null, { state: "words" }, true, at(11)), "先排着，你再说一句就送");
+  // Where nothing can be said, only the button lets it go on.
+  assert.equal(heard(at(10), { state: "words" }, false, at(5)), "先排着，等它接着做了才送");
+  // A Task's run waits for the button, whatever is said and whoever may press it.
+  for (const state of ["ready", "unpermitted", "unreleasable", "outdated"] as const) assert.equal(says({ state, runStopped: true }, at(5), at(11)), "先排着，等它接着做了才送", state);
+  // Going on again, or held by something else as well, which says why itself.
+  for (const state of ["released", "resuming", "provider", "stuck", "unread"] as const) assert.equal(says({ state, runStopped: true }, at(5)), null, state);
+  // Nobody stopped it: it broke, and the line says why it waits.
+  for (const state of ["ready", "unpermitted", "unreleasable"] as const) assert.equal(says({ state }, at(5)), null, state);
+  // Words that cannot go for a reason of their own do not go with the others: that reason is said, not what sends the others.
+  for (const code of ["RECOVERY_BLOCKED", "SESSION_BUSY", "SESSION_INPUT_BUSY", "STEER_UNSUPPORTED", "STEER_NOT_GRANTED", "EARLIER_MESSAGE_HELD"]) assert.equal(waitsForStop(code, "为什么"), true, code);
+  for (const code of ["MEDIA_NOT_STORED", "IMAGE_INPUT_UNSUPPORTED", "SENDER_UNAVAILABLE", "PROVIDER_HELD", "TURN_UNSETTLED", "NEW_CODE", null, undefined]) assert.equal(waitsForStop(code, "为什么"), false, `${code}`);
+  assert.equal(waitsForStop("NEW_CODE", ""), true, "nothing better is known");
 });
 
 test("the step it stopped at may be half done: left open, or a command ended from outside; not one that ended, nor one it had gone on from. What a button said is no name for the work", () => {
