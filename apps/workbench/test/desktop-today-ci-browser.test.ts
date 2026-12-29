@@ -1038,6 +1038,17 @@ test("today: what nobody has been at for three days is one folded line; a line o
   if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
   assert.match((await rest.getByRole("listitem").first().innerText()).replace(/\s+/g, " "), /订单导出成表格 .*13 天/);
   assert.match(await region("等别人").getByRole("listitem").innerText(), /首页换成冬天的花\s*等独立体验试[\s\S]*1 天/);
+
+  // Linked for three more days with nothing read again, the waits have grown; when the link goes they stay as they then were.
+  await push(page, "link", { state: "online", chat: false });
+  await page.clock.fastForward(72 * 3_600_000);
+  await page.waitForTimeout(200);
+  const grown = await fold.innerText();
+  const heard = await page.evaluate(() => new Date().toISOString());
+  await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+  await page.clock.fastForward(96 * 3_600_000);
+  await page.waitForTimeout(200);
+  assert.equal(await fold.innerText(), grown);
 });
 
 test("today: what somebody is at, or a card asks the person about, is not left alone; what stands under a pile's name is what 目标与任务 has there", { skip, timeout: 120_000 }, async t => {

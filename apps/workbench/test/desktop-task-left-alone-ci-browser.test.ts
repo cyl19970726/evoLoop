@@ -71,4 +71,15 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   await page.clock.fastForward(72 * 3_600_000);
   await page.waitForTimeout(200);
   assert.equal(await says(), "等独立体验试，13 天了 下一步：独立体验照下面 3 条试一遍，都过了就上线");
+
+  // Linked for three more days with nothing read again, the wait has grown; when the link goes it stays as it then was.
+  await push(page, "link", { state: "online", chat: false });
+  await page.clock.fastForward(72 * 3_600_000);
+  await page.waitForTimeout(200);
+  const grown = await says();
+  const heard = await page.evaluate(() => new Date().toISOString());
+  await push(page, "link", { state: "offline", since: heard, heardAt: heard, error: { code: "UNREACHABLE", message: "连不上服务。" } });
+  await page.clock.fastForward(72 * 3_600_000);
+  await page.waitForTimeout(200);
+  assert.equal(await says(), grown);
 });

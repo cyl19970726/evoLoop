@@ -619,6 +619,18 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
+  await t.test("a press the version before did not get an answer to is asked about first, and not made again", async t => {
+    const one = changeable() as any, left = { operationId: uuid(901), id: uuid(902), messageId: uuid(903) };
+    const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(one), drafts: { [`carried:${one.id}`]: JSON.stringify(left) } });
+    await carrying(page);
+    await page.evaluate(() => { (window as any).there = "open"; });
+    await enter(page, "核对口径");
+    await carryOn(page);
+    await goneOn(page);
+    assert.equal((await sent("own.create")).length, 0);
+    assert.equal((await sent("own.find")).at(-1).id, left.id);
+  });
+
   await t.test("pressed again from where it came, the one carried over is opened and none is made; once it is over another is", async t => {
     const { page, sent } = await open(t, dist, { chat: replied(), resources: holding(changeable()) });
     await carrying(page);
@@ -633,8 +645,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await enter(page, "核对口径");
     await carryOn(page);
     await goneOn(page);
-    // Being made, open, or put aside and not over: that is the one.
-    for (const there of ["preparing", "open", "kept"]) {
+    // Being made, open, put aside, or on its way to an end it has not come to: that is the one.
+    for (const there of ["preparing", "open", "kept", "ending"]) {
       await stands(there);
       await again();
       assert.equal((await creates()).length, 1, there);

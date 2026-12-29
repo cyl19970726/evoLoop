@@ -90,8 +90,8 @@ describe("the whole in a window narrower than the board's columns", () => {
       const drawn = overviewFor(map, all, width / 560, width), goals = drawn.rows[0]!.card, frame = drawn.frame;
       assert.ok(drawn.bounds.w * leastWhole <= width, `${width}: the whole is ${drawn.bounds.w} wide`);
       assert.ok(goals.x + goals.w < frame.x, `${width}: the goals lie over the Tasks`);
-      // Where a place says its name, how long the longest has stood, and how many.
-      for (const { box } of drawn.places) assert.ok(box.x > frame.x + frame.w && box.x + box.w <= drawn.bounds.w && box.w >= 200, `${width}: ${box.x} ${box.w}`);
+      // Where a place says its name, how long the longest has stood (into three digits), and how many (into two).
+      for (const { box } of drawn.places) assert.ok(box.x > frame.x + frame.w && box.x + box.w <= drawn.bounds.w && box.w >= 222, `${width}: ${box.x} ${box.w}`);
       for (const row of drawn.rows) for (const { x } of row.squares) assert.ok(x >= row.tasksBox.x && x + 17 <= row.tasksBox.x + row.tasksBox.w, `${width}: a square out of its row`);
       assert.equal(drawn.rows.reduce((sum, row) => sum + row.squares.length, 0), 300);
     }
