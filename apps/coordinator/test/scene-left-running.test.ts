@@ -77,6 +77,8 @@ test("the machine was started again in the middle of a Turn: only what is at wor
   assert.deepEqual(await groups(alone), [[command]]);
   // Nor when the way up from the service is not whole, as when one on it ends while the list is made.
   assert.deepEqual(await groups(alone, 2 ** 30), [[command]]);
+  // Nor when they were taken down as the agent's once.
+  assert.deepEqual((await leftRunning(alone, { startedIn: () => false, known: () => true, nested: true })).map(one => one.group.length > 3 ? `${one.group.length} processes` : one.group.map(({ pid }) => pid)), [[command]]);
   // On Linux what lost its parent may be taken in by a user's own systemd, and hangs on that then.
   const under = directory(t, "left-systemd-"); loose(t, `exec -a systemd /bin/bash -c 'sleep 60 & echo $! > "${number}"; wait'`, under); const taken = await pid();
   assert.deepEqual(await groups(under), [[taken]]); rmSync(number);
@@ -152,7 +154,7 @@ for (const place of ["in a worktree", "without a repository"] as const) test(`${
   const talk = randomUUID(), dir = directory(t, "left-helper-"), w = await world(t, undefined, place === "without a repository" ? { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => null } : {});
   if (place === "without a repository") w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
   const id = place === "without a repository" ? talk : own, cwd = place === "without a repository" ? dir : w.wt;
-  const names = async (helpers: Array<[number, number | null]>) => (await w.state.scene.leftRunning(projectId, id, helpers)).map(one => one.name), from = Date.now() - 100;
+  const names = async (helpers: Array<[number, number | null]>) => { w.state.scene.followHelpers(async () => helpers); return (await w.state.scene.leftRunning(projectId, id)).map(one => one.name); }, from = Date.now() - 100;
   await assert.rejects(names([[from, from + 2_000]]), /cut off just now/);
   loose(t, "exec sleep 60", cwd); await wait(200);
   assert.deepEqual(await names([]), [], "the owner's, for all that is known"); assert.deepEqual(await names([[from - 9_000, from - 5_000]]), []);

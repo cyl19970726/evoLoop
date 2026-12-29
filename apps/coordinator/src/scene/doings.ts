@@ -9,6 +9,8 @@ const TOGETHER_MS = 1_000;
 /** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
 const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
+/** Steps kept in memory; and at most of the older ones, when for long it could not be told what they left running. */
+const KEPT_STEPS = 500, MOST_STEPS = 10_000;
 /** What was told of one Turn: its steps, and the files the engine changed itself, with when. */
 interface Told { spans: Span[]; known: Set<string>; patched: Map<string, number>; lastBegin: number }
 /** One thing the agent does, as either engine reports it. */
@@ -25,6 +27,8 @@ export class Doings {
   private readonly turns = new Map<string, Told>();
   /** Every step so far with when it really ended, also of the Turns before: what a step started may outlive its Turn. */
   private steps: Span[] = [];
+  /** Those before them, until it was looked at what they left running (`looked`). */
+  private older: Span[] = [];
   constructor(private readonly worktree: string) {}
 
   private in(turnId: string): Told {
@@ -35,7 +39,9 @@ export class Doings {
     return told;
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
-  close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-500); }
+  close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.older = [...this.older, ...this.steps.slice(0, -KEPT_STEPS)].slice(-MOST_STEPS); this.steps = this.steps.slice(-KEPT_STEPS); }
+  /** What the steps left running up to then was looked at, and is kept by itself (`living.ts`): the older ones are not needed for it any more. */
+  looked(at: number): void { this.older = this.older.filter(step => step.to === null || step.to >= at); }
   /** The engine says this Turn is over. */
   endOf(turnId: string, at: number): void { if (turnId === this.turnId) this.close(at); }
   private cutAt = 0;
@@ -46,8 +52,12 @@ export class Doings {
   times(since: number): Array<[number, number]> { return this.steps.filter(step => step.from >= since - EARLY_MS).map(step => [step.from, step.to ?? Date.now()]); }
   /** Steps from the records of before a restart. */
   recall(times: Array<[number, number]>): void { this.steps.unshift(...times.map(([from, to]) => ({ id: "", from, to }))); }
+  /** The same from records that go now: only for what they left running. */
+  recallOlder(times: Array<[number, number]>): void { this.older.unshift(...times.map(([from, to]) => ({ id: "", from, to }))); }
   /** Whether something that began in this stretch was begun by a step. */
-  within(from: number, to: number): boolean { return this.steps.some(step => to >= step.from && from <= (step.to ?? Date.now())); }
+  within(from: number, to: number, steps = this.steps): boolean { return steps.some(step => to >= step.from && from <= (step.to ?? Date.now())); }
+  /** Also by one of those older ones. */
+  ever(from: number, to: number): boolean { return this.within(from, to) || this.within(from, to, this.older); }
   step({ id, turnId, kind, running, durationMs, at }: Step): void {
     const told = this.in(turnId), first = !told.known.has(id); told.known.add(id);
     // The model goes on: what still runs was left in the background, and what it does from here on is not a step any more.

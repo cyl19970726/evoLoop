@@ -36,8 +36,8 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       WHERE s.project_id=$1 AND s.session_id=$2`, [projectId, sessionId])).rows.map(row => row.busy).concat("unknown")[0]!,
     others: async (projectId, sessionId, dirs, sessionIds) => (await pool.query<{ projectId: string; sessionId: string; cwd: string }>(`SELECT project_id AS "projectId",session_id AS "sessionId",cwd FROM runtime_session
       WHERE (cwd=ANY($3::text[]) OR session_id::text=ANY($4::text[])) AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2)`, [projectId, sessionId, dirs, sessionIds])).rows,
-    latestTurn: async (projectId, sessionId) => (await pool.query<{ started_at: Date; updated_at: Date; over: boolean }>(`SELECT started_at,updated_at,state IN ('completed','failed') AS over
-      FROM session_message_processing WHERE project_id=$1 AND session_id=$2 ORDER BY started_at DESC,processing_id LIMIT 1`, [projectId, sessionId])).rows.map(row => ({ from: row.started_at.getTime(), to: row.over ? row.updated_at.getTime() : null }))[0] ?? null,
+    latestTurn: async (projectId, sessionId, before) => (await pool.query<{ started_at: Date; updated_at: Date; over: boolean }>(`SELECT started_at,updated_at,state IN ('completed','failed') AS over
+      FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at<$3 ORDER BY started_at DESC,processing_id LIMIT 1`, [projectId, sessionId, new Date(before)])).rows.map(row => ({ from: row.started_at.getTime(), to: row.over ? row.updated_at.getTime() : null }))[0] ?? null,
     commands: async (principal, projectId, sessionId) => commandsOf(await page(principal, projectId, sessionId, 50)),
     turnDiff: async (principal, projectId, sessionId) => {
       const { turns } = await page(principal, projectId, sessionId, 5), turn = turns.reduce<typeof turns[number] | null>((last, t) => !last || (t.startedAt ?? "") >= (last.startedAt ?? "") ? t : last, null);
