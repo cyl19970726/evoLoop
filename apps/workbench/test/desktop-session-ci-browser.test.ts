@@ -89,6 +89,29 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "开一个会话" }).click();
   });
 
+  await t.test("rows of one name say after it who each is, and keep that whole where the name has no room", async t => {
+    const name = "登录页改一遍，顺便把找回密码那几步也理清楚", codexModel = { model: "n", name: "另一家的", runtime: "codex" };
+    const claude = session(1, name), codex = session(2, name, { model: codexModel }), alone = session(5, "核对口径");
+    const aside = session(6, name, { state: "kept", model: { model: "s", name: "小模型", runtime: "claude" } });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([claude, codex, alone, aside]) } });
+    const mine = page.getByRole("navigation", { name: "我的会话" });
+    const rows = () => mine.getByRole("button").allInnerTexts().then((list: string[]) => list.map(item => item.replace(/\s+/g, " ").trim()));
+    await mine.getByRole("button", { name: /核对口径/ }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await rows(), [`${name} · Claude Code 昨天`, `${name} · Codex 昨天`, "核对口径 昨天", "先留着 1 个"]);
+    const who = mine.getByText("· Claude Code"), row = (await mine.getByRole("button").first().boundingBox())!, part = (await who.boundingBox())!;
+    assert.ok(await who.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), "who it is, is cut");
+    assert.ok(part.x + part.width <= row.x + row.width, "who it is, is out of the row");
+    assert.ok(await mine.getByText(name, { exact: true }).first().evaluate((element: HTMLElement) => element.scrollWidth > element.clientWidth), "the name did not give way");
+    // Only rows that are there count: the one put aside, once shown, is one of them.
+    await mine.getByRole("button", { name: /先留着/ }).click();
+    await mine.getByText("· 小模型").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await rows(), [`${name} · 示例模型 昨天`, `${name} · Codex 昨天`, "核对口径 昨天", "先留着 1 个", `${name} · 小模型 昨天`]);
+    // Renamed, they are not of one name any more.
+    await push(page, "resource:ownSessions", read([claude, { ...codex, title: "登录页 另一版", version: 2 }, alone]));
+    await mine.getByRole("button", { name: /登录页 另一版/ }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await rows(), [`${name} 昨天`, "登录页 另一版 昨天", "核对口径 昨天"]);
+  });
+
   // Where those put aside are found (canvas board 127).
   await t.test("those put aside are one line under the rest, shut until pressed, and stay as left", async t => {
     const one = session(5, "核对口径"), aside = session(6, "先放下的", { state: "kept" });
@@ -1144,6 +1167,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         });
         assert.equal(stuck, 0, `${said} at ${width} out of the button of the repository`);
         assert.ok(left.x + left.width <= before.x + 0.5, `${said} at ${width} the repository lies over 怎么开`);
+        const card = (await page.getByRole("textbox", { name: "第一句话" }).locator("..").boundingBox())!;
+        assert.ok(after.x + after.width <= card.x + card.width - 8, `${said} at ${width} 发送 is pushed out of the box`);
         assert.ok(before.x + before.width <= own.x + 0.5 && own.x + own.width <= after.x + 0.5, `${said} at ${width} the buttons lie over one another`);
         assert.ok((await model.getByText("示例模型", { exact: true }).boundingBox())!.width >= 30, `${said} at ${width} the name of the model is squeezed out`);
       }
@@ -1173,6 +1198,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       assert.ok(first.width <= 48, `at ${width} the repository is ${first.width} wide`);
       assert.ok(first.x + first.width <= second.x + 0.5 && second.x + second.width <= third.x + 0.5 && third.x + third.width <= last.x + 0.5, `at ${width} the buttons lie over one another`);
       assert.ok((await model.getByText(wordy, { exact: true }).boundingBox())!.width >= 30, `at ${width} the name of the model is squeezed out`);
+      const card = (await page.getByRole("textbox", { name: "第一句话" }).locator("..").boundingBox())!;
+      assert.ok(last.x + last.width <= card.x + card.width - 8, `at ${width} 发送 is pushed out of the box`);
+      const spilled = await model.evaluate((button: HTMLElement) => {
+        const edge = button.getBoundingClientRect();
+        return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).map(part => part.textContent);
+      });
+      assert.deepEqual(spilled, [], `at ${width} out of the button of the model`);
     }
     // Where there is room the repository says its name again.
     await page.setViewportSize({ width: 1280, height: 640 });
