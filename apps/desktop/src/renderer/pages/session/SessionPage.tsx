@@ -59,7 +59,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
   const [file, setFile] = useState<{ path: string | null; whole?: boolean } | null>(null);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, helpersOf: session.helpersAtWork && session.id }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, helpersOf: session.helpersAtWork ? session.id : undefined }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork]);
   // Its files are being written, by itself or by a helper it opened.
   const writing = session.activity === "working" || !!session.helpersAtWork;
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);

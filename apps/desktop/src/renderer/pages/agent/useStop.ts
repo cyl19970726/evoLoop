@@ -1,6 +1,7 @@
 /**
  * "停下" for the Turn now running, and, once that is over, for the helpers it opened that still work. Pressed it says so at once and takes no second
- * press; still running three seconds on, it says that and can be pressed again. The Turns stopped from here are kept with the drafts, so that their ending is said as the person's own after a restart too.
+ * press; still running three seconds on, it says that and can be pressed again. The Turns stopped from here are kept with the drafts, so that their
+ * ending is said as the person's own after a restart too.
  */
 import { useEffect, useState } from "react";
 import { stoppedKey } from "../../../shared/draft-keys";
