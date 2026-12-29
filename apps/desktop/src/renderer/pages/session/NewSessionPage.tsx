@@ -158,7 +158,11 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
         <div className="flex min-w-0 items-center gap-2">
-          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
+          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
+            // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
+            shown={<span className="flex h-[1lh] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden">
+              <span className="flex h-[1lh] flex-none items-center"><GitBranch size={13} aria-hidden="true" /></span><span className="min-w-[3em] max-w-max flex-[1_1_3em] truncate">{repository.name}</span>
+            </span>}>
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={pickMode} />}
@@ -180,11 +184,11 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
 
 const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
 
-function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it: what it says cannot be cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
+function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it first, and what it says is never cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className={`flex h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "max-w-[min(280px,60%)] flex-none" : "min-w-0 max-w-[280px]"}`}>
+        <button type="button" aria-label={label} className={`flex h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "max-w-[min(280px,60%)]" : "min-w-[47px] max-w-[280px] shrink-[100]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
@@ -202,7 +206,8 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
   return (
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={`怎么开：${shown}`} className="flex h-8 min-w-0 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">
+        {/* Only a branch name can be long: it gives way first, but keeps as much as the longest of the other words. */}
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${shown.length > 7 ? "min-w-[calc(7em+2.5rem)] shrink-[10000]" : "flex-none"}`}>
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>

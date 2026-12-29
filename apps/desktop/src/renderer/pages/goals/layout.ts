@@ -40,13 +40,21 @@ const around = (boxes: readonly Box[], room: number): Box => {
 // ---- The whole --------------------------------------------------------------------------------------------------------------------
 
 export const square = 17, squareGap = 6, listRow = 24;
-const cards = { x: 20, w: 268 };
+/**
+ * How wide each column stands and how far from the next: as the board has them at their narrowest, and as close as they can be drawn for a window that
+ * cannot hold those at `leastWhole`, the smallest the app's window among them. `tasks`: without what a wider window adds.
+ */
+interface Columns { side: number; goal: number; before: number; tasks: number; after: number; place: number }
+const board: Columns = { side: 20, goal: 268, before: 42, tasks: 296, after: 70, place: 270 };
+const closest: Columns = { side: 12, goal: 176, before: 22, tasks: 164, after: 30, place: 204 };
+const across = ({ side, goal, before, tasks, after, place }: Columns): number => side + goal + before + tasks + after + place + side;
 /** A goal's card with its title on one line, and what a second line adds. The window's height is what limits how large the whole is drawn: nothing here is higher than it has to be. */
 const top = 56, rowGap = 10, leastRow = 88, secondLine = 21, titleFits = 15.5;
 /** Above the squares: the line with the count, and the space under it. */
 const aboveSquares = 28, headOfPlace = 42, mostListed = 6, leastListed = 3, widest = 10;
 /** In Chinese characters; a Latin letter is about half of one. */
-const longTitle = (goal: GoalMapGoal | null): boolean => !!goal && [...goalTitle(goal)].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2000 ? .55 : 1), 0) > titleFits;
+const longTitle = (goal: GoalMapGoal | null, width: number): boolean =>
+  !!goal && [...goalTitle(goal)].reduce((sum, letter) => sum + (letter.charCodeAt(0) < 0x2000 ? .55 : 1), 0) > titleFits - (board.goal - width) / 15;
 
 export interface GoalRow { goal: GoalMapGoal | null; card: Box; tasksBox: Box; squares: Array<{ task: GoalMapTask; x: number; y: number }>; /** How many squares there are. */ shown: number; numbers: Numbers }
 export interface PlaceCard {
@@ -71,8 +79,8 @@ function sorted(map: GoalMap, show: Shown) {
   return {
     shown: shown.length,
     rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at,
-      // A line more where the number the goal is watched by is said.
-      lines: (longTitle(goal) ? 2 : 1) + (map.measures && goal ? 1 : 0) }; }),
+      /** A line more where the number the goal is watched by is said. */
+      watched: !!(map.measures && goal) }; }),
     // 放着没动 has a card only while something is in it: it is no step on the way, and the window has no room to spare.
     places: pilesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used") && !(place === "stale" && !shown.some(task => task.stale))).map(place => {
       const here = shown.filter(task => pileOf(task) === place);
@@ -82,11 +90,13 @@ function sorted(map: GoalMap, show: Shown) {
 }
 /** `extra`: this much wider than the board, for a window that is wider than it is; the rows of squares get longer. */
 export const overview = (map: GoalMap, show: Shown, extra = 0): Overview => drawnFrom(sorted(map, show), extra);
-function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof sorted>, extra: number): Overview {
-  const frameAt = { x: 330, w: 296 + extra }, tasksAt = { x: 340, w: 276 + extra }, placesAt = { x: 696 + extra, w: 270 };
+function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof sorted>, extra: number, columns: Columns = board): Overview {
+  const cards = { x: columns.side, w: columns.goal }, frameAt = { x: columns.side + columns.goal + columns.before, w: columns.tasks + extra };
+  const tasksAt = { x: frameAt.x + 10, w: frameAt.w - 20 }, placesAt = { x: frameAt.x + frameAt.w + columns.after, w: columns.place };
   const inRow = Math.floor((tasksAt.w - 28 + squareGap) / (square + squareGap));
   let y = top;
-  const rows = goals.map(({ goal, seen, numbers, lines }): GoalRow => {
+  const rows = goals.map(({ goal, seen, numbers, watched }): GoalRow => {
+    const lines = (longTitle(goal, cards.w) ? 2 : 1) + (watched ? 1 : 0);
     const deep = Math.ceil(seen.length / inRow) * (square + squareGap) - (seen.length ? squareGap : 0);
     const h = Math.max(leastRow + (lines - 1) * secondLine, aboveSquares + deep + 26), first = y + (h - aboveSquares - deep) / 2 + aboveSquares;
     const row = { goal, card: { ...cards, y, h }, tasksBox: { ...tasksAt, y, h }, shown: seen.length, numbers,
@@ -124,16 +134,23 @@ function drawnFrom({ rows: goals, places: standing, shown }: ReturnType<typeof s
   });
   const head = (x: number, w: number): Box => ({ x, y: 22, w, h: 22 });
   return { rows, places, frame, stems, lines, shown, heads: { goals: head(cards.x, cards.w), tasks: head(tasksAt.x, tasksAt.w), places: head(placesAt.x, placesAt.w) },
-    bounds: { x: 0, y: 0, w: placesAt.x + placesAt.w + 20, h: Math.max(frame.y + frame.h, endOf(places)) + 20 } };
+    bounds: { x: 0, y: 0, w: placesAt.x + placesAt.w + columns.side, h: Math.max(frame.y + frame.h, endOf(places)) + 20 } };
 }
 
 const step = square + squareGap, mostExtra = 48 * step, leastExtra = -4 * step;
+/** The columns that fit across `width` of the drawing: the board's at their narrowest, and closer only as far as it takes. */
+function columnsFor(width: number): Columns {
+  const narrowest = { ...board, tasks: board.tasks + leastExtra };
+  const part = Math.min(1, Math.max(0, (across(narrowest) - width) / (across(narrowest) - across(closest))));
+  const of = (key: keyof Columns) => Math.floor(narrowest[key] + (closest[key] - narrowest[key]) * part);
+  return { side: of("side"), goal: of("goal"), before: of("before"), tasks: of("tasks"), after: of("after"), place: of("place") };
+}
 /** The whole is not drawn smaller than this to begin with: its words could not be read. What does not fit is a scroll away. */
 export const leastWhole = .8;
 /**
  * The whole for a window of this shape (width by height): as wide as lets it be drawn largest, and wider than that only while it stays as large, so that
  * little space is left at its sides. `width`: of the window; where even the largest would be too small to read, it is made as wide as fits at
- * `leastWhole`, narrower than the board if need be, and goes on below.
+ * `leastWhole`, narrower than the board if need be and in the smallest windows with its columns closer together, and goes on below.
  */
 export function overviewFor(map: GoalMap, show: Shown, shape: number, width = Infinity): Overview {
   const from = sorted(map, show), drawn = Array.from({ length: mostExtra / (2 * step) + 1 }, (_, n) => drawnFrom(from, n * 2 * step));
@@ -141,7 +158,7 @@ export function overviewFor(map: GoalMap, show: Shown, shape: number, width = In
   const best = drawn.findLast((_, n) => large[n]! >= most * .985)!;
   if (!Number.isFinite(width) || Math.min(width / best.bounds.w, width / shape / best.bounds.h) >= leastWhole) return best;
   const narrower = [drawnFrom(from, leastExtra), drawnFrom(from, leastExtra / 2), ...drawn];
-  return narrower.findLast(({ bounds }) => bounds.w * leastWhole <= width) ?? narrower[0]!;
+  return narrower.findLast(({ bounds }) => bounds.w * leastWhole <= width) ?? drawnFrom(from, 0, columnsFor(width / leastWhole));
 }
 
 // ---- One goal ---------------------------------------------------------------------------------------------------------------------
