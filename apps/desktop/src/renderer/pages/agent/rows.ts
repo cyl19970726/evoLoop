@@ -395,12 +395,18 @@ export function rowBuilder() {
       if (to > from && !rows.slice(from + 1, to).some(row => row.kind === "failure")) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
     }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
+    // An undo goes by the Turns as well where a row has no time of its own: Claude Code gives its replies and the files it changed none.
+    const begun = new Map(segments.flatMap(segment => segment.turns.map(turn => [turn.id, turn.startedAt ? Date.parse(turn.startedAt) : null] as const)));
+    const startOf = (turnId: string | null | undefined) => turnId ? begun.get(turnId) ?? null : null;
+    const turnOf = (row: Row) => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId : row.kind === "group" ? row.steps[0]?.turnId
+      : row.kind === "step" ? row.step.turnId : row.kind === "failure" ? row.turn.id : null;
+    const earliest = segments[0]?.entries.map(entry => entry.occurredAt ? Date.parse(entry.occurredAt) : startOf(entry.turnId)).find(time => time !== null) ?? null;
     for (const receipt of receipts) {
       const at = Date.parse(receipt.at);
-      if (since !== null && at < Date.parse(since)) continue;
+      if (receipt.undone ? more && (earliest === null || at < earliest) : since !== null && at < Date.parse(since)) continue;
       let place = rows.length;
       for (let index = rows.length - 1; index >= 0; index -= 1) {
-        const time = times[index];
+        const time = times[index] ?? (receipt.undone ? startOf(turnOf(rows[index]!)) : null);
         if (time !== null && time !== undefined && time <= at) break;
         if (time !== null && time !== undefined) place = index;
       }
