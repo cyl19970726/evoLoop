@@ -24,8 +24,9 @@ export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCom
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
     endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null,
     // Of a check the exit code may be another command's (`npm test | tail`) or not reported: the run's own tally at the end of its output is read then.
+    // Which shell the entry ran on is not known here, so no `set -e` is assumed: what an earlier line of several came to is not said by the last line's code.
     ...(checkOf(innerCommand(entry.commandStart ?? entry.preview ?? entry.summary), 0) ? { check: readOf(entry.commandStart ?? entry.preview ?? entry.summary, entry.exitCode,
-      typeof entry.detail?.output === "string" ? entry.detail.output : typeof entry.outputTail === "string" ? entry.outputTail : null) } : {}),
+      typeof entry.detail?.output === "string" ? entry.detail.output : typeof entry.outputTail === "string" ? entry.outputTail : null, false) } : {}),
     ...(entry.state === "unknown" || entry.state === "interrupted" ? { unsure: true } : {}) }]);
 }
 /** The service with what it reads from the rest of the coordinator. The timeline is made after the runtimes, so it is asked for late. */

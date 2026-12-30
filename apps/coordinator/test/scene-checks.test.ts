@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkOf, innerCommand, readOf, tallyOf } from "../src/scene/checks.js";
+import { checkOf, innerCommand, readOf } from "../src/scene/checks.js";
 import { listServices, nameOf } from "../src/scene/processes.js";
 
 test("a check is known by the program or script it runs, not by a word somewhere in the line", () => {
@@ -115,22 +115,23 @@ test("a service's name says what runs, never its arguments", () => {
 test("a run of node --test tells its tally at the end of its output, for lines whose exit code is another command's or not reported", () => {
   const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
   const fail = ["✔ works", "✖ breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
-  assert.equal(tallyOf(null), null);
-  assert.equal(tallyOf("all good here"), null);
-  assert.equal(tallyOf(pass), true);
-  assert.equal(tallyOf(fail), false);
+  const tallied = (output: string | null) => readOf("npm test | tail", 0, output);
+  assert.equal(tallied(null), null);
+  assert.equal(tallied("all good here"), null);
+  assert.equal(tallied(pass), true);
+  assert.equal(tallied(fail), false);
   // "ℹ pass 0" with "ℹ fail 0" is no run that passed: nothing is said.
-  assert.equal(tallyOf(["ℹ pass 0", "ℹ fail 0", "ℹ duration_ms 1.5"].join("\n")), null);
+  assert.equal(tallied(["ℹ pass 0", "ℹ fail 0", "ℹ cancelled 0", "ℹ duration_ms 1.5"].join("\n")), null);
   // What came well after the tally, or an echo of such a line far from the end, is another command's text: not read.
-  assert.equal(tallyOf([fail, ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`)].join("\n")), null);
-  assert.equal(tallyOf(["ℹ pass 1", "ℹ fail 0", ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`), "ℹ pass 9", "ℹ fail 0"].join("\n")), true);
+  assert.equal(tallied([fail, ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`)].join("\n")), null);
+  assert.equal(tallied(["ℹ pass 9", ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`), "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ duration_ms 2.0"].join("\n")), true);
   // The exit code spoke: the output does not overrule it, in either direction.
   assert.equal(checkOf("npm test", 1, true, null, pass)?.passed, false);
   assert.equal(checkOf("npm test", 0, true, null, fail)?.passed, true);
   // `npm test | tail` ends as tail does, and `npm test; echo done` as echo does: the tally settles what the code cannot, and the line is said to have passed.
-  assert.equal(checkOf("npm test | tail", 0, true, null, fail)?.passed, false);
+  assert.equal(checkOf("npm test | tail", 0, true, null, fail)?.line, false);
   assert.equal(readOf("npm test | tail", 0, pass), true);
-  assert.equal(checkOf("npm test; echo done", 0, true, null, fail)?.passed, false);
+  assert.equal(checkOf("npm test; echo done", 0, true, null, fail)?.line, false);
   assert.equal(readOf("npm test; echo done", 0, pass), true);
   assert.equal(checkOf("npm test | tail", 0)?.passed, null);
   assert.equal(checkOf("node --import tsx --test", 0, true, null, pass)?.passed, true);
@@ -152,16 +153,17 @@ test("a tally speaks only for the test run that printed it, and one check settle
   assert.equal(checkOf("node --test a | tail -5; npx tsc --noEmit | tail", 0, true, null, `${aPass}\n${tscOut}`)?.passed, null);
   assert.equal(readOf("node --test a | tail -5; npx tsc --noEmit | tail", null, `${aPass}\n${tscOut}`), null);
   // Two test runs on one line: the first tally is the first run's, the last the last's. One failed fails the line.
-  assert.equal(checkOf("node --test a | tail; node --test b | tail", 0, true, null, `${aFail}\n${bPass}`)?.passed, false);
+  assert.equal(checkOf("node --test a | tail; node --test b | tail", 0, true, null, `${aFail}\n${bPass}`)?.line, false);
   assert.equal(readOf("node --test a | tail; node --test b | tail", null, `${aFail}\n${bPass}`), false);
   // Only when every check passed is the line said to have passed.
   assert.equal(readOf("node --test a | tail; node --test b | tail", 0, `${aPass}\n${bPass}`), true);
-  assert.equal(checkOf("node --test a | tail; node --test b | tail", 0, true, null, `${aPass}\n${aFail}`)?.passed, false);
+  assert.equal(checkOf("node --test a | tail; node --test b | tail", 0, true, null, `${aPass}\n${aFail}`)?.line, false);
   // One that ends well: the last check's own verdict stands (the lint passed); the line, asked whole, is not known while the test before it is not.
   assert.equal(checkOf("npm test; npm run lint", 0)?.passed, true);
   assert.equal(readOf("npm test; npm run lint", 0), null);
-  // The lint's own code says it passed; the test's tally says it failed: one failed fails the line.
-  assert.equal(checkOf("npm test; npm run lint", 0, true, null, aFail)?.passed, false);
+  // The lint's own code says it passed — its own verdict; the test's tally says it failed: one failed fails the line.
+  assert.equal(checkOf("npm test; npm run lint", 0, true, null, aFail)?.passed, true);
+  assert.equal(checkOf("npm test; npm run lint", 0, true, null, aFail)?.line, false);
 });
 test("a tally is only a test run's own say: lint, typecheck, build and check are no test runs, and when the pairs and the test runs do not match, none is read", () => {
   const aPass = ["✔ a", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
@@ -180,6 +182,42 @@ test("a tally is only a test run's own say: lint, typecheck, build and check are
   // An old log's tally is no say of the lint: no test run stands in the line, so the pair settles nothing.
   assert.equal(readOf("cat old.log; npm run lint | tail", 0, aPass), null);
   assert.deepEqual(checkOf("cat old.log; npm run lint | tail", 0, true, null, aPass)!.ran.map(one => [one.name, one.passed]), [["npm run lint", null]]);
+});
+test("a run that cancelled a test has not passed, and a tally without its cancelled count says nothing", () => {
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  // A test that timed out fails with "ℹ fail 0" and "ℹ cancelled 1": not passed, though no failure is counted.
+  const cancelled = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 1", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 5012.4"].join("\n");
+  assert.equal(readOf("npm test | tail", 0, cancelled), false);
+  assert.equal(readOf("npm test", null, cancelled), false, "with no code reported, the run's own say is what is read");
+  // Without the cancelled count the tally says nothing, though the counts look like a pass.
+  const noCount = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ duration_ms 8.928"].join("\n");
+  assert.equal(readOf("npm test | tail", 0, noCount), null);
+  assert.equal(checkOf("npm test | tail", 0, true, null, noCount)?.line, null);
+  assert.equal(readOf("npm test | tail", 0, pass), true, "with the cancelled count a pass is a pass");
+});
+test("a check that runs over and over is only believed when it failed: a pipe may have kept only the last run's tally", () => {
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  const fail = ["✔ works", "✖ breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  // Run straight, the exit code speaks for every workspace: it says passed, and that stands.
+  assert.equal(checkOf("npm test --workspaces", 0)?.passed, true);
+  assert.equal(checkOf("npm test -ws", 0)?.passed, true);
+  assert.equal(checkOf("pnpm -r test", 0)?.passed, true);
+  // Each of these runs the test more than once: in a loop, through xargs or find -exec, or in every workspace. "passed" is not to be believed; "failed" is.
+  for (const line of ["for i in 1 2; do npm test; done", "while :; do npm test; done", "npm test --workspaces | tail", "npm test -ws | tail", "pnpm -r test | tail", "npm test | tail; xargs -n1 node --test < list", "npm test; find . -name '*.test.js' -exec node --test {} +"])
+    assert.equal(readOf(line, 0, pass), null, line);
+  for (const line of ["for i in 1 2; do npm test; done", "npm test --workspaces | tail"])
+    assert.equal(readOf(line, 0, fail), false, line);
+});
+test("what the runner printed after the tally says the run failed: the line has not passed though the counts say nothing failed", () => {
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  // `npm test | tail` ends as tail does; what npm printed after the tally says the script failed.
+  const npmError = `${pass}\nnpm error Lifecycle script \`test\` failed with error code 1\nnpm error errno 1\nnpm error A complete log of this run can be found in the npm debug log.`;
+  assert.equal(readOf("npm test | tail", 0, npmError), false);
+  const lifecycle = `${pass}\nnpm error code ELIFECYCLE`;
+  assert.equal(readOf("npm test | tail", 0, lifecycle), false);
+  const pnpmError = `${pass}\n ERR_PNPM_RECURSIVE_FAIL  ERROR  Command failed with exit code 1`;
+  assert.equal(readOf("npm test | tail", 0, pnpmError), false);
+  assert.equal(readOf("npm test | tail", 0, pass), true, "a tally with nothing after it is its run's own say");
 });
 test("only what listens from inside this working tree is its own", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "scene-ports-"))), children: ReturnType<typeof spawn>[] = [];

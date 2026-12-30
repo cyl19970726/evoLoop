@@ -16,7 +16,7 @@ async function said(steps: Array<[line: string, exit: number, wanted: [string, b
     const found = checkOf(line, exit); assert.ok(found, line);
     const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), one.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
     const ran = (await keys(found.ran)).map((key, i) => ({ ...key, passed: found.ran[i]!.passed })), others = (await keys(found.others)).map((key, i) => ({ ...key, passed: found.others[i]!.passed }));
-    const now = withCheck(open, { command: found.name, passed: found.line, ran, others }); open = now.open;
+    const now = withCheck(open, { command: found.name, passed: found.passed, ran, others }); open = now.open;
     assert.deepEqual([now.command, now.passed], wanted, `after ${line}`);
   }
 }
@@ -187,5 +187,23 @@ test("in the service: a check's verdict stays with its own check when another of
   const pass = ["✔ b", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
   run(`cd ${base} && npm run lint; cd ${w.wt} && npm test | tail; npm run build`, 0, { aggregatedOutput: pass });
   assert.deepEqual(await check(), ["npm run build", true]);
+  assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a check that is not known keeps its own name, and a run the tally says passed is not read as stopped", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  const aFail = ["✔ a", "✖ a breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
+  const bPass = ["✔ b", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
+  // The test's tally says it failed though the line ended well: the failure is kept under the test's own name.
+  run("npm test | tail", 0, { aggregatedOutput: aFail });
+  assert.deepEqual(await check(), ["npm test", false]);
+  // A signal ended the line after the run had told its tally: that is not "stopped", and the run that passed is the latest check.
+  run("npm test | tail", 143, { aggregatedOutput: bPass });
+  assert.deepEqual(await check(), ["npm test", true]);
+  // The test's tally says it failed; the lint after it is not known. The failure is the test's, not the lint's.
+  run("npm test; npm run lint | tail", 0, { aggregatedOutput: aFail });
+  assert.deepEqual(await check(), ["npm test", false]);
   assert.deepEqual(w.notes, []);
 });

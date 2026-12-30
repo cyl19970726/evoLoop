@@ -205,14 +205,14 @@ export class SceneService implements TurnStarts {
    * ran to its end is the latest check, also where its code does not tell how it came out.
    */
   onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = "", ran: RanIn = NOT_TOLD, output: string | null = null): void {
-    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode, true, null, output)?.passed == null;
+    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode, true, null, output)?.line == null;
     if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
   private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null): boolean {
-    const place = this.ownPlace(projectId, sessionId), shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.line ?? null;
+    const place = this.ownPlace(projectId, sessionId), shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.

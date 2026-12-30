@@ -52,3 +52,11 @@ test("with several checks on one line the tally is the test run's own say: one f
     ran("c", "node --test a | tail; node --test b | tail", `${aPass}\n${bPass}`)] });
   assert.deepEqual(listed.map(item => item.check), [null, false, true]);
 });
+test("of an entry of several lines the shell is not known, so no `set -e` is assumed: the last line's code says nothing of the ones before it", () => {
+  const ran = (id: string, commandStart: string, exitCode: number): WorkspaceEntry =>
+    ({ ...command(id, { preview: "checks", commandStart }), exitCode });
+  const listed = commandsOf({ entries: [
+    ran("a", "set -e\nnpm test\nnpm run build", 0), ran("b", "npm test\nnpm run build", 0), ran("c", "set -e\nnpm test | tail\nnpm run build", 0)] });
+  // How the test came out is not told by the code that ended the entry, and without `set -e` it is not told at all: not "passed".
+  assert.deepEqual(listed.map(item => item.check), [null, null, null]);
+});
