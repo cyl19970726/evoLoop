@@ -17,6 +17,7 @@ export interface TurnContext {
   instructions: { file: "AGENTS.md" | "CLAUDE.md"; contentHash: string; truncated: boolean; text: string } | null;
   /** The Session's own instructions for this Turn (ClaudeAgentSdkAdapterOptions.sessionInstructions); null when it has none. */
   sessionInstructions?: string | null;
+  timeZone?: string;
 }
 
 /**
