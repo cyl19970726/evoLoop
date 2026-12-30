@@ -54,6 +54,8 @@ export function nameIn(answer: string, asked = ""): string | null {
   const name = bare(answer.trim().split("\n").at(-1)!.replace(/\p{C}/gu, "").trim()).replace(/\s+/gu, " ");
   if (!name || NONE.test(name)) return null;
   if (asked && plain(asked).includes(plain(name))) return name.length <= 40 ? name : null;
+  // Asked whether that was said at all, it may tell why not, however short: the owner's own name must not go for that.
+  if (asked && /^(?:[不否没无]|抱歉|要改的)/u.test(name)) return null;
   // One of the model's own is a few words. A sentence is it explaining itself.
   if (/[，,。！!？?；;]/u.test(name)) return null;
   const han = name.match(HAN)?.length ?? 0, words = name.replace(HAN, " ").match(/[\p{L}\p{N}][^\s]*/gu)?.length ?? 0;

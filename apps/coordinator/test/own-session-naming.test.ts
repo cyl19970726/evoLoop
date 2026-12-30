@@ -15,7 +15,8 @@ test("a name is one short line, with nothing around it; what is none, or is too 
   // Told why there is none, or that it cannot: that is no name, also where the owner said none.
   for (const answer of ["无", "无（他说的是按钮）", "无，要改的是文件名", "无 他说的是按钮", "不是", "None", "N/A", "没有", "无法确定", "抱歉，我没有改名的工具", "好的，已经改成番茄钟"])
     for (const words of ["", "按钮的名字换一个"]) assert.equal(nameIn(answer, words), null, answer);
-  assert.equal(nameIn("无障碍改造"), "无障碍改造");
+  for (const answer of ["否", "不需要改", "不是改会话", "无需改名", "要改的是按钮名字", "抱歉我改不了名字"]) assert.equal(nameIn(answer, "按钮的名字换一个"), null, answer);
+  assert.equal(nameIn("无障碍改造"), "无障碍改造"); assert.equal(nameIn("无障碍改造", "改名叫无障碍改造"), "无障碍改造");
 });
 
 test("only words that speak of a name are looked at; what the button for a pull request says is none", () => {
