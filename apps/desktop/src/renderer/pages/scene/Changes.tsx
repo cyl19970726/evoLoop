@@ -208,7 +208,7 @@ type Withheld = Extract<SceneUndo, { available: false }> & { restore?: { undoId:
 /** The reasons that pass by themselves and need not be pushed when they do: while one is on screen and the session is not at work it is asked
  * again, soon at first (the push of a Turn's end comes a moment before the state has settled), then this often. Each asking takes a picture of the
  * whole directory, so no other reason is asked about. */
-const passing = /还在跑|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
+const passing = /还在跑|还在干|停没停|还没收完|还没核清/, soonMs = 1_500, askAgainMs = 10_000;
 /** Said of a Turn that cannot be undone any more, not by waiting either. */
 const over = /已经提交过|换了分支|已经撤销了|退不回去|没有改文件|没有能退的|还没有跑过一轮/;
 const mayBeWorking = (activity: string | undefined): boolean => activity === "working" || activity === "unknown" || activity === "starting";
@@ -243,9 +243,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const canCommit = !!own && offersPr(own, sent, pressed !== undefined, !!pr?.again);
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side and over Turns that change no file: nothing is remembered here.
-  const restorable = withheld?.restore && data?.tree && own?.activity !== "working" ? { ...withheld.restore, tree: data.tree } : null;
+  const restorable = withheld?.restore && data?.tree && own?.activity !== "working" && !own?.helpersAtWork ? { ...withheld.restore, tree: data.tree } : null;
   const reason = restorable ? null : withheld?.reason || null;
-  const passes = !!reason && own?.activity !== "working" && passing.test(reason);
+  const passes = !!reason && own?.activity !== "working" && !own?.helpersAtWork && passing.test(reason);
   useEffect(() => {
     if (!passes) return;
     const ask = () => { if (!document.hidden) again(); };

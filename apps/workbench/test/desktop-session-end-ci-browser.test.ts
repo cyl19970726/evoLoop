@@ -309,6 +309,15 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     assert.deepEqual(asked, ["pull_request", "discard"].map(how => ({ id: uuid(605), operationId: "string", expectedVersion: 1, expectedTree: "abc", how })));
   });
 
+  await t.test("ended while a helper it opened still works, the buttons say that this is broken off", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { helpersAtWork: true })]) } });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
+    for (const name of [/^打断，先留着/, /^打断并丢掉这些改动/]) await dialog.getByRole("button", { name }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("the box stays until ending it is answered, says so on what was pressed, and then says what was not done", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { activity: "working" })]) } });
     await ends(page, standing);

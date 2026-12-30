@@ -194,9 +194,11 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     if (item.state !== "open") return [];
     const asks = item.waitingYou || waitedOn.has(item.sessionId) || item.work?.step === "asks_owner";
     // One the person stopped rests until they say something: listed so that it is not lost, and not among what waits for them.
-    if (!asks && stoppedByYou(item.activity, halted.get(item.sessionId))) return [{ item, id: item.id, title: item.title, word: "你让它停下了", dot: "bg-idle", stuck: false, rests: true, saidAt: item.lastAt }];
-    if (item.activity !== "working") return [];
-    const said = ownState(item, asks, offline, "");
+    // It has stopped once the helpers it opened have: until then it is as the side has it.
+    const rests = !asks && stoppedByYou(item.activity, halted.get(item.sessionId)), activity = rests ? "idle" : item.activity;
+    if (rests && !item.helpersAtWork) return [{ item, id: item.id, title: item.title, word: "你让它停下了", dot: "bg-idle", stuck: false, rests: true, saidAt: item.lastAt }];
+    if (activity !== "working" && !(item.helpersAtWork && activity === "idle")) return [];
+    const said = ownState({ ...item, activity }, asks, offline, "");
     const stuck = said.side === maybeStuck.word;
     return stuck || said.side === stateNow("working", offline).word ? [{ item, id: item.id, title: item.title, word: said.side, dot: said.dot, stuck, rests: false, saidAt: item.lastAt }] : [];
   });

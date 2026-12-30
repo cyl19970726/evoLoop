@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { doingNow, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
+import { doingNow, doneIn, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -160,4 +160,30 @@ test("a service that tells a patch by its files is read as one", () => {
   for (const preview of ["apply_patch", "apply_patch -h", "apply_patch | tail -1", "apply_patch a.ts && npm test", "apply_patch < fix.patch", 'apply_patch "$P"', "apply_patch a-very-long-na…"]) {
     assert.equal(stepKind(patch(preview)), "command", preview);
   }
+});
+
+test("its helpers are still at work after its Turn: the line says so, and that it is done only once they are", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")], ended = [turn("t1", "completed")], build = rowBuilder();
+  const at = (working: boolean, helpers: boolean, turns = ended) => {
+    const lines = build([segment(over, turns)], closed, [], working, false, null, !helpers, helpers).filter(row => row.kind === "working");
+    assert.ok(lines.length <= 1, "never two");
+    return lines[0]?.kind === "working" ? { id: lines[0].id, said: `${lines[0].state} ${lines[0].doing}` } : null;
+  };
+  const during = at(true, false, [turn("t1")]), after = at(false, true), rest = at(false, false);
+  assert.deepEqual([during?.said, after?.said, rest?.said], ["thinking 正在处理", "command 帮手还在干", "done 做完了"]);
+  assert.equal(after?.id, during?.id);
+  assert.equal(rest?.id, during?.id, "one line all the way, so nothing jumps");
+  // Its own Turn is told of first.
+  assert.equal(at(true, true, [turn("t1")])?.said, "thinking 正在处理");
+});
+
+test("that its last Turn is done is known here before the Session says so; not of one that broke, or while another runs", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")];
+  assert.equal(doneIn(segment(over, [turn("t1", "completed")])), true);
+  assert.equal(doneIn(segment(over)), false);
+  assert.equal(doneIn(segment(over, [turn("t1", "interrupted")])), false);
+  assert.equal(doneIn(segment(over, [{ ...turn("t1", "completed"), failure: { category: "x", summary: "x" } } as unknown as WorkspaceTurn])), false);
+  assert.equal(doneIn(segment(over, [turn("t1", "completed"), turn("t2")])), false, "the next has begun, and has said nothing yet");
+  assert.equal(doneIn(segment([...over, said("q2", 2, "input", "再看一下", "pending", "t2")], [turn("t1", "completed")])), false, "words it has not begun on");
+  assert.equal(doneIn(undefined), false);
 });

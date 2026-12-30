@@ -213,6 +213,17 @@ test("a command of an earlier Turn that ends in this one takes nothing from what
   const { undo, tree } = await look(); assert.deepEqual(undo.available && [undo.turnId, undo.paths, undo.kept], [second, ["a.txt", "b.txt"], [{ path: "c.txt", why: "mixed" }]], "while the old one alone ran, nothing is this Turn's");
   const { status } = await w.post("undo", { operationId: randomUUID(), turnId: second, expectedTree: tree }); assert.deepEqual([status, w.read("a.txt"), w.read("b.txt"), w.read("c.txt")], [200, "base\n", "base\n", "whose\n"]);
 });
+test("whether the Session itself may have begun something is known of every step told here, and of what came before them it may always have", () => {
+  const one = new Doings("/nowhere"), now = Date.now(), at = (n: number) => now + 60_000 + n * 1_000;
+  const step = (id: string, from: number, helpers = false) => { for (const running of [true, false]) one.step({ id, turnId: "turn", kind: "tool", running, durationMs: null, at: running ? from : from + 100, helpers }); };
+  assert.ok(one.itself(now - 5_000, now - 4_000), "before anything was told"); assert.ok(!one.itself(at(0), at(1)));
+  step("command", at(0)); step("wait", at(3), true); assert.deepEqual([one.itself(at(0), at(1)), one.itself(at(3), at(4))], [true, false]); assert.ok(one.within(at(3), at(4)), "it is a step all the same");
+  // Read back from the records, which do not say which of them only waited.
+  one.recall([[at(3), at(3) + 100]]); assert.ok(!one.itself(at(3), at(4)));
+  // Long after, when the first ones are not kept any more: neither for what they left running, nor for this.
+  for (let n = 0; n < 600; n += 1) step(`more ${n}`, at(10) + n); one.close(at(20)); one.looked(at(30)); assert.ok(one.itself(at(0), at(1))); assert.ok(!one.itself(at(3), at(4)));
+  for (let n = 0; n < 10_000; n += 1) step(`many ${n}`, at(40) + n); assert.ok(one.itself(at(0), at(1))); assert.ok(one.itself(at(3), at(4)), "what is not known any more counts as its own"); assert.ok(!one.itself(at(70), at(71)));
+});
 test("each Turn is told by itself: what comes late from an earlier one is over at once, and what it did stays its own", async t => {
   const dir = mkdtempSync(join(tmpdir(), "evoloop-doings-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const one = new Doings(dir), say = (turnId: string, id: string, running: boolean, at: number, durationMs: number | null = null) => one.step({ id, turnId, kind: "tool", running, durationMs, at }), now = Date.now();

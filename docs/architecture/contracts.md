@@ -713,6 +713,19 @@ method-sample code 提交 指纹; method-other document 文档 版本 指纹
 
 **代码位置。** `apps/coordinator/src/numbers/`、`packages/adapter-postgres/src/numbers.ts`、`apps/cli/src/numbers.ts`。
 
+### 常做的活
+
+`GET /api/projects/:projectId/kinds-of-work`：这个项目反复在做的几类活，谁做谁验，最近几次对不对，一般多久。项目读权限即可，只读，服务自己算，没有自己的表。合同在 `@evoloop/contracts/kinds-of-work`。
+
+- **一类活就是手册的一页**，看任务现在这一版写的 `method`。交过东西的才算，取消的不算。写 `new` 或没写的只在 `unsorted` 里计数。手册有页、还没人做过的也列，`done` 是 0；页拿掉了、做过的照样列，`title` 用短名。`method-improve-one-thing` 不列，改进任务不是一类反复做的活。
+- **一次对不对**（`recent`，最近八件，旧的在前）：被退回过、真用以后说不好、或者交的人自己写了没做成（`technicalResult: failed`），是 `back`；没有这些，有人用过说好，或者关掉了，是 `right`；其余是 `unjudged`，审核通过、等使用者定都不算判过。退过一次就是 `back`；有没有人说好只看最后交的那份，在最后一次退回以后说的；退回指验的人或用的人记下来的；只重开任务，写了理由也不算。一句话算退回还是算用过，和组的一天用同一个 `answerSays`。
+- `tookMs` 从头一次开工到最后一次判好，中间等人验、返工、合并以后再验一遍的时间都在里面；约好日子的真用不算进去，除非没有别人试过（只有审核通过不算试过）。还没判好、不知道哪天开工的（没有记录，或者交的时候才补记）是 `null`。`usualMs` 是这八件里的中间那个。
+- **熟不熟**（`standing`）：交过不到 5 件是 `exploring`。只看做的时候读的就是手册现在这一版的（比 `run.methodPages` 记的指纹，看头一次交的那一轮），最近 6 件判过的都一次做对，是 `steady`；其余是 `trying`。手册这一页拿掉了、现在读不到，没有可比的，是 `null`。不是受管的一轮交的，不知道读的是哪一版，不算进这 6 件。
+- `pageChangedAt`：存成文档的页是点头的时间，代码里的页是最后改它的那次提交的时间，不是装上的时间；源码没有完整历史时是 `null`。
+- `squads`：最近八件归哪几个组，用 `squadOfPlace`，按现在的团队文件和现在是谁在做算。不止一个就是几个组都做，空的是认不出。
+- `people`：最近判过的那件是谁交的、谁判的；替人记交付的，写真交的人。只有审核通过就关掉的，写审核的人；没有人记过、直接关掉的，`checked` 是 `null`。`standing` 和 `people` 都只看每一类最近交的 30 件。别人自己开的会话，不给出 `sessionId`。
+- 读不到代码里的手册时带 `pagesUnread: true`，存成文档的页照样有；读文档出错就整个报错。`workRules` 写错了回 503，团队文件读不懂回 `TEAM_UNREADABLE`，都不说成没有。一条查询最多 5 秒，超了整个失败。
+
 ### 待我决定与决定请求
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。

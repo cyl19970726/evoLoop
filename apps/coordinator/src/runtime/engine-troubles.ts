@@ -1,6 +1,7 @@
 import { redactSecrets, unknownModel } from "@evoloop/adapter-codex-app-server";
 import type { RuntimeEvent, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
+import { Untold } from "./untold.js";
 
 interface Engine {
   onEvent(listener: (event: RuntimeEvent) => void): () => void;
@@ -83,11 +84,8 @@ export class EngineTroubles {
   private runtime: Engine | null = null;
   private off: Array<() => void> = [];
   private readonly sessions = new Map<string, Watched>();
-  private readonly untold = new Map<string, { projectId: string; sessionId: string }>();
-  private telling: Promise<void> | null = null;
-  constructor(private readonly deps: { canWrite(): boolean; now(): string;
-    /** Tells whoever looks at this Session to read it again. */
-    announce(projectId: string, sessionId: string): Promise<void>; log(line: string): void }) {}
+  private readonly untold: Untold;
+  constructor(private readonly deps: ConstructorParameters<typeof Untold>[0] & { now(): string; log(line: string): void }) { this.untold = new Untold(deps); }
 
   /** Also when only the other engine was replaced: then this one's connection is the same, and what is known about it stays. */
   attach(runtime: Engine): void {
@@ -115,11 +113,11 @@ export class EngineTroubles {
     const connectionId = this.connection();
     this.forget(watched => watched.connectionId !== connectionId || watched.projectId === projectId
       && sessions.some(({ id, state }) => id === watched.sessionId && (state === "closing" || state === "closed")));
-    await this.tell();
+    await this.untold.tell();
   }
-  async drain(): Promise<void> { await this.telling; }
+  async drain(): Promise<void> { await this.untold.drain(); }
   /** What was known ends with this process, and nobody would tell the readers later. */
-  async stop(): Promise<void> { this.detach(); this.runtime = null; this.forgetOld(); await this.drain(); await this.tell(); }
+  async stop(): Promise<void> { this.detach(); this.runtime = null; this.forgetOld(); await this.drain(); await this.untold.tell(); }
 
   private detach(): void { for (const off of this.off) off(); this.off = []; }
   private connection(): string | null { return this.runtime?.nativeInputConnectionId?.() ?? null; }
@@ -147,16 +145,5 @@ export class EngineTroubles {
       if (troublesOf(watched).length) this.changed(watched);
     }
   }
-  private changed({ projectId, sessionId }: Watched): void { this.untold.set(keyOf(projectId, sessionId), { projectId, sessionId }); void this.tell(); }
-  private tell(): Promise<void> {
-    return this.telling ??= (async () => {
-      for (const [key, { projectId, sessionId }] of this.untold) {
-        if (!this.deps.canWrite()) return;
-        // Taken out first: what changes while this is being told is told again.
-        this.untold.delete(key);
-        try { await this.deps.announce(projectId, sessionId); }
-        catch { this.untold.set(key, { projectId, sessionId }); return; }
-      }
-    })().finally(() => { this.telling = null; });
-  }
+  private changed({ projectId, sessionId }: Watched): void { this.untold.add(projectId, sessionId); }
 }

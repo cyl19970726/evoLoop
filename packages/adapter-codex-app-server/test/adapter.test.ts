@@ -1077,6 +1077,23 @@ test("a Turn that is interrupted takes its helpers with it, and one that stays a
   }
 });
 
+test("helpers at work are told by Session, when they begin and when all are over, and are stopped beside its Turn", async t => {
+  const adapter = await open("helpers"); t.after(() => adapter.close());
+  const binding = await adapter.create(spec), told: unknown[] = [], events: string[] = [];
+  const off = adapter.onHelpers(session => { told.push([session, adapter.helpersAtWork(session.sessionId)]); }); adapter.onHelpers(() => { throw new Error("an observer"); });
+  adapter.onEvent(event => { events.push(event.method); });
+  assert.equal(adapter.helpersAtWork(binding.sessionId), false);
+  await adapter.startTurn(binding, "open two helpers", "op-1");
+  for (const until = Date.now() + 2_000; !told.length && Date.now() < until;) await new Promise(done => setTimeout(done, 10));
+  const session = { projectId: binding.projectId, sessionId: binding.sessionId };
+  assert.deepEqual([told, adapter.helpersAtWork("another-session")], [[[session, true]], false]);
+  assert.equal(await adapter.stopHelpers(binding.nativeThreadId, 100), false, "after its Turn, and that still runs");
+  assert.equal(await adapter.stopHelpers(binding.nativeThreadId, 2_000, true), true);
+  assert.deepEqual(told, [[session, true], [session, false]]); assert.ok(!events.includes("turn/completed"), "its own Turn goes on");
+  off();
+  await adapter.interruptTurn(binding, "turn-1"); await adapter.startTurn(binding, "again", "op-2"); assert.equal(told.length, 2);
+});
+
 test("classified work pages expose command/tool outcomes and omit reasoning and unknown bodies", async t => {
   const adapter = await open("work-trace"); t.after(() => adapter.close());
   const binding = await adapter.create(spec);

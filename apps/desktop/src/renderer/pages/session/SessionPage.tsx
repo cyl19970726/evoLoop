@@ -59,14 +59,16 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
   const [file, setFile] = useState<{ path: string | null; whole?: boolean } | null>(null);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles }), [session.id, session.sessionId, session.activity, session.troubles]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, own: { id: session.id, helpers: !!session.helpersAtWork } }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork]);
+  // Its files are being written, by itself or by a helper it opened.
+  const writing = session.activity === "working" || !!session.helpersAtWork;
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
   const { edits: edited, turns } = useEdited(session, chat);
-  const undone = useUndone(session.sessionId, tabsOf(session).includes("changes"), session.activity === "working");
+  const undone = useUndone(session.sessionId, tabsOf(session).includes("changes"), writing);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
@@ -145,7 +147,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
       <p role="status" className="min-w-0 flex-1 text-label">新改的字没发，还在新会话页的框里</p>
       <Button variant="ghost" size="compact" onClick={() => setLeft(undefined)}>知道了</Button>
     </div>}
-    {ending && <EndDialog session={session} working={working || session.activity === "working"} onClose={() => setEnding(false)} />}
+    {ending && <EndDialog session={session} working={working || writing} onClose={() => setEnding(false)} />}
   </>;
   // One's own session begins with words: it never asks for the first ones.
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
@@ -170,7 +172,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,
              // While it works nothing can be taken back or put back.
-             notice: session.activity !== "working" ? undone.foot : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
+             notice: writing ? null : undone.foot, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}

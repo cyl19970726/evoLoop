@@ -265,3 +265,19 @@ test("the pages a project keeps as rules are told also where the code's own cann
   // Which pages are rules is not known: nothing is told, whether the code can be read or not.
   closed = true; for (fails of [false, true]) assert.equal((await read()).body.items, undefined);
 });
+
+test("a page of the code was changed when its text was last written there, one kept as a document when its version was agreed to; a source without history does not say", async t => {
+  const root = sourceRepo({ "method-old": methodSkill("旧的"), "method-new": methodSkill("新的") }), made = [root]; t.after(() => { for (const path of made) rmSync(path, { recursive: true, force: true }); });
+  const commit = (at: string) => execFileSync("git", ["-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-am", "again"], { stdio: "pipe", env: { ...process.env, GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at } });
+  for (const [name, at] of [["method-old", "2026-11-02T08:00:00+08:00"], ["method-new", "2026-11-05T08:00:00+08:00"]] as const) { writeFileSync(join(root, ".agents/skills", name, "SKILL.md"), `${methodSkill(name)}\n又改了一句。\n`); commit(at); }
+  const changed = async (from: string, documents?: Parameters<typeof taskMethodSource>[1]) => Object.fromEntries((await taskMethodSource(from, documents).listChanged(project)).items.map(page => [page.name, page.changedAt]));
+  assert.deepEqual(await changed(root), { "method-old": "2026-11-02T00:00:00.000Z", "method-new": "2026-11-05T00:00:00.000Z" });
+  const rule: WorkRule = { name: "method-old", documentId: randomUUID(), members: "all", asks: "user" }, now: RuleNow = { state: "in_force", documentId: rule.documentId, revisionId: randomUUID(), contentHash: "a", body: methodSkill("旧的"), agreedBy: "owner", agreedAt: "2026-11-09T00:00:00.000Z" };
+  assert.deepEqual(await changed(root, { of: async () => [rule], read: async () => now, version: async () => null }), { "method-new": "2026-11-05T00:00:00.000Z", "method-old": "2026-11-09T00:00:00.000Z" });
+  // The code cannot be read: that is said, and what is kept as a document is there all the same.
+  const bare = mkdtempSync(join(tmpdir(), "task-methods-bare-")); made.push(bare); const kept: Parameters<typeof taskMethodSource>[1] = { of: async () => [rule], read: async () => now, version: async () => null };
+  const found = await taskMethodSource(bare, kept).listChanged(project); assert.deepEqual([found.unread, found.items.map(page => [page.name, page.title, page.changedAt])], [true, [["method-old", "旧的", "2026-11-09T00:00:00.000Z"]]]);
+  await assert.rejects(taskMethodSource(root, { ...kept, read: async () => { throw new Error("database"); } }).listChanged(project), /database/, "that is no missing page");
+  const shallow = mkdtempSync(join(tmpdir(), "task-methods-shallow-")); made.push(shallow); execFileSync("git", ["clone", "-q", "--depth", "1", `file://${root}`, shallow], { stdio: "pipe" });
+  assert.deepEqual(await changed(shallow), { "method-old": null, "method-new": null });
+});

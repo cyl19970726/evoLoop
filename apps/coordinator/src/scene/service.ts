@@ -11,7 +11,7 @@ import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
 import { checkOf, innerCommand, shellOf, type CheckIn } from "./checks.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
-import { Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
+import { TOLD_LATE_MS, Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
 import { Whereabouts } from "./where.js";
@@ -79,7 +79,12 @@ const stateOf = (now: Snapshot) => `${now.tree} ${now.head} ${now.branch} ${JSON
 const stuckWords = (why: string) => `上一次撤销还没收完（${why}）。收完之前不开新的一轮，会自动再试`;
 const words = (error: unknown) => error instanceof Error ? error.message.slice(0, 200) : "unknown";
 
-type HelperCommands = (projectId: string, sessionId: string) => Promise<ReadonlyArray<readonly [number, number | null]>>;
+type Ran = ReadonlyArray<readonly [number, number | null]>;
+type HelperCommands = (projectId: string, sessionId: string) => Promise<Ran>;
+/** Whether one of these commands ran in that stretch. */
+const ranIn = (ran: Ran, from: number, to: number) => ran.some(([start, end]) => to >= start && from <= (end ?? Date.now()));
+const ownersToo = <T extends LeftRunning & { theirs: boolean }>({ theirs, ...one }: T) => ({ ...one, owners: one.loose && (one.holds || theirs) });
+const HELPERS_AT_WORK = "它开的帮手还在干";
 /** `tree`: the Session has a working tree of its own, also while `own` cannot tell which. */
 type Holder = Pick<TurnStarts, "mine" | "held"> & { tree(projectId: string, sessionId: string): boolean; /** What the model has to know ahead of the Turn that begins now, said once. */ told(sessionId: string): string | null };
 export class SceneService implements TurnStarts {
@@ -382,6 +387,7 @@ export class SceneService implements TurnStarts {
       if (!last || Date.now() - Date.parse(last.at) > RESTORE_MS) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经过了 7 天，或者没有这次撤销，拿不回来了");
       if (all.some(record => record.kind === "restore" && record.of === undoId)) throw new DomainError("UNDO_UNAVAILABLE", "这次撤销已经恢复过了");
       const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
+      if (!busy && this.helpersAtWork(projectId, sessionId)) throw new DomainError("UNDO_UNAVAILABLE", HELPERS_AT_WORK);
       const { reason } = busy ? { reason: null } : await this.atWork(projectId, sessionId, place); if (reason) throw new DomainError("UNDO_UNAVAILABLE", reason);
       if (busy) throw new DomainError("UNDO_UNAVAILABLE", busy === "working" ? "这一轮还在跑，停下来以后才能恢复" : "服务还没核清这一轮停没停，核清以后才能恢复");
       const now = await this.unchanged(place, request.expectedTree), without = new Set([...now.altered, ...now.unsaved.map(file => file.path)]);
@@ -417,19 +423,39 @@ export class SceneService implements TurnStarts {
    */
   async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean }>> {
     const { all, settling } = await this.left(projectId, sessionId);
-    const told = all.map(({ theirs, ...one }) => ({ ...one, owners: one.loose && (one.holds || theirs) }));
+    const told = all.map(ownersToo);
     if (settling && !told.some(one => one.port === null && !one.owners)) throw new Unclear("a step was cut off just now");
     return told;
   }
+  /**
+   * Of these, but for services on a port and what may be the owner's, what surely was begun by a helper with a command from before then: neither the
+   * Session itself nor a helper's command since can have begun it. Throws while something is so new that this cannot be told.
+   */
+  async leftByHelpers(projectId: string, sessionId: string, before: number): Promise<LeftRunning[]> {
+    const { all } = await this.left(projectId, sessionId), ran = await this.helperCommands(projectId, sessionId), doings = this.doings(projectId, sessionId), now = Date.now();
+    const asked = ran.filter(([start]) => start <= before), since = ran.filter(([start]) => start > before);
+    // When a process began is told to the second, and what began it a little later than that.
+    const theirs = all.map(ownersToo).filter(one => one.port === null && !one.owners).map(one => { const from = Date.parse(one.group[0]!.since); return { one, from, to: from + STARTED_WITHIN_MS + TOLD_LATE_MS }; })
+      .filter(({ from, to }) => ranIn(asked, from, to) && !ranIn(since, from, to) && doings && !doings.itself(from, to)), sure = theirs.filter(({ to }) => to < now).map(({ one }) => one);
+    if (!sure.length && (theirs.length || asked.some(([, end]) => end !== null && end > now))) throw new Unclear("a helper was stopped just now");
+    return sure;
+  }
   private helperCommands: HelperCommands = async () => [];
-  /** Who knows when the commands of the helpers a Session's engine opened ran: those are no steps of its own Turns. Made after the runtimes are. */
-  followHelpers(commands: HelperCommands): void { this.helperCommands = commands; }
+  private helpersAtWork: (projectId: string, sessionId: string) => boolean = () => false;
+  /** Who knows when the commands of the helpers a Session's engine opened ran: those are no steps of its own Turns; and whether one is at work now. Made after the runtimes are. */
+  followHelpers(commands: HelperCommands, atWork: (projectId: string, sessionId: string) => boolean = () => false): void { this.helperCommands = commands; this.helpersAtWork = atWork; }
+  /** The first of them is at work, or none is any more: whether there is an undo goes by that. */
+  helpersChanged(projectId: string, sessionId: string): void { this.emit(projectId, sessionId, ["changes"]); }
+  /** Whether something that began in this stretch may have been begun by a helper. `cut`: one was cut off so shortly ago that what it began may not show yet. */
+  private async helped(projectId: string, sessionId: string): Promise<{ helped(from: number, to: number): boolean; cut: boolean }> {
+    const ran = await this.helperCommands(projectId, sessionId);
+    return { helped: (from, to) => ranIn(ran, from, to), cut: ran.some(one => one[1] !== null && one[1] > Date.now()) };
+  }
   /** `settling`: a step was cut off so shortly ago that what it began may not show yet. `theirs`: it began while a terminal of this Session was at work. `there`: so is the directory.
    * `over`: asked at the end of a Turn and not by somebody. The records of earlier Turns are not read for that: they are looked at before they go (`turns.ts`),
    * and an undo, which goes by all that was read of them, would be refused more often. */
   private async left(projectId: string, sessionId: string, over = false): Promise<{ all: Array<LeftRunning & { theirs: boolean }>; settling: boolean; there: boolean }> {
-    const [helpers, kept] = await Promise.all([this.helperCommands(projectId, sessionId), this.living.of(projectId, sessionId)]), spans = this.terminals.get(sessionId) ?? [];
-    const helped = (from: number, to: number) => helpers.some(one => to >= one[0] && from <= (one[1] ?? Date.now())), cut = helpers.some(one => one[1] !== null && one[1] > Date.now());
+    const [{ helped, cut }, kept] = await Promise.all([this.helped(projectId, sessionId), this.living.of(projectId, sessionId)]), spans = this.terminals.get(sessionId) ?? [];
     const known = (pid: number, since: string) => !!keptOf(kept, pid, since), told = (all: LeftRunning[]) => all.map(one => {
       const { pid, since } = one.group[0]!, from = Date.parse(since), to = from + STARTED_WITHIN_MS;
       return { ...one, theirs: !!keptOf(kept, pid, since)?.owners || spans.some(span => to >= span.from && from <= (span.to ?? Date.now())) };
@@ -454,9 +480,10 @@ export class SceneService implements TurnStarts {
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
-    let all: LeftRunning[]; const settling = place.marks.doings.settling(Date.now());
+    let all: LeftRunning[]; const { helped, cut } = await this.helped(projectId, sessionId), settling = cut || place.marks.doings.settling(Date.now());
     try {
-      all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
+      const stepAt = await place.marks.stepAt();
+      all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: (from, to) => stepAt(from, to) || helped(from, to) });
       if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
       place.unclear = null;
     } catch (error) {
@@ -487,6 +514,7 @@ export class SceneService implements TurnStarts {
     if (place.stuck) return no(stuckWords(place.stuck.why));
     const busy = place.marks.running() ? "working" : await this.deps.busy(projectId, sessionId);
     if (busy) return no(busy === "working" ? "这一轮还在跑，停下来以后才能撤销" : "服务还没核清这一轮停没停，核清以后才能撤销");
+    if (this.helpersAtWork(projectId, sessionId)) return no(HELPERS_AT_WORK);
     const start = startOf(turn), end = endOf(turn), journal = await place.journal.list(), latest = journal.at(-1);
     // Talk alone does not end the offer to take an undo back: it stays while the files are just as that undo left them, whatever Turns came after it.
     const still = latest?.kind === "undo" && latest.done && latest.result === now.tree && Date.now() - Date.parse(latest.at) <= RESTORE_MS ? latest : undefined;

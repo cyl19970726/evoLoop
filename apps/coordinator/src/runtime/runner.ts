@@ -196,6 +196,8 @@ export class RuntimeRunner {
   private unsubscribeRuntimeEvent: (() => void) | null = null;
   private readonly runtimeEvents = new Set<(event: RuntimeEvent) => void>();
   private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
+  private readonly helperListeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
+  private unsubscribeHelpers: (() => void) | null = null;
   private readonly workspaceDisconnects = new Set<(reason: string) => void>();
 
   constructor(private readonly deps: {
@@ -260,10 +262,15 @@ export class RuntimeRunner {
     const native=runtimeForProvider(this.runtime,provider);
     return native?.listModels ? native.listModels() : null;
   }
-  /** Whether no helper the Session's engine opened is at work any more; each is asked to stop. */
-  async stopHelpers(session:RuntimeSessionRecord):Promise<boolean>{
+  /** Whether no helper the Session's engine opened is at work any more; each is asked to stop. `besideTurn`: also while a Turn of its own runs. */
+  async stopHelpers(session:RuntimeSessionRecord,besideTurn=false):Promise<boolean>{
     const native=runtimeForProvider(this.runtime,sessionProvider(session));
-    return !session.nativeThreadId||(await native?.stopHelpers?.(session.nativeThreadId)??true);
+    return !session.nativeThreadId||(await native?.stopHelpers?.(session.nativeThreadId,undefined,besideTurn)??true);
+  }
+  /** Whether one is at work now; not told of a Session whose engine does not say so. */
+  helpersAtWork(sessionId:string):boolean { return this.runtime.helpersAtWork?.(sessionId)??false; }
+  onHelpers(listener:(session:{projectId:string;sessionId:string})=>void):()=>void {
+    this.helperListeners.add(listener); return () => { this.helperListeners.delete(listener); };
   }
   /** When the commands of those helpers ran. */
   helperCommands(session:RuntimeSessionRecord):Array<[number,number|null]>{
@@ -597,6 +604,7 @@ export class RuntimeRunner {
       if(this.workspaceRuntime!==runtime||this.stopped||!this.available)return;
       for(const listener of this.workspaceUpdates)try{listener(event)}catch{/* observers cannot break transport */}
     })??null;
+    this.unsubscribeHelpers=runtime.onHelpers?.(session=>{ for(const listener of this.helperListeners)try{listener(session)}catch{/* observers cannot break transport */} })??null;
     this.unsubscribeRuntimeEvent=runtime.onEvent?.(event=>{
       if(this.workspaceRuntime!==runtime||this.stopped)return;
       for(const listener of this.runtimeEvents)try{listener(event)}catch{/* observers cannot break transport */}
@@ -746,6 +754,8 @@ export class RuntimeRunner {
       await this.deps.nativeObservation?.drain();
       this.priorNativeChildDiagnostics=this.status().nativeChildDiagnostics;
       this.unsubscribeChildDiagnostic?.(); this.unsubscribeChildDiagnostic=null;
+      // Only now: that the helpers went with their engine is told while it closes.
+      this.unsubscribeHelpers?.(); this.unsubscribeHelpers=null;
       // Stopped while the old child was being closed: do not start another one.
       if (this.stopped) throw new Error("Runtime runner stopped during recovery");
       if (routed) routed.rebuild(replaced);
@@ -1787,6 +1797,7 @@ export class RuntimeRunner {
     await this.runtime.close();
     await this.runtime.flushChildDiagnostics?.();
     this.unsubscribeChildDiagnostic?.(); this.unsubscribeChildDiagnostic=null;
+    this.unsubscribeHelpers?.(); this.unsubscribeHelpers=null;
     await this.deps.nativeInputs?.drain();
     this.deps.nativeInputs?.detach();
     await this.deps.nativeObservation?.drain();
