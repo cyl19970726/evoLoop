@@ -47,6 +47,11 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
       const t = target(request);
       return service[method](t.principal, t.projectId, t.id, parse(ownSessionActionRequest, request.body).operationId);
     });
+  // Nothing is written down of it: asked for twice it is done twice, and does no harm.
+  app.post(`${base}/:id/stop-helpers`, async request => {
+    const t = target(request); parse(ownSessionActionRequest, request.body);
+    return service.stopHelpers(t.principal, t.projectId, t.id);
+  });
   if (questions) {
     app.get(`${base}/:id/questions`, async request => { const t = target(request); return questions.list(t.principal, t.projectId, t.id); });
     app.post(`${base}/:id/questions`, async request => {

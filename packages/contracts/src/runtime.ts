@@ -553,9 +553,14 @@ export interface RuntimePort {
   interruptTurn(binding: RuntimeBinding, turnId: string): Promise<void>;
   /**
    * Stops the helpers a Thread opened, which outlive its Turn in an engine that has this; says whether none is at work any more. `interruptTurn` asks
-   * them too and does not wait. True for a Thread the engine does not run.
+   * them too and does not wait. True for a Thread the engine does not run. While the Thread runs a Turn none is asked, for they are that one's: with
+   * `besideTurn` those at work now are asked all the same, and only they are waited for.
    */
-  stopHelpers?(nativeThreadId: string): Promise<boolean>;
+  stopHelpers?(nativeThreadId: string, within?: number, besideTurn?: boolean): Promise<boolean>;
+  /** Whether a helper of this Session is at work, as far as was heard on the connection of now. */
+  helpersAtWork?(sessionId: string): boolean;
+  /** Told when that changes. */
+  onHelpers?(listener: (session: { projectId: string; sessionId: string }) => void): () => void;
   /** When each command of those helpers ran, `null` for one that still does. The engine leaves the command of one that is stopped at work. */
   helperCommands?(nativeThreadId: string): Array<[number, number | null]>;
   /** Optional native archive; an acknowledgement alone never proves archival. */

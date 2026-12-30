@@ -80,6 +80,7 @@ const bridge = `function (given) {
     "own.retry": nothingBack,
     "own.resume": nothingBack,
     "own.find": nothingBack,
+    "own.stopHelpers": nothingBack,
     "own.ending": nothingBack,
     "own.end": nothingBack,
     "own.model": nothingBack,

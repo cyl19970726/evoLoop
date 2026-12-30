@@ -385,7 +385,9 @@ export class CodexAppServerAdapter implements RuntimePort {
   private trials = new Map<string, TrialThread>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
-  private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId));
+  private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
+    threadId => { const { projectId, sessionId } = this.bindings.get(threadId)!; for (const listener of this.helperListeners) try { listener({ projectId, sessionId }); } catch { /* observers cannot break transport */ } });
+  private readonly helperListeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
   private nativeInputListeners = new Set<(event:NativeInputEvent)=>void|Promise<void>>();
   private pendingNativeInputs = new Map<string,PendingNativeInput>();
   private nativeRequestHandles = new Map<string,string>();
@@ -2294,9 +2296,10 @@ export class CodexAppServerAdapter implements RuntimePort {
     // Acknowledgement is only a stop request; the caller must inspect final turn status.
   }
 
-  async stopHelpers(nativeThreadId: string, within = HELPER_STOP_MS): Promise<boolean> {
-    this.helpers.stopAfter(nativeThreadId);
-    for (const since = Date.now(); this.helpers.working(nativeThreadId);) {
+  async stopHelpers(nativeThreadId: string, within = HELPER_STOP_MS, besideTurn = false): Promise<boolean> {
+    let over = () => !this.helpers.working(nativeThreadId);
+    if (besideTurn) over = this.helpers.stopNow(nativeThreadId); else this.helpers.stopAfter(nativeThreadId);
+    for (const since = Date.now(); !over();) {
       if (Date.now() - since > within) return false;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
@@ -2304,6 +2307,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helpers.ran(nativeThreadId); }
+  helpersAtWork(sessionId: string): boolean { return this.helpers.busy().some(threadId => this.bindings.get(threadId)?.sessionId === sessionId); }
+  onHelpers(listener: (session: { projectId: string; sessionId: string }) => void): () => void { this.helperListeners.add(listener); return () => { this.helperListeners.delete(listener); }; }
 
   onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }
   onApprovalRequest(listener: (request: RuntimeApprovalRequest) => void | Promise<void>): () => void { this.approvals.add(listener); return () => this.approvals.delete(listener); }

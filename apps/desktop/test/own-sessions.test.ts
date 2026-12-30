@@ -182,3 +182,16 @@ test("what stands before ending is read as it is now, and ending is sent as the 
   assert.deepEqual(await ask("place.write", { spaceId, page: "new-session", text }), { ok: true, value: null });
   assert.deepEqual(await ask("place.read", { spaceId, page: "new-session" }), { ok: true, value: { text } });
 });
+
+test("its helpers are told to stop by the Session, and the list is read again: whether they have is not said by the answer", async t => {
+  const from = await service(t), id = uuid(600), sent: unknown[] = [], session = { id, seatId: uuid(700), sessionId: uuid(800), state: "open", activity: "idle", helpersAtWork: true };
+  let listed: unknown[] = [session];
+  from.routes = (method, path, body) => method === "POST" && path === `/own-sessions/${id}/stop-helpers` ? (sent.push(body), listed = [{ ...session, helpersAtWork: undefined }], { status: 200, body: session })
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: listed } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {}), list = see(app, spaceId, { name: "ownSessions" });
+  const helped = await list.until(item => item.freshness === "current");
+  assert.equal((helped.data as Array<{ helpersAtWork?: true }>)[0]!.helpersAtWork, true);
+  assert.deepEqual(await ask("own.stopHelpers", { spaceId, id, operationId: uuid(1) }), { ok: true, value: session });
+  assert.deepEqual(sent, [{ operationId: uuid(1) }]);
+  await list.until(item => item.freshness === "current" && !(item.data as Array<{ helpersAtWork?: true }>)[0]!.helpersAtWork);
+});

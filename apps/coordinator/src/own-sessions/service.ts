@@ -15,6 +15,7 @@ import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
+import { Untold } from "../runtime/untold.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
@@ -40,10 +41,16 @@ export interface OwnSessionHooks {
   openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
   latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
-  /** Stops the helpers its engine opened for the Session; says whether none is at work. */
-  stopHelpers?(projectId: string, sessionId: string): Promise<boolean>;
+  /** Stops the helpers its engine opened for the Session; says whether none is at work. `besideTurn`: also while a Turn of its own runs, which goes on. */
+  stopHelpers?(projectId: string, sessionId: string, besideTurn?: boolean): Promise<boolean>;
+  /** Whether one is at work now, as far as was heard. */
+  helpersAtWork?(sessionId: string): boolean;
+  /** Tells whoever looks at the Session to read it again, though nothing of it was written. */
+  announce?(projectId: string, sessionId: string): Promise<void>;
   /** What the Session's commands left running in its directory; throws while that cannot be told. */
   leftRunning?(projectId: string, sessionId: string): Promise<Left[]>;
+  /** Of it, what surely a helper began, with a command from before then; throws while that cannot be told. */
+  leftByHelpers?(projectId: string, sessionId: string, before: number): Promise<LeftRunning[]>;
   /** Told when some of them were stopped after a stop. */
   commandsStopped?(projectId: string, sessionId: string): void;
   /** Told of a new worktree; never awaited. */
@@ -116,6 +123,8 @@ const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
  * whatever could still come up has.
  */
 const COMMAND_AGAIN_MS = 5_000, COMMAND_RETRY_MS = 1_000;
+/** Whoever has the helpers stopped is answered after this long, whether they have stopped or not. */
+const HELPERS_ANSWER_MS = 1_500;
 /**
  * A service that starts itself again (its code was changed) holds no port for a moment. So one begun before the Turn that was stopped is taken for a command
  * only once no port was seen in it for this long. What the stopped Turn began itself goes at once.
@@ -157,6 +166,9 @@ export class OwnSessionService {
   private readonly quieted = new Map<string, Quieting>();
   /** By Session, once commands were stopped since its last Turn: whether none was left at the last look. In memory only: after a restart nothing is told. */
   private readonly gone = new Map<string, boolean>();
+  /** Sessions whose helpers are being stopped, by the owner's own press. */
+  private readonly resting = new Map<string, Promise<void>>();
+  private readonly untold: Untold;
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -171,7 +183,8 @@ export class OwnSessionService {
   private prScanning = false;
   private prScannedAt = 0;
   private readonly models: OwnSessionModelWork;
-  constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps); }
+  constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
+    this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } }); }
 
   start(intervalMs = 2000): void {
     this.timer = setInterval(() => { void this.tick(); }, intervalMs);
@@ -183,7 +196,8 @@ export class OwnSessionService {
     // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
-    await Promise.allSettled([...this.running.values(), ...[...this.quieted.values()].map(value => value.work)]);
+    await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
+    await this.untold.drain();
   }
 
   // ---- who may ----
@@ -284,7 +298,8 @@ export class OwnSessionService {
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
-      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
+      activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -549,6 +564,39 @@ export class OwnSessionService {
     return this.get(principal, projectId, id);
   }
 
+  /**
+   * Stops the helpers that are at work, and then what their commands left running; a Turn of the Session's own goes on. Answered without waiting for
+   * all of it: `helpersAtWork` says whether one is still at work, and it can be asked for again.
+   */
+  async stopHelpers(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
+    this.requireWrite();
+    const { sessionId } = await this.own(principal, projectId, id);
+    if (this.deps.hooks?.helpersAtWork?.(sessionId) && !this.resting.has(sessionId)) this.resting.set(sessionId, this.rest(projectId, sessionId));
+    await Promise.race([this.resting.get(sessionId), delay(HELPERS_ANSWER_MS)]);
+    return this.get(principal, projectId, id);
+  }
+  private async rest(projectId: string, sessionId: string): Promise<void> {
+    const { stopHelpers, leftByHelpers, commandsStopped } = this.deps.hooks ?? {};
+    try {
+      // One that sees its command stopped runs it again: none is touched before they have stopped.
+      if (!await stopHelpers?.(projectId, sessionId, true)) return;
+      // A Turn that runs meanwhile may open others: those, and what they begin, are left alone.
+      const at = Date.now(); let stopped = false;
+      while (Date.now() - at <= COMMAND_STOP_MS && !this.halt.signal.aborted) {
+        const left = await leftByHelpers?.(projectId, sessionId, at).catch(() => null) ?? null;
+        if (left && !left.length) break;
+        // What could not be told halfway is looked at again.
+        if (left) { const kept = await stopCommands(left).catch(() => null); if (!kept || kept.length < left.length) stopped = true; }
+        await delay(200);
+      }
+      if (stopped) commandsStopped?.(projectId, sessionId);
+    } catch (error) { console.warn(`The helpers of a Session could not be stopped: ${said(error)}`); }
+    // Whatever became of it, what was said meanwhile goes now.
+    finally { this.resting.delete(sessionId); this.deps.nudge(); }
+  }
+  /** The first helper of a Session is at work, or none is any more. */
+  helpersChanged(projectId: string, sessionId: string): void { this.untold.add(projectId, sessionId); }
+
   /** The worktree is there and whole, so it can be read. */
   private async readable(record: OwnSessionRecord): Promise<boolean> {
     return !!record.repository && record.prepared && !record.removing && await repo.directoryExists(record.cwd);
@@ -731,6 +779,8 @@ export class OwnSessionService {
    * left and cannot be told counts as one that is left.
    */
   async heldByCommands(projectId: string, sessionId: string): Promise<string | null> {
+    // Were a Turn begun now, those that get going late would be taken for its own.
+    if (this.resting.has(sessionId)) return "COMMANDS_STILL_RUNNING: 正在停它开的帮手，停好就送";
     const turn = await this.read(projectId, records => records.stoppedTurn(sessionId, this.startedAt));
     // What is known stays, unless this names a Turn that began later: an answer that comes late must not stop what the next one began.
     if (!turn) return null;
@@ -827,6 +877,7 @@ export class OwnSessionService {
 
   async tick(): Promise<void> {
     if (this.stopped || !this.deps.canWrite()) return;
+    void this.untold.tell();
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });

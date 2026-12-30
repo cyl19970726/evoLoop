@@ -82,6 +82,8 @@ import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
 import { registerSquadDayRoute } from "./squad-day/routes.js";
 import type { SquadDayDeps } from "./squad-day/service.js";
+import { registerKindsOfWorkRoute } from "./kinds-of-work/routes.js";
+import type { KindsOfWorkDeps } from "./kinds-of-work/service.js";
 import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
@@ -311,6 +313,8 @@ export async function buildServer(options: {
   numbers?: NumbersRouteDeps;
   /** What one day was in each squad (squad-day/). */
   squadDay?: Omit<SquadDayDeps, "timeZone">;
+  /** What the project does again and again (kinds-of-work/). */
+  kindsOfWork?: Omit<KindsOfWorkDeps, "ownSessionsOfOthers">;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -1301,6 +1305,7 @@ export async function buildServer(options: {
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
   if (options.squadDay) registerSquadDayRoute(app, options.service, { ...options.squadDay, timeZone: async projectId => await options.projectTimeZone?.(projectId) ?? null });
+  if (options.kindsOfWork) registerKindsOfWorkRoute(app, options.service, options.kindsOfWork, ownSessionsOfOthers);
   if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
     { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });

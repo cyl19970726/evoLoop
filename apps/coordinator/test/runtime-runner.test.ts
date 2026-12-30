@@ -1295,6 +1295,32 @@ test("with several runtimes, recovery replaces only the one that lost its connec
   } finally { await runner.stop(); }
 });
 
+test("who follows the helpers follows them to the next engine, and is told while the old one closes that they went with it; also with two engines", async () => {
+  class WithHelpers extends FakeRuntime {
+    working = new Set<string>(); readonly listeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
+    helpersAtWork(sessionId: string) { return this.working.has(sessionId); }
+    onHelpers(listener: (session: { projectId: string; sessionId: string }) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+    tell(sessionId: string, atWork: boolean) { if (atWork) this.working.add(sessionId); else this.working.delete(sessionId); for (const listener of this.listeners) listener({ projectId, sessionId }); }
+    override async close() { for (const sessionId of [...this.working]) this.tell(sessionId, false); await super.close(); }
+  }
+  const principal: Principal = { actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
+  const workflow = { getProject: async () => ({ id: projectId }), listRuntimeSessions: async () => [], listRuntimeRuns: async () => [] } as unknown as WorkflowService;
+  const trusted = { recoverDispatching: async () => ({ sessions: [], runs: [] }) } as unknown as RuntimeWorkflowService;
+  for (const two of [false, true]) {
+    const engines: WithHelpers[] = [], make = () => { const engine = new WithHelpers(); engines.push(engine); return engine as unknown as ManagedRuntime; };
+    const runner = new RuntimeRunner({ runtimeFactory: () => two ? new ProviderRoutedRuntime(new Map<RuntimeProvider, ManagedRuntime>([["codex", make()], ["claude", new FakeRuntime() as unknown as ManagedRuntime]]), "codex", make) : make(),
+      workflow, trusted, principals: [principal], canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true });
+    const told: Array<[string, boolean]> = []; runner.onHelpers(() => { throw new Error("an observer"); });
+    const off = runner.onHelpers(one => { assert.equal(one.projectId, projectId); told.push([one.sessionId, runner.helpersAtWork(one.sessionId)]); });
+    try {
+      await runner.start(); engines[0]!.tell("s", true); assert.deepEqual([told.splice(0), runner.helpersAtWork("another")], [[["s", true]], false]);
+      assert.equal(await runner.replaceProvider("codex", async () => false), true); assert.deepEqual([engines.length, told.splice(0), runner.helpersAtWork("s")], [2, [["s", false]], false]);
+      engines[0]!.tell("s", true); assert.deepEqual(told, [], "the old one is not listened to any more");
+      engines[1]!.tell("s", true); assert.deepEqual(told.splice(0), [["s", true]]); off(); engines[1]!.tell("s", false); assert.deepEqual(told, []);
+    } finally { await runner.stop(); }
+  }
+});
+
 test("workspace listeners follow the owned adapter across explicit recovery",async()=>{
   class WorkspaceRuntime extends FakeRuntime {
     workspaceListeners=new Set<(event:WorkspaceRuntimeUpdate)=>void>();

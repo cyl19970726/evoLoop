@@ -146,6 +146,6 @@ function Side(props: Props) {
 
 /** Under whatever reads and writes it is given. Nothing of one Session stays on screen for the next. */
 export function SceneView(props: Props) {
-  const moved = props.own ? `${props.own.state} ${props.own.activity} ${props.own.changes?.files}` : "";
+  const moved = props.own ? `${props.own.state} ${props.own.activity} ${!!props.own.helpersAtWork} ${props.own.changes?.files}` : "";
   return <Moved.Provider value={moved}><Side key={props.sessionId} {...props} /></Moved.Provider>;
 }
