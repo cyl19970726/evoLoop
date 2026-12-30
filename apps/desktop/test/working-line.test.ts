@@ -25,6 +25,11 @@ const line = (entries: WorkspaceEntry[], turns?: WorkspaceTurn[], working = true
   return row?.kind === "working" ? `${row.doing}${row.target ? ` ${row.target}` : ""}` : null;
 };
 
+test("a long file being written: which one, and how far it is", () => {
+  const written = (lines: number) => tool("p", 1, { name: "File change", nativeKind: "fileChange", summary: "Changed notes.md", preview: `1 个文件 · notes.md · +${lines} −0`, changeTotals: { files: 1, added: lines, removed: 0 } });
+  assert.deepEqual([10, 45].map(lines => line([asked, written(lines)])), ["正在改 1 个文件 · notes.md · +10 −0", "正在改 1 个文件 · notes.md · +45 −0"]);
+});
+
 test("a thought nobody may read is running: the line is there all the same", () => {
   assert.equal(line([asked, thought("r", 1)]), "正在处理");
 });

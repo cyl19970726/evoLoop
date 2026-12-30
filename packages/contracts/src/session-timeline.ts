@@ -135,6 +135,11 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   changeTotals?: WorkspaceFileChangeTotals;
   /** A command with a patch in it that did not go in: `failed`, it changed nothing; `incomplete`, of several files or patches some may have been changed. The exit code may be that of another command on the line. */
   patch?: 'failed' | 'incomplete';
+  /**
+   * A change the model is still writing: none of it has been done, so its time is not a time the agent changed anything. The step that does it has the
+   * same id and comes without this. Once `state` is an ended one it was given up and never done, and is shown nowhere.
+   */
+  onlyWritten?: true;
   /** A web-search step: what was searched or opened. */
   search?: WorkspaceWebSearch;
   /** A command that is still running or has just run: the end of its output so far, redacted, for readers who may read this Session's tool previews. */
