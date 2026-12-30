@@ -336,7 +336,7 @@ test("each route answers with the contract's shape; the two lists are bare array
     effort: 1, next: 1, modelProblem: 1, modelRefused: 1, repliedAt: 1 } satisfies Record<keyof OwnSession, 1>;
 
   const options = await call<OwnSessionOptions>("GET", "/options");
-  fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
+  fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1, maxOpen: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
   fields(options.repositories[0]!, { id: 1, name: 1, defaultBranch: 1 });
   fields(options.models[0]!, { model: 1, name: 1, runtime: 1, default: 1 });
 

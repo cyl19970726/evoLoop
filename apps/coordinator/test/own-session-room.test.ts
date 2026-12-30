@@ -51,8 +51,8 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   // With room for one each of them does it, asked with the very request that was refused; and asked for once more it is only answered, though there is no room left.
   await end(second, "plain");
   for (const [n, [path, body]] of ways.entries()) {
-    await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1 || n === 3) await over(first);
-    // What became of the pull request is written a moment later.
+    await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1) await over(first);
+    // What became of the pull request is written a moment after its Turn; from then on the Session is blocked, not idle.
     if (n === 3) await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem);
     full(await mine("/own-sessions", making("没位置")), /最多同时开 2 个/);
     await ok(path, body);
