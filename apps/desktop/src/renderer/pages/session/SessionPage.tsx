@@ -47,7 +47,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   if (session) return <Open key={session.id} session={session} {...props} />;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="会话" back={props.back} />
+      <PageHead title="会话" back={props.back} arrow />
       {list.data || list.error ? <div className="flex flex-1 flex-col items-center justify-center gap-2 px-7">
         <p role="status" className="text-heading">这个会话读不到</p>
         {list.error && <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
@@ -132,7 +132,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   };
   const mayEnd = session.state !== "preparing" && session.state !== "ended";
   const head = <>
-    <PageHead title={session.title} back={back} long actions={<>
+    <PageHead title={session.title} back={back} arrow long actions={<>
       {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
       {!right.open && !narrow && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
         className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
