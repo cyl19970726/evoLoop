@@ -1,6 +1,6 @@
 /** The Task pressed on the canvas (canvas board GoalZoom, at the right): whose it is, how it stands, who does it, and the way to its page. */
 import { useEffect, useRef, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { X, ChevronRight } from "lucide-react";
 import { goalTitle, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
 import type { TeamMember } from "../../../shared/team";
 import { readTime } from "../../../shared/day";
@@ -32,7 +32,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
       <dl className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-2 text-[13.5px] leading-[1.5]">
         <Fact name="属于">{goal ? goalTitle(goal) : noGoal}{stage && <span className="block text-text-secondary">{stage.name}</span>}</Fact>
         <Fact name="现在"><span className={ink[pileColourOf(task)]}>{placeOf(task)}{task.since && `，${waited(task, since(task.since, now))}`}</span></Fact>
-        {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="block text-left text-primary hover:underline">{before.title}</button>}</Fact>}
+        {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="flex items-center gap-1 text-left hover:underline">{before.title}<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>}</Fact>}
         {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && zone && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
         {doer && <Fact name="谁做的">{doer}</Fact>}
       </dl>

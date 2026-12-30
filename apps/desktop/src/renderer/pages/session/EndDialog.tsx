@@ -11,14 +11,31 @@ import { committedToEnd } from "../scene/asked";
 import { operationFor } from "./operation";
 
 type How = OwnSessionEndRequest["how"];
+/** What was read before ending, and which version of the session it was: ending is asked for that one, so that nothing unseen is ended. */
+export type Seen = { stands: Ending; version: number };
 /** Said of a directory whose changes are more than are named one by one (`ownSessionPartialDirectory` of the service's contract). */
 const partly = "这个目录里还有别的改动，没一一列出";
 const unreachable = "现在连不上服务，结束不了。";
 
-export function EndDialog({ session, working = false, onClose }: { session: OwnSession; working?: boolean; onClose: () => void }) {
+/** The one request that ends a session one of the ways, of the session as it was read. */
+export async function askToEnd(spaceId: string, session: OwnSession, how: How, seen: Seen | null) {
+  const expectedTree = seen?.stands.tree ?? null, expectedVersion = how !== "keep" && seen ? seen.version : session.version;
+  // Ending these two ways takes back the words that are waiting: the ones shown here, and the service refuses if there are others by now.
+  const dropUnsent = how === "plain" || how === "discard" ? (seen?.stands.unsent ?? []).map(item => item.messageId) : [];
+  const operationId = operationFor(`end:${session.id}:${expectedVersion}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
+  const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
+  // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
+  if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
+  else if (reply.ok) committedToEnd.delete(session.sessionId);
+  return reply;
+}
+/** What was read may have moved meanwhile: it is read and shown again. */
+export const movedSince = (code: string): boolean => ["CHANGES_MOVED", "VERSION_CONFLICT", "UNCOMMITTED_CHANGES", "WORDS_UNSENT"].includes(code);
+
+/** `onSent`: one of the ways has been asked for, whatever comes of it. `onDone`: the service took it on, and this is the session as it answered. */
+export function EndDialog({ session, working = false, onClose, onSent, onDone }: { session: OwnSession; working?: boolean; onClose: () => void; onSent?: (() => void) | undefined; onDone?: ((after: OwnSession) => void) | undefined }) {
   const { id: spaceId } = useSpace(), link = useLink(), offline = link.state === "offline" || link.state === "stopped";
-  // What was read, and which version of the session it was: ending is asked for that one, so that nothing unseen is ended.
-  const [seen, setSeen] = useState<{ stands: Ending; version: number } | null>(null);
+  const [seen, setSeen] = useState<Seen | null>(null);
   // `doing` is the way that was pressed and is not answered yet; `unreadable`, why what stands could not be read.
   const [trouble, setTrouble] = useState<string | null>(null), [doing, setDoing] = useState<How | null>(null), [discarding, setDiscarding] = useState(false), [again, setAgain] = useState(0);
   const [unreadable, setUnreadable] = useState<string | null>(null), [toKeep, setToKeep] = useState(false), busy = doing !== null;
@@ -42,21 +59,15 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
   const end = async (how: How) => {
     // Kept, nothing is taken away: it is not asked for what was seen, and works also when that cannot be read.
     if (busy || !seen && how !== "keep") return;
-    const expectedTree = seen?.stands.tree ?? null, expectedVersion = how !== "keep" && seen ? seen.version : session.version;
-    // Ending these two ways takes back the words that are waiting: the ones shown here, and the service refuses if there are others by now.
-    const dropUnsent = how === "plain" || how === "discard" ? (seen?.stands.unsent ?? []).map(item => item.messageId) : [];
-    const operationId = operationFor(`end:${session.id}:${expectedVersion}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
     setDoing(how); setTrouble(null); setToKeep(how === "keep");
-    const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
+    onSent?.();
+    const reply = await askToEnd(spaceId, session, how, seen);
     setDoing(null);
-    // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
-    if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
-    else if (reply.ok) committedToEnd.delete(session.sessionId);
-    if (reply.ok) return here.current ? onClose() : undefined;
+    if (reply.ok) { onDone?.(reply.value); return here.current ? onClose() : undefined; }
     if (reply.error.code === "UNREACHABLE") return setTrouble(noAnswer);
     setTrouble(reply.error.message);
     // Something moved meanwhile: show it as it is now.
-    if (["CHANGES_MOVED", "VERSION_CONFLICT", "UNCOMMITTED_CHANGES", "WORDS_UNSENT"].includes(reply.error.code)) setAgain(value => value + 1);
+    if (movedSince(reply.error.code)) setAgain(value => value + 1);
   };
 
   const stands = seen?.stands, changes = stands?.changes?.files ? stands.changes : null;
@@ -74,7 +85,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     onConfirm={() => { setDiscarding(false); void end("discard"); }} onCancel={() => setDiscarding(false)} />;
   // On the one that was pressed, in place of what it says at its side.
   const under = (how: How) => doing === how && (working ? "正在停它" : "正在办");
-  const reread = <Way icon={RotateCw} name="重读" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
+  const reread = <Way icon={RotateCw} name="重试" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
   const keep = (side: string) => session.state === "open" && <Way icon={Clock} name={working ? "打断，先留着" : "先留着，下次接着改"} side={under("keep") || side} disabled={busy} blocked={blocked} onClick={() => void end("keep")} />;
   return (
     // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else. With no connection none comes.
@@ -165,7 +176,7 @@ function Listed({ title, label, names, more }: { title: string; label: string; n
 }
 
 function Unread({ icon, name }: { icon: LucideIcon; name: string }) {
-  return <Stands icon={icon} name={name}><span className="text-warning">没读到</span></Stands>;
+  return <Stands icon={icon} name={name}><span className="text-text-secondary">没读到</span></Stands>;
 }
 
 /** `blocked`: why it cannot be pressed now; the keyboard still reaches it, and the reason is read there. */

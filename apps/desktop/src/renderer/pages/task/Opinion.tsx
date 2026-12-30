@@ -69,7 +69,7 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
       {taken ? <><Reading what={readingBack} /><p className="select-text whitespace-pre-wrap">{taken.said[0]}</p></>
         : said || waitingFor ? null : <>
         <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
-          className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          className="select-text rounded-md border border-line-strong aria-invalid:border-destructive bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {hold.note && <p role="status" className="text-label">{hold.note}</p>}
         <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()}
           className={`flex h-[34px] items-center gap-2 self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50 ${why ? "cursor-default opacity-50" : ""}`}>

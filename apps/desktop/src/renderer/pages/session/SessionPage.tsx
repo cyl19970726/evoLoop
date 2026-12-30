@@ -20,6 +20,8 @@ import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
+import { useParted } from "../scene/parted";
+import { useLinkedFiles } from "../scene/useLinkedFiles";
 import { WhoAnswers } from "./WhoAnswers";
 import { points } from "./points";
 import { Act } from "./Act";
@@ -35,19 +37,21 @@ import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
 import { later } from "../../../shared/replied";
 import { useSeen } from "../../shell/side";
-import { useRoot } from "./useRoot";
 import { useUndone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
-  const list = useResource("ownSessions");
+  const list = useResource("ownSessions"), { id: spaceId } = useSpace();
   const session = list.data?.find(item => item.id === id) ?? justMade.get(id);
   if (session) return <Open key={session.id} session={session} {...props} />;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="会话" back={props.back} />
-      {list.data || list.error ? <p role="status" className="flex flex-1 items-center justify-center px-7 text-heading">这个会话读不到</p> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
+      {list.data || list.error ? <div className="flex flex-1 flex-col items-center justify-center gap-2 px-7">
+        <p role="status" className="text-heading">这个会话读不到</p>
+        {list.error && <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
+      </div> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
     </div>
   );
 }
@@ -75,6 +79,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
   const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
+  const { column, style, line } = useParted(!narrow && right.open && !right.wide);
   // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
   // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
   const outOfSight = sides.aside || narrow && !read;
@@ -94,7 +99,6 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
-  const { root, need } = useRoot(session);
   const openLinked = useCallback((path: string) => {
     const read = () => { setFile({ path, whole: true }); turn("files", { open: true }); };
     if (!isWebFile(path)) return read();
@@ -102,7 +106,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
     // Where the service cannot hand it out (an older one, or a file it does not serve) it is read as a file.
     void ask("preview.probe", { spaceId, sessionId: session.sessionId, ...page }).then(reply => { if (reply.ok && reply.value) show(page); else read(); });
   }, [turn, show, spaceId, session.sessionId]);
-  const linked = useMemo(() => ({ root, need, open: openLinked }), [root, need, openLinked]);
+  const linked = useLinkedFiles(session.sessionId, openLinked);
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
   // The preview is put away before the dialog is opened over the page.
@@ -136,7 +140,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
     {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
-      <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>
+      <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-destructive [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
       {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>去结束</Button>
@@ -153,20 +157,20 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
+      <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
           {opening}
           {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
-            <Act session={session} what="own.retry" label="再试" />
+            <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
           </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} covered={sides.aside}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
-            {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
+            {over === "kept" && <Act session={session} what="own.resume" label="接着做" onOpen={onOpenSession} />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
@@ -174,6 +178,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
              // While it works nothing can be taken back or put back.
              notice: writing ? null : undone.foot, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
+      {line}
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}

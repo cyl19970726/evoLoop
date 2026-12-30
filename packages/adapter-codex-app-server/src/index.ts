@@ -104,6 +104,7 @@ const nonempty = (value: unknown): value is string => typeof value === "string" 
 const safeModelIdentity = (value:unknown):string|null => typeof value==="string"&&
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value)?value:null;
 import { turnFailure } from "./turn-failure.js";
+import { PatchWriting } from "./patch-writing.js";
 import { Helpers } from "./helpers.js";
 export { turnFailure };
 function runtimeTurn(value: unknown): RuntimeTurn | null {
@@ -387,6 +388,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   private disconnects = new Set<(reason: string) => void>();
   private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
     threadId => { const { projectId, sessionId } = this.bindings.get(threadId)!; for (const listener of this.helperListeners) try { listener({ projectId, sessionId }); } catch { /* observers cannot break transport */ } });
+  private readonly patches = new PatchWriting();
   private readonly helperListeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
   private nativeInputListeners = new Set<(event:NativeInputEvent)=>void|Promise<void>>();
   private pendingNativeInputs = new Map<string,PendingNativeInput>();
@@ -690,9 +692,11 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   private appServerArguments():string[]{
-    return this.options.nativeUserInput===true?
-      ['-c','features.default_mode_request_user_input=true','app-server','--stdio']:
-      ['app-server','--stdio'];
+    return [
+      ...(this.options.nativeUserInput===true?['-c','features.default_mode_request_user_input=true']:[]),
+      // The engine calls this one unfinished and warns of it in every Thread, which nobody here could do anything about.
+      ...(this.features.patchProgress?['-c','features.apply_patch_streaming_events=true','-c','suppress_unstable_features_warning=true']:[]),
+      'app-server','--stdio'];
   }
 
   /** Probe the installed CLI before it can receive any project request. */
@@ -974,7 +978,8 @@ export class CodexAppServerAdapter implements RuntimePort {
         threadId, params: message.params, ...(nonempty(params?.turnId) ? { turnId: params.turnId } : nonempty(turn?.id) ? { turnId: turn.id } : {}) };
       this.emit(event);
       const update=mapWorkspaceEvent(message.method,message.params,binding,new Date().toISOString(),this.connectionId);
-      if(update)for(const listener of this.workspaceUpdates){try{listener(update);}catch{/* observers cannot break transport */}}
+      for(const told of [...this.patches.notice(message.method,params!,binding,this.connectionId),...(update?[update]:[])])
+        for(const listener of this.workspaceUpdates){try{listener(told);}catch{/* observers cannot break transport */}}
       return;
     }
     if (typeof message.id !== "number" || !Number.isInteger(message.id)) { this.disconnect("invalid response id"); return; }
@@ -1181,7 +1186,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
-    this.trials.clear();this.helpers.clear();
+    this.trials.clear();this.helpers.clear();this.patches.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -1223,7 +1228,11 @@ export class CodexAppServerAdapter implements RuntimePort {
     this.owned(binding);
     const fresh=this.freshThreads.get(binding.nativeThreadId);
     return !!fresh&&!fresh.claimed&&fresh.connectionId===this.connectionId&&
-      sameBinding(fresh.binding,binding);
+      this.provenBy(fresh.binding,binding);
+  }
+  /** Where model and effort ride on each turn/start, the proof of a Thread that has begun nothing holds for another of either as well. */
+  private provenBy(started:RuntimeBinding,binding:RuntimeBinding):boolean {
+    return sameBinding(started,binding)||!this.features.executionProfileSwitch&&nextTurnRevisionOnly(started,binding);
   }
 
   private validateBinding(binding: RuntimeBinding): void {
@@ -1327,9 +1336,10 @@ export class CodexAppServerAdapter implements RuntimePort {
     let open = false;
     const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
     try {
-      const config = spec.skills.codexConfig;
-      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: "danger-full-access",
-        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(config ? { config } : {}) }));
+      // Plain: nor what the project tells whoever works in it.
+      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 } : spec.skills.codexConfig;
+      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : "danger-full-access",
+        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(config ? { config } : {}) }));
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
       threadId = id;
@@ -1464,7 +1474,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       }
       this.owned(binding); // Providers can yield across disconnect or binding changes.
       if(first&&this.freshThreads.get(binding.nativeThreadId)===fresh&&
-        fresh.connectionId===this.connectionId&&sameBinding(fresh.binding,binding)&&
+        fresh.connectionId===this.connectionId&&this.provenBy(fresh.binding,binding)&&
         fresh.config===policyJson(config??null)&&fresh.tools===policyJson(currentTools??[])){
         this.freshThreads.delete(binding.nativeThreadId);
         if(currentNames.size)this.declaredTools.set(binding.nativeThreadId,currentNames);

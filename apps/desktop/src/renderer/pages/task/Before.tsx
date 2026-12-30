@@ -47,7 +47,7 @@ function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; word
       <ul className="rounded-lg border border-border bg-card">
         {rows.map((row, index) => (
           <li key={index} className="flex min-h-[46px] items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">
-            {row.ok ? <Check size={16} aria-label="有了" className="flex-none text-(--role-green)" /> : <X size={16} aria-label="还缺" className="flex-none text-warning" />}
+            {row.ok ? <Check size={16} aria-label="有了" className="flex-none text-(--role-green)" /> : <X size={16} aria-label="还缺" className="flex-none text-text-secondary" />}
             <span className="min-w-0 flex-1">{row.words}</span>
             {row.end}
           </li>
@@ -103,7 +103,7 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
       <Group title="谁来" rows={who} />
       {!started && <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
         {given ? <p role="status" className="flex flex-1 items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-running" />{given}</p>
-          : current !== "old" && lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
+          : current !== "old" && lacking ? <p className="flex-1 text-text-secondary">还差 {lacking} 样，补齐才能开工</p>
           : current !== "old" && asks !== "asked" && queued ? <p role="status" title={queued.more} className="flex flex-1 items-center gap-2"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${queued.dot}`} />{queued.words}</p>
           // With nobody to tell there is no button to rest on: the reason is written.
           : blocked && !leader ? <p role="status" className="flex-1">{blocked}</p>

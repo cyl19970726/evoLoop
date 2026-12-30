@@ -108,6 +108,19 @@ test("the real Codex adapter behind the wrapper, against a stand-in for its prog
   }
   assert.deepEqual(w.notes, []);
 });
+test("what the owner changes while the agent still writes a long file is the owner's: the time of a change begins when it is made", async t => {
+  const w = await world(t), before = w.read("a.txt"), pause = () => new Promise(done => setTimeout(done, 400));
+  const writing = (turnId: string, id: string, state: "running" | "completed", more: object = {}) => w.report(turnId, id, "tool", state, null, "fileChange", more);
+  const turnId = await w.turn(async turn => {
+    for (const id of ["given-up", "patch"]) writing(turn, id, "running", { onlyWritten: true });
+    await pause(); w.put("mine.txt", "the owner's\n"); await pause();
+    writing(turn, "given-up", "running", { onlyWritten: true, state: "interrupted" }); await pause();
+    writing(turn, "patch", "running"); w.put("a.txt", `${before}agent\n`); w.patched(turn, ["a.txt"]); writing(turn, "patch", "completed");
+  }, "startConversationTurn", undefined, true);
+  const seen = (await w.get<SceneChanges>("changes?range=turn")).body;
+  assert.deepEqual(seen.undo.available && seen.undo.paths, ["a.txt"]);
+  await w.post("undo", { operationId: randomUUID(), turnId, expectedTree: seen.tree }); assert.deepEqual([w.read("a.txt"), w.read("mine.txt")], [before, "the owner's\n"]);
+});
 test("undo and take it back over HTTP; asked twice it happens once; the next Turn takes the place of the offer", async t => {
   const w = await world(t), before = w.read("a.txt"), theirs = w.theirs();
   w.put("mine.txt", "the owner's, uncommitted\n");
@@ -307,11 +320,22 @@ test("one level of the tree; nothing outside the working directory, by .. or by 
   assert.deepEqual((await w.get<SceneTree>("tree?path=gone")).body.items.map(i => [i.name, i.change]), [["c.ts", "deleted"]]);
   for (const path of ["..", "../secret", "src/../..", "/etc", "out", "in", "in/deep", ".git", "src/%00"]) assert.ok([403, 404].includes((await w.get(`tree?path=${path}`)).status), path);
 });
-test("where a Session of one's own works is told with the top of its tree, to tell a reply's full paths by; a team Session's is not", async t => {
-  const w = await world(t, { "src/a.ts": "a\n" });
+test("where an authorized Session works is told with the top of its tree, to tell a reply's full paths by", async t => {
+  let teamDirectory: string | undefined;
+  const w = await world(t, { "src/a.ts": "a\n" }, { session: async (_project, id): Promise<{ cwd: string }> => ({ cwd: id === team && teamDirectory ? teamDirectory : w.wt }) });
   assert.equal((await w.get<SceneTree>("tree")).body.root, w.wt);
   assert.equal("root" in (await w.get<SceneTree>("tree?path=src")).body, false, "with the top only");
-  assert.equal("root" in (await w.get<SceneTree>("tree", team)).body, false);
+  w.as(who("reader", { sessionIds: [team] }));
+  assert.equal((await w.get<SceneTree>("tree", team)).body.root, w.wt);
+  assert.equal("root" in (await w.get<SceneTree>("tree?path=src", team)).body, false);
+  teamDirectory = join(w.wt, "..", "lead");
+  mkdirSync(teamDirectory);
+  writeFileSync(join(teamDirectory, "说明.md"), "统筹工作区里的说明正文\n");
+  const plain = (await w.get<SceneTree>("tree", team)).body;
+  assert.equal(plain.root, teamDirectory);
+  assert.deepEqual(plain.items.map(item => item.name), ["说明.md"]);
+  w.as(who("reader", { sessionIds: [own] }));
+  assert.equal((await w.get("tree", team)).status, 403);
 });
 test("who may look: the Session's own permission, and only the Sessions it names", async t => {
   const w = await world(t);

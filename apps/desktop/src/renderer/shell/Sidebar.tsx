@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
@@ -17,6 +17,8 @@ import { useForYou } from "../pages/today/useForYou";
 import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
 import { useUntil } from "./useUntil";
 import { useCounting, useSide } from "./side";
+import { Divider } from "./Divider";
+import { sideLeast, sideRoom, sideShown, useOfWindow, useWidths } from "./widths";
 import { toldApart } from "./apart";
 
 function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-secondary", title, fresh }:
@@ -39,7 +41,7 @@ function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: {
   const { asks, stuck, coming, word, dot } = memberNow(member, waiting, own, offline, returning), zone = useZone();
   useUntil(member.retryAt);
   const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
-  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
+  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
@@ -110,7 +112,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}
-        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-foreground">会话没读到</p>}
+        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-text-secondary">会话没读到</p>}
       </nav>
     </div>
   );
@@ -124,6 +126,8 @@ export const goes = ({ unsent, unreadable, with: names, others }: SignOut): stri
 
 export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
+  const [widths, setWidths, saveWidths] = useWidths(), column = useRef<HTMLElement>(null);
+  const shown = useOfWindow(width => sideShown(widths.side, width));
   // Nothing of one's own sessions is drawn unless the service says this identity may have them.
   const own = useResource("ownOptions").data?.allowed === true;
   const offline = link.state === "offline" || link.state === "stopped";
@@ -142,7 +146,8 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
     if (reply.ok && !reply.value.signedOut) setAsked(reply.value);
   };
   return (
-    <aside aria-label="项目导航" className="shell-ground flex h-full w-[248px] flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
+    <>
+    <aside ref={column} aria-label="项目导航" style={{ width: shown }} className="shell-ground flex h-full flex-none flex-col border-r border-border bg-sunken px-2.5 pb-2.5">
       <div className="window-drag -mx-2.5 h-11 flex-none" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -181,7 +186,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
           {team.data?.members.map(member => (
             <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-foreground">团队没读到</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-text-secondary">团队没读到</p>}
         </nav>
       </div>
 
@@ -201,5 +206,8 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
       <ConfirmDialog open={asked !== null} title="退出登录？" description={asked ? goes(asked) : ""} confirmLabel={asked && (asked.unsent || asked.unreadable) ? "退出并删掉" : "一起退出"} danger
         onConfirm={() => { setAsked(null); void logout(true); }} onCancel={() => setAsked(null)} />
     </aside>
+    <Divider label="拖左边栏的宽窄" measure={() => column.current!.offsetWidth} range={() => [sideLeast, sideRoom(window.innerWidth, shown)]} words={at => `左边栏 ${at}`}
+      onMove={at => setWidths({ side: at })} onDone={saveWidths} onReset={() => { setWidths({ side: null }); saveWidths(); }} />
+    </>
   );
 }

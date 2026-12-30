@@ -33,7 +33,7 @@ export interface WorkAt { port: number | null; openPreview: (port: number) => vo
 type Props = SceneProps & { workPanel?: ((at: WorkAt) => ReactNode) | undefined; tabbed?: Tabbed | undefined };
 
 function Side(props: Props) {
-  const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
+  const tabs = tabsOf(props.own), chosen = props.tab === null ? "changes" : tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
   const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
   // A file to be brought to the top of the changes; a new one each time it is asked for, so asking again goes there again.
@@ -42,13 +42,13 @@ function Side(props: Props) {
   const [picked, setPicked] = useState<SceneRange | null>(null);
   // Come from 看改动, all of the branch is looked at, for this once: what the person picked themselves is left as it was.
   const [fromWork, setFromWork] = useState(false);
-  useEffect(() => { if (tab !== "changes") setFromWork(false); }, [tab]);
-  const wanted: SceneRange | null = fromWork && tab === "changes" ? "branch" : picked;
+  useEffect(() => { if (chosen !== "changes") setFromWork(false); }, [chosen]);
+  const wanted: SceneRange | null = fromWork && chosen === "changes" ? "branch" : picked;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
   const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
   const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0, props.own!.activity) : null);
-  const running = useSteadyRead("scene.processes", work && tab === "pr" ? {} : null).data?.services[0]?.port ?? null;
+  const running = useSteadyRead("scene.processes", work && chosen === "pr" ? {} : null).data?.services[0]?.port ?? null;
   // An address pressed in the chat: the preview is turned to, and goes there. One that is not among the services is asked for all the same, and
   // the service says whether it may be seen.
   const io = useIO(), { preview } = io;
@@ -70,10 +70,12 @@ function Side(props: Props) {
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
-    : props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest) ? "这个会话已经结束。" : null;
+    : props.own?.state === "ended" && !(chosen === "pr" && props.own.pullRequest) ? "这个会话已经结束。" : null;
   // One span for the number on the tab and the lists under it, read once here and handed down.
-  const reading = !none && (tabs.includes("changes") || tab === "files");
-  const uncommitted = useSteadyRead("scene.changes", reading && (tab === "files" || (wanted ?? "uncommitted") === "uncommitted") ? { range: "uncommitted" } : null);
+  const reading = !none && (tabs.includes("changes") || chosen === "files");
+  const uncommitted = useSteadyRead("scene.changes", reading && (props.tab === null || chosen === "files" || (wanted ?? "uncommitted") === "uncommitted") ? { range: "uncommitted" } : null);
+  // The service only reports uncommitted changes as unavailable when the directory has no Git working tree.
+  const tab = props.tab === null && uncommitted.data?.unavailable ? "files" : chosen;
   const waiting = uncommitted.data && !uncommitted.data.unavailable ? uncommitted.data.files.length : props.own?.changes?.files;
   // A session of one's own without a branch, one that only looks or talks, has none to fall back on.
   const bare = !!props.own && !props.own.branch;

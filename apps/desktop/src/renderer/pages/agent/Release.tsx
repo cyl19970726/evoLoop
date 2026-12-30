@@ -136,7 +136,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
         // After what already waits: the earlier words keep their order.
         goOn(spaceId, sessionId);
       } else if (reply.ok && reply.value.status === "unconfirmed") {
-        set(false, false, "还没确认它收到，正在核对。", reply.value.operationId);
+        set(false, false, unheard, reply.value.operationId);
         if (work) releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
       }
       else {
@@ -164,6 +164,8 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     [state, blocked, reading, closed, service, pausedFor, returns, since, runStopped, why, plan, halfDone, releasing, trouble]);
 }
 
+/** Whether the go on arrived is not known yet: nothing failed. */
+export const unheard = "还没确认它收到，正在核对。";
 const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
 
 /** Inside 今天's card of a stopped agent. */
@@ -171,7 +173,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
   if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
   // The card says why above this; there is nothing here to press.
   if (hold.state === "resuming" || hold.state === "words" || hold.state === "provider" || hold.state === "unreleasable" || hold.state === "unread") return null;
-  if (hold.state === "outdated") return <p className="text-warning">{outdated}。</p>;
+  if (hold.state === "outdated") return <p className="text-text-secondary">{outdated}。</p>;
   if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能接着做。</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -180,7 +182,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
         <p>{hold.plan}</p>
         <div data-release="" className="flex items-center gap-3">
           <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>接着做</button>
-          {hold.trouble && <p role="alert" className="text-label text-warning">{hold.trouble}</p>}
+          {hold.trouble && <p role="alert" className={`text-label ${hold.trouble === unheard ? "text-text-secondary" : "text-destructive"}`}>{hold.trouble}</p>}
         </div>
       </>}
     </div>

@@ -10,6 +10,7 @@ import { SeatService } from "../seats/service.js";
 import { leaderHas, onceToLeader } from "../leader-word.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "../own-sessions/service.js";
+import { OwnSessionNames } from "../own-sessions/naming.js";
 import type { OwnSessionSnapshot } from "../own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "../own-sessions/acceptor.js";
 import { onlyMainAdded } from "../own-sessions/git.js";
@@ -70,7 +71,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       // Read when it comes to them: a seat is shown, and keeps what is said to it, while one of the sections is wrong.
       return { get sessionMessages() { return current.sessionMessages; }, get directInputs() { return current.directInputs; }, get leaderResultNotices() { return current.leaderResultNotices; },
-        fromTeam: current.teamGrants.has(projectId), messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
+        fromTeam: current.teamGrants.has(projectId), ownSessionsMaxOpen: current.ownSessions?.projects.find(value => value.projectId === projectId)?.maxOpen ?? null, messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
         hubGrant: (actorId, sessionId) => !!current.sessionMessages?.grants.some(grant => grant.enabled && grant.senderKind === "hub" &&
           grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
     } });
@@ -102,8 +103,17 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
       id: ownPullRequestWordId, note: words => console.error(`Own session pull requests: ${words}`) }),
     leaderHas: leaderHas({ target: leaderNoticeSession.target, id: ownPullRequestWordId, message: (projectId, messageId) => uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId)) }) });
+  const names = runner && new OwnSessionNames({ uow, now: () => clock.now(),
+    ask: async (record, instructions, prompt, signal) => {
+      const result = await runner.trialTurnFor(record.runtime, { model: record.model, cwd: record.cwd, prompt, questionReply: null, skills: {}, plain: { instructions }, signal });
+      return result?.outcome === "answered" ? result.text : null;
+    },
+    answer: async (record, nativeTurnId) => {
+      const session = await uow.read(record.projectId, reader => reader.getRuntimeSession(record.sessionId));
+      return session ? runner.lastSaidIn(session, nativeTurnId) : "";
+    } });
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
@@ -139,7 +149,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
   scene.holdStarts({ mine: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) !== null, tree: (projectId, sessionId) => ownSessionSnapshot.hasTree(projectId, sessionId), held: (projectId, sessionId) => ownSessions.heldByCommands(projectId, sessionId),
     told: sessionId => ownSessions.toldOfStopped(sessionId) });
   const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
-    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record),
+    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record), maxOpen: projectId => ownSessions.maxOpen(projectId),
     now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
   return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, messageSendAuthority } satisfies Partial<ServerOptions> };
 }

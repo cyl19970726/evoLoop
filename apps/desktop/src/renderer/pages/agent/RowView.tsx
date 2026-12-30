@@ -75,8 +75,8 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
 export function Bubble({ tone, children, below, rise }: { tone?: "queued" | "failed" | "gone" | "landed"; children: ReactNode; below?: ReactNode;
   /** The words were just sent from the box: they come up out of it. */ rise?: Rise }) {
   const skin = tone === "queued" ? "border border-dashed border-line-strong text-foreground"
-    : tone === "landed" ? "border border-running bg-selected text-foreground"
-    : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
+    : tone === "landed" ? "border border-line-strong bg-selected text-foreground"
+    : tone === "failed" ? "border border-line-strong bg-danger-soft text-foreground"
     : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
   return (
     <div className={`flex flex-col items-end gap-1.5 py-2.5 ${rise?.rising ? "rise-clip" : ""}`}>
@@ -138,14 +138,14 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {media}
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
-      {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
+      {!halting && <WayIcon way="queue" size={14} className="text-text-secondary" />}
       <span title={halting ? undefined : line.unsaid || undefined}>{halting ?? line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
     {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
-    {went && <p className="flex items-center gap-1.5 text-label text-running"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
+    {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
@@ -198,8 +198,8 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
         className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
-        {/* Not red: mostly it only looked for something that is not there. Red is for a Turn that did not get done. */}
-        {failures > 0 && <span className="-ml-1.5 flex-none">，{failures} 步没成</span>}
+        {/* Only the count is red (canvas board 141): the rest of the line stays as quiet as any. */}
+        {failures > 0 && <span className="-ml-1.5 flex-none">，<span className="text-destructive">{failures} 步没成</span></span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
@@ -209,7 +209,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
   if (failed(step)) return { node: <X size={13} className="text-destructive" />, word: "失败" };
-  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-warning" />, word: "结果未确认" };
+  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-text-secondary" />, word: "结果未确认" };
   return { node: <Check size={13} className="text-(--role-green)" />, word: "完成" };
 }
 
@@ -287,12 +287,12 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
   if (!detail || detail.state === "loading") return <p role="status" className="text-label text-text-secondary">正在读</p>;
   if (detail.state === "failed") return (
     <p role="alert" className="flex items-center gap-2 text-label text-text-secondary">{detail.message}
-      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重读</button></p>
+      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重试</button></p>
   );
   const block = (title: string, body: string, tone = "text-foreground") => (
     <figure className="overflow-hidden rounded-lg border border-border bg-field">
       <figcaption className="border-b border-border px-3 py-1 text-caption text-muted-foreground">{title}</figcaption>
-      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-label leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
+      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-caption leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
     </figure>
   );
   return (
@@ -383,7 +383,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
           看详情<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
         </button>}
       </div>}
-      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
+      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-caption text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
     </section>
   );
 }
@@ -440,7 +440,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const { undone } = receipt;
   if (undone) return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-      <Undo2 size={14} aria-hidden="true" className="flex-none text-warning" />
+      <Undo2 size={14} aria-hidden="true" className="flex-none text-text-secondary" />
       <span className="min-w-0 flex-1 truncate">已撤销 {undone.files} 个文件</span>
       {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored === 0 ? "恢复过，没放回来" : undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>

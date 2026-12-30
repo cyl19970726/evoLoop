@@ -275,7 +275,7 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
 
   await t.test("a server that stopped can be asked for again: one button, and none for a page that fails while its server listens", async t => {
     const { page, sent } = await entered(t);
-    const start = page.getByRole("button", { name: "让它开起来" }), again = page.getByRole("button", { name: "重读" });
+    const start = page.getByRole("button", { name: "让它开起来" }), again = page.getByRole("button", { name: "重试" });
     await shows(page, { state: "failed", message: "这个页面崩了。" });
     await again.waitFor({ timeout: 5_000 });
     assert.equal(await start.count(), 0);
@@ -313,7 +313,7 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
   await t.test("why it could not be asked is still said after the page has tried again by itself", async t => {
     const { page } = await entered(t);
     await shows(page);
-    // The one beside 重读, which is taken down while the page is read again: the address is one the person said.
+    // The one beside 重试, which is taken down while the page is read again: the address is one the person said.
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(true, { ...words("a", "[看页面](http://localhost:3000/)"), role: "assistant" })) });
     await page.getByRole("link", { name: "看页面" }).click();
     await shows(page, { state: "failed", message: "打不开这个地址。" });
@@ -340,7 +340,7 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await serving(page, gone);
     await page.getByRole("button", { name: "让它开起来" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "让它开起来" }).count(), 1);
-    assert.equal(await page.getByRole("button", { name: "重读" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "重试" }).count(), 1);
     // Said by the person, the page stays on that port with nothing listening: the button names it.
     await page.getByRole("button", { name: "让它开起来" }).click();
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });

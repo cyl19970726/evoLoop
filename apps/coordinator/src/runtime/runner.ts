@@ -307,6 +307,18 @@ export class RuntimeRunner {
     const page=await this.runtime.listItems(await this.readBinding(session),nativeTurnId);
     return page.data.some(item=>!["userMessage","contextCompaction"].includes(String(object(item)?.type)));
   }
+  /** The last thing the agent said in a Turn; empty when it said nothing. */
+  async lastSaidIn(session:RuntimeSessionRecord,nativeTurnId:string):Promise<string>{
+    const binding=await this.readBinding(session);
+    let said="",cursor:string|undefined;
+    for(let pages=0;pages<20;pages+=1){
+      const page=await this.runtime.listItems(binding,nativeTurnId,cursor);
+      for(const entry of page.data){const item=object(entry);if(item?.type==="agentMessage"&&typeof item.text==="string"&&item.text.trim())said=item.text;}
+      if(!page.nextCursor)break;
+      cursor=page.nextCursor;
+    }
+    return said;
+  }
   async compactionBinding(principal:Principal, projectId:string, sessionId:string,
     expectedVersion:number, threadId:string):Promise<RuntimeBinding>{
     if(!hasDecisionAuthority(principal,projectId,'session')||!mayAccessSession(principal,projectId,sessionId)||
@@ -409,6 +421,9 @@ export class RuntimeRunner {
       const status=object(thread.status)?.type;
       if(status!=="notLoaded"&&status!=="idle"&&status!=="active"&&!(nextTurn&&status==="systemError"))
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 状态不可判定，未保存新配置。");
+      // Nothing is told to the Thread, whatever Turns it has had: its next one carries what stands by then, and that may be its first.
+      // Nor could they be asked for at any time: Codex 0.170 does not list them while the first one runs.
+      if(nextTurn)return;
       const unsupported=()=>new DomainError("EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED",
         "原 Thread 尚无可读取的 Turn，当前原生服务不支持在此状态修订模型与思考强度。未保存新配置，旧 active 配置保留；请先使用原配置完成一次已授权的正常对话，再重试修订，或按目标配置新建 Session。");
       // The same owner connection that accepted thread/start knows whether its
@@ -421,7 +436,7 @@ export class RuntimeRunner {
         const seen=new Set<string>();
         for(;;){
           const page=await this.runtime.listTurns(binding,cursor);
-          if(page.data.some(turn=>turn.status==="completed"||nextTurn&&!!turn.completedAtUtc&&(turn.status==="failed"||turn.status==="interrupted")))break;
+          if(page.data.some(turn=>turn.status==="completed"))break;
           if(!page.nextCursor)throw unsupported();
           if(seen.has(page.nextCursor))throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生回合分页重复，无法核实首轮。");
           seen.add(page.nextCursor);

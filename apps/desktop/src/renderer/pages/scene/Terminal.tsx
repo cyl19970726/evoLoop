@@ -68,7 +68,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
   const { isCut, show, whole } = useWhole<number>();
   const render = useCallback((line: Line) => (
     <div data-line={line.at} data-group={command.entryId}
-      className={`flex h-full select-text whitespace-pre px-4 text-small leading-[23px] ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
+      className={`flex h-full select-text whitespace-pre px-4 text-caption leading-[23px] ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
         ${/^\s*[✓✔]/.test(line.text) ? "text-[var(--role-green)]" : /^\s*[✗✖✘]/.test(line.text) ? "text-destructive" : "text-text-secondary"}`}>
       {isCut(line.at, line.text) ? <>{line.text.slice(0, lineLimit)}<Rest length={line.text.length} show={() => show(line.at)} /></> : line.text || " "}
     </div>
@@ -149,7 +149,7 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
       const element = host.current;
       if (gone || !element) return;
       const colour = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
-      const screen = new Terminal({ fontFamily: colour("--font-mono") || "monospace", fontSize: 13, scrollback: 50_000, cursorBlink: true,
+      const screen = new Terminal({ fontFamily: colour("--font-mono") || "monospace", fontSize: 12, scrollback: 50_000, cursorBlink: true,
         theme: { background: "#0d0e10", foreground: colour("--text") || "#e8e9ec", selectionBackground: "#2c4068" } });
       const fit = new FitAddon();
       screen.loadAddon(fit);

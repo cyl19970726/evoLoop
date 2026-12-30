@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
-import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { ownSessionsFull, type OwnSession, type OwnSessionBranch, type OwnSessionMode, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
@@ -18,6 +18,7 @@ import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
 import { engineNames } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
+import { Full, What } from "./Full";
 import { justMade, notSent } from "./made";
 import { useAskForDepths } from "./depths";
 
@@ -48,6 +49,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const [hung, refusals] = useHanging(spaceId, draftKey, null), takeOff = useCallback((id: string) => refusals.remove(id), [refusals]);
   const notYet = { closed: "new-session" as const, takesImages: null };
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
+  // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
+  const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
 
@@ -99,7 +102,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (mode === "branch_existing" && !branch) return;
     const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
     going.current = true; setSending(true); setTrouble(null);
-    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); };
+    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); setFull(null); };
     const open = (session: OwnSession) => {
       going.current = false; setSending(false);
       justMade.set(session.id, session);
@@ -131,10 +134,13 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
+    if (!reply.ok && reply.error.code === ownSessionsFull) { going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
     taken(spaceId, words);
     open(reply.value);
   };
+  // A place asked for has come free: the words go as they were pressed. Changed since, they wait to be pressed again.
+  roomed.current = () => { if (text.trim() === full?.words) return void send(); setFull(null); box.current?.focus(); };
   const onKeyDown = (event: KeyboardEvent) => {
     // 229 is the key the input method takes while a word is being chosen.
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -147,6 +153,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
+      {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       <div className="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-3.5 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
@@ -259,7 +266,7 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
         <p role="status" className="px-2.5 py-1 text-label text-text-secondary">
           {!read ? <Reading /> : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
         </p>
-        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>重读</DropdownMenuItem>}
+        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>重试</DropdownMenuItem>}
       </div>
     </>
   );
@@ -286,10 +293,7 @@ function Line({ item, state, onOpen }: { item: OwnSession; state: ReturnType<typ
       {/* A small window takes from the branch first: the name keeps some room, and nothing stands out of the frame. */}
       <span className="min-w-[7em] flex-1 truncate">{item.title}</span>
       <span className="w-[200px] min-w-0 truncate font-mono text-label text-text-secondary">{item.branch}</span>
-      <span className="flex w-[150px] flex-none items-center gap-2 text-label text-text-secondary">
-        {item.changes?.files ? <><span>{item.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{item.changes.added}</span><span className="text-destructive">−{item.changes.removed}</span></>
-          : item.mode === "look" ? "只看代码" : item.mode === "talk" ? "只聊" : ""}
-      </span>
+      <What session={item} className="flex-none" />
       <span className={`w-[64px] flex-none text-right text-label ${state.sideClass ?? "text-text-secondary"}`}>{state.side}</span>
     </button>
   );

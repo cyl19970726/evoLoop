@@ -51,7 +51,7 @@ test("nothing is said to be wrong with no connection, nor in circles while it do
 
 test("one's own session in circles may be stuck; one whose model is not known looks as it did", () => {
   const own = (more: object) => ownState({ state: "open", activity: "working", ...more } as OwnSession, false, false, "昨天");
-  assert.deepEqual(own({ troubles: [circles] }), { dot: "bg-warning", side: "可能卡住", sideClass: "text-warning" });
+  assert.deepEqual(own({ troubles: [circles] }), { dot: "border-[1.5px] border-muted-foreground", side: "可能卡住" });
   assert.deepEqual([own({ troubles: [unknown] }), own({ troubles: [circles], activity: "idle" })], [own({}), own({ activity: "idle" })]);
 });
 

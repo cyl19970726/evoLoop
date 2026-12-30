@@ -83,7 +83,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   // Back from one of them, the keyboard is at its name again.
   const opened = here?.name ?? null, drawn = !!members && !!file;
   useEffect(() => { if (!drawn) return; if (!opened && left.current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-squad="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true }); left.current = opened; }, [opened, drawn]);
-  if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" /></>;
+  if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" again={[{ name: "team" }, { name: "teamFile" }]} /></>;
 
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), /* Also by a Session one had before, which a Task goes on naming. */ at = squadsAt(ever, file), waiting = sessionsWaitingForYou(decisions);
   // Counted only when the day was read to its end: a part of it would look like all. Of one squad what came to the person counts as well, and what of that is in no count is said; of all of them it is told on 今天.
@@ -93,7 +93,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const memberOf = (id: string | null) => members.find(member => member.id === id), nowOf = (member: TeamMember) => memberNow(member, waiting, held, offline);
 
   const mate = ({ id, name }: Named, named: boolean) => {
-    const member = memberOf(id), words = <>{<span className="relative flex-none"><Face id={id ?? name} name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
+    const member = memberOf(id), words = <>{<span className="relative flex-none"><Face name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
     if (!member) return <span key={name} title={name} className="flex min-w-0 items-center gap-2 text-text-secondary">{words}{!named && <span className="sr-only">{name}</span>}</span>;
     const { asks, coming, word } = nowOf(member), stop = stops.find(each => each.member.id === member.id);
     const told = [name, stop ? stopWords(stop.cause) : asks ? "在等你" : word, coming && !stop && !asks && triesAt(member.retryAt, zone, new Date(clock))].filter(Boolean).join("，");
@@ -109,7 +109,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     if (load?.waiting) parts.push(["waiting", `${counted(load.waiting, work!.more)}等着接`]);
     if (load?.held) parts.push(["held", `${load.going || load.waiting ? "另有 " : ""}${counted(load.held, work!.more)}在手上`]);
     for (const why of new Set(still.map(stop => stopWords(stop.cause)))) parts.push([why, <span className="text-destructive">{names(still.filter(stop => stopWords(stop.cause) === why).map(stop => stop.member))}{why}</span>]);
-    if (stuck.length) parts.push(["stuck", <span className="text-warning">{names(stuck)}可能卡住</span>]);
+    if (stuck.length) parts.push(["stuck", <span className="text-text-secondary">{names(stuck)}可能卡住</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
     const coming = all.filter(member => nowOf(member).coming && !asking.includes(member) && !still.some(stop => stop.member.id === member.id));
     if (coming.length) parts.push(["coming", `${names(coming)}${comingOn.word}`]);
@@ -133,8 +133,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   };
 
   const seats = seatsOf(members, file), faceOf = (name: string, seat = seats.get(name)) => {
-    const stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
-    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span title={stopWords(stop.cause)} className="text-destructive">{stopWords(stop.cause)}</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
+    const stop = seat && stops.find(each => each.member.id === seat.id), { asks, word } = seat ? nowOf(seat) : { asks: false, word: null };
+    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span title={stopWords(stop.cause)} className="text-destructive">{stopWords(stop.cause)}</span> : asks ? <span className="text-warning">在等你</span> : word };
   };
   const spoke = here && heard?.rows.find(each => each.id === `squad:${here.name}`) || null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;
@@ -149,8 +149,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-7 py-4">
               {here ? <>
                 <Squad key={here.name} squad={here} file={file} members={members} lead={lead} said={spoke} asked={!!decisions} faceOf={name => faceOf(name)} leadFace={lead && faceOf(lead.name, lead)} seatOf={name => seats.get(name)} onBack={() => onSquad(null)} />
-                {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
-                {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+                {unheard && <p role="status" className="text-text-secondary">今天谁跟谁说过话没读到</p>}
+                {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status" className="text-text-secondary">到你的有哪些没读到</p>}
                 {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </> : <>
               <div className="flex"><Parts at="squads" onGo={onPart} /></div>
@@ -186,8 +186,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
                 <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={14} aria-hidden="true" /></button>
               </section>}
               {squads.length > 0 && <>
-                {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
-                {(missing || !work && workOld) && <p role="status">哪个组手上有几件没读全</p>}
+                {unheard && <p role="status" className="text-text-secondary">今天谁跟谁说过话没读到</p>}
+                {(missing || !work && workOld) && <p role="status" className="text-text-secondary">哪个组手上有几件没读全</p>}
                 {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </>}
               </>}

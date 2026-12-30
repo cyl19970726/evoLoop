@@ -61,7 +61,7 @@ export const OpenLocal = createContext<((address: { port: number; path: string }
 /** Words that open a file on the right: seen for what they are before the pointer is on them. The mark is not read out, nor copied. */
 export function FileButton({ onClick, className = "", children }: { onClick: () => void; className?: string; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline ${className}`}>
+    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left underline underline-offset-4 ${className}`}>
       <FileText size={12} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
     </button>
   );
@@ -73,16 +73,17 @@ export const OpenOutside = createContext<((url: string) => void) | null>(null);
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed), outside = useContext(OpenOutside);
-  const linked = useContext(OpenLinked), full = !!linked && href.startsWith("/"), need = linked?.need;
+  const linked = useContext(OpenLinked), full = href.startsWith("/"), need = linked?.need;
   useEffect(() => { if (full) need?.(); }, [full, need]);
   if (!openable(href)) {
-    const open = linked?.open ?? openFile, path = open && (fromRoot(href, linked?.root ?? null) ?? linkedFile(href, changed));
-    return path ? <FileButton onClick={() => open(path)}>{children}</FileButton> : <span>{children}</span>;
+    const open = full ? linked?.open : linked?.openChanged ?? openFile;
+    const path = full ? fromRoot(href, linked?.root ?? null) : linkedFile(href, changed);
+    return open && path ? <FileButton onClick={() => open(path)}>{children}</FileButton> : <span>{children}</span>;
   }
   const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
-    <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
-    {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
+    <a href={href} className="underline underline-offset-4" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
+    {shut && <span role="alert" className="text-label text-destructive">（打不开：只打开 https 链接）</span>}
   </>;
 }
 
@@ -104,7 +105,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
           <CopiedIcon done={copied} size={13} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
-      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
+      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-caption leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
     </figure>
   );
 }

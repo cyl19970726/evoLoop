@@ -4,7 +4,7 @@ import "../../../scripts/test-database-guard.mjs";
 // 0.170 does. Needs `npm run build:packages`.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { as, at, crash, mine, ok, origin, over, projectId, restart, rows, tell, theirs, tokens, until, working } from "./own-session-harness.js";
 
@@ -32,13 +32,38 @@ const open = async () => {
 test("changed while a Turn runs: that one goes on as it was, and the next is asked with the new model and effort", async () => {
   await open();
   assert.deepEqual((await ok("/own-sessions/options")).models, [{ ...sol, default: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" }, { ...kimi, default: false, efforts: ["low", "high"], defaultEffort: "high" }]);
-  const early = await mine(`/own-sessions/${id}/model`, await request(KIMI, "low")); assert.deepEqual([early.status, early.body.code, early.body.message], [409, "OWN_SESSION_FIRST_TURN", "第一轮做完才能换。"]);
   tell("完"); await over(id); await words("听开关的"); await until("asked", asked, turns => turns.length === 2);
   const { session, effortInstead } = await change(KIMI, "low");
   assert.deepEqual([session.model, session.effort, session.next, session.activity, effortInstead], [sol, null, { model: kimi, effort: "low" }, "working", null]);
   tell("完"); await over(id); await say("接着做");
   assert.deepEqual(await asked(), [[SOL, null], [SOL, null], [KIMI, "low"]]);
   await settled(); const after = await view(); assert.deepEqual([after.model, after.effort, after.next, after.modelProblem, after.modelRefused], [kimi, "low", null, null, null]);
+});
+
+/** Another one than the tests here go on with, begun with GPT. */
+const begin = async (text: string) => { const body = { operationId: randomUUID(), id: randomUUID(), messageId: randomUUID(), text, mode: "branch_new", repositoryId: "app", model: SOL }; await ok("/own-sessions", body); return body.id; };
+const changeOf = async (one: string, model: string, effort: string | null) => { for (;;) { const { version } = await ok(`/own-sessions/${one}`), { status, body } = await mine(`/own-sessions/${one}/model`, { operationId: randomUUID(), expectedVersion: version, model, effort });
+  if (body.code === "VERSION_CONFLICT") continue; assert.equal(status, 200, JSON.stringify(body)); return body.session; } };
+
+test("changed while the first Turn runs, and words wait behind it: they get the new one", async () => {
+  const { id: one } = await working(), now = () => ok(`/own-sessions/${one}`), first = await now();
+  const session = await changeOf(one, KIMI, "low"); assert.deepEqual([session.model, session.next, session.activity], [sol, { model: kimi, effort: "low" }, "working"]);
+  await ok(`/seats/${first.seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "接着做", whenBusy: "queue" }); tell("完");
+  await until("both are over", () => asked(one), turns => turns.length === 2); await over(one); assert.deepEqual(await asked(one), [[SOL, null], [KIMI, "low"]]);
+  await until("it is in use", now, view => view.model.model === KIMI && view.next === null);
+});
+
+test("changed while the working directory is still being made: it is made once, and the first Turn is asked with the new one", async () => {
+  const file = at("integrations.json"), before = readFileSync(file, "utf8"), written = JSON.parse(before), made = at("made"), go = at("go");
+  written.ownSessions.projects[0].repositories[0].prepare = ["/bin/sh", "-c", `echo x >> '${made}'; until [ -f '${go}' ]; do sleep 0.1; done`]; writeFileSync(file, JSON.stringify(written));
+  try {
+    const one = await begin("看看"), now = () => ok(`/own-sessions/${one}`); await until("it is being made", async () => existsSync(made), yes => yes);
+    const session = await changeOf(one, KIMI, "high"); assert.deepEqual([session.state, session.model, session.next], ["preparing", sol, { model: kimi, effort: "high" }]);
+    // Chosen again before anything began: the last one counts.
+    await changeOf(one, SOL, "low"); await changeOf(one, KIMI, "low"); writeFileSync(go, "");
+    await over(one); assert.deepEqual(await asked(one), [[KIMI, "low"]]); assert.equal(readFileSync(made, "utf8"), "x\n");
+    const after = await until("it is in use", now, view => view.model.model === KIMI && view.next === null); assert.deepEqual([after.effort, after.modelProblem], ["low", null]);
+  } finally { writeFileSync(file, before); }
 });
 
 test("refused, and nothing changes: a model that is not offered, somebody else's Session, a Session seen before it changed", async () => {

@@ -61,9 +61,11 @@ test("every own Session is told to ask with the tool that asks; one that is not 
   const rows = [{ ...row("look", "session-look", "look"), ...inRepository }, row("talk", "session-talk", "talk"), { ...row("talk2", "session-talk-claude", "talk"), runtime_provider: "claude" },
     { ...row("free", "session-free", "branch_new"), ...inRepository }, { ...row("one", "session-claude", "branch_new"), ...inRepository, runtime_provider: "claude" }];
   const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
-  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", renames = "他让你给这个会话改名字，左边列表里的名字会照他的话换", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
   await snapshot.refresh();
-  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asks).length, 2, `${id} is told once`);
+  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, renames]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
+  // The tool for a list of steps is Codex's, and a list is of use where something is done.
+  assert.deepEqual(["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"].filter(id => told(id).split("动手前先用 `update_plan` 工具列出步骤").length === 2), ["session-talk", "session-free"]);
   for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);
   assert.ok(told("session-look").startsWith("这个会话只看代码：不要改任何文件，也不要提交。") && !told("session-look").includes(asGiven), "a command that changes files would be one it is given too");
   // One that only talks has no repository: nothing of servers or of pull requests.
@@ -84,8 +86,9 @@ test("one on Claude is told to start a service apart from the command: what that
   assert.equal(snapshot.instructionsOf(projectId, "session-claude"), `${CLAUDE_SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, "nor is it taken for one of the other engine while the records cannot be read");
   assert.ok(CLAUDE_SERVICE_INSTRUCTIONS.includes("nohup") && CLAUDE_SERVICE_INSTRUCTIONS.includes("run_in_background"));
   assert.ok(!CLAUDE_SERVICE_INSTRUCTIONS.includes("不要放到后台"), "true of the other engine only");
-  // Everything else is the same for both.
-  assert.deepEqual(CLAUDE_SERVICE_INSTRUCTIONS.split("\n").slice(1), SERVICE_INSTRUCTIONS.split("\n").slice(1));
+  // Everything else is the same for both, but for the last line: the list of steps has a tool of the other engine's.
+  assert.deepEqual(CLAUDE_SERVICE_INSTRUCTIONS.split("\n").slice(1), SERVICE_INSTRUCTIONS.split("\n").slice(1, -1));
+  assert.ok(SERVICE_INSTRUCTIONS.split("\n").at(-1)!.includes("`update_plan`"));
   const [ours, theirs] = [CLAUDE_SERVICE_INSTRUCTIONS, SERVICE_INSTRUCTIONS].map(text => text.split("\n")[0]!.split("开好以后自己用 curl 请求一次地址"));
   assert.ok(ours![1]); assert.equal(ours![1], theirs![1]); assert.notEqual(ours![0], theirs![0]);
 });

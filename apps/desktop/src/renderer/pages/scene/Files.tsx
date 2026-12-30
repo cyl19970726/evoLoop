@@ -26,7 +26,7 @@ import { Reading } from "../../shell/Reading";
 // Loaded when first looked at.
 const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(() => import("../view/DocView")), Strip = lazy(() => import("../view/Strip"));
 
-const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
+const marks = { modified: "改", added: "新", deleted: "删" } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
 /** A note says why in a whole sentence, which takes lines of its own: about 12 of its characters go across the list, one fewer for each folder in. */
 const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(30, 12 + 18 * Math.ceil(node.name.length / Math.max(6, 12 - node.depth))) : 30;
@@ -80,7 +80,7 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
       {node.kind === "directory" ? node.open ? <ChevronDown size={12} className="flex-none" aria-hidden="true" /> : <ChevronRight size={12} className="flex-none" aria-hidden="true" /> : <span className="w-3 flex-none" />}
       {/* In the flat list of changes the name comes first and its folder is cut. */}
       <span className="min-w-0 flex-1 truncate">{only ? <>{node.path.slice(node.path.lastIndexOf("/") + 1)} <span className="text-label text-text-secondary">{node.path.slice(0, Math.max(0, node.path.lastIndexOf("/")))}</span></> : node.name}</span>
-      {node.change && <span className={`flex-none text-label ${marks[node.change][1]}`}>{marks[node.change][0]}</span>}
+      {node.change && <span className="flex-none text-label text-text-secondary">{marks[node.change]}</span>}
     </button>
   ), [chosen, choose, fold, only]);
 
@@ -157,7 +157,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   });
   const chosen = dragging ?? (saying ? pick.range : null);
   const render = useCallback((line: Line) => (
-    <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
+    <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-caption leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
       <span aria-hidden="true" className={`w-[3px] flex-none ${line.changed ? "bg-[var(--role-green)]" : ""}`} />
       <span data-gutter="" className="w-12 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.at}</span>
       <span className="select-text">{isCut(line.at, line.text) ? line.text.slice(0, lineLimit) : line.spans ? line.spans.map((span, index) => <span key={index} className={span.cls ?? undefined}>{span.text}</span>) : line.text}</span>
@@ -188,7 +188,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
         {sides}
         {changes}
       </div>
-      {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>重读</Button>}</div>
+      {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>重试</Button>}</div>
         : note ? <p className="px-4 py-3 text-small text-text-secondary">{note}</p>
         : !data ? reading
         : paged && laid !== null ? <Suspense fallback={reading}><DocView sessionId={props.sessionId} path={path} text={laid} choose={choose} /></Suspense>

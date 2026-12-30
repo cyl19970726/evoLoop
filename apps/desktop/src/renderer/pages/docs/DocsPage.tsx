@@ -56,7 +56,7 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
   const find = at.find ?? "", sought = find.trim(), words = useSettled(sought, 250);
   const onOpen = (id: string) => onGo({ doc: id });
   if (at.doc) return <Reader id={at.doc} back={() => onGo({ doc: undefined })} onOpen={onOpen} onOpenAgent={onOpenAgent} />;
-  if (!shelf) return <><PageHead title="文档" /><NothingYet read={read} thing="文档" /></>;
+  if (!shelf) return <><PageHead title="文档" /><NothingYet read={read} thing="文档" again={[{ name: "docShelf" }]} /></>;
   const tabs = tabsShown(shelf), tab = at.tab && tabs.includes(at.tab) ? at.tab : tabs[0];
   return (
     <>
@@ -86,7 +86,7 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
               {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
             </div>
           </div>
-          {shelf.manualUnknown && <p role="status" className="text-warning">手册没读到。</p>}
+          {shelf.manualUnknown && <p role="status" className="text-text-secondary">手册没读到。</p>}
           {sought ? words && <Found search={words} manual={shelf.tabs.manual} onOpen={onOpen} />
             : tab ? <TabBody key={tab} shelf={shelf} tab={tab} all={!!at.all} onAll={all => onGo({ all })} onOpen={onOpen} />
               // Nothing under any tab is not nothing at all: a document that says no kind is on none of them.

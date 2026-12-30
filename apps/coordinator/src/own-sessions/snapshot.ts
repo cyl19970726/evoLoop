@@ -10,17 +10,22 @@ const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用
  * run `sed -i …` as it stands, it declined and named the tool, which says nothing to the person who gave the command.
  */
 const AS_GIVEN = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+/** The service reads it in the owner's words and does it (./naming.ts); a Session told nothing of that says it cannot, or looks for a file to change. */
+const NAMED = "他让你给这个会话改名字，左边列表里的名字会照他的话换，你答应一声就行，不用改文件，也不要说你改不了。";
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
-export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}`;
-/** What an own Session without a repository is told. */
-export const TALK_INSTRUCTIONS = `${ASKING}\n${AS_GIVEN}`;
+export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}\n${NAMED}`;
+/** Codex only: Claude has another tool for it, which nothing here reads yet. Kimi hardly ever uses the tool untold, and writes its steps in an answer. */
+const PLANS = "要改几个文件、又要写又要测的活，动手前先用 `update_plan` 工具列出步骤：三到六步，每步不超过 12 个字，只写做什么；做完一步就更新一次，全做完也更新。计划不写在回话里。问一句答一句的、一两步就能做完的，不列。";
+/** What an own Session without a repository is told; the one on Claude has nothing of the list of steps. */
+export const CLAUDE_TALK_INSTRUCTIONS = `${ASKING}\n${NAMED}\n${AS_GIVEN}`;
+export const TALK_INSTRUCTIONS = `${CLAUDE_TALK_INSTRUCTIONS}\n${PLANS}`;
 const serviceInstructions = (start: string) => `要给人看的服务，${start}开好以后自己用 curl 请求一次地址，拿到页面了再说开好了。不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开。开好以后把本机地址写在回话里就行，客户端会自己打开预览，不用说你切换不了。
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。
-${TALK_INSTRUCTIONS}
+${CLAUDE_TALK_INSTRUCTIONS}
 停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务；他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑。
 你自己跑测试、类型检查、打包这类检查，不要跟别的命令接在一条里，后面也不要接 \`| tail\`：接了别的，过没过页面上可能看不出来。先 \`cd\`、先设环境可以，几样检查之间用 \`&&\` 接着跑可以。他给了原样命令的，照他的跑。`;
 /** What an own Session that writes in a repository is told about the services and the checks it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
-export const SERVICE_INSTRUCTIONS = serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。");
+export const SERVICE_INSTRUCTIONS = `${serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。")}\n${PLANS}`;
 /** One on Claude: each Turn is a process of its own there, and what its shell tool holds, in the background too, ends with it a few seconds after the Turn. */
 export const CLAUDE_SERVICE_INSTRUCTIONS = serviceInstructions("用 `nohup 命令 >日志文件 2>&1 &` 开，日志放到系统临时目录，文件名带上端口号，不要写进仓库。不要让命令占着工具，也不要用工具自己的后台（`run_in_background`）：那两种你这一轮说完几秒，服务就跟着停了。");
 
@@ -91,7 +96,7 @@ export class OwnSessionSnapshot {
   instructionsOf(projectId: string, sessionId: string): string | null {
     const id = `${projectId}/${sessionId}`;
     if (this.lookOnly.has(id)) return LOOK_ONLY_INSTRUCTIONS;
-    if (this.talking.has(id)) return TALK_INSTRUCTIONS;
+    if (this.talking.has(id)) return this.onClaude.has(id) ? CLAUDE_TALK_INSTRUCTIONS : TALK_INSTRUCTIONS;
     if (!this.writing.has(id)) return null;
     const service = this.onClaude.has(id) ? CLAUDE_SERVICE_INSTRUCTIONS : SERVICE_INSTRUCTIONS;
     return this.tried.has(projectId) ? `${service}\n\n${PULL_REQUEST_FORMAT}` : service;

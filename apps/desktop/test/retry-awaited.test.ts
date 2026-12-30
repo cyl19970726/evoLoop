@@ -38,7 +38,7 @@ test("the list is read again when a Session comes to rest, and when something is
 test("one the service tries again is coming back, not resting; with no connection, at work or stopped it is said as that", () => {
   const said = (more: Partial<TeamMember>, offline = false) => memberNow(member(more), none, none, offline).word;
   assert.equal(said({ retryAt: later }), "正在接上");
-  assert.deepEqual([said({}), said({ retryAt: later }, true), said({ retryAt: later, state: "working" }), said({ retryAt: later, state: "blocked" })], ["空闲", "空闲", "运行中", "停住了"]);
+  assert.deepEqual([said({}), said({ retryAt: later }, true), said({ retryAt: later, state: "working" }), said({ retryAt: later, state: "blocked" })], ["空闲", "空闲", "在做", "停住了"]);
 });
 
 test("when it is tried again is said on the way over it, and not once that time has passed", () => {

@@ -65,7 +65,7 @@ export function Rows<T>({ items, keyOf, heightOf, placeOf, render, label, width,
   return (
     <div ref={scroller} role="region" aria-label={label} onScroll={(event: UIEvent<HTMLDivElement>) => { const top = event.currentTarget.scrollTop; setView(now => ({ ...now, top })); }}
       className={`relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] ${className}`}>
-      <div style={{ height: tops.at(-1), minWidth: width ? `calc(${width}ch + 96px)` : undefined, position: "relative", fontFamily: width ? "var(--font-mono)" : undefined }}>
+      <div style={{ height: tops.at(-1), minWidth: width ? `calc(${width}ch + 96px)` : undefined, position: "relative", fontFamily: width ? "var(--font-mono)" : undefined, fontSize: width ? "var(--font-caption)" : undefined }}>
         <div style={{ position: "absolute", top: tops[from], left: 0, right: 0 }}>
           {items.slice(from, upTo).map(item => <div key={keyOf(item)} style={{ height: heightOf(item) }}>{render(item)}</div>)}
         </div>

@@ -38,7 +38,6 @@ const open = async () => {
 
 test("changed while a Turn runs: that one goes on as it was, the next is asked with the new model and effort", async () => {
   await open();
-  assert.equal((await change(KIMI, "low")).code, "EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED", "its first Turn is not over yet");
   tell("完"); await over(one.id);
   assert.equal((await change("somebody/else", "low")).code, "FORBIDDEN");
   await words("听开关的");

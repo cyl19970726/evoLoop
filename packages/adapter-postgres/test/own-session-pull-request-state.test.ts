@@ -68,7 +68,7 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
 const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
   workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, undefined, true),
   authority: async () => null, revision: async () => "1", identities: async () => identities,
-  grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
+  grants: async () => ({ messagesEnabled: true, ownSessionsMaxOpen: 50, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
   signer: async () => "receiver" } as unknown as SeatServiceDeps);
 const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: randomUUID, nudge: () => {}, refresh: async () => {},
   configuration: async () => ({ ownSessions: config, ownSessionsError: null, projectOwners: [{ projectId, actorId: "owner" }], messages: true, inputs: true }),
