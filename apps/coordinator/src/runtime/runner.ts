@@ -269,6 +269,7 @@ export class RuntimeRunner {
   }
   /** Whether one is at work now; not told of a Session whose engine does not say so. */
   helpersAtWork(sessionId:string):boolean { return this.runtime.helpersAtWork?.(sessionId)??false; }
+  helpers(sessionId:string) { return this.runtime.helpers?.(sessionId)??[]; }
   onHelpers(listener:(session:{projectId:string;sessionId:string})=>void):()=>void {
     this.helperListeners.add(listener); return () => { this.helperListeners.delete(listener); };
   }

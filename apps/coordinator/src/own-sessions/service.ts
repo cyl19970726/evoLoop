@@ -7,7 +7,7 @@ import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type Own
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
   gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import type { RuntimeProvider } from "@evoloop/contracts/runtime";
+import type { RuntimeHelper, RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
 import type { SeatHoldCode, SeatMessage, SeatMessageRecord, SeatSendRequest } from "@evoloop/contracts/seats";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -22,6 +22,7 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { GitHubLogins } from "./github-login.js";
+import { helperShown, HelpersDone } from "./helpers-done.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
@@ -48,6 +49,8 @@ export interface OwnSessionHooks {
   stopHelpers?(projectId: string, sessionId: string, besideTurn?: boolean): Promise<boolean>;
   /** Whether one is at work now, as far as was heard. */
   helpersAtWork?(sessionId: string): boolean;
+  /** Those it opened itself: at work, and over since its last Turn. */
+  helpers?(sessionId: string): RuntimeHelper[];
   /** Tells whoever looks at the Session to read it again, though nothing of it was written. */
   announce?(projectId: string, sessionId: string): Promise<void>;
   /** What the Session's commands left running in its directory; throws while that cannot be told. */
@@ -65,7 +68,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   uow: UnitOfWork;
   configuration(): Promise<OwnSessionConfigured>;
   identities(): Promise<AuthConfig>;
-  execute(principal: Principal, command: Record<string, unknown>): Promise<CommandResult>;
+  /** `guard` runs in the transaction that writes a message; what it throws leaves nothing written. */
+  execute(principal: Principal, command: Record<string, unknown>, guard?: (tx: Transaction) => Promise<void>): Promise<CommandResult>;
   say(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage>;
   /** Takes back words still held at a seat. */
   unsay(principal: Principal, projectId: string, seatId: string, messageId: string, request: { expectedVersion: number }): Promise<SeatMessage>;
@@ -187,8 +191,11 @@ export class OwnSessionService {
   private prScannedAt = 0;
   private readonly models: OwnSessionModelWork;
   private readonly logins: GitHubLogins;
+  private readonly helpersDone: HelpersDone;
   constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
     this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } });
+    this.helpersDone = new HelpersDone({ uow: deps.uow, helpers: sessionId => deps.hooks?.helpers?.(sessionId) ?? [], atWork: sessionId => this.resting.has(sessionId) || !!deps.hooks?.helpersAtWork?.(sessionId),
+      principal: record => this.principal(record), post: (principal, command, guard) => deps.execute(principal, command, guard), nudge: () => deps.nudge() });
     this.logins = new GitHubLogins({ signal: this.halt.signal, ...deps.gitHubLogin ? { ask: deps.gitHubLogin } : {}, ...deps.pullRequestClock ? { clock: deps.pullRequestClock } : {} }); }
 
   start(intervalMs = 2000): void {
@@ -303,14 +310,14 @@ export class OwnSessionService {
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record), blocked = this.logins.why(record);
+    const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [];
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -608,7 +615,7 @@ export class OwnSessionService {
     // Whatever became of it, what was said meanwhile goes now.
     finally { this.resting.delete(sessionId); this.deps.nudge(); }
   }
-  /** The first helper of a Session is at work, or none is any more. */
+  /** A helper of a Session began or is over. */
   helpersChanged(projectId: string, sessionId: string): void { this.untold.add(projectId, sessionId); }
 
   /** The worktree is there and whole, so it can be read. */
@@ -946,6 +953,7 @@ export class OwnSessionService {
     else if (record.state === "ending") await this.finish(record);
     else if (record.state === "open" && (await this.rescue(record) || await this.followModel(record))) return;
     else if (record.pullRequestMessageId) await this.checkPullRequest(record);
+    else if (record.state === "open") await this.helpersDone.look(record);
   }
 
   /**

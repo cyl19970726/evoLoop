@@ -181,6 +181,11 @@ export class PgOwnSessions implements OwnSessionStore {
       (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);
     return r.rows[0]?.at ? iso(r.rows[0].at) : null;
   }
+  async messagesSince(sessionId: string, at: string | null, limit: number) {
+    const r = await this.client.query(`SELECT message_id::text AS id,operation_id::text AS operation_id FROM session_message
+      WHERE project_id=$1 AND session_id=$2 AND target_kind='owned' AND ($3::timestamptz IS NULL OR created_at>$3) ORDER BY created_at DESC,message_id LIMIT $4`, [this.projectId, sessionId, at, limit]);
+    return r.rows.map(row => ({ projectId: this.projectId, id: row.id as string, operationId: row.operation_id as string }));
+  }
   async waiting(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_native_input_request
       WHERE project_id=$1 AND session_id=$2 AND state='pending' AND supported) AS waiting`, [this.projectId, sessionId]);

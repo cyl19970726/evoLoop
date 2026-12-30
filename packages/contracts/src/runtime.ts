@@ -505,6 +505,20 @@ export interface RuntimeCapabilities {
   cost: boolean;
 }
 
+/** One helper a Session's engine opened for it, and what it was last given to do. The times are milliseconds. */
+export interface RuntimeHelper {
+  id: string;
+  /** The first words it was given, cut short; null when none were heard. */
+  asked: string | null;
+  state: "working" | "done" | "failed" | "stopped";
+  startedAt: number; endedAt: number | null;
+  /** Why it failed, as the engine says it. */
+  problem: string | null;
+  /** It is over, and the Session's model has not worked since with that before it. */
+  unread: boolean;
+  /** It was asked from here to stop, whatever became of that. */
+  rested: boolean;
+}
 /** What `listItems` adds to the items, only when asked. */
 export interface ListItemsOptions { commandTimes?: boolean }
 export interface RuntimePort {
@@ -561,7 +575,9 @@ export interface RuntimePort {
   stopHelpers?(nativeThreadId: string, within?: number, besideTurn?: boolean): Promise<boolean>;
   /** Whether a helper of this Session is at work, as far as was heard on the connection of now. */
   helpersAtWork?(sessionId: string): boolean;
-  /** Told when that changes. */
+  /** The helpers of this Session, as they came: those at work, and those that are over until it next begins a Turn with none at work. */
+  helpers?(sessionId: string): RuntimeHelper[];
+  /** Told when one of them begins or is over. */
   onHelpers?(listener: (session: { projectId: string; sessionId: string }) => void): () => void;
   /** When each command of those helpers ran, `null` for one that still does. The engine leaves the command of one that is stopped at work. */
   helperCommands?(nativeThreadId: string): Array<[number, number | null]>;

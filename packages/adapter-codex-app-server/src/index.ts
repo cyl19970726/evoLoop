@@ -386,7 +386,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   private trials = new Map<string, TrialThread>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
-  private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
+  private readonly helperWork = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
     threadId => { const { projectId, sessionId } = this.bindings.get(threadId)!; for (const listener of this.helperListeners) try { listener({ projectId, sessionId }); } catch { /* observers cannot break transport */ } });
   private readonly patches = new PatchWriting();
   private readonly helperListeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
@@ -955,7 +955,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const params = object(message.params);
       const threadId = params?.threadId;
       if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
-      if (nonempty(threadId)) { this.trials.get(threadId)?.notice(message.method, params!); this.helpers.notice(message.method, params!); }
+      if (nonempty(threadId)) { this.trials.get(threadId)?.notice(message.method, params!); this.helperWork.notice(message.method, params!); }
       if (!nonempty(threadId) || !this.bindings.has(threadId)) {
         // Not about a Session of ours, and still the engine's own word about itself.
         if (message.method === "warning") this.emit({ method: message.method, params: message.params });
@@ -1186,7 +1186,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
-    this.trials.clear();this.helpers.clear();this.patches.clear();
+    this.trials.clear();this.helperWork.clear();this.patches.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -2301,14 +2301,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!nonempty(turnId)) throw new RuntimeProtocolError("turn ID required");
     const asked = this.request("turn/interrupt", { threadId: binding.nativeThreadId, turnId });
     // Right behind it, so that it opens no more, and whatever comes of it: whether a helper stops is told by `stopHelpers`, never by this answer.
-    this.helpers.stop(binding.nativeThreadId);
+    this.helperWork.stop(binding.nativeThreadId);
     await asked;
     // Acknowledgement is only a stop request; the caller must inspect final turn status.
   }
 
   async stopHelpers(nativeThreadId: string, within = HELPER_STOP_MS, besideTurn = false): Promise<boolean> {
-    let over = () => !this.helpers.working(nativeThreadId);
-    if (besideTurn) over = this.helpers.stopNow(nativeThreadId); else this.helpers.stopAfter(nativeThreadId);
+    let over = () => !this.helperWork.working(nativeThreadId);
+    if (besideTurn) over = this.helperWork.stopNow(nativeThreadId); else this.helperWork.stopAfter(nativeThreadId);
     for (const since = Date.now(); !over();) {
       if (Date.now() - since > within) return false;
       await new Promise(resolve => setTimeout(resolve, 25));
@@ -2316,8 +2316,9 @@ export class CodexAppServerAdapter implements RuntimePort {
     return true;
   }
 
-  helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helpers.ran(nativeThreadId); }
-  helpersAtWork(sessionId: string): boolean { return this.helpers.busy().some(threadId => this.bindings.get(threadId)?.sessionId === sessionId); }
+  helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helperWork.ran(nativeThreadId); }
+  helpersAtWork(sessionId: string): boolean { return this.helperWork.busy().some(threadId => this.bindings.get(threadId)?.sessionId === sessionId); }
+  helpers(sessionId: string) { const threadId = [...this.bindings.values()].find(binding => binding.sessionId === sessionId)?.nativeThreadId; return threadId ? this.helperWork.of(threadId) : []; }
   onHelpers(listener: (session: { projectId: string; sessionId: string }) => void): () => void { this.helperListeners.add(listener); return () => { this.helperListeners.delete(listener); }; }
 
   onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }
