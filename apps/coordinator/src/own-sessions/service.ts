@@ -20,7 +20,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
+import { OwnSessionModelWork, toBegin, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
@@ -540,11 +540,13 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id), project = await this.allowed(principal, projectId);
     if (!await this.read(projectId, records => records.operation(request.operationId))) {
       const target = this.models.target(record, this.usable(project), request), effort = await this.models.effort(record, target, request.effort);
-      await this.models.revise(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
+      const there = await this.models.put(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
       // The background may have written the record since: what stands on the Session is saved, and that somebody else changed it too is no reason to refuse.
-      await this.apply(projectId, id, request.operationId, "model", request, (current, tx) => this.models.after(current, target, tx));
-      await this.deps.refresh();
-      await this.models.openGate(principal, record);
+      await this.apply(projectId, id, request.operationId, "model", request, async (current, tx) => there ? this.models.after(current, target, tx) : this.models.keep(current, target, effort, this.deps.now()));
+      if (there) {
+        await this.deps.refresh();
+        await this.models.openGate(principal, record);
+      }
       this.deps.nudge();
     } else await this.apply(projectId, id, request.operationId, "model", request, async () => null);
     const session = await this.get(principal, projectId, id), now = session.next ?? { model: session.model, effort: session.effort ?? null };
@@ -972,10 +974,11 @@ export class OwnSessionService {
         if (record.repository) await repo.rememberIgnored(record.cwd);
       } catch (error) {
         // Cut off by the service stopping: nothing failed.
-        if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
+        if (!this.stopped) await this.move(await this.record(record.projectId, record.id), { state: "failed", problem: `工作目录没建好：${said(error)}` });
         return;
       }
-      record = await this.move(record, { prepared: true });
+      // It may have taken minutes: a new name or another model since then is no reason to do it again.
+      record = await this.move(await this.record(record.projectId, record.id), { prepared: true });
       if (record.mode === "branch_new") await repo.dropCarried(record.repository!.path, record.id).catch(() => undefined);
       if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
     }
@@ -984,10 +987,10 @@ export class OwnSessionService {
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
     if (!session) {
-      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
+      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts)), { model, effort } = toBegin(record);
       const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
         sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
-        model: record.model, ...(record.effort ? { reasoningEffort: record.effort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" });
+        model, ...(effort ? { reasoningEffort: effort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" });
       if (result.status !== "applied") { await this.move(record, { state: "failed", problem: `会话没开成：${result.message.slice(0, 500)}` }); return; }
       ({ session, seat } = await facts());
     }
