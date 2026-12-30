@@ -116,6 +116,34 @@ test("history kept for submodules is not taken from where a link or a .git file 
   await keepNested(w.wt, "one", now.inner); other.same();
 });
 
+test("a git directory of the worktree's own that takes its history from elsewhere is not packed, and is said to go unsaved", async t => {
+  const w = world(t), other = theirs(w), there = join(other.at, ".git"), modules = join(w.own, "modules"), at = join(modules, "sub");
+  const said = (names: readonly string[] | undefined) => (names ?? []).filter(name => name.startsWith("sub/（")).length;
+  const bare = (to: string) => { rmSync(to, { recursive: true, force: true }); execFileSync("git", ["init", "-q", "--bare", to]); };
+  const ways: Array<[string, (to: string) => void]> = [
+    ["commondir", to => { rmSync(to, { recursive: true, force: true }); mkdirSync(to, { recursive: true }); writeFileSync(join(to, "HEAD"), readFileSync(join(there, "HEAD"))); writeFileSync(join(to, "commondir"), `${there}\n`); }],
+    ["links", to => { bare(to); writeFileSync(join(to, "HEAD"), readFileSync(join(there, "HEAD"))); for (const name of ["refs", "objects"]) w.link(join(to, name), join(there, name)); }],
+    ["a link further in", to => { bare(to); w.link(join(to, "refs", "heads", "x"), join(there, "refs", "heads")); }],
+  ];
+  mkdirSync(modules);
+  for (const [way, make] of ways) {
+    make(at); const now = await standing(w.wt), left = await leftBehind(w.main, w.wt);
+    assert.deepEqual([now.inner, now.submoduleCommits, said(now.ignored.names)], [[], [], 1], way);
+    assert.deepEqual([left?.inner, left?.submoduleCommits, said(left?.unsaved)], [[], [], 1], way); other.same();
+  }
+  rmSync(modules, { recursive: true });
+  // The same in the `.git` of one that keeps its own beside its files.
+  mkdirSync(join(w.wt, "sub")); w.put(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n'); inWorktree(w, "update-index", "--add", "--cacheinfo", `160000,${other.head},sub`);
+  ways[0]![1](join(w.wt, "sub", ".git")); const now = await standing(w.wt);
+  assert.deepEqual([now.inner, said(now.ignored.names)], [[], 1]); other.same();
+  // One that has its history to itself is packed, with links among its hooks and its excluded names.
+  rmSync(join(w.wt, "sub"), { recursive: true }); execFileSync("git", ["clone", "-q", other.at, join(w.wt, "sub")]);
+  const mine = join(w.wt, "sub"), git = (...args: string[]) => execFileSync("git", ["-C", mine, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" });
+  w.link(join(mine, ".git", "info", "exclude")); mkdirSync(join(mine, ".git", "hooks"), { recursive: true }); w.link(join(mine, ".git", "hooks", "pre-push")); git("commit", "-q", "--allow-empty", "-m", "mine");
+  const own = await standing(w.wt); assert.deepEqual([own.inner.map(one => one.name), own.submoduleCommits, said(own.ignored.names)], [["sub"], ["sub"], 0]);
+  await keepNested(w.wt, "one", own.inner); assert.equal(readdirSync(join(w.common, "evoloop-discarded", "one")).filter(name => name.endsWith(".bundle")).length, 1);
+});
+
 test("what git put aside is named by a commit and nothing else, and a pipe there holds nobody up", async t => {
   const w = world(t), dir = join(w.own, "rebase-merge"), note = join(dir, "autostash"); mkdirSync(dir);
   w.put("a.txt", "put aside\n"); const commit = inWorktree(w, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "stash", "create").trim();

@@ -390,11 +390,26 @@ export async function aheadOfRemote(cwd: string, branch: string): Promise<number
 // ---- git directories that go with the worktree: its submodules', checked out or not ----
 // The rule: whatever git directory is removed with the worktree, the commits in it that its remote lacks are listed and saved.
 
+const unsavedName = (path: string) => `${path}/（${ownSessionUnsaved}）`;
 /** One of them. `checkout` is its working directory where one is left. */
 export interface InnerGit { name: string; directory: string; checkout: string | null }
+/** `beyond`: the names of those that take their history from somewhere else, so that git would read and write there. None of it is packed. */
+interface Inner { found: InnerGit[]; beyond: string[] }
+/** Not where history is: a link is ordinary among hooks and in `info`, and what is in `modules` is looked at by itself. */
+const NO_HISTORY = ["hooks", "info", "modules"];
+/** Whether a git directory names another as the one its history is in, or has a link where history is. One that cannot be read may. */
+async function leadsAway(directory: string): Promise<boolean> {
+  const linked = async (at: string, but: readonly string[]): Promise<boolean> => {
+    const entries = await readdir(at, { withFileTypes: true }).catch(() => null);
+    if (!entries || entries.some(entry => entry.isSymbolicLink() && !but.includes(entry.name))) return true;
+    for (const entry of entries) if (entry.isDirectory() && !but.includes(entry.name) && await linked(join(at, entry.name), [])) return true;
+    return false;
+  };
+  return !!await lstat(join(directory, "commondir")).catch(() => null) || linked(directory, NO_HISTORY);
+}
 /** Those kept inside a worktree's git directory, whatever is checked out. A link in there leads to a repository that does not go with the worktree. */
-async function stored(own: string): Promise<InnerGit[]> {
-  const found: InnerGit[] = [];
+async function stored(own: string): Promise<Inner> {
+  const found: InnerGit[] = [], beyond: string[] = [];
   const store = async (folder: string, under: string) => {
     if (!await plainDirectory(folder).catch(() => false)) return;
     for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
@@ -402,33 +417,34 @@ async function stored(own: string): Promise<InnerGit[]> {
       const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
       // A submodule's name may hold slashes; its own submodules are kept inside it.
       if (!existsSync(join(directory, "HEAD"))) { await store(directory, name); continue; }
-      found.push({ name, directory, checkout: null });
+      if (await leadsAway(directory)) beyond.push(name); else found.push({ name, directory, checkout: null });
       await store(join(directory, "modules"), name);
     }
   };
   await store(join(own, "modules"), "");
-  return found;
+  return { found, beyond };
 }
 /**
  * Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. What a `.git`
  * file points to elsewhere stays when the worktree goes: it is another's, and nothing is taken from it or written to it.
  */
-async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<InnerGit[]> {
-  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"]));
-  const found = new Map<string, InnerGit>();
+async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<Inner> {
+  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"])), kept = await stored(own);
+  const found = new Map<string, InnerGit>(), beyond = new Set(kept.beyond);
   const add = async (name: string, checkout: string) => {
     const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"]));
     const goes = directory.startsWith(`${own}${sep}`) || directory === join(await realpath(checkout), ".git");
-    if (goes && !found.has(directory)) found.set(directory, { name, directory, checkout });
+    if (!goes || found.has(directory)) return;
+    if (await leadsAway(directory)) beyond.add(name); else found.set(directory, { name, directory, checkout });
   };
   for (const path of await submodules(cwd)) await add(path, join(cwd, path));
-  for (const one of await stored(own)) if (!found.has(one.directory)) found.set(one.directory, one);
+  for (const one of kept.found) if (!found.has(one.directory)) found.set(one.directory, one);
   for (const path of repositories) {
     const checkout = join(cwd, path);
     if (!(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
     await add(path, checkout).catch(() => undefined);
   }
-  return [...found.values()];
+  return { found: [...found.values()], beyond: [...beyond].sort() };
 }
 /** Run in the directory itself: what it says of its working directory may name one that is gone. */
 const inGit = (inner: Pick<InnerGit, "directory">, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) =>
@@ -455,11 +471,13 @@ async function withLocal(all: readonly InnerGit[], pointed: ReadonlyMap<string, 
  * What is left of a worktree whose working directory somebody removed: its own git directory, until git forgets the worktree. The commits
  * only it points at are read and saved there as in the worktree. Null when git knows nothing of the worktree.
  */
-export async function leftBehind(repository: string, cwd: string): Promise<{ directory: string; inner: InnerGit[]; submoduleCommits: string[] } | null> {
+export async function leftBehind(repository: string, cwd: string): Promise<{ directory: string; inner: InnerGit[]; submoduleCommits: string[]; unsaved: string[] } | null> {
   const root = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "worktrees");
   for (const name of await readdir(root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })) {
     const directory = join(root, name), at = await readPlain(join(directory, "gitdir")).then(({ bytes }) => bytes.toString("utf8").trim(), () => "");
-    if (at && resolvePath(directory, at) === join(cwd, ".git")) return { directory, ...await withLocal(await stored(directory), new Map(), []) };
+    if (at && resolvePath(directory, at) !== join(cwd, ".git")) continue;
+    const { found, beyond } = await stored(directory);
+    return { directory, ...await withLocal(found, new Map(), []), unsaved: beyond.map(unsavedName) };
   }
   return null;
 }
@@ -570,7 +588,7 @@ export async function standing(cwd: string): Promise<Standing> {
   for (const path of all) {
     // Sorted, so the one around it came first; packed whole, it has this one in it.
     if (repositories.some(outer => path.startsWith(`${outer}/`))) continue;
-    if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+    if (await keepable(join(cwd, path))) repositories.push(path); else unsaved.push(unsavedName(path));
   }
   const stamps: string[] = [];
   for (const name of ignored.names) {
@@ -578,9 +596,9 @@ export async function standing(cwd: string): Promise<Standing> {
     const info = await lstat(join(cwd, name)).catch(() => null);
     stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
   }
-  const { inner, submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
+  const { found, beyond } = await innerGitDirectories(cwd, all), { inner, submoduleCommits } = await withLocal(found, await pointedAt(cwd), state.nested);
   // A submodule whose history is kept elsewhere is not packed, so what is not committed in it goes.
-  for (const path of state.nested) if (!inner.some(one => one.name === path)) unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+  unsaved.push(...[...new Set([...beyond, ...state.nested.filter(path => !inner.some(one => one.name === path))])].map(unsavedName));
   const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
   const { nested: _dirty, ignored: _all, ...rest } = state;
   return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
@@ -705,7 +723,7 @@ export async function carry(cwd: string, id: string, branch: string | null): Pro
   // Its branch still stands where it was, and what is checked out has a part of its commits.
   if (under("rebase-merge") || under("rebase-apply")) throw new DomainError("INVALID_STATE", "那边有一次变基做到一半，先做完或者撤掉，再从它那里接着做。");
   const state = await workingState(cwd), all = await ownRepositories(cwd);
-  const { submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
+  const { submoduleCommits } = await withLocal((await innerGitDirectories(cwd, all)).found, await pointedAt(cwd), state.nested);
   // Submodules and repositories inside with something that is in no commit of this repository.
   const inner = [...new Set([...state.nested, ...submoduleCommits, ...all])].sort();
   const beyond = branch ? Number(await attempt(cwd, ["rev-list", "--count", `refs/heads/${branch}`, "--not", "HEAD"])) : 0;
