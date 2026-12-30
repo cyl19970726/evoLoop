@@ -71,7 +71,7 @@ const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: ran
   identities: async () => identities, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
   say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
   unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
-  records: () => liveOwnSessions(pool), providers: ["codex"], roots: null };
+  records: () => liveOwnSessions(pool), gitHubLogin: async () => null, providers: ["codex"], roots: null };
 let service = new OwnSessionService(deps);
 
 /** The runner's part: the native Session is there and bound. */

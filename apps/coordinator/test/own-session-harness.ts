@@ -47,6 +47,8 @@ before(async () => {
   const app = makeRepository(), program = at("codex/codex");
   // With `switch` beside its state, the stand-in really changes the working tree when a message names a scene (scripts/stand/scenes.mjs).
   for (const directory of ["codex", "blobs", "work", "switch"]) mkdirSync(at(directory), { mode: 0o700 });
+  // It is logged in, and cannot say anything of a pull request; a test that needs more writes its own there.
+  mkdirSync(at("bin")); writeFileSync(at("bin/gh"), `#!/bin/sh\nif [ "$*" = 'pr list --limit=1 --json=number' ]; then echo '[]'; else exit 1; fi\n`, { mode: 0o755 });
   writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\nexec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
   writeFileSync(at("tokens.json"), JSON.stringify([
     { token: tokens.owner, actorId: owner, projectIds: [projectId], permissions, identityKind: "human", decisions: true },
