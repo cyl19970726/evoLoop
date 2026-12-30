@@ -67,7 +67,8 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   const before = await tasks(), one = await opened(11, "SUCCESS"), said = await heard(one.sessionId);
   await until("it was looked at", async () => calls(), value => value.some(line => line.startsWith("pr view")));
   await wait(2000);
-  assert.deepEqual([...new Set(calls())], ["pr view --json=state,headRefOid,mergedAt,isDraft"], "no more is asked of GitHub than before");
+  // The other one is whether it is logged in at all.
+  assert.deepEqual([...new Set(calls())].sort(), ["pr list --json=number", "pr view --json=state,headRefOid,mergedAt,isDraft"], "no more is asked of GitHub than before");
   const view = await ok(`/own-sessions/${one.id}`);
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
   assert.deepEqual([await tasks(), await heard(one.sessionId)], [before, said]);
