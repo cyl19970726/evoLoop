@@ -194,3 +194,24 @@ export const working = async () => {
   await until("its first use is counted", () => used(view.sessionId), n => n === 1000);
   return { id, sessionId: view.sessionId as string };
 };
+/** Somebody of the team with a Session of their own to answer in, who answers a chat group; `requirements` is who they are. */
+export async function colleague(): Promise<{ seat: string; session: string; role: string }> {
+  const seat = randomUUID(), session = randomUUID(), cwd = at("work/colleague"), scope = "team";
+  const [lead] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1", [projectId]);
+  const role = lead!.role_id, config = JSON.parse(readFileSync(at("integrations.json"), "utf8"));
+  mkdirSync(cwd);
+  config.runtime.grants = ["requirements", owner].map(actorId => ({ projectId, actorId, roleId: role, authorizationScope: scope, cwd, model: "gpt-6-sol" }));
+  config.sessionMessages.grants = [{ projectId, sessionId: session, senderActorId: owner, receiverActorId: "requirements", receiverRoleId: role, cwd, enabled: true }];
+  config.residentQueue = { enabled: true, roleActors: [{ projectId, roleId: role, actorId: "requirements" }], actionGrants: [] };
+  writeFileSync(at("integrations.json"), JSON.stringify(config), { mode: 0o600 });
+  await restart();
+  const reserved = await fetch(`${origin}/api/commands`, { method: "POST", headers: { authorization: `Bearer ${tokens.requirements}`, "content-type": "application/json" }, body: JSON.stringify({ type: "runtime.session.reserve", projectId, operationId: randomUUID(), sessionId: session, roleId: role,
+    cwd, authorizationScope: scope, model: "gpt-6-sol" }) }).then(reply => reply.text());
+  assert.match(reserved, /"applied"/, reserved);
+  await until("the colleague's Session", () => rows<{ state: string }>("SELECT state FROM runtime_session WHERE session_id=$1", [session]), found => found[0]?.state === "ready");
+  await ok("/seats", { operationId: randomUUID(), seatId: seat, roleId: role, name: "同事", sessionId: session, reason: "试验" });
+  await rows(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,
+      reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
+    VALUES($1,$2,'test','c','g','示例群','group','customer',$4,$3,'connector',30,'active',$4,$4,1,now(),now())`, [projectId, randomUUID(), session, owner]);
+  return { seat, session, role };
+}

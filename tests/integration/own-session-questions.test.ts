@@ -116,7 +116,7 @@ function coordinator() {
   const seats = new SeatService({ uow, directInput: direct, canWrite: () => true, now, posted: () => {}, revision: async () => randomUUID(),
     authority: async (_principal: Principal, _project: string, sessionId: string) => outOfReach.has(sessionId) ? { code: "MESSAGE_GRANT_MISSING", message: "no grant" } : null,
     execute: (principal: Principal, command: unknown, guard: unknown) => workflow.execute(principal, command as never, [], undefined, guard as never, true, false),
-    grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false, sessionMessages: { grants: [] } }),
+    grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false, sessionMessages: { grants: [] }, ownSessionsMaxOpen: 50 }),
     identities: async () => identities, signer: async () => "agent" } as unknown as SeatServiceDeps);
   const own: OwnSessionService = new OwnSessionService({ uow, canWrite: () => true, now, newId: randomUUID, nudge: () => {}, refresh: async () => {},
     configuration: async () => ({ ownSessions: config, ownSessionsError: null, projectOwners: [{ projectId, actorId: "owner" }], messages: true, inputs: true }),
@@ -124,7 +124,7 @@ function coordinator() {
     say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
     unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
     records: () => liveOwnSessions(pool), providers: ["codex"], roots: null } as OwnSessionServiceDeps);
-  const questions = new OwnSessionQuestionService({ uow, seats, own: (principal, project, id) => own.own(principal, project, id), work: record => own.work(record),
+  const questions = new OwnSessionQuestionService({ uow, seats, own: (principal, project, id) => own.own(principal, project, id), work: record => own.work(record), maxOpen: () => own.maxOpen(projectId),
     open: () => openQuestions(pool), canWrite: () => true, now, newId: randomUUID, nudge: () => {} });
   /** Everything that can go now goes, and what has come back is written down; an error of a loop is an error of the test. */
   const settleDown = async () => {

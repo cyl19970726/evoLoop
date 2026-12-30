@@ -7,6 +7,7 @@ import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contrac
 import type { SeatMessage, SeatRecord, SeatSendRequest } from "@evoloop/contracts/seats";
 import { waitsTooLong } from "@evoloop/contracts/waiting";
 import { releasedByWords } from "@evoloop/core";
+import { takeUp } from "./room.js";
 
 /**
  * One thing asked of the team from an own Session (docs/architecture/own-sessions.md §9). The words go to a seat as words typed on its own page
@@ -17,6 +18,8 @@ export interface OwnSessionQuestionDeps {
   uow: UnitOfWork;
   /** The own Session, for the one who opened it; for anybody else there is none. */
   own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord>;
+  /** How many own Sessions may be open at once; null: the project has no entry. */
+  maxOpen(projectId: string): Promise<number | null>;
   work(record: OwnSessionRecord): Promise<OwnSession["work"] | null>;
   seats: {
     send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest,
@@ -63,7 +66,7 @@ export class OwnSessionQuestionService {
       return !!prior;
     };
     // The ID and the operation of the team's message come from nowhere: nothing about the question can be worked out from them.
-    const teamMessageId = this.deps.newId();
+    const teamMessageId = this.deps.newId(), maxOpen = await this.deps.maxOpen(projectId);
     if (!await this.deps.uow.read(projectId, reader => before(store(reader)))) {
       const content = [request.text, ...request.documents.map(item => `${item.documentId}@${item.revisionId}`)].join("\n");
       await this.deps.seats.send(principal, projectId, request.seatId, { operationId: this.deps.newId(), messageId: teamMessageId, content, whenBusy: "queue" }, async (tx, seat) => {
@@ -75,7 +78,7 @@ export class OwnSessionQuestionService {
         for (const item of request.documents) if (!await tx.getDocumentRevision(item.documentId, item.revisionId)) fail("NOT_FOUND", "带的文档里有一份找不到，没有问出去。");
         const at = this.deps.now();
         // Asking in a Session put aside takes it up again, as saying something in it does.
-        if (own.state === "kept") { if (!await records.update({ ...own, state: "open", problem: null, version: own.version + 1, lastAt: at })) fail("VERSION_CONFLICT", "这个会话刚刚变过，再发一次。"); }
+        if (own.state === "kept") await takeUp(records, own, maxOpen, at);
         else await records.announce(id);
         await records.addQuestion({ projectId, id: request.id, ownSessionId: id, seatId: seat.seatId, teamMessageId,
           text: request.text, documents: request.documents, askedAt: at,
