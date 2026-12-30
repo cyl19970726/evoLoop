@@ -84,7 +84,7 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     const states = [...Array(5).fill("completed"), "inProgress", ...Array(12).fill("pending")];
     const { page } = await open(t, dist, { chat: busy(listed(states)) });
     await page.setViewportSize({ width: 1100, height: 640 });
-    const { strip, list, status } = parts(page);
+    const { strip, talk, list, status } = parts(page);
     await status.filter({ hasText: "第 6 步" }).waitFor({ timeout: 5_000 });
     await strip.getByText("6 / 18", { exact: true }).waitFor();
     assert.equal(await strip.locator("[data-step]").count(), 0);
@@ -103,6 +103,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     const bottom = (await send.boundingBox())!;
     assert.ok(bottom.y + bottom.height <= 480, `the button under the box ends at ${bottom.y + bottom.height}`);
     assert.ok((await strip.locator("[data-doing]").boundingBox())!.y + 56 <= (await box.boundingBox())!.y, "the row stays above the box");
+    const [left, taken] = [(await talk.boundingBox())!.height, (await strip.boundingBox())!.height];
+    assert.ok(left >= taken - 1, `the conversation keeps its half: ${left} beside ${taken}`);
   });
 
   await t.test("its Turn is over and helpers go on: no step is under way", async t => {

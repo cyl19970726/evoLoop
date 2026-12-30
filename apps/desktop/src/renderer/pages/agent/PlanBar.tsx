@@ -40,9 +40,9 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle }: { at: At
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green)"
     : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const Chevron = unfolded ? ChevronDown : ChevronUp;
-  // Unfolded it gives way in a small window, down to its row: the box and its buttons stay on the page.
+  // Unfolded it takes half of what it shares with the conversation at most, and in a small window gives way down to its row.
   return (
-    <div data-dock="" className={`mx-auto flex max-h-[50%] w-full max-w-[1192px] flex-col px-7 pb-1 ${unfolded ? "min-h-14" : "flex-none"}`}>
+    <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 pb-1 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
       <div className="flex min-h-0 flex-col rounded-lg border border-border bg-raised">
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
           <ol aria-label="计划的步子" tabIndex={0} className="min-h-0 overflow-y-auto py-2">

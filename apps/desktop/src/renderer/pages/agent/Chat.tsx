@@ -314,35 +314,38 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
-      <div className={`relative flex min-h-0 flex-1 flex-col ${area}`}>
-        <Trouble chat={chat} />
-        {!view ? <Placeholder chat={chat} />
-          : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
-          : <LongList ref={list} key={name} name={name} label="对话" items={shown} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
-              startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
-              onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
-              before={<>
-                <div aria-hidden="true" className="grow" />
-                {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
-                {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
-                {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
-                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
-              </>}
-              after={(pending.length || outgoing.length) ? <div className={column}>
-                {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
-                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} />)}
-              </div> : null} />}
-        {!following && <button type="button" onClick={() => list.current?.toEnd()}
-          className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
-          <ArrowDown size={16} aria-hidden="true" />回到最新
-        </button>}
-        <Picked />
+      {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className={`relative flex min-h-0 flex-1 flex-col ${area}`}>
+          <Trouble chat={chat} />
+          {!view ? <Placeholder chat={chat} />
+            : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
+            : <LongList ref={list} key={name} name={name} label="对话" items={shown} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
+                startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
+                onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
+                before={<>
+                  <div aria-hidden="true" className="grow" />
+                  {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
+                  {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
+                  {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
+                    <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
+                </>}
+                after={(pending.length || outgoing.length) ? <div className={column}>
+                  {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
+                  {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} />)}
+                </div> : null} />}
+          {!following && <button type="button" onClick={() => list.current?.toEnd()}
+            className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
+            <ArrowDown size={16} aria-hidden="true" />回到最新
+          </button>}
+          <Picked />
+        </div>
+        {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
+        {/* Offline is told at the head. */}
+        {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
+        {atWork && <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""}
+          began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
       </div>
-      {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
-      {/* Offline is told at the head. */}
-      {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
-      {atWork && <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""}
-        began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
       {footer ?? (maySpeak
         // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
         // covered the card is not seen though its head still reads as in sight.
