@@ -307,6 +307,18 @@ export class RuntimeRunner {
     const page=await this.runtime.listItems(await this.readBinding(session),nativeTurnId);
     return page.data.some(item=>!["userMessage","contextCompaction"].includes(String(object(item)?.type)));
   }
+  /** The last thing the agent said in a Turn; empty when it said nothing. */
+  async lastSaidIn(session:RuntimeSessionRecord,nativeTurnId:string):Promise<string>{
+    const binding=await this.readBinding(session);
+    let said="",cursor:string|undefined;
+    for(let pages=0;pages<20;pages+=1){
+      const page=await this.runtime.listItems(binding,nativeTurnId,cursor);
+      for(const entry of page.data){const item=object(entry);if(item?.type==="agentMessage"&&typeof item.text==="string"&&item.text.trim())said=item.text;}
+      if(!page.nextCursor)break;
+      cursor=page.nextCursor;
+    }
+    return said;
+  }
   async compactionBinding(principal:Principal, projectId:string, sessionId:string,
     expectedVersion:number, threadId:string):Promise<RuntimeBinding>{
     if(!hasDecisionAuthority(principal,projectId,'session')||!mayAccessSession(principal,projectId,sessionId)||

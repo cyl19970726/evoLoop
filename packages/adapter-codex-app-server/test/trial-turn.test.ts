@@ -39,6 +39,14 @@ test("a trial is one Turn on an ephemeral thread with a Session's rights, and be
   assert.equal(inside.bindings!.size + inside.trials!.size, 0);
 });
 
+test("a plain question is told one thing only, and may change nothing", async () => {
+  const { adapter, requests } = connected([said("番茄钟网页"), ended()]);
+  const result = await adapter.trialTurn({ ...spec, questionReply: null, plain: { instructions: "只回名字。" } });
+  assert.equal(result.outcome === "answered" && result.text, "\n番茄钟网页");
+  const { serviceName: _serviceName, ...started } = requests[0]!.params;
+  assert.deepEqual(started, { cwd: "/tmp/trial", model: "gpt-6-sol", sandbox: "read-only", approvalPolicy: "never", ephemeral: true, baseInstructions: "只回名字。", config: { project_doc_max_bytes: 0 } });
+});
+
 test("without a word to answer with, a question is refused; other requests are never granted", async () => {
   const { adapter, replies } = connected([
     { id: 1, method: "item/tool/requestUserInput", params: { threadId: "trial-thread", turnId: "t", itemId: "i", isBlocking: true, questions: [{ id: "q", header: "h", question: "?", options: null }] } },
