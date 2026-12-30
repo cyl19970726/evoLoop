@@ -72,10 +72,10 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
     setAnswered(now);
     if (effortInstead) setCame({ role: "status", words: `${(now.next?.model ?? now.model).name}没有“${effortSaid(effortInstead.asked).word}”这一档，用“${effortSaid(effortInstead.used).word}”`, of: stands(now) });
   };
-  const goOn = async (model: string, effort: string | null) => {
+  const goOn = async (to: Parameters<typeof carry>[0], effort: string | null) => {
     if (asking) return;
     setAsking(true); setCame({ role: "status", words: "正在带着要点新开一个…", of: stands(session) });
-    const why = await carry(model, effort);
+    const why = await carry(to, effort);
     setAsking(false); setCame(why ? { role: "alert", words: why, of: stands(session) } : null);
   };
   // Pressed, or with a change that waits, it is longer than the plain words: in one line the name gives way first, and what still does not fit goes under.
@@ -92,7 +92,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
   return (
     <>
       {said && <p role={said.role} className="order-first w-full text-label">{said.words}</p>}
-      {spent && <Button variant="secondary" size="compact" className="order-first" disabled={asking} onClick={() => void goOn(spent.model.model, spent.effort)}>带着要点新开一个</Button>}
+      {spent && <Button variant="secondary" size="compact" className="order-first" disabled={asking} onClick={() => void goOn(spent.model, spent.effort)}>带着要点新开一个</Button>}
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
         {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
@@ -107,7 +107,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
             {elsewhere && <>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="whitespace-normal">换到 {engineNames[elsewhere.runtime as Engine]} 要新开一个会话</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => { back.chosen(); void goOn(elsewhere.model, null); }}><span className="flex w-4 flex-none justify-center"><SquarePen size={13} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { back.chosen(); void goOn(elsewhere, null); }}><span className="flex w-4 flex-none justify-center"><SquarePen size={13} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
             </>}
           </DropdownMenuContent>
         </DropdownMenu>}

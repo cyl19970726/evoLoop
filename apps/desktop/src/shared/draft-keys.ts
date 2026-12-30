@@ -18,5 +18,5 @@ export const aboutSentPrefix = "about-sent:";
 export const aboutSentKey = (memberId: string): string => `${aboutSentPrefix}${memberId}`;
 /** Begins what was asked for of a Session to go on from another, until it is answered: not words the person wrote. */
 export const carriedPrefix = "carried:";
-export const carriedKey = (sessionId: string): string => `${carriedPrefix}${sessionId}`;
+export const carriedKey = (sessionId: string, runtime: string): string => `${carriedPrefix}${sessionId}:${runtime}`;
 export const isWordsKept = (key: string): boolean => ![aboutSentPrefix, askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix, carriedPrefix].some(prefix => key.startsWith(prefix));

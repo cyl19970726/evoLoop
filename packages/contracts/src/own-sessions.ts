@@ -53,7 +53,7 @@ export interface OwnSessionWork {
 
 export interface OwnSession {
   projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
-  /** The first words, cut short, until renamed. */
+  /** The first words, cut short, or the name of the one it goes on from as that was then; until renamed. */
   title: string;
   mode: OwnSessionMode; repository: { id: string; name: string } | null; branch: string | null;
   /** What answers now, as confirmed for the Session and not as asked for. */
