@@ -82,9 +82,10 @@ const zoomSaid = () => { zoomNum.textContent = `${Math.round(S.cam.z * 100)}%`; 
 const stood = () => { document.title = `${S.saving ? "… " : ""}${S.name || "画布"}`; };
 /** Something of this page is on the screen. The frame of an area is not: inside it the wall may be bare. */
 const sights = () => { const at = seen(); return [...shownBoards().map(file => S.index.boards[file]), ...shownNotes().filter(id => kindOf(S.index.notes[id]) !== "section").map(id => noteBox(S.index.notes[id]))].some(one => one.x < at.x + at.w && one.x + one.w > at.x && one.y < at.y + at.h && one.y + one.h > at.y); };
-/** Laid out anew from outside, or its pages changed: where one looked there may be nothing now, and then all of it is shown. */
+/** Laid out anew from outside, or its pages changed: where one looked there may be nothing now, and then all of it is shown. Not moved from under
+ * what one is at. Where the page was left empty, what had been in sight counts till something is put on it: laying out anew may take two writes. */
 let saw = false;
-on("theirs", () => { saw = sights(); }); on("theirs-in", () => { if (saw && !S.writing && !sights()) fitAll(0); });
+on("theirs", () => { saw = sights() || saw && !everything(); }); on("theirs-in", () => { if (saw && !busy() && !sights()) fitAll(0); });
 /** What is shown one after another: the boards of the areas that are chosen, or the chosen ones; else the whole page, from the one that is chosen or from the first. */
 function present() {
   const all = reading(S.index, S.page), areas = [...S.sel.notes].filter(id => kindOf(S.index.notes[id]) === "section").map(id => S.index.notes[id]), inside = (/** @type {string} */ file) => { const at = S.index.boards[file], x = at.x + at.w / 2, y = at.y + at.h / 2; return areas.some(area => x > area.x && y > area.y && x < area.x + (area.w ?? 0) && y < area.y + (area.h ?? 0)); };
@@ -292,20 +293,22 @@ addEventListener("hashchange", () => goTo(location.hash));
 
 /** The service was started again, maybe by a newer program: this page is of the one before. */
 let old = false;
-/** Something is being written, shown or held: whatever a new start of the page would take away. */
-const inHand = () => S.saving || !!S.writing || unsent() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active");
+/** Something is being written, shown or held. */
+function busy() { return !!S.writing || unsent() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active"); }
+/** Whatever a new start of the page would take away. */
+const inHand = () => S.saving || busy();
 /** Takes the page anew once nothing is in hand; till then it goes on as it is. It comes back to where it stood. */
 function anew() {
   if (inHand()) return void setTimeout(anew, 400);
-  try { sessionStorage.setItem("canvas-stood", JSON.stringify({ page: S.page, cam: S.cam })); } catch { /* shown where nothing may be kept */ }
+  try { sessionStorage.setItem("canvas-stood", JSON.stringify({ page: S.page, cam: S.cam, saw: sights() })); } catch { /* shown where nothing may be kept */ }
   location.reload();
 }
 function asItStood() {
   try {
-    const { page, cam } = JSON.parse(sessionStorage.getItem("canvas-stood") ?? "{}"); sessionStorage.removeItem("canvas-stood");
+    const { page, cam, saw: had } = JSON.parse(sessionStorage.getItem("canvas-stood") ?? "{}"); sessionStorage.removeItem("canvas-stood");
     if (!cam) return false;
     if (page && S.index.pages.some(one => one.id === page)) goPage(page);
-    moveTo(cam); if (!sights()) fitAll(0); return true;
+    moveTo(cam); if (had && !sights()) fitAll(0); return true;
   } catch { return false; }
 }
 addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); keepHere(); event.preventDefault(); } });

@@ -390,7 +390,7 @@ export function take(news) {
   let turned = false, moved = false;
   if (news.index && !news.broken) {
     // The list can be read again: only now it can be told what became of what had waited for it.
-    if (stale.size) { const waits = [...stale].map(([key, base]) => ({ key, base, mine: pick(S.index, key) })); stale.clear(); moved = true; for (const { key } of waits) lay(S.indexBase, key, pick(news.index, key)); settle(waits, news.index); }
+    if (stale.size) { emit("theirs"); const waits = [...stale].map(([key, base]) => ({ key, base, mine: pick(S.index, key) })); stale.clear(); moved = true; for (const { key } of waits) lay(S.indexBase, key, pick(news.index, key)); settle(waits, news.index); }
     const base = S.indexBase, next = copy(news.index);
     for (const key of new Set([...dirtyIndex, ...sendingIndex])) {
       const [kind, id] = /^(boards|notes):/.test(key) ? [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)] : [key, ""];
