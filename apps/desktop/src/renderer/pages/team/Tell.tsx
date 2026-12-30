@@ -59,20 +59,20 @@ export function Tell({ about, lead, onOpenAgent, compose, onSent }: { about: Abo
     });
     pressed.current = false;
   };
-  const there = <button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex flex-none items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button>;
+  const there = <button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex flex-none items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={16} aria-hidden="true" /></button>;
   return (
     <form onSubmit={event => void send(event)} className="flex-none px-5 pb-4 pt-2">
       {trouble && <p role="alert" className="pb-1.5">{trouble}</p>}
       {kept && <p role="status" className="flex min-w-0 gap-1 pb-1.5 text-label text-text-secondary"><span className="flex-none">{offline || doubt ? "还没确认收到：" : "正在发："}</span><span className="truncate text-foreground">{kept.said[0]}</span>{doubt && there}</p>}
       {went && !words && <p role="status" className="pb-1.5 text-label">放进跟{lead.name}的对话里了{there}</p>}
-      <div className="flex flex-col gap-2 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
+      <div className="flex flex-col gap-2 rounded-lg border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         <textarea aria-label={about.label} rows={2} value={words} placeholder={about.asks} onChange={event => { setWords(event.target.value); setTrouble(null); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) void send(event); }}
           className="max-h-[168px] w-full resize-none bg-transparent px-1 py-0.5 leading-6 outline-none [field-sizing:content]" />
         <div className="flex items-center justify-end gap-2.5">
           <span className="min-w-0 truncate text-label text-text-secondary">发给{lead.name}</span>
           <button type="submit" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || kept !== null}
-            className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40"><ArrowUp size={16} aria-hidden="true" /></button>
+            className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40"><ArrowUp size={16} aria-hidden="true" /></button>
         </div>
       </div>
     </form>

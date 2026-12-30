@@ -15,7 +15,7 @@ export function Story({ detail, big = false }: { detail: Facts; /** Spread: the 
   // The table the service writes into the body is drawn by `Acceptance`, once.
   // "关闭后下一步：无" is written by the service into the text of a Task it registers for a pull request: with nothing after, it says nothing.
   const words = useMemo(() => stripAcceptanceBlock(detail.revision.content).replace(/^关闭后下一步：无[ \t]*(?:\n|$)/m, ""), [detail.revision.content]);
-  return <div className={`text-body ${big ? "[&_:is(h1,h2,h3,h4,h5,h6)]:text-heading" : ""} ${big && leadFirst(words) ? "[&>div>p:first-child]:text-[17px] [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
+  return <div className={`text-body ${big ? "[&_:is(h1,h2,h3,h4,h5,h6)]:text-heading" : ""} ${big && leadFirst(words) ? "[&>div>p:first-child]:text-body [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
 }
 
 /** What could not be looked at was not seen: its words say why, and are not headed as though it had been. */

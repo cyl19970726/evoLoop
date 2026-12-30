@@ -62,7 +62,7 @@ export const OpenLocal = createContext<((address: { port: number; path: string }
 export function FileButton({ onClick, className = "", children }: { onClick: () => void; className?: string; children: ReactNode }) {
   return (
     <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left underline underline-offset-4 ${className}`}>
-      <FileText size={12} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
+      <FileText size={16} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
     </button>
   );
 }
@@ -101,10 +101,10 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
       <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
         <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
         <button type="button" onClick={() => copy(null, code)} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
-          <CopiedIcon done={copied} size={13} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
+          <CopiedIcon done={copied} size={16} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
-      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-caption leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
+      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-caption leading-6" tabIndex={0}><code>{code}</code></pre>
     </figure>
   );
 }

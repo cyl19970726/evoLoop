@@ -24,7 +24,7 @@ const amongWords = (one: Among, nameOf: (name: string) => string): string => {
 const tip = (x: number, y: number, to: 1 | -1) => `M${x - 4 * to} ${y - 3.5}L${x} ${y}L${x - 4 * to} ${y + 3.5}`;
 
 /** `whole`: there is no line beside it that says the same, so all of it has to be there to be read. */
-const Inner = ({ body, under, whole = false }: Node & { whole?: boolean }) => <div className="flex w-full min-w-0 flex-col items-start leading-[1.35]">{body}<span title={typeof under === "string" ? under : undefined} className={`w-full pl-[34px] text-label text-text-secondary ${whole ? "" : "truncate"}`}>{under}</span></div>;
+const Inner = ({ body, under, whole = false }: Node & { whole?: boolean }) => <div className="flex w-full min-w-0 flex-col items-start">{body}<span title={typeof under === "string" ? under : undefined} className={`w-full pl-[34px] text-label text-text-secondary ${whole ? "" : "truncate"}`}>{under}</span></div>;
 
 export const broken = ({ among, outside }: Reach): boolean => outside.some(line => !line.always) || among.some(one => "always" in one && !one.always);
 export const Legend = () => (

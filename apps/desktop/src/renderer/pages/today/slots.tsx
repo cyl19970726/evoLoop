@@ -99,7 +99,7 @@ export function Line({ about, children, height }: { about?: string | undefined; 
     <div data-kept="" tabIndex={-1} style={{ minHeight: height }} className="rounded-lg border border-border px-3 py-2 -outline-offset-2">
       <p role="status" className="appear flex items-center gap-2.5">
         {/* Gone with nothing to say it was done: no tick. */}
-        {children === unseen.line ? <Minus size={14} aria-hidden="true" className="flex-none text-muted-foreground" /> : <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />}
+        {children === unseen.line ? <Minus size={16} aria-hidden="true" className="flex-none text-muted-foreground" /> : <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />}
         <span className="flex min-w-0 flex-1 font-semibold">
           {about && <><span className="min-w-0 truncate">{about}</span><span className="flex-none">：</span></>}
           <span className={about ? "max-w-[60%] flex-none truncate" : "min-w-0 truncate"}>{children}</span>

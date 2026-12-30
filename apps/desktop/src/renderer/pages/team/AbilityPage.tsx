@@ -30,13 +30,13 @@ function At({ cell, dot, zone, now }: { cell: Cell | null; dot: string; zone: Zo
   const day = cell?.at && zone && shortDay(cell.at, zone, now), how = cell && [day && (cell.mark === "untried" ? lapsedWords(day) : `${day} 试的`), cell.why].filter(Boolean).join("，");
   const said = !cell ? dot : how ? `${markWords[cell.mark]}：${how}` : markWords[cell.mark];
   // More than the mark itself is under the pointer: a dot is not to be hit.
-  return <span role="img" aria-label={said} title={said} className="mx-auto flex h-[26px] w-[30px] items-center justify-center"><Sign mark={cell?.mark ?? null} /></span>;
+  return <span role="img" aria-label={said} title={said} className="mx-auto flex h-6 w-[30px] items-center justify-center"><Sign mark={cell?.mark ?? null} /></span>;
 }
 
 /** Where columns lie under what stays in sight at that side of the table: a press goes on to them. By the keyboard one goes from column to column. */
 function More({ side, onGo }: { side: "left" | "right"; onGo: () => void }) {
   const Icon = side === "left" ? ChevronLeft : ChevronRight, words = side === "left" ? "左边还有" : "右边还有";
-  return <button type="button" tabIndex={-1} aria-label={words} title={words} onClick={onGo} className={`absolute top-1.5 flex size-6 items-center justify-center rounded-full border border-line-strong bg-raised text-foreground hover:bg-selected ${side === "left" ? "left-full ml-1.5" : "right-full mr-1.5"}`}><Icon size={14} aria-hidden="true" /></button>;
+  return <button type="button" tabIndex={-1} aria-label={words} title={words} onClick={onGo} className={`absolute top-1.5 flex size-6 items-center justify-center rounded-full border border-line-strong bg-raised text-foreground hover:bg-selected ${side === "left" ? "left-full ml-1.5" : "right-full mr-1.5"}`}><Icon size={16} aria-hidden="true" /></button>;
 }
 
 export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbility, onOpenAgent }: { /** Whose column is open. */ person: string | null; /** The key of the one that is opened in the place of the table. */ ability: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
@@ -104,14 +104,14 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
     <section ref={watch} aria-label="谁会什么" className="@container scroll-pl-[204px] scroll-pr-[120px] overflow-x-auto rounded-lg border border-line-strong bg-card">
       <table className="w-full border-collapse">
         <thead>
-          <tr className="h-7 align-bottom text-label text-muted-foreground">
+          <tr className="h-8 align-bottom text-label text-muted-foreground">
             <td className={`${pinned} bg-card`}>{before && <More side="left" onGo={() => go(-1)} />}</td>
             {groups.map(({ kind, columns }, n) => <th key={kind} scope="colgroup" colSpan={columns.length} className={`px-2 font-normal ${n ? "border-l border-border" : ""}`}><span className={`inline-block ${before || under ? "sticky" : ""} ${clear}`}>{kinds[kind]}</span></th>)}
             <td className={lacking ? `${lacks} w-full` : `${edge} p-0`}>{under && <More side="right" onGo={() => go(1)} />}</td>
           </tr>
-          <tr className="h-9">
+          <tr className="h-8">
             <td className={`${pinned} bg-card`} />
-            {columns.map(column => <th key={column.key} scope="col" title={inChinese(column.about) ?? column.name} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
+            {columns.map(column => <th key={column.key} scope="col" title={inChinese(column.about) ?? column.name} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
             {lacking ? <th scope="col" className={`${lacks} whitespace-nowrap px-3 text-left @[560px]:px-6 text-label font-normal text-muted-foreground`}>干活缺什么</th> : last}
           </tr>
         </thead>
@@ -119,11 +119,11 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
           {rows.map((row, n) => {
             const member = team.members[n]!;
             return (
-              <tr key={row.id} aria-label={member.name} className={`h-[45px] border-t border-border ${row.id === one ? "[&>*]:bg-selected" : ""}`}>
+              <tr key={row.id} aria-label={member.name} className={`h-12 border-t border-border ${row.id === one ? "[&>*]:bg-selected" : ""}`}>
                 <th scope="row" className={`${pinned} bg-card font-normal`}>
                   <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
                     <Face name={member.name} />
-                    <span className="min-w-0 leading-[1.3]">
+                    <span className="min-w-0">
                       <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
                       {vendorFor(member) && <span className="block truncate text-caption text-muted-foreground">{vendorFor(member)}</span>}
                     </span>
@@ -136,7 +136,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
             );
           })}
           {counted && (
-            <tr className="h-[42px] border-t border-line-strong [&>*]:bg-background">
+            <tr className="h-12 border-t border-line-strong [&>*]:bg-background">
               <th scope="row" className={`${pinned} font-normal text-text-secondary`}>几个人真会</th>
               {columns.map(({ key, can }) => <td key={key} className={`text-center font-semibold tabular-nums ${can !== null && can < 2 ? "text-destructive" : ""}`}>{can}</td>)}
               {lacking ? <td className={lacks} /> : last}

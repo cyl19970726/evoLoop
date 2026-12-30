@@ -53,7 +53,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
   const keeper = (name: string): Who => ({ id: members.find(each => each.name === name)?.id ?? name, name });
 
   const head = <PageHead title="日程" actions={lead && <button type="button" aria-expanded={!!at.adding} onClick={() => onGo(at.adding ? {} : { adding: true })}
-    className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-foreground hover:bg-selected"><MessageSquare size={14} aria-hidden="true" />加一件定时的事</button>}>
+    className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-foreground hover:bg-selected"><MessageSquare size={16} aria-hidden="true" />加一件定时的事</button>}>
     {zone && <span>{headDate(now, zone)} {clockTime(now, zone)}</span>}<Age read={read} />
   </PageHead>;
   if (!read.data) return <><PageHead title="日程" /><NothingYet read={read} thing="日程" again={[{ name: "routines" }]} /></>;
@@ -90,7 +90,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
         {open && <aside aria-label={opened?.title ?? theirs?.title ?? "加一件定时的事"} className={`flex min-h-0 flex-col border-border ${beside ? "w-[420px] flex-none border-l" : "min-w-0 flex-1"}`}>
           {at.adding ? <>
             <header className="flex flex-none items-center gap-3 px-5 pt-4">
-              <h2 className="min-w-0 flex-1 text-[16px] font-semibold">加一件定时的事</h2>
+              <h2 className="min-w-0 flex-1 text-body font-semibold">加一件定时的事</h2>
               <button type="button" aria-label="关上" onClick={close} className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>
             </header>
             <div className="min-h-0 flex-1" />

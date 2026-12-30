@@ -57,7 +57,7 @@ export function SayBox({ props, focus, inline = false, style, takeBack }: { prop
       // it, a button once pressed never says its reason to the keyboard again), and so does a drag of lines that ends over the box.
       onPointerDown={event => event.stopPropagation()}
       className={`box-border rounded-lg border border-line-strong bg-raised font-sans text-small ${inline ? "mx-4 my-1.5" : "w-[292px] p-3 shadow-lg"}`}>
-      {inline ? <div className="flex h-11 items-center gap-2 pl-3 pr-2">{field}{trouble && <NotDone title={trouble} className="max-w-[40%] text-label">{trouble}</NotDone>}{buttons}</div>
+      {inline ? <div className="flex h-12 items-center gap-2 pl-3 pr-2">{field}{trouble && <NotDone title={trouble} className="max-w-[40%] text-label">{trouble}</NotDone>}{buttons}</div>
         : <>{field}{trouble && <NotDone className="pb-1.5 text-label">{trouble}</NotDone>}<div className="flex items-center gap-2 pt-1.5">{buttons}</div></>}
     </div>
   );

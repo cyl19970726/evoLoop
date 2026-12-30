@@ -56,7 +56,7 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
   // marked in the line of tools, let go outside it, are not that press.
   const beside = (target: EventTarget) => !(target as Element).closest("button, img, [data-keep]"), began = useRef(false);
   const press = (event: MouseEvent) => { if (began.current && beside(event.target)) onClose(); };
-  const arrow = "absolute top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-raised text-foreground hover:bg-selected";
+  const arrow = "absolute top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-raised text-foreground hover:bg-selected";
   return createPortal(
     <div ref={dialog} role="dialog" aria-modal="true" aria-label={called} onPointerDown={event => { began.current = beside(event.target); }} onClick={press} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
       <div data-keep="" className="relative flex min-h-14 flex-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
@@ -64,7 +64,7 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
         <Measures size={size} bytes={item.byteSize} />
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
           <ZoomTools zoom={zoom} />
-          <span aria-hidden="true" className="h-5 border-l border-line-strong" />
+          <span aria-hidden="true" className="h-6 border-l border-line-strong" />
           <KeepTools key={item.mediaId} keep={keepHere} name={item.name} size={size} bytes={shown?.bytes ?? null} image={() => image.current} />
           <IconButton ref={close} compact label="关闭" icon={<X aria-hidden="true" />} onClick={onClose} />
         </div>
@@ -76,8 +76,8 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
           </div>}
         </Stage>
         {pictures.length > 1 && <>
-          <button type="button" aria-label="上一张" title="上一张" onClick={() => step(-1)} className={`${arrow} left-5`}><ChevronLeft size={20} aria-hidden="true" /></button>
-          <button type="button" aria-label="下一张" title="下一张" onClick={() => step(1)} className={`${arrow} right-5`}><ChevronRight size={20} aria-hidden="true" /></button>
+          <button type="button" aria-label="上一张" title="上一张" onClick={() => step(-1)} className={`${arrow} left-5`}><ChevronLeft size={16} aria-hidden="true" /></button>
+          <button type="button" aria-label="下一张" title="下一张" onClick={() => step(1)} className={`${arrow} right-5`}><ChevronRight size={16} aria-hidden="true" /></button>
         </>}
       </div>
       <p className="flex-none pb-3 text-center text-label tabular-nums text-text-secondary">{pictures.length > 1 ? `${at + 1} / ${pictures.length}` : ""}</p>

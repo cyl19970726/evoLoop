@@ -2,7 +2,7 @@
 import { effortSaid, engineNames, type Engine } from "./who";
 
 export function EngineMark({ engine }: { engine: Engine }) {
-  return <span className="flex h-5 flex-none items-center rounded bg-line-strong px-[7px] text-label font-semibold text-foreground">{engineNames[engine]}</span>;
+  return <span className="flex h-6 flex-none items-center rounded-md bg-line-strong px-[7px] text-label font-semibold text-foreground">{engineNames[engine]}</span>;
 }
 
 export function Answering({ engine, model, effort, instead }: { engine: Engine | undefined; model: string | null; /** Undefined: not known, so not said. Null: never set. */ effort: string | null | undefined;
@@ -33,7 +33,7 @@ export function HowHard({ effort }: { effort: string | null }) {
 export function Bars({ lit }: { lit: number }) {
   return (
     <span aria-hidden="true" className="inline-flex items-end gap-0.5">
-      {[1, 2, 3, 4].map(level => <i key={level} style={{ height: `${Math.round(13 * (level + 1) / 5)}px` }} className={`w-1 rounded-[1px] ${level <= lit ? "bg-foreground" : "bg-line-strong"}`} />)}
+      {[1, 2, 3, 4].map(level => <i key={level} style={{ height: `${Math.round(13 * (level + 1) / 5)}px` }} className={`w-1 rounded-[2px] ${level <= lit ? "bg-foreground" : "bg-line-strong"}`} />)}
     </span>
   );
 }

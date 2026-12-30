@@ -33,7 +33,7 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   return (
     <section aria-label="PR" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
       {pr ? <>
-        <div className="rounded-[10px] border border-border p-4">
+        <div className="rounded-lg border border-border p-4">
           <p className="flex items-center gap-3"><span className="text-body font-semibold">PR #{pr.number}</span><span className={`text-small ${states[pr.state][1]}`}>{states[pr.state][0]}</span></p>
           <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}</p>
           <div className="pt-3"><Button variant="secondary" size="compact" onClick={() => io.openExternal(pr.url)}><ExternalLink aria-hidden="true" />打开</Button></div>

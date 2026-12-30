@@ -112,9 +112,9 @@ function Status({ dot, words, tone = "", title, steps }: { dot: string; words: s
   if (!steps.length) return <p role="status" title={title} className="flex min-w-0 items-center gap-2">{mark}</p>;
   return (
     <div ref={root} className="window-still relative min-w-0">
-      <button type="button" title={title} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className="flex h-7 max-w-full items-center gap-2 rounded-md px-2 text-left hover:bg-selected">
+      <button type="button" title={title} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)} className="flex h-8 max-w-full items-center gap-2 rounded-md px-2 text-left hover:bg-selected">
         {mark}
-        <ChevronDown size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
+        <ChevronDown size={16} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${open ? "rotate-180" : ""}`} />
       </button>
       <span role="status" className="sr-only">{words}</span>
       {open && (
@@ -132,10 +132,10 @@ function ProgressLine({ step }: { step: Row }) {
   const message = step.kind === "message";
   const broke = !message && failed(step);
   return (
-    <li className={`flex h-[30px] items-center gap-2.5 text-label ${running ? "text-foreground" : "text-text-secondary"}`}>
+    <li className={`flex h-8 items-center gap-2.5 text-label ${running ? "text-foreground" : "text-text-secondary"}`}>
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
-        {running ? <span className="size-[7px] rounded-full bg-running" /> : broke ? <X size={13} className="text-destructive" />
-          : step.state === "unknown" ? <CircleHelp size={13} className="text-text-secondary" /> : <Check size={13} className="text-(--role-green)" />}
+        {running ? <span className="size-[7px] rounded-full bg-running" /> : broke ? <X size={16} className="text-destructive" />
+          : step.state === "unknown" ? <CircleHelp size={16} className="text-text-secondary" /> : <Check size={16} className="text-(--role-green)" />}
       </span>
       <span className="sr-only">{running ? "进行中" : broke ? "失败" : "完成"}：</span>
       <span className="min-w-0 flex-1 truncate">{message ? step.body.split("\n")[0]!.replace(/[*#`]/g, "") : <>{stepVerbs[stepKind(step)]} <span className="font-mono">{stepTarget(step)}</span></>}</span>

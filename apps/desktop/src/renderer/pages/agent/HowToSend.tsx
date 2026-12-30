@@ -4,9 +4,9 @@ import { ask, useSpace } from "../../data/hooks";
 import { litAmong, rememberedWay, shortNames, wayNames, type Way } from "./ways";
 
 const icons: Record<Way, string> = { interject: "M3 17h18M12 3v9m-4-3.5 4 4 4-4", queue: "M3 17h9M18 5v9m-4-3.5 4 4 4-4" };
-export function WayIcon({ way, size = 15, className = "" }: { way: Way; size?: number; className?: string }) {
+export function WayIcon({ way, size = 16, className = "" }: { way: Way; size?: number; className?: string }) {
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={`flex-none ${className}`}>
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" className={`flex-none ${className}`}>
       <path d={icons[way]} />
     </svg>
   );
@@ -48,14 +48,14 @@ export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readon
   const shown: Way[] = coming ? ["interject", "queue"] : [...ways];
   const room = two ? { whole: "@max-[24.5rem]:hidden", short: "hidden @max-[24.5rem]:inline" } : { whole: "@max-[18.5rem]:hidden", short: "hidden @max-[18.5rem]:inline" };
   return (
-    <div role="radiogroup" aria-label="怎么发" className="flex flex-none items-center rounded-[7px] border border-line-strong">
+    <div role="radiogroup" aria-label="怎么发" className="flex flex-none items-center rounded-md border border-line-strong">
       {shown.map(way => {
         const hidden = coming && way === "interject", on = !hidden && way === lit;
         return (
           <button key={way} type="button" role="radio" aria-checked={on} aria-label={wayNames[way]} title={`${wayNames[way]} ${on ? "⏎" : "⌘⏎"}`} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined}
             // The writing goes on in the box.
             onMouseDown={event => event.preventDefault()} onClick={() => { if (ways.length === 2) choose(way); }}
-            className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2 text-label transition-opacity duration-150 ${on ? "bg-line-strong text-foreground" : "text-text-secondary hover:bg-selected"} ${hidden ? "invisible opacity-0" : "opacity-100"}`}>
+            className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-label transition-opacity duration-150 ${on ? "bg-line-strong text-foreground" : "text-text-secondary hover:bg-selected"} ${hidden ? "invisible opacity-0" : "opacity-100"}`}>
             <WayIcon way={way} className={room.whole} />
             <span className={room.whole}>{wayNames[way]}</span>
             <span className={room.short}>{shortNames[way]}</span>

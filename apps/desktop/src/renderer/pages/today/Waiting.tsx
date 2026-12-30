@@ -48,7 +48,7 @@ export function seenAnswered(decisions: DecisionsForMe | null, id: string): Seen
 const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
 /** No space between two Chinese words, one before a number. */
 const waited = (time: string): string => /^\d/.test(time) ? `等了 ${time}` : `等了${time}`;
-const action = "flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
+const action = "flex h-8 w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
 
 /** Where everything stood when the person came among the cards; `after`: what has arrived since. */
 interface Layout { stops: string[]; large: string[]; small: string[]; tasks: string[]; after: string[] }
@@ -206,8 +206,8 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
             const item = byId.get(id);
             return (
               <li key={id} className="min-w-0">
-                <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
-                  {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={14} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
+                <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-12 w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
+                  {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={16} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
                   <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
                   {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
                 </button>

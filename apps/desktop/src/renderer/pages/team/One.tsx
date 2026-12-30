@@ -52,7 +52,7 @@ function Step({ at, look, zone, now, title, children }: { /** Null: as it is now
   );
 }
 
-const row = "flex min-h-[43px] w-full items-center gap-2.5 px-3.5 py-2 text-left";
+const row = "flex min-h-12 w-full items-center gap-2.5 px-3.5 py-2 text-left";
 /** One thing that was handed over: a pull request or a link opens outside, the rest is read on the Task's page. */
 function Thing({ piece, onOpen }: { piece: Piece; onOpen: () => void }) {
   const [shut, setShut] = useState(false), ref = referenceOf(piece.held);
@@ -65,7 +65,7 @@ function Thing({ piece, onOpen }: { piece: Piece; onOpen: () => void }) {
         <PieceIcon kind={piece.kind} /><span className="flex-none">{piece.label}</span>
         <span className="min-w-0 flex-1 truncate text-text-secondary" title={name ?? undefined}>{name}</span>
         {state && <span className={`flex-none text-label ${state[1]}`}>{state[0]}</span>}
-        <To size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+        <To size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
       </button>
       {shut && url && <span className="flex flex-wrap items-center gap-2 px-3.5 pb-2.5"><span role="alert">{shutWords}</span><CopyButton text={url} /></span>}
     </li>
@@ -74,7 +74,7 @@ function Thing({ piece, onOpen }: { piece: Piece; onOpen: () => void }) {
 const looks = { good: [Check, "text-(--role-green)"], bad: [X, "text-destructive"], going: [LoaderCircle, "text-running"], unread: [Minus, "text-muted-foreground"] } as const;
 function Checked({ look, children }: { look: keyof typeof looks; children: ReactNode }) {
   const [Icon, ink] = looks[look];
-  return <li className={`${row} border-t border-border first:border-t-0`}><Icon size={14} aria-hidden="true" className={`flex-none ${ink}`} /><span className="min-w-0">{children}</span></li>;
+  return <li className={`${row} border-t border-border first:border-t-0`}><Icon size={16} aria-hidden="true" className={`flex-none ${ink}`} /><span className="min-w-0">{children}</span></li>;
 }
 
 /** Beside the main piece there is always one, so that this one is told by the same rule as one of several. */
@@ -151,18 +151,18 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
   const said = detail && began ? saidOf(detail, handoffs, began, seen?.whole && !seen.noted && follow ? { by: seen.by, at: follow.updatedAt, words: seen.whole } : null) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
   const line = (mark: Mark) => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now} title={mark.title}>{mark.look === "yours"
-    ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>;
+    ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={16} aria-hidden="true" /></button> : mark.text}</Step>;
   return (
     <section aria-label={`${title}这件活`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         <header className="flex flex-col gap-2.5">
           <div className="flex items-start gap-2">
-            <h2 className="line-clamp-3 min-w-0 flex-1 select-text py-1 text-[15px] font-semibold leading-[1.45] [overflow-wrap:anywhere]">{title}</h2>
-            <button type="button" onClick={open} className="h-[30px] flex-none rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看这件活</button>
-            <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={15} aria-hidden="true" /></button>
+            <h2 className="line-clamp-3 min-w-0 flex-1 select-text py-1 text-label font-semibold [overflow-wrap:anywhere]">{title}</h2>
+            <button type="button" onClick={open} className="h-8 flex-none rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看这件活</button>
+            <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={16} aria-hidden="true" /></button>
           </div>
           {item && (from || to || spent) && <p className="flex min-w-0 items-center gap-2.5">
-            {from && <Named who={from} />}{from && to && <ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" />}{to && <Named who={to} />}
+            {from && <Named who={from} />}{from && to && <ChevronRight size={16} aria-label="交给" className="flex-none text-muted-foreground" />}{to && <Named who={to} />}
             {spent && <span className={`ml-auto flex-none whitespace-nowrap pl-2 tabular-nums ${item.halted ? "text-destructive" : spent.startsWith(sentBack) ? item.going ? "text-running" : "text-destructive" : !long ? "text-text-secondary" : item.yours ? "text-warning" : "text-destructive"}`}>{spent}</span>}
           </p>}
           <Age read={read} />
@@ -181,7 +181,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
             const speaker = by === null ? null : signed ? { id: who(by)?.id ?? by, name: nameOf(by) } : whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
-                {speaker?.name ? <Face name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}
+                {speaker?.name ? <Face name={speaker.name} /> : <span aria-hidden="true" className="size-6 flex-none" />}
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <p className="flex items-baseline gap-2"><b className="truncate font-semibold">{speaker?.name ?? "没认出是谁"}</b><span className="flex-none text-label tabular-nums text-text-secondary">{zone && readTime(at, zone, now)}</span></p>
                   {/* A picture it names is not among what was handed over: it is only named. */}

@@ -14,7 +14,7 @@ export const namedStates = [["achieved", "达成", "border-(--role-green) bg-(--
 /** Where a number was read: a sentence, or an address that opens. */
 export function Source({ words }: { words: string }) {
   return /^https?:\/\/\S+$/.test(words)
-    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="flex max-w-full items-center gap-1 rounded-sm text-left hover:underline"><span className="truncate">{words}</span><ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>
+    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="flex max-w-full items-center gap-1 rounded-sm text-left hover:underline"><span className="truncate">{words}</span><ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>
     : <span title={words} className="block truncate">{words}</span>;
 }
 
@@ -34,21 +34,21 @@ function Spark({ held }: { held: GoalMeasure }) {
   );
 }
 
-const press = "flex h-[30px] flex-none items-center whitespace-nowrap rounded-md px-3 text-label transition-colors duration-150 hover:bg-selected";
+const press = "flex h-8 flex-none items-center whitespace-nowrap rounded-md px-3 text-label transition-colors duration-150 hover:bg-selected";
 interface Presses { onGoal: (goalId: string) => void; onStation: (goalId: string, stageId: string) => void; onNumbers: (goalId: string) => void; /** Absent: there is nobody to say it to. */ onWrong: ((goalId: string) => void) | undefined }
 
 function GoalCard({ map, row, onGoal, onNumbers, onWrong }: { map: GoalMap; row: RoadRow } & Omit<Presses, "onStation">) {
   const { goal, stations } = row.road, name = goalTitle(goal), seen = watched(map, goal), held = seen?.set ? goal.measure : null, sum = roadSummary(row.road);
   return (
     <section aria-label={name} className={`${card} flex flex-col gap-2 overflow-hidden border-text-secondary p-4`} style={at(row.card)}>
-      <h2 className="flex-none text-[17px] font-semibold leading-[1.45]"><button type="button" title={name} onClick={() => onGoal(goal.id)} className="line-clamp-2 rounded-sm text-left hover:underline">{name}</button></h2>
-      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-[1.55]"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-text-secondary">还没定看哪个数</span>}</p>}
+      <h2 className="flex-none text-body font-semibold"><button type="button" title={name} onClick={() => onGoal(goal.id)} className="line-clamp-2 rounded-sm text-left hover:underline">{name}</button></h2>
+      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-6"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-text-secondary">还没定看哪个数</span>}</p>}
       {seen?.set && <div className="flex flex-none items-end justify-between gap-2">
-        <span className="min-w-0 truncate leading-[1.2]"><span className="text-muted-foreground">现在：</span>{seen.now ? <><b className="text-[26px] font-semibold tabular-nums">{seen.now.amount}</b>{seen.now.unit && <span> {seen.now.unit}</span>}</> : "还没读过"}</span>
+        <span className="min-w-0 truncate"><span className="text-muted-foreground">现在：</span>{seen.now ? <><b className="text-title font-semibold tabular-nums">{seen.now.amount}</b>{seen.now.unit && <span> {seen.now.unit}</span>}</> : "还没读过"}</span>
         {held && held.readings.length > 1 && <Spark held={held} />}
       </div>}
       {held?.unreadDays && <p className="flex-none text-label text-text-secondary">{held.unreadDays} 天没读了</p>}
-      {seen?.set && seen.now && <div className="min-w-0 flex-none text-label leading-[1.5] text-text-secondary"><p>{seen.now.on}读的</p><Source words={seen.now.source} /></div>}
+      {seen?.set && seen.now && <div className="min-w-0 flex-none text-label text-text-secondary"><p>{seen.now.on}读的</p><Source words={seen.now.source} /></div>}
       <p className={`mt-auto flex-none text-label ${sum.late ? "text-destructive" : "text-text-secondary"}`}>{sum.words}</p>
       <span className="flex flex-none gap-1.5">
         {held?.readings.length ? <button type="button" onClick={() => onNumbers(goal.id)} className={`${press} border border-line-strong`}>看这些数</button>
@@ -66,22 +66,22 @@ export const Road = memo(function Road({ map, drawn, sees, lit, onGoal, onStatio
       return (
         <div key={goal.id}>
           <GoalCard map={map} row={row} onGoal={onGoal} onNumbers={onNumbers} onWrong={onWrong} />
-          <span aria-hidden="true" className="goal-road absolute rounded" style={at(line)} />
-          <span aria-hidden="true" className="absolute rounded bg-(--role-green)" style={at({ ...line, w: row.done })} />
+          <span aria-hidden="true" className="goal-road absolute rounded-md" style={at(line)} />
+          <span aria-hidden="true" className="absolute rounded-md bg-(--role-green)" style={at({ ...line, w: row.done })} />
           {marker !== null && <>
-            <span className="absolute flex h-[30px] w-[88px] items-center justify-center rounded-md bg-ink text-[13.5px] font-semibold text-on-ink" style={{ left: Math.max(line.x - 2, marker - 44), top: top + 20 }}>现在在这</span>
-            <span aria-hidden="true" className="absolute h-[38px] w-0.5 bg-ink" style={{ left: marker - 1, top: top + 50 }} />
+            <span className="absolute flex h-8 w-[88px] items-center justify-center rounded-md bg-ink text-label font-semibold text-on-ink" style={{ left: Math.max(line.x - 2, marker - 44), top: top + 20 }}>现在在这</span>
+            <span aria-hidden="true" className="absolute h-8 w-0.5 bg-ink" style={{ left: marker - 1, top: top + 50 }} />
           </>}
           {row.stations.map(({ station: { stage, state, words }, node, card: box }) => {
             const see = sees(stage.id);
             return (
               <div key={stage.id}>
-                <span aria-hidden="true" className={`absolute flex size-7 items-center justify-center rounded-full border-[3px] text-background shadow-[0_0_0_5px_var(--background)] ${dot[state]}`} style={{ left: node - 14, top: line.y - 10 }}>{state === "achieved" && <Check size={14} strokeWidth={3} />}</span>
+                <span aria-hidden="true" className={`absolute flex size-8 items-center justify-center rounded-full border-[3px] text-background shadow-[0_0_0_5px_var(--background)] ${dot[state]}`} style={{ left: node - 14, top: line.y - 10 }}>{state === "achieved" && <Check size={16} strokeWidth={3} />}</span>
                 <button type="button" data-on={lit === state ? "" : undefined} aria-label={`${stage.name}，${words}${stage.current ? "，现在在这" : ""}`} onClick={() => onStation(goal.id, stage.id)}
                   className={`${card} goal-card flex flex-col gap-[7px] overflow-hidden px-2.5 py-[11px] text-left hover:border-text-secondary`} style={at(box)}>
                   <span className={`flex-none truncate text-label ${tone[state]}`}>{words}</span>
-                  <span title={stage.name} className="line-clamp-3 flex-none text-[14.5px] font-semibold leading-[1.45]">{stage.name}</span>
-                  {see && <span title={see} className="line-clamp-3 text-label leading-[1.55] text-text-secondary">要看到：{see}</span>}
+                  <span title={stage.name} className="line-clamp-3 flex-none text-label font-semibold">{stage.name}</span>
+                  {see && <span title={see} className="line-clamp-3 text-label leading-6 text-text-secondary">要看到：{see}</span>}
                   <span className="mt-auto flex-none text-caption tabular-nums text-muted-foreground">{stage.dueOn?.slice(5) ?? ""}</span>
                 </button>
               </div>

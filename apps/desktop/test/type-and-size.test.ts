@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+/*
+ * The client draws with few sizes (board 134): type 12, 14, 16, 20 and 28; rows and controls 24, 32, 48 and 56 high; corners 2, 6 and 10
+ * (and round); icons 16 with a line of 1.5. A new size written into a page fails here.
+ */
+const root = join(dirname(fileURLToPath(import.meta.url)), "../src/renderer");
+const sources = readdirSync(root, { recursive: true, encoding: "utf8" }).filter(name => /\.(tsx?|css)$/.test(name)).sort();
+
+/** What is from 20 to 64 px is a row or a control. Below is a mark or a line, above is a box that holds things. */
+const offHeight = (px: number) => px >= 20 && px <= 64 && ![24, 32, 48, 56].includes(px);
+/** A tick or a cross inside a ring is part of that mark, not an icon beside words. */
+const inRing = new Set(["pages/agent/Tray.tsx", "pages/scene/Work.tsx", "pages/today/Shipped.tsx"]);
+
+const rules: Array<{ says: string; find: RegExp; wrong(found: RegExpExecArray, file: string): boolean }> = [
+  { says: "字号只有 12、14、16、20、28：用 text-caption / label / body / heading / title",
+    find: /\btext-\[\d+(\.\d+)?(px|rem|em)\]|\btext-(xs|sm|base|lg|xl|[2-9]xl)\b|\b(?:font-size:|fontSize:)\s*["']?(\d+(?:\.\d+)?)/g,
+    wrong: found => found[4] === undefined || ![12, 14, 16, 20, 28].includes(Number(found[4])) },
+  { says: "高只有 24、32、48、56：h-6、h-8、h-12、h-14",
+    find: /(?<![\w-])(?:min-h|h|size)-(\d+(?:\.5)?)(?![\w.\-/\]])/g, wrong: found => offHeight(Number(found[1]) * 4) },
+  { says: "高只有 24、32、48、56：不另写像素",
+    find: /(?<![\w-])(?:min-h|h|size)-\[(\d+(?:\.\d+)?)px\]/g, wrong: found => offHeight(Number(found[1])) },
+  { says: "圆角只有 2、6、10 和全圆：rounded-[2px]、rounded-sm / md、rounded-lg、rounded-full",
+    find: /(?<![\w-])rounded(?:-(?:tl|tr|bl|br|t|b|l|r))?(?:-(\[[^\]]*\]|[a-z0-9]+))?(?![\w-])(?=[\s"'`])/g,
+    wrong: found => !["[2px]", "sm", "md", "lg", "full", "none"].includes(found[1] ?? "") },
+  { says: "图标只有一种大小：16", find: /<(?!Buddy\b|Logo\b)[A-Z]\w*\b[^<>]*?\bsize=\{(\d+)\}/g,
+    wrong: (found, file) => found[1] !== "16" && !(found[1] === "11" && inRing.has(file)) },
+  { says: "字只用两种粗细：400、600", find: /(?<![\w.-])font-(thin|extralight|light|medium|bold|extrabold|black)\b/g, wrong: () => true },
+];
+
+test("the client keeps to its few sizes of type, rows, corners and icons", () => {
+  const found: string[] = [];
+  for (const name of sources) {
+    const file = relative(root, join(root, name)), text = readFileSync(join(root, name), "utf8");
+    for (const rule of rules) for (const match of text.matchAll(rule.find)) {
+      // A bare `rounded` is a class only where a class list is; in code it is a name like any other.
+      if (match[0] === "rounded" && !/["'`][^"'`\n]*$/.test(text.slice(text.lastIndexOf("\n", match.index) + 1, match.index))) continue;
+      if (rule.wrong(match as RegExpExecArray, file)) found.push(`${file}:${text.slice(0, match.index).split("\n").length} ${match[0]} —— ${rule.says}`);
+    }
+  }
+  assert.deepEqual(found, []);
+});

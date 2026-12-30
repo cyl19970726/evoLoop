@@ -46,7 +46,7 @@ function TabBody({ shelf, tab, all, onAll, onOpen }: { shelf: DocShelf; tab: Doc
           : <Rows rows={shown} onOpen={onOpen} kind={false} />}
       </section>}
       {(tab === "report" ? shelf.anyReport : rest.length > earlier) && <button type="button" aria-expanded={tab === "report" ? undefined : all} onClick={() => onAll(!all)}
-        className="h-11 rounded-lg border border-border bg-card text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">{all ? "收起" : "看全部 ›"}</button>}
+        className="h-12 rounded-md border border-border bg-card text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">{all ? "收起" : "看全部 ›"}</button>}
     </>
   );
 }
@@ -74,7 +74,7 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
               })}
             </nav>
             <div className="ml-auto flex h-8 w-[260px] max-w-full items-center gap-2 rounded-md border border-line-strong bg-field px-2.5 text-muted-foreground focus-within:shadow-[var(--focus-ring)]">
-              <Search size={14} aria-hidden="true" className="flex-none" />
+              <Search size={16} aria-hidden="true" className="flex-none" />
               <input type="search" aria-label="找文档" placeholder="找文档" maxLength={200} value={find} onChange={event => onGo({ find: event.target.value })}
                 onKeyDown={event => {
                   if (event.key !== "Escape" || !find) return;
@@ -83,7 +83,7 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
                   if (!event.nativeEvent.isComposing && event.keyCode !== 229) onGo({ find: "" });
                 }}
                 className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden" />
-              {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
+              {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-6 flex-none items-center justify-center rounded-md hover:bg-selected"><X size={16} aria-hidden="true" /></button>}
             </div>
           </div>
           {shelf.manualUnknown && <p role="status" className="text-text-secondary">手册没读到。</p>}

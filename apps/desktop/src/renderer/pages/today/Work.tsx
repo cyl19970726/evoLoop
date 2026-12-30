@@ -28,9 +28,9 @@ export function Section({ name, count, children }: { name: string; count?: numbe
 }
 
 const box = "overflow-hidden rounded-lg border border-border bg-card";
-const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
+const line = "flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
 /** A line with two things to press: the Task, anywhere on it, and a name. */
-const opened = "relative flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 transition-colors duration-150 first:border-t-0 hover:bg-selected";
+const opened = "relative flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 transition-colors duration-150 first:border-t-0 hover:bg-selected";
 const bar: Record<Exclude<TaskStep["state"], "now">, string> = { done: "bg-(--role-green)", bad: "bg-destructive", ahead: "bg-line-strong" };
 
 /** A Session of one's own at work: what the side says of it, and when it was last spoken to. */
@@ -139,9 +139,9 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
 export function Stale({ count, oldest, open, onToggle, children }: { count: number | undefined; oldest: string; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <section aria-label="放着没动" className="flex flex-col gap-2">
-      <h2><button type="button" aria-expanded={open} onClick={onToggle} className="flex min-h-[45px] w-full items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-left transition-colors duration-150 hover:bg-selected">
+      <h2><button type="button" aria-expanded={open} onClick={onToggle} className="flex min-h-12 w-full items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-left transition-colors duration-150 hover:bg-selected">
         <span className="font-semibold">放着没动</span>{count !== undefined && <span className="text-label text-text-secondary">{count} 件{oldest && `，最久 ${oldest}`}</span>}
-        <ChevronDown size={14} aria-hidden="true" className={`ml-auto flex-none text-muted-foreground ${open ? "rotate-180" : ""}`} />
+        <ChevronDown size={16} aria-hidden="true" className={`ml-auto flex-none text-muted-foreground ${open ? "rotate-180" : ""}`} />
       </button></h2>
       {open && children}
     </section>

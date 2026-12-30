@@ -81,7 +81,7 @@ function ChatWhy({ chat }: { chat: ChatTarget }) {
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
 export interface Stuck { member: TeamMember; since: string; words: string; percent: number | undefined }
 
-const small = "flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60";
+const small = "flex h-8 flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60";
 
 /** Stops what it is at now, a Task's run or a Turn: its chat is not read here. Stopping needs the same two rights as there. */
 function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { stuck: Stuck; onOpenAgent: (memberId: string) => void }) {
@@ -89,7 +89,7 @@ function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { s
   const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", member.sessionId).data?.mayInterrupt === false;
   const note = stop.trouble ?? (stop.phase === "slow" ? "还没停下来" : null);
   return (
-    <li className="flex min-h-[49px] flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3.5 py-2 first:border-t-0">
+    <li className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-3.5 py-2 first:border-t-0">
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${maybeStuck.dot}`} />
       <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(member.id)}>{member.name}</button>
       <div className="min-w-0 flex-[1_1_240px] text-label text-text-secondary">
@@ -108,7 +108,7 @@ export function StoppedList({ stuck, stops, onOpenAgent }: { stuck: Stuck[]; sto
     <ul aria-label="停住的" className="overflow-hidden rounded-lg border border-border bg-card">
       {stuck.map(one => <StuckRow key={`${one.member.id}:${one.member.sessionId}`} stuck={one} onOpenAgent={onOpenAgent} />)}
       {stops.map(stop => (
-        <li key={stop.member.id} className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
+        <li key={stop.member.id} className="flex min-h-12 items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
           <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
           <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button>
           <span className="min-w-0 flex-1 select-text text-label text-text-secondary">

@@ -152,7 +152,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     if (row.type === "unread") return (
       <Why words="没读到">
         <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
-          <CircleHelp size={14} aria-hidden="true" className="flex-none text-text-secondary" />
+          <CircleHelp size={16} aria-hidden="true" className="flex-none text-text-secondary" />
           <span className="min-w-0 truncate font-mono text-small">{row.path}</span>
         </div>
       </Why>
@@ -164,13 +164,13 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       return (
         <button type="button" aria-expanded={open} onClick={() => setShut(now => { const next = new Set(now); if (!next.delete(file.path)) next.add(file.path); return next; })}
           className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 text-left">
-          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
           <span className="flex min-w-0 items-baseline gap-2" title={file.path}>
             {/* The folder gives way first, then the name: neither runs over what follows. */}
             <b className="min-w-0 truncate font-mono text-small font-semibold">{lastOf(file.path)}</b>
             <span className="min-w-0 shrink-[10000] truncate text-label text-text-secondary">{file.path.slice(0, -lastOf(file.path).length - 1)}</span>
           </span>
-          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-text-secondary" /></span>}
+          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={16} aria-label="没读到" className="text-text-secondary" /></span>}
           {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
           <Counts added={file.added} removed={file.removed} className="ml-auto" />
         </button>
@@ -210,19 +210,19 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const total = data && !data.unavailable && !data.truncated && !unread.length ? data.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }) : null;
   return (
     <section ref={measured} aria-label="改动" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-11 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
+      <div className="flex min-h-12 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
         {many && !wide && <FileButton files={files} at={lit} go={go} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={`看哪些改动：${rangeNames[showing]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
-              {rangeNames[showing]}<ChevronDown size={13} aria-hidden="true" />
+              {rangeNames[showing]}<ChevronDown size={16} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
               <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); setHeld(false); choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
-                {key === showing && <Check size={13} aria-label="已选" />}
+                {key === showing && <Check size={16} aria-label="已选" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -384,9 +384,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const verdict = !check ? null : !ran ? "改过以后还没重跑检查" : ran.passed === true ? "检查通过" : ran.passed === false ? "检查没过" : "看不出过没过";
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
-  const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
+  const sign = <Sign size={16} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
   if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
-  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
+  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
       {!asked && waiting && <div className="px-4">{waiting}</div>}
@@ -420,7 +420,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             </>}
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small">它的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完可能又写文件</p>}
-          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={14} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
+          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={16} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
           {waiting}
           <div className="flex gap-2 pt-2">
             <Button variant="primary" size="compact" disabled={busy || !back || !!unseen || !!held} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
@@ -429,10 +429,10 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         </div>
       )}
       {said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
-      <div className="flex min-h-[52px] flex-wrap items-center gap-2 px-4 py-2">
+      <div className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
         {said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
-            {sign}{said}{shown === check.command ? <ChevronDown size={13} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={13} aria-hidden="true" className="text-text-secondary" />}
+            {sign}{said}{shown === check.command ? <ChevronDown size={16} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={16} aria-hidden="true" className="text-text-secondary" />}
           </button>}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">

@@ -29,7 +29,7 @@ const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(()
 const marks = { modified: "改", added: "新", deleted: "删" } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
 /** A note says why in a whole sentence, which takes lines of its own: about 12 of its characters go across the list, one fewer for each folder in. */
-const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(30, 12 + 18 * Math.ceil(node.name.length / Math.max(6, 12 - node.depth))) : 30;
+const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(32, 12 + 20 * Math.ceil(node.name.length / Math.max(6, 12 - node.depth))) : 32;
 const nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
 
 /** Reads one open directory and hands it up; draws nothing. */
@@ -73,11 +73,11 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
     return all;
   }, [only, changed, read, open]);
 
-  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center pr-2 text-label leading-[18px] text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name === stillReading ? <Reading /> : node.name}</p> : (
+  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center pr-2 text-label leading-5 text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name === stillReading ? <Reading /> : node.name}</p> : (
     <button type="button" role="treeitem" aria-selected={node.path === chosen} aria-expanded={node.kind === "directory" ? node.open : undefined} title={node.path}
       onClick={() => node.kind === "file" ? choose(node.path) : fold(now => { const next = new Set(now.open); if (!next.delete(node.path)) next.add(node.path); return { ...now, open: next }; })}
-      className={`flex h-full w-full items-center gap-1.5 rounded-[5px] pr-2 text-left text-small ${node.path === chosen ? "bg-selected" : "hover:bg-selected"}`} style={{ paddingLeft: 8 + node.depth * 14 }}>
-      {node.kind === "directory" ? node.open ? <ChevronDown size={12} className="flex-none" aria-hidden="true" /> : <ChevronRight size={12} className="flex-none" aria-hidden="true" /> : <span className="w-3 flex-none" />}
+      className={`flex h-full w-full items-center gap-1.5 rounded-md pr-2 text-left text-small ${node.path === chosen ? "bg-selected" : "hover:bg-selected"}`} style={{ paddingLeft: 8 + node.depth * 14 }}>
+      {node.kind === "directory" ? node.open ? <ChevronDown size={16} className="flex-none" aria-hidden="true" /> : <ChevronRight size={16} className="flex-none" aria-hidden="true" /> : <span className="w-4 flex-none" />}
       {/* In the flat list of changes the name comes first and its folder is cut. */}
       <span className="min-w-0 flex-1 truncate">{only ? <>{node.path.slice(node.path.lastIndexOf("/") + 1)} <span className="text-label text-text-secondary">{node.path.slice(0, Math.max(0, node.path.lastIndexOf("/")))}</span></> : node.name}</span>
       {node.change && <span className="flex-none text-label text-text-secondary">{marks[node.change]}</span>}
@@ -85,11 +85,11 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
   ), [chosen, choose, fold, only]);
 
   const tab = (name: string, on: boolean, value: boolean) => (
-    <button type="button" aria-pressed={on} onClick={() => setOnly(value)} className={`h-7 flex-1 rounded-[5px] text-label ${on ? "bg-selected" : "text-text-secondary"}`}>{name}</button>
+    <button type="button" aria-pressed={on} onClick={() => setOnly(value)} className={`flex-1 rounded-sm text-label ${on ? "bg-selected" : "text-text-secondary"}`}>{name}</button>
   );
   return (
     <nav aria-label="文件" className={`flex w-[212px] flex-none flex-col border-r border-border p-2 ${className}`}>
-      <div className="mb-2 flex rounded-[7px] border border-border p-0.5">{tab(changed ? `改过的 ${changed.length}` : "改过的", only, true)}{tab("全部", !only, false)}</div>
+      <div className="mb-2 flex h-8 flex-none rounded-md border border-border p-0.5">{tab(changed ? `改过的 ${changed.length}` : "改过的", only, true)}{tab("全部", !only, false)}</div>
       {!only && ["", ...open].map(path => <Directory key={path} path={path} got={got} />)}
       {only && (untold === stillReading ? <Reading className="px-2 py-1" /> : (untold ?? (changed?.length === 0 ? "还没改过文件。" : null)) && <p role="status" className="px-2 py-1 text-small">{untold ?? "还没改过文件。"}</p>)}
       <Rows label="文件列表" items={nodes} keyOf={nodeKey} heightOf={nodeHeight} placeOf={nodePlace} render={render} />
@@ -101,9 +101,9 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
 const longDocument = 200_000;
 function Sides({ names, side, choose }: { names: readonly [string, string]; side: Side; choose(side: Side): void }) {
   return (
-    <div role="group" aria-label="看法" className="flex flex-none rounded-[7px] border border-border p-0.5">
+    <div role="group" aria-label="看法" className="flex h-8 flex-none rounded-md border border-border p-0.5">
       {(["page", "source"] as const).map((value, index) => <button key={value} type="button" aria-pressed={side === value} onClick={() => choose(value)}
-        className={`h-7 rounded-[5px] px-2.5 text-label ${side === value ? "bg-selected" : "text-text-secondary"}`}>{names[index]}</button>)}
+        className={`rounded-sm px-2.5 text-label ${side === value ? "bg-selected" : "text-text-secondary"}`}>{names[index]}</button>)}
     </div>
   );
 }
@@ -181,7 +181,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   const note = fresh.error && !data ? fresh.error : data?.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : null;
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5 @max-[360px]:h-auto @max-[360px]:flex-wrap @max-[360px]:py-1.5">
+      <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5 @max-[360px]:h-auto @max-[360px]:flex-wrap @max-[360px]:py-1.5">
         <h3 className="min-w-0 truncate font-mono text-small" title={path}>{path}</h3>
         {saying && !!fresh.data && (fresh.data.kind === "text" || fresh.data.kind === "html") && fresh.data.text !== text && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         <span className="flex-1" />

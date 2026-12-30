@@ -11,7 +11,7 @@ import { useLost } from "../pages/task/send";
 const names: Partial<Record<string, string>> = { "decision.request.answer": "回答", "session.input.reply": "回复", "session.message.cancel": "撤回消息", "runtime.session.recovery.resume": "“接着做”" };
 
 /** What was not done: a red cross, and the words in the page's own colour. */
-const Cross = () => <X size={14} aria-hidden="true" className="h-[1lh] flex-none text-destructive" />;
+const Cross = () => <X size={16} aria-hidden="true" className="h-[1lh] flex-none text-destructive" />;
 
 /**
  * Operations whose answer was lost and that turned out to be refused, and words from a Task's page that did not get through once the page had
@@ -43,7 +43,7 @@ export function Refused() {
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-selected">
           <Cross />
           <span className="min-w-0 flex-1">{summed}</span>
-          {open ? <ChevronDown size={14} aria-hidden="true" className="flex-none text-muted-foreground" /> : <ChevronUp size={14} aria-hidden="true" className="flex-none text-muted-foreground" />}
+          {open ? <ChevronDown size={16} aria-hidden="true" className="flex-none text-muted-foreground" /> : <ChevronUp size={16} aria-hidden="true" className="flex-none text-muted-foreground" />}
         </button>
       </div>
       {open && <div role="list" aria-label={unsure ? "要你看一下的话" : "没发出去的话"} className="flex min-h-0 flex-col overflow-y-auto">{notes}</div>}

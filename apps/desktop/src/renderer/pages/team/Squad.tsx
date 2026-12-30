@@ -14,11 +14,11 @@ const what: Record<Rule["key"], readonly string[]> = { work: ["派活、交活"]
   yours: ["新开销、付款代码", "新页面", "退不回去的", "新的组和岗位", "第一次对外发", "改规矩、放宽检查"] };
 /** As the service parts them: to give it to somebody else is to give it out, not to send it back. */
 const rights = [["assign", "派给谁、换谁做、先做哪件"], ["rework", "退回重做"], ["close", "试过的，关掉"]] as const;
-const Title = ({ children, more }: { children: ReactNode; more?: ReactNode }) => <div className="flex min-h-8 flex-wrap items-center gap-x-4"><h2 className="text-[15px] font-semibold">{children}</h2>{more && <span className="ml-auto">{more}</span>}</div>;
+const Title = ({ children, more }: { children: ReactNode; more?: ReactNode }) => <div className="flex min-h-8 flex-wrap items-center gap-x-4"><h2 className="text-label font-semibold">{children}</h2>{more && <span className="ml-auto">{more}</span>}</div>;
 
 function When({ at, who }: { at: string | null; who: string }) {
   if (!at) return <span role="img" aria-label={`不告诉${who}`} className="block h-px w-3.5 bg-line-strong" />;
-  return <span className={`inline-block whitespace-nowrap rounded-[5px] border border-line-strong px-2.5 py-0.5 text-label ${at === "马上" ? "" : "text-text-secondary"}`}>{at}</span>;
+  return <span className={`inline-block whitespace-nowrap rounded-md border border-line-strong px-2.5 py-0.5 text-label ${at === "马上" ? "" : "text-text-secondary"}`}>{at}</span>;
 }
 
 function Bar({ name, count, most, look }: { name: string; count: number; most: number; look: string }) {
@@ -45,7 +45,7 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
   const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, said.waits ? "bg-warning" : "bg-muted-foreground/60"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (
     <div className="@container flex flex-col gap-3.5">
-      <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>
+      <nav aria-label="在哪" className="flex min-h-8 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-body font-semibold">{squad.title}</h1></nav>
       <section aria-label={written ? "谁能找谁" : "谁在里面"}>
         <Title more={written && (broken(written) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(written) && <Legend />}{!leader && <span>{above}直接管</span>}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
         {written ? <ReachMap reach={written} leader={leader} people={people} nameOf={nameOf} outsideOf={outsideOf}
@@ -60,9 +60,9 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
             {/* Only in packets do its things go to its leader first: without them the table would be of what does not happen. */}
             {file.leadersHear !== true ? <p role="status" className="rounded-lg border border-line-strong bg-card px-4 py-3.5">{file.leadersHear === false ? <>通知包没开，组长收不到：什么事都还是先到{above}</> : "什么事先到谁那里没读到"}</p> : <div className="overflow-x-auto rounded-lg border border-line-strong bg-card">
               <table className="w-full border-collapse text-left">
-                <thead><tr className="h-9 text-label text-text-secondary"><th scope="col" className="px-4 font-normal">什么事</th>{["组长", above, "你"].map(name => <th key={name} scope="col" className="px-3 font-normal">{name}</th>)}</tr></thead>
+                <thead><tr className="h-8 text-label text-text-secondary"><th scope="col" className="px-4 font-normal">什么事</th>{["组长", above, "你"].map(name => <th key={name} scope="col" className="px-3 font-normal">{name}</th>)}</tr></thead>
                 <tbody>{rulesOf(squad.up).map(rule => (
-                  <tr key={rule.key} className="h-[42px] border-t border-border">
+                  <tr key={rule.key} className="h-12 border-t border-border">
                     <th scope="row" className="px-4 py-2 font-semibold">{what[rule.key].length > 1 ? <span className="grid w-fit grid-cols-1 gap-x-5 gap-y-1 @[560px]:grid-cols-2">{what[rule.key].map(one => <span key={one}>{one}</span>)}</span> : what[rule.key][0]}</th>
                     {([["组长", rule.lead], [above, rule.above], ["你", rule.you]] as const).map(([who, at]) => <td key={who} className="px-3"><When at={at} who={who} /></td>)}
                   </tr>
@@ -75,7 +75,7 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
           <div className="flex min-w-0 flex-col gap-3.5">
             {most > 0 && <section aria-label="今天的消息停在哪"><Title>今天的消息停在哪</Title><ul className="flex flex-col gap-3.5 rounded-lg border border-line-strong bg-card px-4 py-4">{counts.map(([name, count, look]) => <Bar key={name} name={name} count={count} most={most} look={look} />)}</ul></section>}
             {leader && <section aria-label="组长自己能定"><Title>组长自己能定</Title><ul className="rounded-lg border border-line-strong bg-card px-4">{[...rights.map(([right, words]) => ({ words, may: squad.decides.includes(right) })), { words: "加人、花钱、放宽检查", may: false }].map(({ words, may }) => (
-              <li key={words} className="flex min-h-[38px] items-center gap-3 border-t border-border first:border-t-0">{may ? <Check size={15} role="img" aria-label="能" className="flex-none text-(--role-green)" /> : <X size={15} role="img" aria-label="不能" className="flex-none text-destructive" />}{words}</li>))}</ul></section>}
+              <li key={words} className="flex min-h-8 items-center gap-3 border-t border-border first:border-t-0">{may ? <Check size={16} role="img" aria-label="能" className="flex-none text-(--role-green)" /> : <X size={16} role="img" aria-label="不能" className="flex-none text-destructive" />}{words}</li>))}</ul></section>}
           </div>
         )}
       </div>

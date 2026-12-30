@@ -21,7 +21,7 @@ function Outside({ url, called }: { url: string; called: string }) {
   const [shut, setShut] = useState(false);
   return <>
     <button type="button" className={button} onClick={() => void ask("external.open", { url }).then(reply => setShut(!reply.ok))}>
-      <ExternalLink size={14} aria-hidden="true" />{called}</button>
+      <ExternalLink size={16} aria-hidden="true" />{called}</button>
     {shut && <><span role="alert">{shutWords}</span><CopyButton text={url} /></>}
   </>;
 }
@@ -73,7 +73,7 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
   if (!read) return <Named name={own}><Reading /></Named>;
   // Why it was not read is on the words, for who rests on them.
   if (read.problem) return <Named name={own} how={<span title={read.problem}>没读到</span>}>{online && <button type="button" className={button} onClick={read.retry}>重试</button>}</Named>;
-  if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={14} aria-hidden="true" />看画稿</button></Named>;
+  if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={16} aria-hidden="true" />看画稿</button></Named>;
   return (
     <article aria-label={under ?? title} className={`flex flex-col gap-3 ${under === undefined ? "" : "rounded-lg border border-border bg-card px-3.5 py-3"}`}>
       {own && <h3 className="select-text text-body font-semibold">{own}</h3>}

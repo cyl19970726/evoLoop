@@ -75,7 +75,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const day = today?.said as unknown ? today : null, unheard = !day && !!dayRead.error || !me && !!meRead.error;
   const head = (
     <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{([["team", own], ["file", fileRead], ["day", dayRead], ["work", workRead]] as const).map(([key, read]) => <Age key={key} read={read} />)}</span>
-      {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+      {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
   const file = fileRead.data, here = file?.squads.find(each => each.name === squad), left = useRef<string | null>(null), gone = !!squad && !!file && fileRead.freshness === "current" && !here;
   // Written out of the file while it was open: there is nothing of it to show.
@@ -120,14 +120,14 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     const told = up.get(name), far = pairs.filter(pair => pair.from === name && !besides.includes(pair.to));
     return (
       <section key={name} aria-label={called} className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-        <div className="flex items-baseline gap-3"><h2 title={called} className="min-w-0 truncate text-[15px] font-semibold"><button type="button" data-squad={name} onClick={() => onSquad(name)} className="max-w-full truncate rounded-sm hover:underline">{called}</button></h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={13} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
-        <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-2">
-          {head && <><span className="flex min-w-0 items-center gap-2">{mate(head, true)}<span className="flex-none text-label text-text-secondary">组长</span></span>{people.length > 0 && <span aria-hidden="true" className="h-[26px] w-px flex-none bg-line-strong" />}</>}
+        <div className="flex items-baseline gap-3"><h2 title={called} className="min-w-0 truncate text-label font-semibold"><button type="button" data-squad={name} onClick={() => onSquad(name)} className="max-w-full truncate rounded-sm hover:underline">{called}</button></h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={16} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
+        <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+          {head && <><span className="flex min-w-0 items-center gap-2">{mate(head, true)}<span className="flex-none text-label text-text-secondary">组长</span></span>{people.length > 0 && <span aria-hidden="true" className="h-6 w-px flex-none bg-line-strong" />}</>}
           {people.map(each => mate(each, !head && people.length < 3))}
           {!head && <span className="ml-auto flex-none text-label text-text-secondary">{lead ? lead.name : "统筹"}直接管</span>}
         </div>
         <p className="min-h-[1.5em]">{stands([head, ...people].flatMap(each => each?.id ? [each.id] : []), loads && (loads.get(name) ?? { going: 0, waiting: 0, held: 0 }))}</p>
-        {far.length > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-1 text-label text-text-secondary">{far.map(({ to, count }) => <li key={to} className="flex items-center gap-1"><ArrowRight size={13} role="img" aria-label="发给" />{title(to)} <span className="tabular-nums">{count} 条</span></li>)}</ul>}
+        {far.length > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-1 text-label text-text-secondary">{far.map(({ to, count }) => <li key={to} className="flex items-center gap-1"><ArrowRight size={16} role="img" aria-label="发给" />{title(to)} <span className="tabular-nums">{count} 条</span></li>)}</ul>}
       </section>
     );
   };
@@ -155,9 +155,9 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
               </> : <>
               <div className="flex"><Parts at="squads" onGo={onPart} /></div>
               <div ref={box}>
-                {(above.length > 0 || !!forYou) && <section aria-label={lead?.name ?? "没进组的"} className={`mx-auto flex min-h-[58px] w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-line-strong bg-card px-4 py-3 ${squads.length ? "max-w-[520px]" : ""}`}>
+                {(above.length > 0 || !!forYou) && <section aria-label={lead?.name ?? "没进组的"} className={`mx-auto flex min-h-14 w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-line-strong bg-card px-4 py-3 ${squads.length ? "max-w-[520px]" : ""}`}>
                   {above.map(id => mate(called(id), true))}
-                  {!!forYou && <button type="button" onClick={onToday} className="ml-auto flex flex-none items-center gap-1 rounded-sm text-warning hover:underline">等你 {forYou} 件<ChevronRight size={14} aria-hidden="true" /></button>}
+                  {!!forYou && <button type="button" onClick={onToday} className="ml-auto flex flex-none items-center gap-1 rounded-sm text-warning hover:underline">等你 {forYou} 件<ChevronRight size={16} aria-hidden="true" /></button>}
                 </section>}
                 {rows.map((row, line) => {
                   const gaps = gapsOf(row);
@@ -175,15 +175,15 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
                   );
                 })}
                 {(rest.length > 0 || !written) && <section aria-label={written ? "还没分组" : "还没有队伍文件"} className="mt-3.5 flex flex-col gap-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-                  <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1"><h2 className="text-[15px] font-semibold">{written ? "还没分组" : "还没有队伍文件"}</h2>{!written && <p>看不出谁跟谁一组，装了就能看。</p>}</div>
+                  <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1"><h2 className="text-label font-semibold">{written ? "还没分组" : "还没有队伍文件"}</h2>{!written && <p>看不出谁跟谁一组，装了就能看。</p>}</div>
                   {rest.length > 0 && <><div className="flex flex-wrap items-center gap-x-6 gap-y-3">{rest.map(id => mate(called(id), true))}</div>
                   <p>{stands(rest, null)}</p></>}
                 </section>}
               </div>
-              {longest && <section aria-label="卡在两个组中间" className="flex min-h-[50px] flex-none flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">
+              {longest && <section aria-label="卡在两个组中间" className="flex min-h-12 flex-none flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">
                 <b className="flex-none font-semibold">{counted(stuck.length, work!.more)}卡在两个组中间</b>
                 <span className="min-w-0 flex-1 basis-60 truncate" title={longest.item.title ?? undefined}><span className="text-text-secondary">{title(longest.from)}{longest.item.back ? "退回" : "交"}的，{title(longest.to)}{since === null ? "还没接" : ` ${waitedFor(since)}没接`}：</span>{longest.item.title}</span>
-                <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={14} aria-hidden="true" /></button>
+                <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={16} aria-hidden="true" /></button>
               </section>}
               {squads.length > 0 && <>
                 {unheard && <p role="status" className="text-text-secondary">今天谁跟谁说过话没读到</p>}
