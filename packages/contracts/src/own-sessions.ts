@@ -143,7 +143,7 @@ export const ownSessionModelRefusals = {
   otherRuntime: "OWN_SESSION_OTHER_RUNTIME",
   /** The project does not offer it. */
   notOffered: "MODEL_NOT_AUTHORIZED",
-  /** Its first Turn is not over. */
+  /** Its first Turn is not over. Services before 2026-12-31 only: now the change is kept, and shown as `next`. */
   firstTurn: "OWN_SESSION_FIRST_TURN",
 } as const;
 /** `OwnSession.modelRefused.code`: before it changes over the engine has the model before sum up what was said, and that one's quota is spent. The same change

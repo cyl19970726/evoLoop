@@ -540,11 +540,13 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id), project = await this.allowed(principal, projectId);
     if (!await this.read(projectId, records => records.operation(request.operationId))) {
       const target = this.models.target(record, this.usable(project), request), effort = await this.models.effort(record, target, request.effort);
-      await this.models.revise(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
+      const there = await this.models.put(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
       // The background may have written the record since: what stands on the Session is saved, and that somebody else changed it too is no reason to refuse.
-      await this.apply(projectId, id, request.operationId, "model", request, (current, tx) => this.models.after(current, target, tx));
-      await this.deps.refresh();
-      await this.models.openGate(principal, record);
+      await this.apply(projectId, id, request.operationId, "model", request, async (current, tx) => there ? this.models.after(current, target, tx) : this.models.keep(current, target, effort, this.deps.now()));
+      if (there) {
+        await this.deps.refresh();
+        await this.models.openGate(principal, record);
+      }
       this.deps.nudge();
     } else await this.apply(projectId, id, request.operationId, "model", request, async () => null);
     const session = await this.get(principal, projectId, id), now = session.next ?? { model: session.model, effort: session.effort ?? null };
@@ -972,10 +974,11 @@ export class OwnSessionService {
         if (record.repository) await repo.rememberIgnored(record.cwd);
       } catch (error) {
         // Cut off by the service stopping: nothing failed.
-        if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
+        if (!this.stopped) await this.move(await this.record(record.projectId, record.id), { state: "failed", problem: `工作目录没建好：${said(error)}` });
         return;
       }
-      record = await this.move(record, { prepared: true });
+      // It may have taken minutes: a new name or another model since then is no reason to do it again.
+      record = await this.move(await this.record(record.projectId, record.id), { prepared: true });
       if (record.mode === "branch_new") await repo.dropCarried(record.repository!.path, record.id).catch(() => undefined);
       if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
     }
@@ -984,6 +987,10 @@ export class OwnSessionService {
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
     if (!session) {
+      // Read again: making the working copy may have taken minutes.
+      const offered = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)?.models ?? [];
+      const settled = this.models.settle(record, offered);
+      if (settled) { record = await this.move(record, settled); await this.deps.refresh(); }
       const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
       const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
         sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
@@ -1010,6 +1017,8 @@ export class OwnSessionService {
         if (!await store(tx).update({ ...record, state: "open", problem: record.problem ?? missing, version: record.version + 1 }))
           throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
       });
+      // Asked for since it was reserved: at once, so that its first Turn may still begin with it.
+      if (record.modelChange?.asked) await this.followModel(await this.record(record.projectId, record.id));
       this.deps.nudge();
     } else this.deps.nudge();
   }

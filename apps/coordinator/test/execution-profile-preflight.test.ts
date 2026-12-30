@@ -187,22 +187,17 @@ for(const denied of [false,true])test(`HTTP historical notLoaded Thread reaches 
   }finally{await app.close();}
 });
 
-test("an effort-only change on a runtime that applies effort with each turn/start requires a completed first Turn",async()=>{
+test("an effort-only change on a runtime that applies effort with each turn/start needs no Turn before it",async()=>{
   const f=fixture(),token="a".repeat(40);
   f.native.appliesEffortWithNextTurn=()=>true;
   const app=await buildServer({service:f.workflow,credentials:[{token,...f.principal}],runtime:f.runner});
   try {
-    // Zero-Turn and unloaded: the native checks would refuse, but there is nothing to activate.
+    // Zero-Turn and unloaded: there is nothing to activate, and nothing of its history to read.
     const effortOnly={...f.command,model:"old-model",reasoningEffort:"max"};
     const send=()=>app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:effortOnly});
-    const first=await send();
-    assert.equal(first.json().code,"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
-    assert.equal(f.writes,0);
-    f.setFailure(null);
-    f.calls.length=0;
     const result=await send();
     assert.equal(result.statusCode,200,result.body);
-    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"]);
+    assert.deepEqual(f.calls,["register","inspect","execute"]);
     assert.equal(f.runner.effortAppliesNextTurn(f.session),true);
     // A catalog that lists the model is binding; one that is empty or lacks it did not block the change above.
     const listed=await buildServer({service:f.workflow,credentials:[{token,...f.principal}],runtime:f.runner,
@@ -219,12 +214,12 @@ test("an effort-only change on a runtime that applies effort with each turn/star
     f.calls.length=0;
     const both=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version}});
     assert.equal(both.statusCode,200,both.body);
-    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"],"only native history was read");
+    assert.deepEqual(f.calls,["register","inspect","execute"],"only the Thread itself was read");
     f.calls.length=0;
     const modelOnly=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},
       payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version,reasoningEffort:f.session.executionProfile!.revision.reasoningEffort}});
     assert.equal(modelOnly.statusCode,200,modelOnly.body);
-    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"]);
+    assert.deepEqual(f.calls,["register","inspect","execute"]);
   } finally {await app.close();}
 });
 
@@ -240,11 +235,16 @@ test("a Session whose Turns failed can be given another model where the next Tur
       await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"),"another policy is told to the Thread itself, as before");
       profile.activeRevisionId=now;profile.activationState="active";}
     else await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"));
-    // One that only runs is not over yet; nor is one of which only its state says so.
+    // The first one that still runs, or of which only its state says that it is over: enough where the next Turn carries the change, and only there.
     f.setStatus("active");
+    const refused=(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED";
     for(const status of ["inProgress","failed","interrupted"]){
       f.native.listTurns=async()=>({data:[{id:"turn-1",status}],nextCursor:null});
-      await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+      if(nextTurn)await check();else await assert.rejects(check(),refused);
     }
+    // Nothing begun yet, and no history that could be read.
+    f.setStatus("idle");
+    f.native.listTurns=async()=>{throw new RuntimeServerError("thread/turns/list",1,-32600,"no rollout found for thread id x");};
+    for(const proof of [true,false]){f.native.hasFreshStartProof=()=>proof;if(nextTurn)await check();else await assert.rejects(check(),refused);}
   }
 });
