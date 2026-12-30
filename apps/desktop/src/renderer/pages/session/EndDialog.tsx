@@ -32,8 +32,8 @@ export async function askToEnd(spaceId: string, session: OwnSession, how: How, s
 /** What was read may have moved meanwhile: it is read and shown again. */
 export const movedSince = (code: string): boolean => ["CHANGES_MOVED", "VERSION_CONFLICT", "UNCOMMITTED_CHANGES", "WORDS_UNSENT"].includes(code);
 
-/** `onDone`: the service took one of the ways on, and this is the session as it answered. */
-export function EndDialog({ session, working = false, onClose, onDone }: { session: OwnSession; working?: boolean; onClose: () => void; onDone?: ((after: OwnSession) => void) | undefined }) {
+/** `onSent`: one of the ways has been asked for, whatever comes of it. `onDone`: the service took it on, and this is the session as it answered. */
+export function EndDialog({ session, working = false, onClose, onSent, onDone }: { session: OwnSession; working?: boolean; onClose: () => void; onSent?: (() => void) | undefined; onDone?: ((after: OwnSession) => void) | undefined }) {
   const { id: spaceId } = useSpace(), link = useLink(), offline = link.state === "offline" || link.state === "stopped";
   const [seen, setSeen] = useState<Seen | null>(null);
   // `doing` is the way that was pressed and is not answered yet; `unreadable`, why what stands could not be read.
@@ -60,6 +60,7 @@ export function EndDialog({ session, working = false, onClose, onDone }: { sessi
     // Kept, nothing is taken away: it is not asked for what was seen, and works also when that cannot be read.
     if (busy || !seen && how !== "keep") return;
     setDoing(how); setTrouble(null); setToKeep(how === "keep");
+    onSent?.();
     const reply = await askToEnd(spaceId, session, how, seen);
     setDoing(null);
     if (reply.ok) { onDone?.(reply.value); return here.current ? onClose() : undefined; }

@@ -19,8 +19,8 @@ function nothingToLose(session: OwnSession, stands: Ending): boolean {
   if (session.helpersAtWork || session.activity === "working" || session.activity === "starting" || session.activity === "unknown") return false;
   const code = !!session.repository && session.state !== "failed";
   if (code && (!stands.changes || stands.unbranched === undefined || !stands.ignored)) return false;
-  // A terminal that is open is closed by it, and what runs there with it.
-  if (stands.terminals.length || stands.unread?.includes("terminals")) return false;
+  // A terminal or a service that is open is stopped by it, and what runs there with it.
+  if (stands.terminals.length || stands.services.length || stands.unread?.some(what => what !== "checks")) return false;
   return !stands.changes?.files && !stands.unpushed && !stands.unbranched && stands.unsent?.length === 0
     && !stands.ignored?.names.length && !stands.ignored?.more && !stands.ignored?.partial?.length && !stands.repositories?.length && !stands.submoduleCommits?.length;
 }
@@ -38,50 +38,53 @@ export function What({ session, className }: { session: OwnSession; className: s
 export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: string) => void; onRoom: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone();
   const offline = link.state === "offline" || link.state === "stopped", waiting = sessionsWaitingForYou(decisions.data);
-  // Asked to end from here and not gone yet, each by the version it was left at: one that comes back open with a later one was not ended.
+  // The service has taken on ending these and they are not over yet, each by the version it said: one that comes back open with a later one was not ended.
   const [leaving, setLeaving] = useState<ReadonlyMap<string, number>>(new Map());
   const [looking, setLooking] = useState<string | null>(null), [asked, setAsked] = useState<string | null>(null), [boxed, setBoxed] = useFloating();
   const [trouble, setTrouble] = useState<string | null>(null);
-  // Said once for what was pressed: the box, its answer and the list may each tell of the same place.
-  const here = useRef(true), told = useRef(false);
+  // Everything asked to end from here, answered or not, until it lets go of its place: told of once each.
+  const watched = useRef(new Set<string>()), here = useRef(true);
+  // The list as it is now, for what is judged after waiting.
+  const latest = useRef(list.data);
+  latest.current = list.data;
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  const room = () => { if (!here.current || told.current) return; told.current = true; setLeaving(new Map()); onRoom(); };
+  const release = (id: string) => { if (here.current && watched.current.delete(id)) onRoom(); };
 
   useEffect(() => {
-    if (!leaving.size || !list.data) return;
+    if (!list.data) return;
+    for (const id of watched.current) {
+      const now = list.data.find(item => item.id === id);
+      if (!now || !holdsSlot(now.state)) release(id);
+    }
     const left = new Map(leaving);
     for (const [id, version] of leaving) {
       const now = list.data.find(item => item.id === id);
-      if (!now || !holdsSlot(now.state)) return room();
-      if (now.state === "open" && now.version > version) { left.delete(id); setTrouble(now.problem ?? "没结束掉，再点一次。"); }
+      if (now?.state === "open" && now.version > version) setTrouble(now.problem ?? "没结束掉，再点一次。");
+      if (!now || !holdsSlot(now.state) || now.state === "open" && now.version > version) left.delete(id);
     }
     if (left.size !== leaving.size) setLeaving(left);
   });
 
   const items = (list.data ?? []).filter(item => holdsSlot(item.state)).sort((a, b) => a.lastAt.localeCompare(b.lastAt));
-  const askAbout = (id: string) => { told.current = false; setAsked(id); setBoxed(true); };
-  const left = (after: OwnSession) => { if (holdsSlot(after.state)) setLeaving(was => new Map(was).set(after.id, after.version)); else room(); };
+  const askAbout = (id: string) => { setAsked(id); setBoxed(true); };
+  const left = (after: OwnSession) => { if (holdsSlot(after.state)) setLeaving(was => new Map(was).set(after.id, after.version)); else release(after.id); };
   const end = async (session: OwnSession) => {
-    told.current = false; setLooking(session.id); setTrouble(null);
+    setLooking(session.id); setTrouble(null);
     const read = await ask("own.ending", { spaceId, id: session.id });
     if (!here.current) return;
-    // Where it cannot be told what stands, the box says why and reads it again.
-    if (!read.ok || !nothingToLose(session, read.value)) { setLooking(null); return askAbout(session.id); }
+    // Where it cannot be told what stands, the box says why and reads it again. So does one that changed or set to work while it was read.
+    const now = latest.current?.find(item => item.id === session.id);
+    if (!read.ok || now?.version !== session.version || !nothingToLose(now, read.value)) { setLooking(null); return askAbout(session.id); }
+    watched.current.add(session.id);
     const reply = await askToEnd(spaceId, session, "plain", { stands: read.value, version: session.version });
     if (!here.current) return;
     setLooking(null);
     if (reply.ok) return left(reply.value);
-    if (movedSince(reply.error.code)) return askAbout(session.id);
+    // What moved is said also here: it may tell of work that was stopped.
     setTrouble(reply.error.code === "UNREACHABLE" ? noAnswer : reply.error.message);
+    if (movedSince(reply.error.code)) askAbout(session.id);
   };
   const one = boxed ? list.data?.find(item => item.id === asked) : undefined;
-  // Closed, also where no answer came: what has let go of its place by then has made room.
-  const close = () => {
-    setBoxed(false);
-    const now = list.data?.find(item => item.id === asked);
-    if (now && !holdsSlot(now.state)) room();
-  };
-
   return (
     <section aria-label="开满了" className="rounded-[10px] border border-border">
       <p role="alert" className={`px-3.5 py-3 text-label ${items.length ? "border-b border-border" : ""}`}>{said}</p>
@@ -96,7 +99,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
               <button type="button" onClick={() => onOpen(item.id)} className="flex h-full min-w-0 flex-1 items-center gap-3 pl-3.5 text-left hover:bg-selected">
                 <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />
                 <span className="min-w-[6em] flex-1 truncate">{item.title}</span>
-                <What session={item} className="min-w-0 overflow-hidden whitespace-nowrap" />
+                <What session={item} className="min-w-0 overflow-hidden whitespace-nowrap empty:hidden" />
                 <span className={`w-[64px] flex-none text-right text-label ${state.sideClass ?? "text-text-secondary"}`}>{going ? "正在结束" : state.side}</span>
               </button>
               {/* One that is still being made cannot be ended; one that is ending and says why it is stuck can be asked about again. */}
@@ -106,7 +109,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
           );
         })}
       </ul>
-      {one && <EndDialog session={one} working={one.activity === "working" || !!one.helpersAtWork} onClose={close} onDone={left} />}
+      {one && <EndDialog session={one} working={one.activity === "working" || !!one.helpersAtWork} onClose={() => setBoxed(false)} onSent={() => watched.current.add(one.id)} onDone={left} />}
     </section>
   );
 }

@@ -32,8 +32,11 @@ const service = (page: any, stands: Record<string, unknown> = {}) => page.evalua
     const reply = await request(name, input);
     if (name === "own.create") return app.full ? refused : { ok: true, value: { ...made, id: input.create.id } };
     if (name === "own.resume") return app.full ? refused : { ok: true, value: { ...sessions.find((item: any) => item.id === input.id), state: "open" } };
-    if (name === "own.ending") return { ok: true, value: app.stands[input.id] ?? nothing };
+    // Held until the test lets it through, where it says so.
+    if (name === "own.ending") return app.slow ? new Promise(done => { app.looked = () => done({ ok: true, value: app.stands[input.id] ?? nothing }); }) : { ok: true, value: app.stands[input.id] ?? nothing };
     if (name !== "own.end") return reply;
+    if (app.silent) return { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } };
+    if (app.moved) return { ok: false, error: { code: "CHANGES_MOVED", message: "停下前它又改了东西。" } };
     const one = sessions.find((item: any) => item.id === input.id);
     return { ok: true, value: { ...one, state: input.end.how === "keep" ? "kept" : "ending", version: input.end.expectedVersion + 1 } };
   };
@@ -97,9 +100,16 @@ test("the desktop pages: no more sessions may be open", { skip, timeout: 120_000
   });
 
   await t.test("what is not a change of files is not lost by one press either", async () => {
+    const helped = await refused();
+    await push(helped.page, "resource:ownSessions", now(old.id, { helpersAtWork: true }));
+    await helped.end("放了很久的").click();
+    await helped.page.getByRole("dialog").waitFor({ timeout: 5_000 });
+    assert.equal((await helped.sent("own.end")).length, 0, "a helper of its at work");
+    await helped.page.close();
     for (const [what, stands] of Object.entries({
       "没推的提交": { ...clean, unpushed: 1 }, "不在分支上的提交": { ...clean, unbranched: 1 }, "排着的话": { ...clean, unsent: [{ messageId: uuid(5), text: "再看一下" }] },
       "忽略的文件": { ...clean, ignored: { names: [".env"], more: 0, partial: [] } }, "开着的终端": { ...clean, terminals: [{ id: "t", title: "终端" }] },
+      "开着的开发服务": { ...clean, services: [{ pid: 1, name: "vite", port: 5173 }] }, "没读到开发服务": { ...clean, unread: ["services"] }, "没读到终端": { ...clean, unread: ["terminals"] },
       "没读到改动": { ...clean, changes: null }, "没读到忽略的文件": { ...clean, ignored: undefined }
     })) {
       const { page, sent, end } = await refused({ [old.id]: stands });
@@ -112,6 +122,49 @@ test("the desktop pages: no more sessions may be open", { skip, timeout: 120_000
     await end("正在干活的").click();
     await page.getByRole("dialog").waitFor({ timeout: 5_000 });
     assert.equal((await sent("own.end")).length, 0, "one at work");
+  });
+
+  await t.test("one that set to work while what stands was read is asked about, and what moved by the time of ending is said", async () => {
+    const { page, sent, full, end } = await refused();
+    await page.evaluate(() => { (window as any).slow = true; });
+    await end("放了很久的").click();
+    await page.waitForFunction(() => !!(window as any).looked);
+    await push(page, "resource:ownSessions", now(old.id, { activity: "working" }));
+    await page.evaluate(() => { (window as any).slow = false; (window as any).looked(); });
+    await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+    assert.equal((await sent("own.end")).length, 0);
+    await push(page, "resource:ownSessions", read(listed));
+    await page.evaluate(() => { (window as any).moved = true; });
+    await end("放了很久的").click();
+    await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
+    await full.getByRole("alert").filter({ hasText: "停下前它又改了东西。" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("an ending that got no answer is waited for all the same", async () => {
+    const { page, sent, full, end } = await refused();
+    await page.evaluate(() => { (window as any).silent = true; });
+    await end("放了很久的").click();
+    await full.getByRole("alert").filter({ hasText: "没收到回话" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 1);
+    await free(page);
+    await push(page, "resource:ownSessions", now(old.id, { state: "ended", version: 3 }));
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 2);
+  });
+
+  await t.test("refused once more after one has gone, the next one to go sends again", async () => {
+    const { page, sent, full, end } = await refused();
+    await end("放了很久的").click();
+    await full.getByText("正在结束").waitFor({ timeout: 5_000 });
+    await end("改到一半的").click();
+    await full.getByText("正在结束").nth(1).waitFor({ timeout: 5_000 });
+    // Still no place when the first is over: somebody else took it.
+    await push(page, "resource:ownSessions", now(old.id, { state: "ended", version: 3 }));
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "own.create").length === 2, undefined, { timeout: 5_000 });
+    await free(page);
+    await push(page, "resource:ownSessions", read(listed.map(item => item.id === old.id || item.id === dirty.id ? { ...item, state: "ended", version: 3 } : item)));
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.create")).length, 3);
   });
 
   await t.test("words changed since are not sent by themselves; one that was not ended says why", async () => {
