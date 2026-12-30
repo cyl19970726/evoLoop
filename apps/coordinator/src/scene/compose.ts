@@ -61,8 +61,8 @@ export function followRuntimes(scene: SceneService, runner: {
   const off = [
     runner.onWorkspaceUpdate(event => {
       if (event.kind === "turn") scene.onTurn(event.projectId, event.sessionId, event.turn.id, event.turn.state === "running");
-      // The owner's own words said into a Turn are not a step of the agent's.
-      if (event.kind === "entry" && event.entry.turnId && !(event.entry.kind === "message" && event.entry.role === "input"))
+      // The owner's own words said into a Turn are not a step of the agent's. Nor is a change the model only writes yet: what changes meanwhile is somebody else's.
+      if (event.kind === "entry" && event.entry.turnId && !(event.entry.kind === "tool" && event.entry.onlyWritten) && !(event.entry.kind === "message" && event.entry.role === "input"))
         scene.onStep(event.projectId, event.sessionId, { id: event.entry.id, turnId: event.entry.turnId, kind: event.entry.kind === "tool" ? "tool" : "words",
           running: event.entry.kind === "tool" && event.entry.state === "running", durationMs: event.entry.kind === "tool" ? event.entry.durationMs : null,
           helpers: event.entry.kind === "tool" && event.entry.nativeKind === "collabAgentToolCall" });
