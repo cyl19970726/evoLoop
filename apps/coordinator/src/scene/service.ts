@@ -70,6 +70,8 @@ const LOOK_MS = 30 * 60_000, SETTLE_MS = 300, SPACE_MS = 1_000, SERVICES_MS = 10
 export const TERMINAL_AT_WORK_LOOKS = [1_000, 3_000, 6_000, 10_000], TERMINAL_DONE_LOOKS = [300];
 /** How long a start waits for an undo that was cut off, and how long that may keep a Session from working. */
 const FINISH_MS = 4_000, STUCK_MS = 30_000, STUCK_TIMES = 3;
+/** How many of a Session's ended lines are told to the list: as many as its page shows. */
+const LINES_KEPT = 50;
 /** `since` of a process is told in whole seconds: it began at most this much later. */
 const STARTED_WITHIN_MS = 1_000;
 /** After this long somebody who was told "not known" is told to look again. */
@@ -196,6 +198,8 @@ export class SceneService implements TurnStarts {
    * began later has ended. That is the latest then: `npm run build && npm run preview`, left running, says nothing of the `npm test` after it.
    */
   private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; ran: RanIn; passedBy: boolean }>();
+  /** How each command's line came out as it ended, by item within a Session; the oldest go once there are more than the list shows. */
+  private readonly linesDone = new Map<string, Map<string, boolean | null>>();
   onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string, ran: RanIn = NOT_TOLD): void {
     if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, ran, passedBy: false });
   }
@@ -206,6 +210,14 @@ export class SceneService implements TurnStarts {
    */
   onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = "", ran: RanIn = NOT_TOLD, output: string | null = null): void {
     const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode, true, null, output)?.line == null;
+    const ended = checkOf(innerCommand(command), exitCode ?? 0, ran.errexit, shellOf(command), output, exitCode !== null);
+    // Of a check the page says nothing once it is done (its entry keeps no output): how the line came out as it ended is told to the list from here.
+    if (ended && itemId) {
+      const key = `${projectId}:${sessionId}`, lines = this.linesDone.get(key) ?? new Map<string, boolean | null>();
+      lines.set(itemId, ended.line);
+      while (lines.size > LINES_KEPT) lines.delete(lines.keys().next().value!);
+      this.linesDone.set(key, lines);
+    }
     if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
@@ -259,6 +271,10 @@ export class SceneService implements TurnStarts {
     if (!kept) return null;
     const now = await place.shadow.look(view => view.snapshot());
     return { command: kept.command, passed: kept.passed, staleSinceChange: now.tree !== kept.tree };
+  }
+  /** How the listed command's line came out as it ended; null where the service began after it ended: the list says then what the page says. */
+  lineDone(projectId: string, sessionId: string, itemId: string | null): boolean | null {
+    return itemId === null ? null : this.linesDone.get(`${projectId}:${sessionId}`)?.get(itemId) ?? null;
   }
   /** Null where there is none, or one that cannot be read. Throws where it cannot be got at: it may tell of one that did not pass. */
   private async checkRecord(place: Place): Promise<{ tree: string; command: string; passed: boolean | null; open: OpenCheck[] } | null> {
