@@ -202,8 +202,11 @@ test("a check that runs over and over is only believed when it failed: a pipe ma
   assert.equal(checkOf("npm test --workspaces", 0)?.passed, true);
   assert.equal(checkOf("npm test -ws", 0)?.passed, true);
   assert.equal(checkOf("pnpm -r test", 0)?.passed, true);
+  assert.equal(checkOf("npm test --workspaces=true", 0)?.passed, true);
+  assert.equal(checkOf("turbo test", 0)?.passed, true);
+  assert.equal(checkOf("nx test", 0)?.passed, true);
   // Each of these runs the test more than once: in a loop, through xargs or find -exec, or in every workspace. "passed" is not to be believed; "failed" is.
-  for (const line of ["for i in 1 2; do npm test; done", "while :; do npm test; done", "npm test --workspaces | tail", "npm test -ws | tail", "pnpm -r test | tail", "npm test | tail; xargs -n1 node --test < list", "npm test; find . -name '*.test.js' -exec node --test {} +"])
+  for (const line of ["for i in 1 2; do npm test; done", "while :; do npm test; done", "npm test --workspaces | tail", "npm test --workspaces=true | tail", "npm test -ws | tail", "pnpm -r test | tail", "npm test | tail; xargs -n1 node --test < list", "npm test; find . -name '*.test.js' -exec node --test {} +", "turbo test | tail", "nx test | tail"])
     assert.equal(readOf(line, 0, pass), null, line);
   for (const line of ["for i in 1 2; do npm test; done", "npm test --workspaces | tail"])
     assert.equal(readOf(line, 0, fail), false, line);
@@ -217,6 +220,15 @@ test("what the runner printed after the tally says the run failed: the line has 
   assert.equal(readOf("npm test | tail", 0, lifecycle), false);
   const pnpmError = `${pass}\n ERR_PNPM_RECURSIVE_FAIL  ERROR  Command failed with exit code 1`;
   assert.equal(readOf("npm test | tail", 0, pnpmError), false);
+  // Indented, older npm, a FAILED line, a failures: count — each says the run failed though the counts do not.
+  const indented = `${pass}\n  npm error code 1`;
+  assert.equal(readOf("npm test | tail", 0, indented), false);
+  const npmErr = `${pass}\nnpm ERR! Test failed. See above for more details.`;
+  assert.equal(readOf("npm test | tail", 0, npmErr), false);
+  const failedLine = `${pass}\n FAILED  test/e2e`;
+  assert.equal(readOf("npm test | tail", 0, failedLine), false);
+  const failures = `${pass}\nIntegration test failures: 2`;
+  assert.equal(readOf("npm test | tail", 0, failures), false);
   assert.equal(readOf("npm test | tail", 0, pass), true, "a tally with nothing after it is its run's own say");
 });
 test("only what listens from inside this working tree is its own", async t => {

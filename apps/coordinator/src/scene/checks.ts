@@ -29,7 +29,7 @@ const tallyLine = /^\s*ℹ (pass|fail) (\d+)\s*$/;
 /** The cancelled count of the same sum: a test that timed out fails with "ℹ fail 0" and "ℹ cancelled 1". */
 const cancelLine = /^\s*ℹ cancelled (\d+)\s*$/;
 /** What a runner prints after the tally when the run failed though the counts do not say so. */
-const runFailed = /^(?:npm error\b)|\bELIFECYCLE\b|ERR_PNPM/;
+const runFailed = /^\s*(?:npm (?:error\b|ERR!)|FAILED\b)|\bELIFECYCLE\b|ERR_PNPM|\bfailures:/i;
 /** Only a tally in the last lines of the output is read, and only its tail: what came after it is another command's say. */
 const TALLY_LINES = 12, TALLY_CHARS = 65_536;
 const quiet = new Set(["cd", "export", "set", "source", ".", "pushd", "unset", "ulimit"]);
@@ -240,12 +240,14 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   const whole = checks.some(i => verdicts.get(i) === false) ? false : checks.some(i => verdicts.get(i) === null) ? null : true;
   return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed: missing ? null : passed, line: missing ? null : whole, ran: checks.filter(i => sure.has(i)).map(settled), others: checks.filter(i => !sure.has(i)).map(settled) };
 }
-/** Whether the check at `at` may have run more than once: in a loop, through xargs or find -exec that run tests, or with every workspace. Of such a run a
- * tally says nothing — a pipe may have kept only the last one — except that it failed. */
+/** Whether the check at `at` may have run more than once: in a loop, through xargs or find -exec that run tests, in every workspace, or across packages
+ * with turbo or nx. Of such a run a tally says nothing — a pipe may have kept only the last one — except that it failed. */
 function runsMoreThanOnce(all: Simple[], at: number): boolean {
   const own = all[at]!.words, program = own[start(own)];
   // Every workspace of its own: `npm test --workspaces`, `pnpm -r test`.
-  if (runners.has(program!) && own.some(word => ["--workspaces", "-ws", "workspaces", "--recursive", "-r"].includes(word))) return true;
+  if (runners.has(program!) && own.some(word => ["--workspaces", "-ws", "workspaces", "--recursive", "-r"].includes(word) || word.startsWith("--workspaces=") || word.startsWith("--recursive="))) return true;
+  // The task in every package: `turbo test`, `nx run app:test`.
+  if ((program === "turbo" || program === "nx") && own.slice(start(own) + 1).some(word => testing.test(word))) return true;
   // Inside the body of a loop: between `do` and `done`.
   let loops = 0;
   for (let i = 0; i <= at; i++) {
@@ -290,7 +292,7 @@ function talliesIn(output: string): (boolean | null)[] {
     at = endAt;
   }
   if (tallies.length && tallies.at(-1)!.endAt < lines.length - TALLY_LINES) tallies.pop();
-  // What the runner printed after the tally says the run failed though the counts do not: "npm error Lifecycle script `test` failed", ELIFECYCLE, ERR_PNPM.
+  // What the runner printed after the tally says the run failed though the counts do not: "npm error …", "npm ERR! …", a FAILED line, ELIFECYCLE, ERR_PNPM, "failures: …".
   const last = tallies.at(-1);
   if (last && lines.slice(last.endAt + 1).some(line => runFailed.test(line))) last.passed = false;
   return tallies.map(one => one.passed);
