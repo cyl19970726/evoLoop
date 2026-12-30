@@ -19,7 +19,7 @@ import { useUntil } from "./useUntil";
 import { useCounting, useSide } from "./side";
 import { Divider } from "./Divider";
 import { sideLeast, sideRoom, sideShown, useOfWindow, useWidths } from "./widths";
-import { shortened, toldApart } from "./apart";
+import { onTheWay, shortened, toldApart } from "./apart";
 
 function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-secondary", title, fresh }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; /** What tells it from another row of the same name. */ told?: string | undefined; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
@@ -120,7 +120,7 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
   for (const row of rows) ((opened ? !opened.has(row.item.id) : row.stays || spare-- > 0) ? first : more).push(row);
   if (opened && !more.length) setOpened(null);
   const draw = ({ item, state, here }: (typeof rows)[number]) => (
-    <Row key={item.id} here={here} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={item.title} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
+    <Row key={item.id} here={here} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={onTheWay(item)} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
       mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />
   );
   return (
@@ -148,7 +148,7 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
         )}
         {keptOpen && putAside.map(item => (
           <div key={item.id} className="flex flex-none flex-col pl-3.5">
-            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={item.title} side={shortDay(item.lastAt, zone)}
+            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={onTheWay(item)} side={shortDay(item.lastAt, zone)}
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}

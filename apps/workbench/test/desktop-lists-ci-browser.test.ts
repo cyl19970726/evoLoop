@@ -163,12 +163,15 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
   });
 
   await t.test("names that begin alike lose what they share, and say all of it on the way over", async t => {
-    const { page } = await open(t, dist, side([session(1, "在 demo/ 里做一个只有一页的番茄钟网页"), session(2, "在 demo/ 里做一个只有一页的购物清单"), session(3, "核对口径")]));
+    const { page } = await open(t, dist, side([session(1, "在 demo/ 里做一个只有一页的番茄钟网页", { firstWords: "在 demo/ 里做一个只有一页的番茄钟网页\n要能暂停" }), session(2, "在 demo/ 里做一个只有一页的购物清单"), session(3, "核对口径"),
+      session(4, "结算页按钮", { firstWords: "把结算页的按钮换个颜色" })]));
     const rows = page.getByRole("navigation", { name: "我的会话" });
     const tomato = rows.getByRole("button", { name: /番茄钟网页/ });
     await tomato.waitFor({ timeout: 5_000 });
     assert.equal(await tomato.getByText("…番茄钟网页", { exact: true }).count(), 1);
-    assert.equal(await tomato.getAttribute("title"), "在 demo/ 里做一个只有一页的番茄钟网页");
+    assert.equal(await tomato.getAttribute("title"), "在 demo/ 里做一个只有一页的番茄钟网页\n要能暂停");
+    // Named since: the name, and what was said first under it.
+    assert.equal(await rows.getByRole("button", { name: /结算页按钮/ }).getAttribute("title"), "结算页按钮\n把结算页的按钮换个颜色");
     assert.equal(await rows.getByText("核对口径", { exact: true }).count(), 1);
   });
 });
