@@ -47,11 +47,12 @@ function icons(text: string, file: string): Array<{ index: number; says: string 
   const names = [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"lucide-react"/g)].flatMap(match => match[1]!.split(",").map(name => name.trim().split(/\s+as\s+/).pop()!))
     .filter(name => /^[A-Z]/.test(name));
   // An icon held in a name of its own is drawn under it.
-  names.push("Icon", "WayIcon", "WorkIcon", "LineIcon");
+  names.push("Icon", "WayIcon", "WorkIcon", "LineIcon", "CopiedIcon");
   return [...new Set(names)].flatMap(name => [...text.matchAll(new RegExp(`<${name}(?![\\w.])`, "g"))].flatMap(match => {
     const tag = tagAt(text, match.index);
-    const sizes = [...tag.matchAll(/\bsize=\{(\d+)\}/g)].map(found => found[1]!).filter(size => size !== "16" && !(size === "11" && inRing.has(file)));
-    const classes = [...tag.matchAll(/(?<![\w-])size-(\d+(?:\.5)?)(?![\w.\-/\]])/g)].map(found => found[1]!).filter(size => size !== "4");
+    // Every number written in `size={…}`, so that neither side of a choice slips by.
+    const sizes = [...tag.matchAll(/\bsize=\{([^{}]*)\}/g)].flatMap(found => found[1]!.match(/\d+(?:\.\d+)?/g) ?? []).filter(size => size !== "16" && !(size === "11" && inRing.has(file)));
+    const classes = [...tag.matchAll(/(?<![\w-])(?:size|w|h)-(\d+(?:\.5)?|\[\d+(?:\.\d+)?px\])(?![\w.\-/])/g)].map(found => found[1]!).filter(size => size !== "4" && size !== "[16px]");
     return sizes.length || classes.length ? [{ index: match.index, says: `${tag.slice(0, 60)} —— 图标只有一种大小：16` }] : [];
   }));
 }
