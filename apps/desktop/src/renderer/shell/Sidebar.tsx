@@ -102,7 +102,8 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
   // Only rows that are there can be taken for each other.
   const shownRows = keptOpen ? [...going, ...putAside] : going, told = toldApart(shownRows), short = shortened(shownRows);
-  const [all, setAll] = useState(false);
+  // Those behind the row, as they were when it was opened: nothing changes places while they are on show.
+  const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
   // One that reads as stuck may only be waiting for the words of who stopped it.
   const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
   const rows = going.map(item => {
@@ -116,7 +117,8 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
   const fit = room === null ? rows.length : Math.floor((room + 1) / rowPitch) - (putAside.length ? 1 : 0);
   let spare = rows.length > fit ? fit - 1 - rows.filter(row => row.stays).length : rows.length;
   const first: typeof rows = [], more: typeof rows = [];
-  for (const row of rows) (row.stays || spare-- > 0 ? first : more).push(row);
+  for (const row of rows) ((opened ? !opened.has(row.item.id) : row.stays || spare-- > 0) ? first : more).push(row);
+  if (opened && !more.length) setOpened(null);
   const draw = ({ item, state, here }: (typeof rows)[number]) => (
     <Row key={item.id} here={here} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={item.title} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
       mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />
@@ -128,15 +130,14 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
         <button type="button" aria-label="开一个会话" onClick={onNew} className="-mr-1.5 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-selected-on-shell"><LineIcon name="plus" size={14} /></button>
       </div>
       <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto" style={{ maxHeight: room ?? undefined }}>
-        {first.map(draw)}
-        {more.length > 0 && (
-          <button type="button" aria-expanded={all} onClick={() => setAll(!all)}
+        {/* One list, so that a row keeps its place in the page, and the keyboard with it, wherever it stands. */}
+        {[...first.map(draw), ...more.length ? [(
+          <button key="more" type="button" aria-expanded={!!opened} onClick={() => setOpened(opened ? null : new Set(more.map(row => row.item.id)))}
             className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
-            {all ? <ChevronDown aria-hidden="true" size={12} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={12} className="-mx-[2px] flex-none" />}
+            {opened ? <ChevronDown aria-hidden="true" size={12} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={12} className="-mx-[2px] flex-none" />}
             <span className="min-w-0 flex-1 truncate">还有 {more.length} 个</span>
           </button>
-        )}
-        {all && more.map(draw)}
+        )] : [], ...opened ? more.map(draw) : []]}
         {putAside.length > 0 && (
           <button type="button" aria-expanded={keptOpen} onClick={() => showKept(!keptOpen)}
             className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">

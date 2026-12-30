@@ -166,8 +166,9 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 text-left">
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span className="flex min-w-0 items-baseline gap-2" title={file.path}>
-            <b className="min-w-0 flex-none truncate font-mono text-small font-semibold">{lastOf(file.path)}</b>
-            <span className="min-w-0 truncate text-label text-text-secondary">{file.path.slice(0, -lastOf(file.path).length - 1)}</span>
+            {/* The folder gives way first, then the name: neither runs over what follows. */}
+            <b className="min-w-0 truncate font-mono text-small font-semibold">{lastOf(file.path)}</b>
+            <span className="min-w-0 shrink-[10000] truncate text-label text-text-secondary">{file.path.slice(0, -lastOf(file.path).length - 1)}</span>
           </span>
           {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-text-secondary" /></span>}
           {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
@@ -195,14 +196,18 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     : row.type === "unread" ? [{ path: row.path, added: 0, removed: 0, unread: true }] : []), [list]);
   const many = !!data && !data.unavailable && files.length > 1;
   const lit = many ? (held && went ? went.path : atTop) ?? files[0]!.path : null;
+  // Gone to once: another span, or the list taken away and put back, does not go there again.
+  const sought = useRef<object | null>(null), byHand = useRef(false);
   const go = (path: string) => {
     if (shut.has(path)) setShut(new Set([...shut].filter(other => other !== path)));
+    byHand.current = false;
     setHeld(true);
     setWent({ key: data?.files.some(file => file.path === path) ? `f:${path}` : `u:${path}`, path, glide: true });
   };
-  const byHand = () => setHeld(false);
+  // A press that moves nothing leaves the lit file as it is.
+  const hand = () => { byHand.current = true; };
   const [measured, wide] = useWide();
-  const total = data && !data.unavailable && !data.truncated ? data.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }) : null;
+  const total = data && !data.unavailable && !data.truncated && !unread.length ? data.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }) : null;
   return (
     <section ref={measured} aria-label="改动" className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-11 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
@@ -233,8 +238,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         : !data.files.length && !unread.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small">没有改动</p>
         : <div className="flex min-h-0 flex-1">
           {many && wide && <FileColumn files={files} at={lit} go={go} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" {...handlers} onWheelCapture={byHand} onPointerDownCapture={byHand} onKeyDownCapture={byHand}>
-            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row))} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col" {...handlers} onWheelCapture={hand} onPointerDownCapture={hand} onKeyDownCapture={hand}>
+            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} sought={sought} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row))} onMoved={() => { if (byHand.current) setHeld(false); }} />
           </div>
         </div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}

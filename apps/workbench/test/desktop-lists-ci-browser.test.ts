@@ -9,9 +9,9 @@ const added = (lines: number) => `@@ -0,0 +1,${lines} @@\n${Array.from({ length:
 const file = (path: string, lines = 30) => ({ path, change: "modified", added: lines, removed: 0, patch: added(lines), patchTruncated: false });
 const changed = (files: unknown[]) => ({ range: "branch", base: "main", branch: "fix/x", asOf: at(30), tree: "t", truncated: false, unavailable: null, undo: { available: false, reason: "不能撤", restore: null }, files });
 const long = (path: string) => ({ ...file(path), patch: added(29) + `\n+${"很长的一行".repeat(80)}` });
-const five = [long("src/own/service.ts"), file("src/own/room.ts"), file("test/room/service.ts"), file("web/NewPage.tsx"), file("web/last.ts", 3)];
+const five = [long("src/own/service.ts"), file("src/own/room.ts"), file("test/room/service.ts"), file("web/NewPage.tsx"), file("web/near.ts", 3), file("web/last.ts", 3)];
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
-const own = session(5, "核对口径", { changes: { files: 5, added: 123, removed: 0 } });
+const own = session(5, "核对口径", { changes: { files: 6, added: 126, removed: 0 } });
 const scene = (files: unknown[]) => ({ chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([own]) },
   sceneReads: { "changes:branch": changed(files), "changes:uncommitted": { ...changed(files), range: "uncommitted" } } });
 
@@ -44,11 +44,11 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     const { page } = await open(t, dist, scene(five));
     const part = await changes(page);
     assert.equal(await part.getByRole("navigation", { name: "改了哪些文件" }).count(), 0);
-    await part.getByRole("button", { name: "5 个文件" }).click();
+    await part.getByRole("button", { name: "6 个文件" }).click();
     const items = page.getByRole("menuitem");
     await items.first().waitFor({ timeout: 5_000 });
     // By name only; the two of one name with the folder over each.
-    assert.deepEqual((await items.allInnerTexts()).map((text: string) => text.split("\n")[0]!.trim()), ["own/service.ts", "room.ts", "room/service.ts", "NewPage.tsx", "last.ts"]);
+    assert.deepEqual((await items.allInnerTexts()).map((text: string) => text.split("\n")[0]!.trim()), ["own/service.ts", "room.ts", "room/service.ts", "NewPage.tsx", "near.ts", "last.ts"]);
     await items.filter({ hasText: "NewPage.tsx" }).click();
     await until(page, () => top(part), "web/NewPage.tsx");
     assert.equal(await page.getByRole("menuitem").count(), 0);
@@ -59,7 +59,7 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     await page.setViewportSize({ width: 2200, height: 800 });
     const part = await changes(page), list = part.getByRole("navigation", { name: "改了哪些文件" });
     await list.waitFor({ timeout: 5_000 });
-    assert.equal(await part.getByRole("button", { name: "5 个文件" }).count(), 0);
+    assert.equal(await part.getByRole("button", { name: "6 个文件" }).count(), 0);
     assert.equal((await list.boundingBox())!.width, 248);
     // A long line makes the diff scroll sideways; each file's head still ends where the sight does, its count with it.
     const diff = part.getByRole("region", { name: "改了哪些行" });
@@ -71,15 +71,37 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     await list.getByRole("button", { name: /NewPage\.tsx/ }).click();
     await until(page, () => top(part), "web/NewPage.tsx");
     await until(page, lit, "web/NewPage.tsx");
-    // The last one is too short to come to the top: it stays lit all the same.
-    await list.getByRole("button", { name: /last\.ts/ }).click();
+    // One that is too short to come to the top stays lit all the same, also after a press in the diff that moves nothing.
+    await list.getByRole("button", { name: /near\.ts/ }).click();
     await page.waitForTimeout(500);
-    assert.equal(await lit(), "web/last.ts");
+    assert.equal(await lit(), "web/near.ts");
+    await part.getByRole("region", { name: "改了哪些行" }).getByText("line 3", { exact: true }).last().click();
+    await page.waitForTimeout(100);
+    assert.equal(await lit(), "web/near.ts");
     await part.getByRole("region", { name: "改了哪些行" }).hover();
+    // Scrolled by hand: from the top to the very end each file has its turn.
+    await page.mouse.wheel(0, -100_000);
+    await until(page, lit, "src/own/service.ts");
+    await page.mouse.wheel(0, 100_000);
+    await until(page, lit, "web/last.ts");
     await page.mouse.wheel(0, -100_000);
     await until(page, lit, "src/own/service.ts");
     await page.mouse.wheel(0, 40 + 30 * 24 + 10);
     await until(page, lit, "src/own/room.ts");
+    // Another span begins at its top: the file picked in the last one is not gone to again.
+    await list.getByRole("button", { name: /NewPage\.tsx/ }).click();
+    await until(page, () => top(part), "web/NewPage.tsx");
+    await part.getByRole("region", { name: "改了哪些行" }).hover();
+    await page.mouse.wheel(0, -100_000);
+    await until(page, lit, "src/own/service.ts");
+    const span = part.getByRole("button", { name: /^看哪些改动/ });
+    const other = (await span.getAttribute("aria-label"))!.endsWith("这条分支的") ? "还没提交的" : "这条分支的";
+    await span.click();
+    await page.getByRole("menuitem", { name: other }).click();
+    await part.getByRole("button", { name: `看哪些改动：${other}` }).waitFor({ timeout: 5_000 });
+    await part.getByRole("region", { name: "改了哪些行" }).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(500);
+    assert.equal(await top(part), "src/own/service.ts");
   });
 
   await t.test("with one file there is no list and no button", async t => {
@@ -95,18 +117,32 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     const rows = page.getByRole("navigation", { name: "我的会话" }), more = rows.getByRole("button", { name: /^还有 \d+ 个$/ });
     await more.waitFor({ timeout: 5_000 });
     await rows.getByRole("button", { name: /第 30 个会话 等你/ }).waitFor({ timeout: 5_000 });
-    const hidden = async () => Number((await more.innerText()).match(/\d+/)![0]);
-    const behind = await hidden();
-    assert.equal(behind + await rows.getByRole("button", { name: /个会话/ }).count(), 30);
-    // Nothing is cut and nothing is to be scrolled to; the team stands under it.
-    assert.equal(await rows.evaluate((list: HTMLElement) => list.scrollHeight <= list.clientHeight), true);
     await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).waitFor({ timeout: 5_000 });
+    const hidden = async () => Number((await more.innerText()).match(/\d+/)![0]);
+    // Both are read at one moment: the room is measured again while the page settles.
+    await until(page, () => rows.evaluate((list: Element) => [...list.querySelectorAll("button")].reduce((sum, row) => sum + (/^还有 (\d+) 个$/.test(row.textContent!) ? Number(row.textContent!.match(/\d+/)![0]) : 1), 0)), 30);
+    const behind = await hidden();
+    // Nothing is cut and nothing is to be scrolled to.
+    assert.equal(await rows.evaluate((list: HTMLElement) => list.scrollHeight <= list.clientHeight), true);
     // A taller window has room for more.
     await page.setViewportSize({ width: 1280, height: 1000 });
     await until(page, async () => await hidden() < behind, true);
     await more.click();
     assert.equal(await rows.getByRole("button", { name: /个会话/ }).count(), 30);
     assert.equal(await more.getAttribute("aria-expanded"), "true");
+    // Opening one of those keeps it where it is: the same row, not another drawn in its stead, so the keyboard is not thrown off it.
+    const names = () => rows.getByRole("button").allInnerTexts();
+    const before = await names(), far = rows.getByRole("button", { name: /第 25 个会话/ });
+    await far.evaluate((row: any) => { row.same = true; });
+    await far.press("Enter");
+    await page.getByRole("heading", { name: "第 25 个会话" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await names(), before);
+    assert.equal(await far.evaluate((row: any) => row.same), true);
+    // Put back, the one that is open is not among those behind.
+    await more.click();
+    await far.waitFor({ timeout: 5_000 });
+    assert.equal(await more.getAttribute("aria-expanded"), "false");
+    await more.click();
     // With few of them all are there and nothing says otherwise.
     await push(page, "resource:ownSessions", read(many(3, 0)));
     await more.waitFor({ state: "detached", timeout: 5_000 });
