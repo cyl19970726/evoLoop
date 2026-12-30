@@ -1442,8 +1442,12 @@ test("an agent's page opens its right half: what it changed and what it serves",
     const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), edit, answer], [turn()]), resources, sceneReads });
     const main = page.locator("main"), inAnswer = main.getByRole("button", { name: "src/money.js", exact: true });
     await inAnswer.waitFor({ timeout: 5_000 });
-    const color = (name: string) => main.locator("code").filter({ hasText: name }).evaluate((element: Element) => getComputedStyle(element).color);
-    assert.notEqual(await color("src/money.js"), await color("nothing.js"));
+    // Underlined, and not in blue: the name that opens nothing is not.
+    const underlined = (name: string) => main.locator("code").filter({ hasText: name }).evaluate((element: Element) => {
+      for (let at: Element | null = element; at && at.tagName !== "MAIN"; at = at.parentElement) if (getComputedStyle(at).textDecorationLine.includes("underline")) return true;
+      return false;
+    });
+    assert.deepEqual([await underlined("src/money.js"), await underlined("nothing.js")], [true, false]);
     assert.equal(await inAnswer.locator("svg").count(), 1);
 
     await page.getByRole("button", { name: /改了 1 个文件/ }).click();

@@ -19,7 +19,7 @@ export const stroke: Record<Pile, string> = {
   stale: "var(--text)",
   used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--text-muted)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
 };
-export const legend: ReadonlyArray<readonly [Pile, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["stale", "放着没动"], ["not_started", "没开始"], ["cancelled", "取消"]];
+export const legend: ReadonlyArray<readonly [Pile, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "等你"], ["waiting_other", "等别人"], ["rework", "返工"], ["stale", "放着没动"], ["not_started", "没开始"], ["cancelled", "取消"]];
 /**
  * Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it.
  * Where it is the person who is to use it now, that is what is said, everywhere. What nobody is making, with nobody having sent it back, is no 返工.

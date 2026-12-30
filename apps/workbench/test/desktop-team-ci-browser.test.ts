@@ -200,20 +200,22 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() }), gib = 1024 ** 3;
     await toTeam(page);
     const part = page.getByRole("region", { name: "靠什么在跑" }), card = (n: number) => part.getByRole("listitem").nth(n), text = async (n: number) => (await card(n).innerText()).replace(/\s+/g, " ").trim();
-    const line = (n: number) => card(n).evaluate((element: Element) => getComputedStyle(element).borderTopColor), tell = (disk: object | null, backup: object | null, more: object = {}) => push(page, "resource:health", { ...read({ disk, backup }), readAt: now, ...more });
+    const edge = (n: number) => card(n).evaluate((element: Element) => getComputedStyle(element).borderTopColor), line = (n: number) => ink(card(n).locator("b")), tell = (disk: object | null, backup: object | null, more: object = {}) => push(page, "resource:health", { ...read({ disk, backup }), readAt: now, ...more });
     await part.waitFor({ timeout: 5_000 });
     assert.ok((await box(part)).top > (await box(page.getByRole("region", { name: "谁在做什么" }))).bottom, "at the end");
     assert.deepEqual([await text(0), await text(1)], ["磁盘还剩 9.9 GB 低于 10 GB", "备份好了 今天 05:30"]);
-    assert.deepEqual([await line(0), await line(1)], [await token(page, "--danger"), await token(page, "--border-strong")]);
+    assert.deepEqual([await line(0), await line(1)], [await token(page, "--danger"), await token(page, "--text")]);
+    // What is wrong is said in red, with no ring of colour round it.
+    assert.deepEqual([await edge(0), await edge(1)], [await token(page, "--border-strong"), await token(page, "--border-strong")]);
     // Enough of it, and a backup of the night before yesterday.
     await tell({ freeBytes: 47.2 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -1) });
     await part.getByText("磁盘还剩 47 GB").waitFor({ timeout: 3_000 });
     assert.deepEqual([await text(0), await text(1)], ["磁盘还剩 47 GB", "2 天没有好的备份了 12月30日 05:30"]);
-    assert.deepEqual([await line(0), await line(1)], [await token(page, "--border-strong"), await token(page, "--danger")]);
+    assert.deepEqual([await line(0), await line(1)], [await token(page, "--text"), await token(page, "--danger")]);
     // What is not known is never said to be good, nor bad.
     for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "备份情况还没接进来", false], ["unknown", "备份好没好读不出来", false]] as const) {
       await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
-      assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--border-strong"));
+      assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--text"));
       if (state === "unknown") for (const n of [0, 1]) assert.deepEqual([await ink(card(n).locator("b")), await ink(card(n).locator("svg"))], [await token(page, "--text"), await token(page, "--text-secondary")], "what is not read is nothing for the person to do: no colour");
     }
     // Not read again: the last that was read, and since when it says nothing new.
@@ -222,7 +224,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     // Read last night, when the backup of that morning was the newest there could be: that none was made since is not known.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", 0) }, { freshness: "saved", readAt: at("20:00", 0) });
     await part.getByText("截至 12月31日 20:00").waitFor({ timeout: 3_000 });
-    assert.equal(await text(1), "备份好了 12月31日 05:30"); assert.equal(await line(1), await token(page, "--border-strong"));
+    assert.equal(await text(1), "备份好了 12月31日 05:30"); assert.equal(await line(1), await token(page, "--text"));
     // It was missing already when that was read, a day and more: how long it is missing by now is not known.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -2) }, { freshness: "saved", readAt: at("11:30", -1) });
     await part.getByText("1 天没有好的备份了").waitFor({ timeout: 3_000 }); assert.equal(await line(1), await token(page, "--danger"));

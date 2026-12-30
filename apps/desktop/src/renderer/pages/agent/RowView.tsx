@@ -75,8 +75,8 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
 export function Bubble({ tone, children, below, rise }: { tone?: "queued" | "failed" | "gone" | "landed"; children: ReactNode; below?: ReactNode;
   /** The words were just sent from the box: they come up out of it. */ rise?: Rise }) {
   const skin = tone === "queued" ? "border border-dashed border-line-strong text-foreground"
-    : tone === "landed" ? "border border-running bg-selected text-foreground"
-    : tone === "failed" ? "border border-destructive bg-danger-soft text-foreground"
+    : tone === "landed" ? "border border-line-strong bg-selected text-foreground"
+    : tone === "failed" ? "border border-line-strong bg-danger-soft text-foreground"
     : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
   return (
     <div className={`flex flex-col items-end gap-1.5 py-2.5 ${rise?.rising ? "rise-clip" : ""}`}>

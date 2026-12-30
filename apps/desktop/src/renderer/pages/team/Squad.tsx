@@ -42,7 +42,7 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
     if (who.kind === "lead") return { body: leadFace?.body, under: words };
     const { title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
   };
-  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
+  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, said.waits ? "bg-warning" : "bg-muted-foreground/60"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (
     <div className="@container flex flex-col gap-3.5">
       <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>

@@ -255,7 +255,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   // Made again now, the map has it under way: that it was sent back its row says.
   const back = sentBackNow(detail) || standing?.place === "rework" || !!standing && !!row?.back, made = !!delivery && delivery.technicalResult === "passed" && !back;
   const unasked = phase === "doing" && !made && !back && !!row?.unasked;
-  if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
+  if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", standing?.place === "waiting_you" ? "yours" : "idle");
   // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
   else if (unasked) add("写清", "now", undoneWords("nobody"), "still");
   // The wording is written anew by many things, so the current one's time is not when this step ended: the first one under way is. Not
@@ -273,13 +273,13 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const trier = proposal?.consumer ? name(proposal.consumer) : "";
   if (tried || phase === "done") add("试", "done", trier);
   else if (phase === "review") add("试", "now", waiting ? `等${waiting}` : "等你看", waiting ? "idle" : "yours", delivery!.createdAt);
-  else if (made) add("试", "now", trier ? `等${trier}看` : "等验收", "working", delivery!.createdAt);
+  else if (made) add("试", "now", trier ? `等${trier}看` : "等验收", "idle", delivery!.createdAt);
   else add("试", "ahead", trier);
 
   // Only for work that goes through a pull request.
   if (pull) {
     const merged = completion?.fact?.state === "merged" || task.state === "done";
-    add("上线", merged ? "done" : tried ? "now" : "ahead", merged ? "" : tried ? "等合并" : "", tried && !merged ? "working" : "idle");
+    add("上线", merged ? "done" : tried ? "now" : "ahead", merged ? "" : tried ? "等合并" : "");
   }
 
   // Whether it was used for real is the goal map's to say, of a Task that names no real use as of one that does.
@@ -298,7 +298,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     else if (completion?.handedOver) {
       // It waits for the person only once its day has come: until then it is shown as anybody else's turn is, with no time it has waited.
       const early = plan?.by === me && !!plan.dueAt && !standing?.forYou;
-      add("真用过", "now", plan ? plan.by === me ? tryWords(plan, standing, zone) : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me && !early ? "yours" : "working", early ? null : completion.handedOver.handedOverAt);
+      add("真用过", "now", plan ? plan.by === me ? tryWords(plan, standing, zone) : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me && !early ? "yours" : "idle", early ? null : completion.handedOver.handedOverAt);
       if (!early && !records.length) unused = merged;
     }
     else add("真用过", "ahead", bad ? "上次不好用" : plan ? plan.by === me ? "你" : name(plan.by) : "");

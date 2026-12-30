@@ -58,7 +58,7 @@ function More({ rest, more, open, onToggle }: { rest: number; more: boolean; ope
 
 /** Never read and not going to be for now: without a word, the block would look like there is nothing. */
 const missed = (read: Snapshot<unknown>): boolean => !read.data && (read.freshness === "failed" || read.freshness === "saved");
-const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-foreground">{what}</p>;
+const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-text-secondary">{what}</p>;
 /** What is shown was read before, and reading it again failed. */
 const stale = (read: Snapshot<unknown>): boolean => !!read.data && read.freshness === "failed";
 

@@ -194,7 +194,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     assert.match(await text(), /整理花名册 你的会话 · 在做/);
     await push(page, "resource:ownSessions", lists(mine({ activity: "blocked" })));
     await doing.getByText(/你让它停下了/).waitFor({ timeout: 5_000 });
-    assert.doesNotMatch(await text(), /在做/);
+    assert.doesNotMatch(await text(), /(?<!正)在做/);
   });
 
   await t.test("what it changed is not taken back while they write; asked for before, it opens once they are done", async t => {

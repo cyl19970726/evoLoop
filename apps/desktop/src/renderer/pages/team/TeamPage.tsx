@@ -101,7 +101,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const all = (
     <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
       <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
-        <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
+        <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap `}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
       </div>
       <ul>
         {rows.map(row => {

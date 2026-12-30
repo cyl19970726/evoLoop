@@ -79,7 +79,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           <Story detail={detail} big />
           <OtherPictures />
           <h3 className="text-heading font-semibold">怎样算完成</h3>
-          <Acceptance detail={detail} pulls={pulls} name={name} onRecords={() => onTwo("records")} />
+          <Acceptance detail={detail} pulls={pulls} name={name} myTry={steps.some(step => step.name === "试" && step.tone === "yours" && step.state === "now")} onRecords={() => onTwo("records")} />
         </article>
       </div>
       <aside aria-label="这件任务" className="flex w-[276px] flex-none flex-col gap-6 overflow-y-auto border-l border-border px-[18px] py-6 @max-[860px]:w-auto @max-[860px]:overflow-visible @max-[860px]:border-l-0 @max-[860px]:border-t @max-[860px]:px-5">

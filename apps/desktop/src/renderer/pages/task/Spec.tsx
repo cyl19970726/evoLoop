@@ -37,12 +37,13 @@ const tints: Record<Mark, { row: string; label: string }> = {
   untried: { row: "bg-warning-soft", label: "text-warning" },
 };
 
-function Cell({ mark }: { mark: Mark | null }) {
+/** `myTry`: the try that is still to be made is the person's. */
+function Cell({ mark, myTry }: { mark: Mark | null; myTry: boolean }) {
   if (mark === "passed") return <Check size={16} aria-label="过" className="text-(--role-green)" />;
   if (mark === "failed") return <X size={16} aria-label="没过" className="text-destructive" />;
   // The ring with a dot, as 今天 draws it.
   if (mark === "unseen") return <span role="img" aria-label="没看成" className="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-warning"><i className="size-[7px] rounded-full bg-warning" /></span>;
-  return mark ? <span role="img" aria-label="还没试" className="size-2.5 rounded-full border-[1.5px] border-warning" /> : null;
+  return mark ? <span role="img" aria-label="还没试" className={`size-2.5 rounded-full border-[1.5px] ${myTry ? "border-warning" : "border-muted-foreground"}`} /> : null;
 }
 
 /** Read out on a cell that has something written: which time, how it went, and that pressing shows the words. */
@@ -55,7 +56,7 @@ interface Column { key: string; deliveryId: string; after: boolean; head: string
  * Each condition with what was found of it: the last three deliveries, in a narrow window the last one. Where the one that stands was merged and
  * somebody has looked at it since, its two sides of the merge only, and whichever earlier one is being read.
  */
-function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; results: Results; mergedAt: string | null; name: (id: string) => string; onRecords: () => void }) {
+function Table({ detail, results, mergedAt, name, myTry, onRecords }: { myTry: boolean; detail: Facts; results: Results; mergedAt: string | null; name: (id: string) => string; onRecords: () => void }) {
   // By the delivery, not the column: a new one handed in does not move what is being read, nor does a look after the merge.
   const [picked, setPicked] = useState<Record<number, { deliveryId: string; after: boolean }>>({});
   const items = itemsOf(detail), written = items.some(item => item.expect !== null);
@@ -133,8 +134,8 @@ function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; 
                 return <span key={column.key} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(column)}`}>
                   {words?.words ? <button type="button" aria-pressed={on} aria-label={`${column.said}，${asked[words.mark]}`}
                     onClick={() => setPicked(({ [number]: _was, ...others }) => on ? others : { ...others, [number]: { deliveryId: column.deliveryId, after: column.after } })}
-                    className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
-                    : anew && column.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-text-secondary">新改的</span> : <Cell mark={mark} />}
+                    className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} myTry={myTry} /></button>
+                    : anew && column.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-text-secondary">新改的</span> : <Cell mark={mark} myTry={myTry} />}
                 </span>;
               })}
               {spoken && <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[spoken.seen.mark].row}`}>
@@ -154,7 +155,7 @@ function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; 
   );
 }
 
-export function Acceptance({ detail, pulls, name, onRecords }: { detail: Facts; pulls: PullRequestsView | null | undefined; name: (id: string) => string; /** To the records, where the deliveries no longer in the table are. */ onRecords: () => void }) {
+export function Acceptance({ detail, pulls, name, myTry = false, onRecords }: { /** The try is the person's to make. */ myTry?: boolean; detail: Facts; pulls: PullRequestsView | null | undefined; name: (id: string) => string; /** To the records, where the deliveries no longer in the table are. */ onRecords: () => void }) {
   // Where an opinion is asked for there is nothing to pass; where nothing was handed in, nothing to tick.
   const results = detail.proposal?.acceptancePurpose === "opinion" ? null : resultsOf(detail, acceptanceConditions(detail.revision.acceptance));
   const items = detail.proposal?.acceptanceItems, seen = seenOf(detail), notPass = detail.proposal?.notPass;
@@ -162,7 +163,7 @@ export function Acceptance({ detail, pulls, name, onRecords }: { detail: Facts; 
   const handed = deliveryOf(detail), mergedAt = handed ? mergedAtOf(handed, detail.completion?.pullRequest ?? null, pulls?.items ?? []) : null;
   return (
     <div className="flex flex-col gap-3">
-      {results?.columns.length && itemsOf(detail).length ? <Table detail={detail} results={results} mergedAt={mergedAt} name={name} onRecords={onRecords} /> : items ? (
+      {results?.columns.length && itemsOf(detail).length ? <Table detail={detail} results={results} mergedAt={mergedAt} name={name} myTry={myTry} onRecords={onRecords} /> : items ? (
         <ol className="flex flex-col gap-2.5">
           {items.map((item, index) => (
             <li key={index} className={`flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 ${item.how && item.expect ? "border-border" : "border-line-strong"}`}>

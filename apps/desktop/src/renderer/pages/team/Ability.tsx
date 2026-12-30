@@ -27,7 +27,7 @@ export function skillRef(view: TeamSkillsView | null, name: string): SkillRef | 
 /** Of somebody in the column: `cell` null is one whose reading did not come, or has yet to. */
 export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
 const order: Mark[] = ["can", "missing", "cannot", "untried", "unsure", "off"];
-const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" }, unsure: { word: markWords.unsure, ink: "text-text-secondary" }, off: { word: markWords.off, ink: "text-text-secondary" } };
+const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-text-secondary" }, unsure: { word: markWords.unsure, ink: "text-text-secondary" }, off: { word: markWords.off, ink: "text-text-secondary" } };
 
 function Card({ icon: Icon, name, ink = "text-text-secondary", children }: { icon: LucideIcon; name: string; ink?: string; children: ReactNode }) {
   return (

@@ -42,13 +42,16 @@ import { useUndone } from "./Undone";
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
-  const list = useResource("ownSessions");
+  const list = useResource("ownSessions"), { id: spaceId } = useSpace();
   const session = list.data?.find(item => item.id === id) ?? justMade.get(id);
   if (session) return <Open key={session.id} session={session} {...props} />;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="会话" back={props.back} />
-      {list.data || list.error ? <p role="status" className="flex flex-1 items-center justify-center px-7 text-heading">这个会话读不到</p> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
+      {list.data || list.error ? <div className="flex flex-1 flex-col items-center justify-center gap-2 px-7">
+        <p role="status" className="text-heading">这个会话读不到</p>
+        {list.error && <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
+      </div> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
     </div>
   );
 }

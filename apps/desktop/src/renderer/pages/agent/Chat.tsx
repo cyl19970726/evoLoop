@@ -326,7 +326,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {/* Offline is told at the head. */}
-      {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label`}>没读到它有没有在问你</p>}
+      {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       {footer ?? (maySpeak
         // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
         // covered the card is not seen though its head still reads as in sight.

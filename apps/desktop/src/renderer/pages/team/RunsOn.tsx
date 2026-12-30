@@ -19,7 +19,7 @@ const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure
 
 function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIcon | null; words: string; beside?: string | false }) {
   return (
-    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border bg-card px-4 ${look === "wrong" ? "border-destructive" : "border-line-strong"}`}>
+    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border border-line-strong bg-card px-4`}>
       {Icon && <Icon size={15} strokeWidth={1.5} aria-hidden="true" className={`flex-none ${inks[look] || "text-text-secondary"}`} />}<b className={`min-w-0 flex-1 truncate font-semibold ${look === "unsure" ? "" : inks[look]}`}>{words}</b>
       {beside && <span className="flex-none whitespace-nowrap text-label tabular-nums text-text-secondary">{beside}</span>}
     </li>

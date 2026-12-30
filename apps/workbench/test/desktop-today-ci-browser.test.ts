@@ -1720,7 +1720,7 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   assert.deepEqual(await rows(doing), ["值日表改两处 你的会话 · 在做 19 分钟"]);
   assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 个会话/);
   assert.match(await numbers(only), /会话在做\s*1/);
-  assert.doesNotMatch(await numbers(only), /在做/);
+  assert.doesNotMatch(await numbers(only), /(?<!会话)在做/);
   await doing.getByRole("button", { name: /值日表改两处/ }).click();
   await only.getByRole("heading", { name: "值日表改两处" }).waitFor({ timeout: 5_000 });
 

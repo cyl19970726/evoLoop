@@ -47,7 +47,7 @@ export function ReachMap({ reach, leader, people, nodeOf, outsideOf, nameOf }: {
       </>}
     </div>
   );
-  const node = (key: string, x: number, y: number, across: number, inner: Node, strong = false) => <li key={key} style={{ left: x, top: y, width: across, height: tall }} className={`absolute flex items-center rounded-md border bg-raised px-3 ${strong ? "border-(--role-green)" : "border-line-strong"}`}><Inner {...inner} /></li>;
+  const node = (key: string, x: number, y: number, across: number, inner: Node, strong = false) => <li key={key} style={{ left: x, top: y, width: across, height: tall }} className={`absolute flex items-center rounded-md border bg-raised px-3 ${strong ? "border-text-secondary" : "border-line-strong"}`}><Inner {...inner} /></li>;
   return (
     <div ref={box} className="relative" style={{ height: map.high }}>
       <div aria-hidden="true" className={`absolute inset-0 ${frame}`} />

@@ -112,7 +112,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}
-        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-foreground">会话没读到</p>}
+        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-text-secondary">会话没读到</p>}
       </nav>
     </div>
   );
@@ -186,7 +186,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
           {team.data?.members.map(member => (
             <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-foreground">团队没读到</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-text-secondary">团队没读到</p>}
         </nav>
       </div>
 

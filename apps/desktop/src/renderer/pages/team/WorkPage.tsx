@@ -32,7 +32,7 @@ const minute = 60_000;
 const barMs = 180 * minute;
 
 function Step({ name, count, line, worst, used, at, dim, onPress }: { name: string; count: string | null; line: string; worst?: boolean; used?: boolean; at: boolean; dim: boolean; onPress: (() => void) | null }) {
-  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${used ? "border-(--role-green)" : worst ? "border-destructive" : at ? "border-foreground" : "border-line-strong"} ${
+  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${at && !used && !worst ? "border-foreground" : "border-line-strong"} ${
     at ? worst ? "bg-destructive/15" : "bg-selected" : "bg-background"} ${dim ? "opacity-55" : ""}`;
   const words = <>
     <span className="flex flex-wrap items-baseline justify-between gap-x-2"><b className="font-semibold">{name}</b>{count && <b className={`whitespace-nowrap font-semibold tabular-nums ${used ? "text-(--role-green)" : ink}`}>{count}</b>}</span>

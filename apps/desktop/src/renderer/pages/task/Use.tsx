@@ -26,7 +26,7 @@ export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecor
   earlier?: boolean }) {
   const good = record.result === "good", said = good ? "好用" : "不好用";
   return (
-    <div role="group" aria-label={said} className={`flex flex-col gap-1.5 rounded-lg border bg-card p-3.5 ${good ? "border-(--role-green)" : "border-destructive"}`}>
+    <div role="group" aria-label={said} className={`flex flex-col gap-1.5 rounded-lg border border-line-strong bg-card p-3.5`}>
       <span className="flex items-center gap-2 font-semibold">
         {good ? <Check size={16} aria-hidden="true" className="text-(--role-green)" /> : <X size={16} aria-hidden="true" className="text-destructive" />}
         {said}

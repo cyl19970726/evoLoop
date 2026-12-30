@@ -136,7 +136,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
         // After what already waits: the earlier words keep their order.
         goOn(spaceId, sessionId);
       } else if (reply.ok && reply.value.status === "unconfirmed") {
-        set(false, false, "还没确认它收到，正在核对。", reply.value.operationId);
+        set(false, false, unheard, reply.value.operationId);
         if (work) releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
       }
       else {
@@ -164,6 +164,8 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
     [state, blocked, reading, closed, service, pausedFor, returns, since, runStopped, why, plan, halfDone, releasing, trouble]);
 }
 
+/** Whether the go on arrived is not known yet: nothing failed. */
+export const unheard = "还没确认它收到，正在核对。";
 const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
 
 /** Inside 今天's card of a stopped agent. */
@@ -180,7 +182,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
         <p>{hold.plan}</p>
         <div data-release="" className="flex items-center gap-3">
           <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>接着做</button>
-          {hold.trouble && <p role="alert" className="text-label text-destructive">{hold.trouble}</p>}
+          {hold.trouble && <p role="alert" className={`text-label ${hold.trouble === unheard ? "text-text-secondary" : "text-destructive"}`}>{hold.trouble}</p>}
         </div>
       </>}
     </div>
