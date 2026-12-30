@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
@@ -19,7 +19,7 @@ import { useUntil } from "./useUntil";
 import { useCounting, useSide } from "./side";
 import { Divider } from "./Divider";
 import { sideLeast, sideRoom, sideShown, useOfWindow, useWidths } from "./widths";
-import { toldApart } from "./apart";
+import { shortened, toldApart } from "./apart";
 
 function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-secondary", title, fresh }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; /** What tells it from another row of the same name. */ told?: string | undefined; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
@@ -72,32 +72,72 @@ function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
   );
 }
 
-/** One's own sessions that are still going, and under them, shut until pressed, those put aside. */
-function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
+/** A row of the side and the line between two of them. */
+const rowPitch = 33;
+/** The height there is for the list of one's own sessions: what the team below leaves of the two together. */
+function useRoom(): [(element: HTMLElement | null) => void, (element: HTMLElement | null) => void, number | null] {
+  const [whole, holdWhole] = useState<HTMLElement | null>(null), [team, holdTeam] = useState<HTMLElement | null>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!whole || !team) return;
+    // Less the heading over the list.
+    const measure = () => setRoom(Math.max(0, whole.clientHeight - team.offsetHeight - 32));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(whole); observer.observe(team);
+    return () => observer.disconnect();
+  }, [whole, team]);
+  return [holdWhole, holdTeam, room];
+}
+
+/**
+ * One's own sessions that are still going, and under them, shut until pressed, those put aside. Only whole rows are shown in the room there is, the
+ * rest behind one row; what waits for the person, and the one that is open, is never among those.
+ */
+function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: number | null; at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), zone = useZone();
   const { keptOpen, seen } = useCounting(list.data, list.freshness === "current"), { change } = useSide();
   const showKept = (open: boolean) => change(now => ({ ...now, keptOpen: open }));
   const putAside = list.data?.filter(item => item.state === "kept") ?? [];
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
   // Only rows that are there can be taken for each other.
-  const told = toldApart(keptOpen ? [...going, ...putAside] : going);
+  const shownRows = keptOpen ? [...going, ...putAside] : going, told = toldApart(shownRows), short = shortened(shownRows);
+  // Those behind the row, as they were when it was opened: nothing changes places while they are on show.
+  const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
   // One that reads as stuck may only be waiting for the words of who stopped it.
   const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
+  const rows = going.map(item => {
+    const stopped = stoppedByYou(item.activity, reads.get(item.sessionId));
+    const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone),
+      !!seen && unreadReply(item.repliedAt, seen[item.id]));
+    const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
+    const here = samePlace(at, { kind: "session", id: item.id, from: at });
+    return { item, state, here, stays: here || state.side === waitingForYou.word };
+  });
+  const fit = room === null ? rows.length : Math.floor((room + 1) / rowPitch) - (putAside.length ? 1 : 0);
+  let spare = rows.length > fit ? fit - 1 - rows.filter(row => row.stays).length : rows.length;
+  const first: typeof rows = [], more: typeof rows = [];
+  for (const row of rows) ((opened ? !opened.has(row.item.id) : row.stays || spare-- > 0) ? first : more).push(row);
+  if (opened && !more.length) setOpened(null);
+  const draw = ({ item, state, here }: (typeof rows)[number]) => (
+    <Row key={item.id} here={here} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={item.title} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
+      mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />
+  );
   return (
-    <div className="flex max-h-[45%] flex-none flex-col">
+    <div className="flex min-h-0 flex-none flex-col">
       <div className="flex h-8 flex-none items-center justify-between px-2.5">
         <h2 className="text-label font-medium text-muted-foreground">我的会话</h2>
         <button type="button" aria-label="开一个会话" onClick={onNew} className="-mr-1.5 flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-selected-on-shell"><LineIcon name="plus" size={14} /></button>
       </div>
-      <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto">
-        {going.map(item => {
-          const stopped = stoppedByYou(item.activity, reads.get(item.sessionId));
-          const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone),
-            !!seen && unreadReply(item.repliedAt, seen[item.id]));
-          const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
-          return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} told={told.get(item.id)} side={state.side} sideClass={state.sideClass} fresh={"fresh" in state && state.fresh}
-            mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
-        })}
+      <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto" style={{ maxHeight: room ?? undefined }}>
+        {/* One list, so that a row keeps its place in the page, and the keyboard with it, wherever it stands. */}
+        {[...first.map(draw), ...more.length ? [(
+          <button key="more" type="button" aria-expanded={!!opened} onClick={() => setOpened(opened ? null : new Set(more.map(row => row.item.id)))}
+            className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
+            {opened ? <ChevronDown aria-hidden="true" size={12} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={12} className="-mx-[2px] flex-none" />}
+            <span className="min-w-0 flex-1 truncate">还有 {more.length} 个</span>
+          </button>
+        )] : [], ...opened ? more.map(draw) : []]}
         {putAside.length > 0 && (
           <button type="button" aria-expanded={keptOpen} onClick={() => showKept(!keptOpen)}
             className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
@@ -108,7 +148,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
         )}
         {keptOpen && putAside.map(item => (
           <div key={item.id} className="flex flex-none flex-col pl-3.5">
-            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} told={told.get(item.id)} side={shortDay(item.lastAt, zone)}
+            <Row here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={short.get(item.id) ?? item.title} told={told.get(item.id)} title={item.title} side={shortDay(item.lastAt, zone)}
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}
@@ -126,6 +166,7 @@ export const goes = ({ unsent, unreadable, with: names, others }: SignOut): stri
 
 export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onAdd: () => void }) {
   const space = useSpace(), link = useLink();
+  const [holdBoth, holdTeam, room] = useRoom();
   const [widths, setWidths, saveWidths] = useWidths(), column = useRef<HTMLElement>(null);
   const shown = useOfWindow(width => sideShown(widths.side, width));
   // Nothing of one's own sessions is drawn unless the service says this identity may have them.
@@ -179,15 +220,18 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
         ))}
       </nav>
 
-      <div className="mt-2 flex min-h-0 flex-1 flex-col">
-        {own && <OwnSessions at={at} waiting={waiting} offline={offline} onNew={newSession} onOpen={onOpenSession} />}
-        <h2 className="mt-2 flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
-        <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
-          {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
-          ))}
-          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-text-secondary">团队没读到</p>}
-        </nav>
+      {/* The team takes what it needs, at most half; the rest is for one's own sessions. */}
+      <div ref={holdBoth} className="mt-2 flex min-h-0 flex-1 flex-col">
+        {own && <OwnSessions room={room} at={at} waiting={waiting} offline={offline} onNew={newSession} onOpen={onOpenSession} />}
+        <div ref={holdTeam} className={`flex min-h-0 flex-col pt-2 ${own ? "max-h-[50%] flex-none" : "flex-1"}`}>
+          <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
+          <nav aria-label="团队" className="flex min-h-0 flex-col gap-px overflow-y-auto">
+            {team.data?.members.map(member => (
+              <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            ))}
+            {!team.data && team.error && <p role="status" className="px-2.5 text-label text-text-secondary">团队没读到</p>}
+          </nav>
+        </div>
       </div>
 
       <LinkLine link={link} headed={at.kind === "agent"} />

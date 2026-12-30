@@ -227,7 +227,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await showing("还没提交的");
     assert.equal(await note.count(), 0);
     await look();
-    await changes.getByText("src/LoginPage.tsx").waitFor({ timeout: 5_000 });
+    await changes.getByTitle("src/LoginPage.tsx", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal((await note.innerText()).trim(), "其中 2 个还没提交");
     assert.doesNotMatch(await note.getAttribute("class"), /text-text-secondary|text-warning|muted/);
     // Looked at once: coming to the changes from anywhere else is as it was, and so is the number on their tab.
