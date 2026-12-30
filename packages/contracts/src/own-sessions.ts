@@ -18,6 +18,10 @@ const effort = z.string().trim().min(1).max(40);
 export const ownSessionMode = z.enum(["branch_new", "branch_existing", "look", "talk"]);
 export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
+/** Whether one in this state counts towards `OwnSessionOptions.maxOpen`: one put aside does not, until it is taken up again. */
+export const holdsSlot = (state: OwnSessionState): boolean => state !== "ended" && state !== "kept";
+/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to the team). */
+export const ownSessionsFull = "TOO_MANY_SESSIONS";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
 /** `effort`: how deep it thinks; null is the engine's own default. */
@@ -98,6 +102,8 @@ export interface OwnSessionOptions {
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
   models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
   terminal: boolean;
+  /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too. */
+  maxOpen?: number;
 }
 /** Most recent first. One with `checkedOutAt` cannot be chosen. */
 export interface OwnSessionBranch { name: string; lastAt: string; checkedOutAt: string | null }
