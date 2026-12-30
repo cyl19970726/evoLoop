@@ -52,7 +52,7 @@ export interface RuleReading { of(projectId: string): Promise<WorkRule[]>; read(
  * take its place. While the configuration that names them is wrong, it is not known which pages those are, and the asker is told that.
  */
 export function taskMethodSource(root: string, documents?: RuleReading) {
-  const known = new Map<string, TaskMethodReference | null>();
+  const known = new Map<string, TaskMethodReference | null>(), written = new Map<string, string>();
   const now = async (projectId: string, rule: WorkRule, reader?: Reader): Promise<{ rule: RuleView; page: TaskMethodReference | null }> => {
     const found = await documents!.read(projectId, rule, reader);
     if (found.state !== "in_force") return { rule: { ...rule, ...found }, page: null };
@@ -82,6 +82,21 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
     known.set(key, reference);
     return reference;
   };
+  const git = async (...args: string[]) => (await run("git", ["-C", root, ...args], { maxBuffer: 64 * 1024 })).stdout.trim();
+  const writtenAt = async ({ path, commit }: { path: string; commit: string }): Promise<string | null> => {
+    const key = `${commit}:${path}`;
+    if (written.has(key)) return written.get(key)!;
+    const at = await git("log", "-1", "--format=%cI", commit, "--", path).catch(() => "");
+    const found = Number.isNaN(Date.parse(at)) ? null : new Date(at).toISOString();
+    if (found) written.set(key, found);
+    return found;
+  };
+  /** Null: the project keeps it as a document, and it cannot be read there. */
+  const kept = async (projectId: string) => new Map((await rules(projectId)).filter(({ rule }) => rule.state !== "not_agreed" && rule.state !== "taken_down").map(({ rule, page }) => [rule.name, page]));
+  const ofCodeBut = async (others: ReadonlyMap<string, unknown>) => {
+    const names = (await git("ls-tree", "-d", "--name-only", `${await currentSkillCommit(root)}:.agents/skills`)).split("\n");
+    return (await Promise.all(names.filter(name => safeName.test(name) && !others.has(name)).map(ofCode))).filter(value => value !== null);
+  };
   /** Exactly what was given out before. */
   const given = async (projectId: string, { name, contentHash, commit, document }: GivenPage): Promise<TaskMethodReference | null> => {
     const path = `.agents/skills/${name}/SKILL.md`;
@@ -99,11 +114,19 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
     /** Every rule the project keeps as a document, and what stands there now; without one, nothing. */
     rules: async (projectId: string): Promise<RuleView[]> => (await rules(projectId)).map(found => found.rule),
     async list(projectId: string): Promise<TaskMethodReference[]> {
-      const kept = new Map((await rules(projectId)).filter(({ rule }) => rule.state !== "not_agreed" && rule.state !== "taken_down").map(({ rule, page }) => [rule.name, page]));
-      const commit = await currentSkillCommit(root);
-      const { stdout } = await run("git", ["-C", root, "ls-tree", "-d", "--name-only", `${commit}:.agents/skills`], { maxBuffer: 64 * 1024 });
-      const found = await Promise.all(stdout.split("\n").filter(name => safeName.test(name) && !kept.has(name)).map(ofCode));
-      return [...found, ...kept.values()].filter((value): value is TaskMethodReference => value !== null);
+      const documents = await kept(projectId);
+      return [...await ofCodeBut(documents), ...documents.values()].filter(value => value !== null);
+    },
+    /**
+     * The same pages with when what each says was changed last: agreed to, or for one of the code, written there. Null: the source does not know so far back.
+     * `unread`: the code cannot be read now, which does not take the documents along.
+     */
+    async listChanged(projectId: string): Promise<{ items: Array<TaskMethodReference & { changedAt: string | null }>; unread?: true }> {
+      const documents = await kept(projectId), code = await ofCodeBut(documents).catch(() => null);
+      // A source without its history says of every file that it was written with the oldest commit it has.
+      const history = !!code?.length && await git("rev-parse", "--is-shallow-repository").then(shallow => shallow === "false", () => false);
+      return { items: await Promise.all([...code ?? [], ...documents.values()].filter(value => value !== null).map(async page => ({ ...page, changedAt: page.document ? page.document.agreedAt : history ? await writtenAt(page) : null }))),
+        ...(code ? {} : { unread: true as const }) };
     },
     /** `was`: what the Run was given, where that is known; it is read again as it was, or not at all. */
     async forHandoff(name: string | null | undefined, projectId: string, was?: GivenPage | null): Promise<TaskMethodForHandoff | null> {

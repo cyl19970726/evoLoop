@@ -17,6 +17,7 @@ import { ConfigurationSectionClosed } from "../../../apps/coordinator/src/config
 import { RuntimeRunner } from "../../../apps/coordinator/src/runtime/runner.ts";
 import { pageProblem, taskMethodSource } from "../../../apps/coordinator/src/task-methods/index.ts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
+import { kindsOfWorkFacts } from "../src/kinds-of-work.ts";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -299,6 +300,10 @@ test("work that was given out goes on by the version it was given, sent again wo
   // It came from no such Run: by what counts now, and it says so.
   const loose = await started("改另一个按钮"), other = await tried(loose);
   assert.match(other, /方法「第二版」/); assert.ok(other.includes(newer)); assert.match(other, /不知道做的人读的是哪一版/);
+  // The list of the kinds of work goes by the same record: this one was done by the page of before, that one nobody knows.
+  const facts = await kindsOfWorkFacts(pool, projectId, 30), readBy = (of: string) => facts.tasks.find(task => task.taskId === of)!.pageHash, inForce = (await source.listChanged(projectId)).items.find(item => item.name === PAGE)!;
+  assert.deepEqual([readBy(taskId), readBy(loose), inForce.contentHash], [hash(page("第一版")), null, hash(page("第二版"))]);
+  assert.equal(facts.tasks.find(task => task.taskId === taskId)!.deliveries[0]!.sessionId, sessionId);
   // While it is not known which pages are kept as documents, whoever looks at their own work is told that, and not nothing.
   const known = rules; rules = async () => { throw new ConfigurationSectionClosed("workRules"); };
   const mine = async (of: string) => String((await relay.directForTask(checker, projectId, of) as { methodGuidance?: string } | null)?.methodGuidance);

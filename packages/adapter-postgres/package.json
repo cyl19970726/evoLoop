@@ -52,6 +52,7 @@
     "./task-origin": "./dist/task-origin.js",
     "./numbers": "./dist/numbers.js",
     "./squad-day": "./dist/squad-day.js",
+    "./kinds-of-work": "./dist/kinds-of-work.js",
     "./own-sessions": "./dist/own-sessions.js",
     "./own-session-questions": "./dist/own-session-questions.js"
   },

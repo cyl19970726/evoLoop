@@ -1,10 +1,9 @@
 // What one day was in each squad (组的一天), for the daily report: `evoloop work squads --day` (docs/architecture/contracts.md, 组).
-import type { ConditionReview } from "@evoloop/contracts";
 import type { SquadDay, SquadDayEntry, SquadDayTask } from "@evoloop/contracts/squad-day";
 import { squadPeople } from "@evoloop/contracts/team-spec";
 import type { Reader } from "@evoloop/contracts/ports";
 import { dailyRuleInstant, scheduleZoneFormat } from "@evoloop/contracts/scheduling";
-import { sendsBack } from "@evoloop/core/live-use";
+import { answerSays } from "@evoloop/core/live-use";
 import { membersAt, squadOfPlace, standsStillKinds, type TaskPlace } from "@evoloop/core/squads";
 import type { squadDayFacts, SquadDayFacts } from "@evoloop/adapter-postgres/squad-day";
 
@@ -31,10 +30,9 @@ const next = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 
 function judge(answers: SquadDayFacts["answers"]): { failed: number; used: boolean } {
   let failed = 0, used = false;
   for (const said of answers) {
-    const back = "use" in said ? said.use === "bad" : sendsBack({ result: said.result, ...(said.reviewVerdict && { reviewVerdict: said.reviewVerdict }),
-      ...(said.conditionReview ? { conditionReview: said.conditionReview as ConditionReview } : {}) }, said.flowName);
-    if (back) { failed++; used = false; }
-    else if ("use" in said || said.result === "used" && said.reviewVerdict !== "pass") used = true;
+    const says = answerSays(said, "use" in said ? null : said.flowName);
+    if (says === "back") { failed++; used = false; }
+    else if (says === "used") used = true;
   }
   return { failed, used };
 }
