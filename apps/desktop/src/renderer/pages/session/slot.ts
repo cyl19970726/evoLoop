@@ -7,7 +7,8 @@ export interface SceneProps {
   sessionId: string;
   /** Null: a session of the team's, which is only looked at: its preview, changes and files. */
   own: OwnSession | null;
-  tab: SceneTab;
+  /** Null until a team agent's tab was chosen. Its first tab depends on the directory. */
+  tab: SceneTab | null;
   onTab(tab: SceneTab): void;
   wide: boolean;
   onWide(wide: boolean): void;

@@ -15,7 +15,7 @@
 | `GET /changes?range=turn` | 本轮改动。在跑时是“开轮到现在”；跑完后是“开轮到结束”，之后再改的不算它的。自己开的会话另带 `turnId`：说的是哪一轮（可能是引擎还没开跑、界面还看不到的一轮） |
 | `GET /changes?range=uncommitted` | 还没提交的全部改动 |
 | `GET /changes?range=branch` | 和默认分支分开以后的全部改动，含没提交的 |
-| `GET /tree?path=` | 目录的一层。被忽略的不列，每个文件标改过、新加或删掉。自己开的会话读最上面一层时另带 `root`（给引擎用的工作目录），客户端拿它认回话里的完整路径 |
+| `GET /tree?path=` | 目录的一层。被忽略的不列，每个文件标改过、新加或删掉。读最上面一层时另带 `root`（会话当前的工作目录），客户端拿它认回话里的完整路径 |
 | `GET /processes` | 最近跑过的命令、它开着的端口、最近一次检查 |
 | `POST /undo` | 撤销最近一轮：`operationId`、`turnId`、`expectedTree`，可带 `include`（分不清的也退）和 `exclude`（默认会退的留下） |
 | `POST /undo/:undoId/restore` | 把刚撤销的拿回来：`operationId`、`expectedTree` |

@@ -5,8 +5,9 @@ import type { CheckIn } from "./checks.js";
 export interface CheckKey { name: string; dir: string; whole: boolean }
 /** A check that did not pass, or of which it is not known, and what of it has to pass before it is settled. */
 export interface OpenCheck { command: string; passed: false | null; ran: CheckKey[] }
-/** A line that ended. `ran`: its checks that came out as `passed` says. `others`: those of which its exit code tells nothing. */
-export interface CheckRun { command: string; passed: boolean | null; ran: CheckKey[]; others: CheckKey[] }
+/** A line that ended. `passed`: how the whole line came out — false when any check in it failed, null when any is not known, true when all passed. `ran`:
+ * its checks that the exit code spoke for. `others`: those it said nothing of; `passed` on one is what else is known of it (a tally in the output settles one). */
+export interface CheckRun { command: string; passed: boolean | null; ran: (CheckKey & { passed?: boolean | null })[]; others: (CheckKey & { passed?: boolean | null })[] }
 
 /** More than anybody runs on one and the same code; the oldest go first. */
 const MOST = 100;
@@ -31,8 +32,12 @@ const without = (open: OpenCheck[], gone: CheckKey[], from: (check: OpenCheck) =
 export function withCheck(before: OpenCheck[], run: CheckRun): { command: string; passed: boolean | null; open: OpenCheck[] } {
   let open = before;
   const add = (command: string, passed: false | null, ran: CheckKey[]) => { open = [...without(open, ran, check => passed === false || check.passed === null), { command, passed, ran }]; };
-  for (const other of run.others) add(other.name, null, [other]);
-  if (run.passed === true) open = without(open, run.ran); else if (run.ran.length) add(run.command, run.passed, run.ran);
+  // Of those the exit code said nothing of, one settled otherwise (a tally in its output) clears the open one of the same name; the rest stay open under theirs.
+  for (const other of run.others) if (other.passed === true) open = without(open, [other]); else add(other.name, other.passed === false ? false : null, [other]);
+  // What the code spoke for: those known to have passed clear the open ones; of the rest which failed is not told apart, and they are named together.
+  const kept = run.ran.filter(one => one.passed !== true);
+  open = without(open, run.ran.filter(one => one.passed === true));
+  if (kept.length) add(run.command, run.passed === false || kept.some(one => one.passed === false) ? false : null, kept);
   open = open.slice(-MOST);
   const said = open.findLast(check => check.passed === false) ?? open.at(-1);
   return { command: said?.command ?? run.command, passed: said ? said.passed : true, open };
