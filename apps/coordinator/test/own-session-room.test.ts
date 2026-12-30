@@ -52,6 +52,8 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   await end(second, "plain");
   for (const [n, [path, body]] of ways.entries()) {
     await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1 || n === 3) await over(first);
+    // What became of the pull request is written a moment later.
+    if (n === 3) await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem);
     full(await mine("/own-sessions", making("没位置")), /最多同时开 2 个/);
     await ok(path, body);
     await end(first, "keep");
@@ -63,7 +65,7 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   // One place, and two that want it at once.
   const beside = await make("并排的"); await end(beside, "keep");
   const both = await Promise.all([first, beside].map(id => mine(`/own-sessions/${id}/resume`, { operationId: randomUUID() })));
-  assert.deepEqual(both.map(reply => reply.status).sort(), [200, 409], JSON.stringify(both));
+  assert.deepEqual(both.map(reply => reply.status).sort(), [200, 409], JSON.stringify(both)); full(both.find(reply => reply.status === 409)!, /接着做它/);
   for (const id of [first, beside]) if (await state(id) === "open") await end(id, "keep");
   // One that is put aside can always be ended.
   const fourth = await make("第四个"); await end(first, "plain"); await end(fourth, "plain");
