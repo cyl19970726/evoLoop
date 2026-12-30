@@ -4,13 +4,15 @@ import type { TeamMember } from "../../shared/team";
 import { readTime, type Zone } from "../../shared/day";
 import { circling } from "../../shared/troubles";
 
+/** Nothing is known for sure, or somebody else is waited on: a hollow grey dot, neither the person's to act on nor stopped. */
+export const hollowDot = "border-[1.5px] border-muted-foreground";
 /** A Session's state in the words and colours of the canvas. */
 export const sessionStates: Record<ProjectSessionState, { word: string; dot: string }> = {
   working: { word: "在做", dot: "bg-running" },
   idle: { word: "空闲", dot: "bg-idle" },
   starting: { word: "启动中", dot: "bg-idle" },
   blocked: { word: "停住了", dot: "bg-destructive" },
-  unknown: { word: "待核对", dot: "bg-warning" },
+  unknown: { word: "待核对", dot: hollowDot },
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
@@ -20,7 +22,7 @@ export const comingOn = { word: "正在接上", dot: "bg-idle" };
 export const triesAt = (at: string | undefined, zone: Zone, now: Date = new Date()): string | undefined =>
   at && zone && Date.parse(at) > now.getTime() ? `${readTime(at, zone, now)} 再试` : undefined;
 /** It is working, and compacts in circles. */
-export const maybeStuck = { word: "可能卡住", dot: "bg-warning" };
+export const maybeStuck = { word: "可能卡住", dot: hollowDot };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
 export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string, replied = false): { dot: string; side: string; sideClass?: string; fresh?: true } {
   if (asks || session.work?.step === "asks_owner") return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
@@ -28,7 +30,7 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
   if (session.state === "kept") return { dot: "bg-idle", side: "先留着" };
   if (session.state === "ending") return { dot: "bg-idle", side: "正在结束" };
-  if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word, sideClass: "text-warning" };
+  if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word };
   const now = stateNow(session.activity, offline);
   if (session.activity !== "idle" && session.activity !== "closed") return { dot: now.dot, side: now.word };
   // Its own Turn is over, and a helper it opened goes on: it is not done, whatever it has replied.

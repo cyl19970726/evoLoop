@@ -215,7 +215,7 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     await page.keyboard.press("Meta+n");
     await page.getByRole("button", { name: "怎么开：另开一份代码改" }).click();
     await page.getByRole("menuitem", { name: /接着已有的分支改/ }).click();
-    await page.getByRole("menuitem", { name: "重读" }).click();
+    await page.getByRole("menuitem", { name: "重试" }).click();
     await page.getByRole("menuitem", { name: /fix\/a/ }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("own.branches")).length, 2);
     await page.getByRole("textbox", { name: "找分支" }).focus();
@@ -403,7 +403,7 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
       };
     });
     await enter(page, "核对口径");
-    const box = page.getByRole("dialog"), again = box.getByRole("button", { name: "重读" });
+    const box = page.getByRole("dialog"), again = box.getByRole("button", { name: "重试" });
     await page.getByRole("button", { name: "结束会话" }).click();
     await box.getByRole("alert").filter({ hasText: "服务没有回话。" }).waitFor({ timeout: 5_000 });
     assert.equal(await box.getByRole("button", { name: /结束会话|丢掉|PR/ }).count(), 0, "nothing is taken away unseen");

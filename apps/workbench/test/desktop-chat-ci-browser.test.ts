@@ -18,9 +18,9 @@ const yellowSignOnly = (page: any, line: string, said: string) => page.waitForFu
   const frame = [...document.querySelectorAll("div")].find(item => item.textContent === said && getComputedStyle(item).borderTopStyle === "dashed");
   if (!status?.querySelector("svg") || !frame) return false;
   const probe = document.body.appendChild(document.createElement("i"));
-  const [amber, grey, rule] = ["--warning", "--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
+  const [grey, rule] = ["--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
   probe.remove();
-  return getComputedStyle(status.querySelector("svg")!).color === amber && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
+  return getComputedStyle(status.querySelector("svg")!).color === grey && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
 }, [line, said], { timeout: 3_000 });
 
 test("the desktop pages: a stopped agent is released, and go on is said once", { skip, timeout: 120_000 }, async t => {

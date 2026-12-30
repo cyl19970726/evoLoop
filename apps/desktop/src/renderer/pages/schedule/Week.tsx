@@ -4,7 +4,7 @@ import { datedWords, type Dated, type Week as Dates } from "../../../shared/sche
 const weekday = (day: string): string => new Date(`${day}T12:00:00Z`).toLocaleDateString("zh-CN", { timeZone: "UTC", weekday: "short" });
 
 /** One colour for what is to happen: a run, work, a try, an end. */
-const edge: Record<Dated["kind"], string> = { task: "border-running", start: "border-running", due: "border-warning", stage: "border-warning", use: "border-done" };
+const edge: Record<Dated["kind"], string> = { task: "border-running", start: "border-running", due: "border-muted-foreground", stage: "border-muted-foreground", use: "border-done" };
 
 function Day({ day, today, items, across, onOpenTask }: { day: string; today: boolean; items: Dates["days"][number]["items"]; across: boolean; onOpenTask: (id: string) => void }) {
   return (

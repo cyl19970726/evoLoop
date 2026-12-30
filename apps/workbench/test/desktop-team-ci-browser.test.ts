@@ -214,7 +214,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "备份情况还没接进来", false], ["unknown", "备份好没好读不出来", false]] as const) {
       await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
       assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--border-strong"));
-      if (state === "unknown") for (const n of [0, 1]) assert.deepEqual([await ink(card(n).locator("b")), await ink(card(n).locator("svg"))], [await token(page, "--text"), await token(page, "--warning")], "only the sign is coloured");
+      if (state === "unknown") for (const n of [0, 1]) assert.deepEqual([await ink(card(n).locator("b")), await ink(card(n).locator("svg"))], [await token(page, "--text"), await token(page, "--text-secondary")], "what is not read is nothing for the person to do: no colour");
     }
     // Not read again: the last that was read, and since when it says nothing new.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30") }, { freshness: "failed", readAt: at("13:10"), error: { code: "UNREACHABLE", message: "连不上" } });

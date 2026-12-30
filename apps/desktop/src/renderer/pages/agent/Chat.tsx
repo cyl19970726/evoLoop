@@ -311,7 +311,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
                 {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
-                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重读</button></p>}
+                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
@@ -348,7 +348,7 @@ function answeredInputs(inputs: readonly NativeInputView[]): Receipt[] {
 
 function Trouble({ chat }: { chat: Snapshot<ChatView> }) {
   const words = chat.freshness === "failed" ? chat.error?.message : null;
-  return words ? <p role="alert" className={`${column} py-2 text-label text-warning`}>{words}</p> : null;
+  return words ? <p role="alert" className={`${column} py-2 text-label text-text-secondary`}>{words}</p> : null;
 }
 
 function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
@@ -400,13 +400,13 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
       <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
       {carriedBy(message)}
-      <p role="status" title={hover} className={`px-3 pb-2 text-label ${state === "waiting" ? "text-text-secondary" : "text-warning"}`}>{status}{hover && <span className="sr-only">：{hover}</span>}</p>
+      <p role="status" title={hover} className={`px-3 pb-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>{status}{hover && <span className="sr-only">：{hover}</span>}</p>
     </section>
   );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
       below={<>{carriedBy(message, "end")}
-      {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
+      {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>
         {inQueue && <WayIcon way="queue" size={14} className="text-text-secondary" />}
         <span title={hover}>{status}{hover && <span className="sr-only">：{hover}</span>}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {

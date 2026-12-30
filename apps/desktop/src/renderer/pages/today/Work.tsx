@@ -96,7 +96,7 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className={opened}>
             {/* The whole line opens the Task; a name on it opens who goes by it. */}
             <button type="button" data-doing={task.id} onClick={event => onOpenTask(task.id, event.detail === 0)} className="min-w-0 flex-[2] truncate text-left font-semibold after:absolute after:inset-0">{task.title}</button>
-            <span title={coming ? triesAt(member?.retryAt, zone, new Date(now)) : undefined} className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
+            <span title={coming ? triesAt(member?.retryAt, zone, new Date(now)) : undefined} className={`flex min-w-[120px] flex-1 items-center gap-2 text-label text-text-secondary`}>
               {dot && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} />}
               {waits ? <span className="min-w-0 flex-1 truncate">
                 {waits.before}{waits.name && (whom ? <button type="button" onClick={() => onOpenAgent(whom.id)} className={`${press} max-w-full font-semibold`}>{waits.name}</button> : waits.name)}{waits.after}
@@ -120,7 +120,7 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
         <li key={session.id} className="border-t border-border first:border-t-0">
           <button type="button" onClick={() => onOpenSession(session.id)} className={line}>
             <span className="min-w-0 flex-[2] truncate font-semibold">{session.title}</span>
-            <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${session.stuck ? "text-warning" : "text-text-secondary"}`}>
+            <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label text-text-secondary`}>
               <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${session.dot}`} />
               <span className="min-w-0 flex-1 truncate">{yourSession} · {session.word}</span>
             </span>

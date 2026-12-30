@@ -147,7 +147,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
-  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
+  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" again={[{ name: "openWork" }, { name: "team" }]} /></>;
 
   const lists = { partial: missing, whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;

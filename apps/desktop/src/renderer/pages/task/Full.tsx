@@ -136,7 +136,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
       <div className="flex flex-col">
         {(before.length > 0 || unread > 0) && <><Side tasks={before} note={unread > 0 ? `${unread} 件没读到` : null} onOpenTask={onOpenTask} />{link}</>}
         <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
-        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
+        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
       </div>
       {age}
     </Part>

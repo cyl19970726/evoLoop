@@ -83,7 +83,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   // Back from one of them, the keyboard is at its name again.
   const opened = here?.name ?? null, drawn = !!members && !!file;
   useEffect(() => { if (!drawn) return; if (!opened && left.current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-squad="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true }); left.current = opened; }, [opened, drawn]);
-  if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" /></>;
+  if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" again={[{ name: "team" }, { name: "teamFile" }]} /></>;
 
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), /* Also by a Session one had before, which a Task goes on naming. */ at = squadsAt(ever, file), waiting = sessionsWaitingForYou(decisions);
   // Counted only when the day was read to its end: a part of it would look like all. Of one squad what came to the person counts as well, and what of that is in no count is said; of all of them it is told on 今天.
@@ -109,7 +109,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     if (load?.waiting) parts.push(["waiting", `${counted(load.waiting, work!.more)}等着接`]);
     if (load?.held) parts.push(["held", `${load.going || load.waiting ? "另有 " : ""}${counted(load.held, work!.more)}在手上`]);
     for (const why of new Set(still.map(stop => stopWords(stop.cause)))) parts.push([why, <span className="text-destructive">{names(still.filter(stop => stopWords(stop.cause) === why).map(stop => stop.member))}{why}</span>]);
-    if (stuck.length) parts.push(["stuck", <span className="text-warning">{names(stuck)}可能卡住</span>]);
+    if (stuck.length) parts.push(["stuck", <span className="text-text-secondary">{names(stuck)}可能卡住</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
     const coming = all.filter(member => nowOf(member).coming && !asking.includes(member) && !still.some(stop => stop.member.id === member.id));
     if (coming.length) parts.push(["coming", `${names(coming)}${comingOn.word}`]);
@@ -133,8 +133,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   };
 
   const seats = seatsOf(members, file), faceOf = (name: string, seat = seats.get(name)) => {
-    const stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
-    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span title={stopWords(stop.cause)} className="text-destructive">{stopWords(stop.cause)}</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
+    const stop = seat && stops.find(each => each.member.id === seat.id), { asks, word } = seat ? nowOf(seat) : { asks: false, word: null };
+    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span title={stopWords(stop.cause)} className="text-destructive">{stopWords(stop.cause)}</span> : asks ? <span className="text-warning">在等你</span> : word };
   };
   const spoke = here && heard?.rows.find(each => each.id === `squad:${here.name}`) || null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;

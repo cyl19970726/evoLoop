@@ -69,7 +69,7 @@ export function TaskPage({ taskId, back, onOpenAgent, onOpenTask, spread: full, 
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
       {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={onSpread} />
-        : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
+        : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" again={[{ name: "task", id: taskId }]} /></>}
     </div>
   );
 }
@@ -274,7 +274,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     still.take(); toTop.current = true; setTurned(count => count + 1); readAnew(`${spaceId}:${taskId}`);
     if (holding && still.redelivered) { setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false); }
   };
-  const changed = voided ? { words: "要看的换了，点的没交", dot: "bg-warning" } : replaced && lead === "review" ? { words: "换成新一版了", dot: "bg-running" } : null;
+  const changed = voided ? { words: "要看的换了，点的没交", dot: "bg-destructive" } : replaced && lead === "review" ? { words: "换成新一版了", dot: "bg-running" } : null;
   const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],

@@ -15,7 +15,7 @@ import { Plans, usePlans } from "./Plans";
 
 /** `wrong`: it needs seeing to. `unsure`: not known whether it does; only the sign of it is coloured, its words are read as any other. */
 type Look = "good" | "wrong" | "unsure" | "none";
-const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure: "text-warning", none: "text-text-secondary" };
+const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure: "text-text-secondary", none: "text-text-secondary" };
 
 function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIcon | null; words: string; beside?: string | false }) {
   return (

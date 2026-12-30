@@ -10,6 +10,7 @@ import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
 import { leftToLead, nobodyTries, undoneWords, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
 import { placeOf } from "../goals/look";
+import { hollowDot } from "../../shell/state";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -180,7 +181,7 @@ export function queuedWords(entry: Pick<SessionLineEntry, "state" | "suspendReas
   if (entry.state !== "suspended") return { words: "排队中", dot: "bg-running", waits: true };
   if (!/^CAPABILITY_(LACKING|UNTRIED):/.test(entry.suspendReason ?? "")) return { words: "停住了", dot: "bg-destructive", more: "开工停住了，要统筹处理", waits: false };
   const said = entry.suspendReason!.split("。")[0]!, lacking = Object.values(capabilityName).filter(name => said.includes(name));
-  return { words: "缺能力", dot: "bg-warning", more: `在等：${lacking.join("、") || "能力"}`, waits: true };
+  return { words: "缺能力", dot: hollowDot, more: `在等：${lacking.join("、") || "能力"}`, waits: true };
 }
 
 /**

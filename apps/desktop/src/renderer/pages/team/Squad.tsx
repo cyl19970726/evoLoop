@@ -18,7 +18,7 @@ const Title = ({ children, more }: { children: ReactNode; more?: ReactNode }) =>
 
 function When({ at, who }: { at: string | null; who: string }) {
   if (!at) return <span role="img" aria-label={`不告诉${who}`} className="block h-px w-3.5 bg-line-strong" />;
-  return <span className={`inline-block whitespace-nowrap rounded-[5px] border px-2.5 py-0.5 text-label ${at === "马上" ? "border-(--running)" : "border-warning text-warning"}`}>{at}</span>;
+  return <span className={`inline-block whitespace-nowrap rounded-[5px] border border-line-strong px-2.5 py-0.5 text-label ${at === "马上" ? "" : "text-text-secondary"}`}>{at}</span>;
 }
 
 function Bar({ name, count, most, look }: { name: string; count: number; most: number; look: string }) {

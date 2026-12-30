@@ -128,12 +128,12 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
       {taken && <Reading what={readingBack} />}
       {handed}
       {form && (
-        <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
+        <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 border-line-strong`}>
           <h2 className="text-body font-semibold [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
           {no && <p className="font-semibold">哪里不对？</p>}
           <textarea ref={box} aria-label={no ? "哪里不对" : "用的时候看到了什么"} aria-invalid={!!missing} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding}
             onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={missing?.inBox ? missing.missing : no ? "" : "看到了什么"}
-            className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+            className="select-text rounded-md border border-line-strong aria-invalid:border-destructive bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           {missing && !missing.inBox && <p role="alert" className="text-label">{missing.missing}</p>}
           <span className="flex gap-2">
             <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("good")} className={`${action} ${dimmed} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button></Why>

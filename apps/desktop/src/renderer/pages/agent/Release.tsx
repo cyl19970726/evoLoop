@@ -171,7 +171,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
   if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
   // The card says why above this; there is nothing here to press.
   if (hold.state === "resuming" || hold.state === "words" || hold.state === "provider" || hold.state === "unreleasable" || hold.state === "unread") return null;
-  if (hold.state === "outdated") return <p className="text-warning">{outdated}。</p>;
+  if (hold.state === "outdated") return <p className="text-text-secondary">{outdated}。</p>;
   if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能接着做。</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -180,7 +180,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
         <p>{hold.plan}</p>
         <div data-release="" className="flex items-center gap-3">
           <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>接着做</button>
-          {hold.trouble && <p role="alert" className="text-label text-warning">{hold.trouble}</p>}
+          {hold.trouble && <p role="alert" className="text-label text-destructive">{hold.trouble}</p>}
         </div>
       </>}
     </div>

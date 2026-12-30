@@ -128,7 +128,7 @@ function Page({ first, onOpenTask, onOpenAgent }: { first: Where } & Ways) {
         </div>}
         {until ? <AsOf words={zone ? `截至 ${readTime(until, zone)}` : "没读到最新的"} /> : <Age read={read} />}
       </PageHead>
-      {!map ? <NothingYet read={read} thing="任务" /> : (
+      {!map ? <NothingYet read={read} thing="任务" again={[{ name: "goalMap" }]} /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
           {view === "list" ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={openPage} />
             : view === "road" ? <RoadView map={map} kept={where.road} onRest={road => write({ road })} mover={mover} lit={lit} onGoal={toGoal} onStation={toStation} onOpenAgent={onOpenAgent} />
@@ -273,7 +273,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
       {hover && <span className="pointer-events-none absolute z-10 max-w-[300px] -translate-x-1/2 -translate-y-full truncate rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-label shadow-md" style={{ left: hover.x, top: hover.y - 6 }}>{hover.task.title}</span>}
       {task && <Pop key={task.id} focus={byKeys.current} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
       {goal === undefined && all && (wide || open) && <StuckList items={items} lit={lit} onLight={light} onTask={id => { const found = map.tasks.find(item => item.id === id); if (found) onTask(found); }} onGoal={toGoal} />}
-      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
+      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${items.some(item => item.place === "waiting_you") ? "bg-warning" : "bg-muted-foreground"}`} /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
     </div>
   );
 }

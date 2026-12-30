@@ -46,7 +46,7 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
   if (!words) return <span />;
   return (
     <button type="button" title={[words, coming && !stop && !asks && triesAt(member.retryAt, zone)].filter(Boolean).join("，")} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
-      className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
+      className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks ? "text-warning" : works && !stuck ? "" : "text-text-secondary"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
     </button>
   );
@@ -77,7 +77,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const used = usePlans(clock), vendorFor = useVendor(clock), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
-  if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
+  if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" again={[{ name: "team" }]} /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
   // With no connection it is known up to the last reading what goes on.

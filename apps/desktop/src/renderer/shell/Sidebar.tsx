@@ -41,7 +41,7 @@ function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: {
   const { asks, stuck, coming, word, dot } = memberNow(member, waiting, own, offline, returning), zone = useZone();
   useUntil(member.retryAt);
   const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
-  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
+  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 

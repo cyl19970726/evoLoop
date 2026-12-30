@@ -74,7 +74,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   const reads = [["team", teamRead] as const, ["settings", settingsRead] as const, ["skills", skillsRead] as const, ...each("trials", trials, roles), ...each("standing", standings, asked)]
     .sort(([, a], [, b]) => (a.readAt ? Date.parse(a.readAt) : Infinity) - (b.readAt ? Date.parse(b.readAt) : Infinity) || 0);
   const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{reads.map(([key, read]) => <Age key={key} read={read} />)}</span></PageHead>;
-  if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
+  if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" again={[{ name: "team" }]} /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => roleFacts(id, { trials: pending(id) ? null : trials.get(id)!, standing: standings.get(id)?.data ?? null, settings: settingsRead, skills: skillsRead }), now);
   const drawn = ([mark]: (typeof marks)[number]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)), seen = marks.filter(drawn);

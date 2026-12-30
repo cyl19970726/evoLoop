@@ -209,7 +209,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
   if (failed(step)) return { node: <X size={13} className="text-destructive" />, word: "失败" };
-  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-warning" />, word: "结果未确认" };
+  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-text-secondary" />, word: "结果未确认" };
   return { node: <Check size={13} className="text-(--role-green)" />, word: "完成" };
 }
 
@@ -287,7 +287,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
   if (!detail || detail.state === "loading") return <p role="status" className="text-label text-text-secondary">正在读</p>;
   if (detail.state === "failed") return (
     <p role="alert" className="flex items-center gap-2 text-label text-text-secondary">{detail.message}
-      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重读</button></p>
+      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重试</button></p>
   );
   const block = (title: string, body: string, tone = "text-foreground") => (
     <figure className="overflow-hidden rounded-lg border border-border bg-field">
@@ -440,7 +440,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const { undone } = receipt;
   if (undone) return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-      <Undo2 size={14} aria-hidden="true" className="flex-none text-warning" />
+      <Undo2 size={14} aria-hidden="true" className="flex-none text-text-secondary" />
       <span className="min-w-0 flex-1 truncate">已撤销 {undone.files} 个文件</span>
       {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored === 0 ? "恢复过，没放回来" : undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>

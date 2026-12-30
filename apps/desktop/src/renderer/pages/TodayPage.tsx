@@ -335,7 +335,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
               {standing.length || stuck.length
                 ? <>{standing.length
                     ? <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-destructive text-destructive"><span className="size-2.5 rounded-full bg-destructive" /></span>
-                    : <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-warning text-warning"><AlertTriangle size={18} /></span>}
+                    : <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-line-strong text-text-secondary"><AlertTriangle size={18} /></span>}
                   <p className="text-heading">{[standing.length && `${standing.length} 个停住了`, stuck.length && `${stuck.length} 个可能卡住`].filter(Boolean).join("，")}</p></>
                 : <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
                   <p className="text-heading">{unread ? "没有等你的决定和提问" : "没有等你的事"}</p></>}

@@ -172,10 +172,10 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   const line = foot ? "text-label" : "border-t border-border px-3 py-2 text-label";
   const notices = <>
     {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground">{sending}</span></p>}
-    {trouble && <p role="alert" className={`${line} text-warning`}>{trouble}</p>}
-    {unsaid && <p role="alert" className={`${line} text-warning`}>{unsaid}</p>}
+    {trouble && <p role="alert" className={`${line} text-destructive`}>{trouble}</p>}
+    {unsaid && <p role="alert" className={`${line} text-destructive`}>{unsaid}</p>}
     {!online && trouble !== unsent && <p role="status" className={`${line} text-text-secondary`}>离线，接上以后才能选</p>}
-    {online && old && <p role="status" className={`${line} text-warning`}>没读到最新的，先不能回答</p>}
+    {online && old && <p role="status" className={`${line} text-text-secondary`}>没读到最新的，先不能回答</p>}
   </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.

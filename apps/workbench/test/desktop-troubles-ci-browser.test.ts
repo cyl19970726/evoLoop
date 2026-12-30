@@ -11,7 +11,14 @@ const running = (n = 1) => chatOf([words("q", "登录页在手机上按钮超出
 const rested = () => chatOf([words("q", "登录页在手机上按钮超出屏幕了，修一下。"), step(1)], [turn()]);
 const row = (page: any) => page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ });
 const line = (page: any, trouble: { words: string }) => page.getByRole("main").getByText(trouble.words, { exact: true });
-const amber = (page: any, of: any) => of.evaluate((element: Element) => getComputedStyle(element).color === getComputedStyle(document.querySelector(".text-warning")!).color);
+/** Grey, not the yellow of what waits for the person. */
+const grey = (of: any) => of.evaluate((element: Element) => {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.color = "var(--text-secondary)";
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return getComputedStyle(element).color === colour;
+});
 
 test("the desktop pages: an agent that goes in circles says so at its head and in the side", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
@@ -21,7 +28,7 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
     const { page, sent } = await open(t, dist, { chat: running(), resources: { "resource:team": team([circles]) }, clock: at(5) });
     await line(page, circles).waitFor({ timeout: 5_000 });
     assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 可能卡住");
-    assert.equal(await amber(page, row(page).getByText("可能卡住")), true);
+    assert.equal(await grey(row(page).getByText("可能卡住")), true);
     assert.equal(await page.getByRole("main").getByRole("button", { name: "可能卡住" }).count(), 1, "in the head instead of what it is reading");
     assert.equal(await page.getByRole("meter", { name: "记忆占了 91%" }).getAttribute("aria-valuenow"), "91");
     const stop = page.getByRole("button", { name: "停下", exact: true });
@@ -149,7 +156,7 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     assert.equal(await page.getByText(unknown.words).count(), 0, "a model that is not known stops nothing");
     const doing = (title: string) => page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: title });
     await doing(titles[0]!).getByText("开发甲 · 可能卡住").waitFor({ timeout: 5_000 });
-    assert.equal(await amber(page, doing(titles[0]!).getByText("开发甲 · 可能卡住")), true);
+    assert.equal(await grey(doing(titles[0]!).getByText("开发甲 · 可能卡住")), true);
     assert.equal(await doing(titles[1]!).getByText("可能卡住").count(), 0, "what waits for somebody else is not stuck on it");
     assert.equal(await page.getByText("没有等你的事").count(), 0);
     await page.getByText("1 个停住了，1 个可能卡住").waitFor({ timeout: 5_000 });

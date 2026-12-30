@@ -134,7 +134,7 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
         <div ref={settles} className="flex flex-col gap-2">
           {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked || hold.holding} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
             placeholder={refusing ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); (refusing ? setReason : setResult)(event.target.value); }}
-            className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-warning focus-visible:shadow-[var(--focus-ring)]" />}
+            className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-destructive focus-visible:shadow-[var(--focus-ring)]" />}
           <span className="flex gap-2">
             {taking && !stale && !returning && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</Held>}
             {!taking && !stale && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => written("submit")}>交结果</Held>}

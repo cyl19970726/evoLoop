@@ -83,7 +83,7 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
           {unread !== undefined ? <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-7 pb-20 text-center">
             <p className="text-heading">没读到</p>
             <p className="select-text text-text-secondary [overflow-wrap:anywhere]">{unread}</p>
-          </div> : !doc || !current ? <NothingYet read={unsure ? shelfRead : read} thing="文档" />
+          </div> : !doc || !current ? <NothingYet read={unsure ? shelfRead : read} thing="文档" again={[{ name: "document", id }, { name: "docShelf" }]} />
             : current.format === "html" ? <Drawing key={current.id} documentId={id} revisionId={current.id} name={doc.title} when={[who, when].filter(Boolean).join("，")} />
               : <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={0} aria-label="正文" role="region">
                 <article ref={article} className="relative mx-auto flex max-w-[760px] flex-col gap-4 px-7 py-6">
@@ -92,11 +92,11 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
                     <span>{[who, when].filter(Boolean).join("，")}</span>
                     {mark}
                   </p>
-                  {unheard && <p role="status" className="text-warning">手册没读到。这里是最后写的一版。</p>}
+                  {unheard && <p role="status" className="text-text-secondary">手册没读到。这里是最后写的一版。</p>}
                   {body !== null && <div className="text-body leading-[1.75] [&_h1]:mt-2 [&_h1]:text-[18px] [&_h2]:mt-3 [&_h2]:text-[17px] [&_h3]:mt-2 [&_h3]:text-[15.5px]">
                     <DocumentImages documentId={id} revisionId={current.id} words={body}><Markdown source={withoutTitle(rule ? withoutSettings(body) : body, doc.title)} /></DocumentImages>
                   </div>}
-                  {words?.problem && <p role="alert" className="text-warning">{words.problem}</p>}
+                  {words?.problem && <p role="alert" className="text-text-secondary">{words.problem}</p>}
                   {words && !words.problem && !words.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}
                   {talks && <Selected region={article} revisionId={current.id} onSay={say} onTask={task} />}
                 </article>

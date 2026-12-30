@@ -18,7 +18,7 @@ export function Talk({ doc, revisionId, lead, marked, onDrop, onSent, onOpenAgen
       <div className="min-h-0 flex-auto overflow-y-auto px-5 pt-3">
         {marked && <div className="flex items-start gap-1.5 border-l-2 border-brand pl-3">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-            {marked.revisionId !== revisionId && <span className="rounded-sm border border-warning px-1.5 text-caption text-warning">上一版里的字</span>}
+            {marked.revisionId !== revisionId && <span className="rounded-sm border border-line-strong px-1.5 text-caption text-text-secondary">上一版里的字</span>}
             <blockquote aria-label="带上的这段" className="line-clamp-6 max-w-full select-text whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]">{marked.words}</blockquote>
           </div>
           <button type="button" aria-label="不带这段" title="不带这段" onClick={onDrop} className="flex size-6 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-selected hover:text-foreground"><X size={13} aria-hidden="true" /></button>

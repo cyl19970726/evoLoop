@@ -104,7 +104,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
       {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
   const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
-  if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" /></>;
+  if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" again={[{ name: "team" }, { name: "teamDay" }, { name: "teamFile" }, { name: "me" }]} /></>;
 
   const file = fileRead.data!, heard = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString(), mine }), { rows, all } = heard, leftOut = leftOutWords(heard);
   const nameOf = ({ id, squad }: HeardRow) => squad ?? members.find(member => member.id === id)?.name;

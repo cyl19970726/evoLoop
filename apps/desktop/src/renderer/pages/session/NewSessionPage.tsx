@@ -259,7 +259,7 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
         <p role="status" className="px-2.5 py-1 text-label text-text-secondary">
           {!read ? <Reading /> : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
         </p>
-        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>重读</DropdownMenuItem>}
+        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>重试</DropdownMenuItem>}
       </div>
     </>
   );

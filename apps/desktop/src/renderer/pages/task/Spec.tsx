@@ -124,8 +124,8 @@ function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; 
           const anew = !!found && found.cells.every(cell => cell === null);
           return (
             <div key={number} role="row" className={`${row} gap-y-2 border-t border-border py-3`}>
-              <div role="cell" className={`min-w-0 select-text ${item.how ? "" : "text-warning"}`}>{item.how ? <Markdown source={item.how} /> : "还没写怎么试"}</div>
-              {written && <div role="cell" className={`min-w-0 select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ? <Markdown source={item.expect} /> : "还没写应该看到什么"}</div>}
+              <div role="cell" className={`min-w-0 select-text ${item.how ? "" : "text-text-secondary"}`}>{item.how ? <Markdown source={item.how} /> : "还没写怎么试"}</div>
+              {written && <div role="cell" className={`min-w-0 select-text text-text-secondary`}>{item.expect ? <Markdown source={item.expect} /> : "还没写应该看到什么"}</div>}
               {shown.map(column => {
                 const at = column.results.rows[number], on = read?.key === column.key;
                 // A side of the merge with no record of it was not looked at: it borrows no mark from the other.
@@ -134,7 +134,7 @@ function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; 
                   {words?.words ? <button type="button" aria-pressed={on} aria-label={`${column.said}，${asked[words.mark]}`}
                     onClick={() => setPicked(({ [number]: _was, ...others }) => on ? others : { ...others, [number]: { deliveryId: column.deliveryId, after: column.after } })}
                     className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
-                    : anew && column.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
+                    : anew && column.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-text-secondary">新改的</span> : <Cell mark={mark} />}
                 </span>;
               })}
               {spoken && <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[spoken.seen.mark].row}`}>
@@ -165,10 +165,10 @@ export function Acceptance({ detail, pulls, name, onRecords }: { detail: Facts; 
       {results?.columns.length && itemsOf(detail).length ? <Table detail={detail} results={results} mergedAt={mergedAt} name={name} onRecords={onRecords} /> : items ? (
         <ol className="flex flex-col gap-2.5">
           {items.map((item, index) => (
-            <li key={index} className={`flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 ${item.how && item.expect ? "border-border" : "border-warning"}`}>
+            <li key={index} className={`flex flex-col gap-2 rounded-lg border bg-card px-3.5 py-3 ${item.how && item.expect ? "border-border" : "border-line-strong"}`}>
               <div className="grid grid-cols-2 gap-3.5">
-                <span className={`select-text ${item.how ? "" : "text-warning"}`}>{item.how ?? "还没写怎么试"}</span>
-                <span className={`select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ?? "还没写应该看到什么"}</span>
+                <span className={`select-text ${item.how ? "" : "text-text-secondary"}`}>{item.how ?? "还没写怎么试"}</span>
+                <span className="select-text text-text-secondary">{item.expect ?? "还没写应该看到什么"}</span>
               </div>
               {seen[index] && <p className="select-text rounded-md bg-selected px-2.5 py-1.5"><span className="mr-2 text-label text-muted-foreground">{heading(seen[index].unseen)}</span>{seen[index].words}</p>}
             </li>
