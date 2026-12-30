@@ -10,6 +10,7 @@
  *   让我选  a question with options. The coordinator passes it on only with `runtime.nativeUserInput` on and the thread's role in
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
+ *   列计划  a list of three steps, told on as each is done, a second and a half apart, and an answer.
  *   听开关的  goes on until told otherwise, and says what it used as it begins and at each new word in <stand>/switch/turn: `用` and it goes
  *           on, `完` and it ends, `满` and it fails half way because the conversation no longer fits the model, `断` and this program ends without another word.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
@@ -155,6 +156,13 @@ async function special(thread, turnId, text, item) {
   } else if (text.includes("发张图")) {
     writeFileSync(join(thread.cwd, "before.png"), screen(true)); writeFileSync(join(thread.cwd, "after.png"), screen(false));
     say("改之前和改之后各一张：\n\n![修改前](before.png) ![修改后](after.png)");
+  } else if (text.includes("列计划")) {
+    const steps = ["看现在的样子", "改结算页", "补测试并跑通"];
+    for (let done = 0; done <= steps.length && !thread.active.stop; done += 1) {
+      send({ method: "turn/plan/updated", params: { threadId: thread.id, turnId, explanation: null, plan: steps.map((step, n) => ({ step, status: n < done ? "completed" : n === done ? "inProgress" : "pending" })) } });
+      if (done < steps.length) { await step(`npm test -- --part ${done}`, [], 1_400); await pause(1_400); }
+    }
+    if (!thread.active.stop) say("三步都做完了。");
   } else if (text.includes("听开关的")) {
     const { active } = thread, file = join(dirname(state), "switch", "turn"), word = () => existsSync(file) ? readFileSync(file, "utf8").trim() : "";
     const uses = () => spend(thread, turnId, 1000);
@@ -223,7 +231,7 @@ async function run(thread, turnId, input, clientId) {
 
 /** What a thread was told besides the user's words, as Codex takes it from the config: one line per thread/start and thread/resume. */
 const told = (method, threadId, config) => appendFileSync(join(state, "told.jsonl"), `${JSON.stringify({ method, threadId, cwd: threads.get(threadId)?.cwd ?? null,
-  developerInstructions: config?.developer_instructions ?? null })}\n`);
+  developerInstructions: config?.developer_instructions ?? null, listsSteps: config?.["tools.update_plan"]?.enabled === true })}\n`);
 const known = (threadId, missing) => { const thread = threads.get(threadId); if (!thread) throw { code: -32600, message: missing }; return thread; };
 
 /** Threads for one question, by id: in no list and in no book. */

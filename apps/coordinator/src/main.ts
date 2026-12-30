@@ -645,7 +645,8 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
     // An own Session's rule (look only) is the Thread's developer instructions, given on every thread/start and thread/resume, so
     // every Turn of the Thread runs under it; it is never put into what the owner said.
     const own=ownSessionSnapshot.instructionsOf(spec.projectId,spec.sessionId);
-    const told=own?{developer_instructions:own}:undefined;
+    // The engine keeps its list of steps from the model unless this is asked for; one that does not know it leaves it out.
+    const told=own?{developer_instructions:own,"tools.update_plan":{enabled:true}}:undefined;
     return grant||skills||told?{...grant,...skills,...told}:undefined;
   },
   ...(browserRead ? {dynamicTools:(spec:import("@evoloop/contracts/runtime").RuntimeSessionSpec)=>
