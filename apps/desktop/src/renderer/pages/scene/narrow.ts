@@ -1,14 +1,6 @@
 /** Narrowed, the conversation and the right side are one row of tabs, one at a time, with the box under whichever is up (canvas board NarrowKept). */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-
-/** Under this the 248 of the column at the left leaves no room for 320 of conversation and 400 beside it. Read at once, not measured after the
- * page is drawn: a page that was narrow all along is not one that has just turned to a tab. */
-const query = "(width < 968px)";
-function subscribe(changed: () => void): () => void {
-  const media = matchMedia(query);
-  media.addEventListener("change", changed);
-  return () => media.removeEventListener("change", changed);
-}
+import { useEffect, useRef, useState } from "react";
+import { bothFit, useOfWindow, useWidths } from "../../shell/widths";
 
 /** The row of tabs as the right side draws it: whether the conversation is the one up, whether it has said something unseen, and the way to it. */
 export interface Tabbed { chat: boolean; unseen: boolean; toChat(): void }
@@ -24,7 +16,10 @@ export interface Sides {
 /** `has`: the page has a right side. `working`: whether it is at it, null while that is not known. `asked`: what it has stopped to ask the person,
  * by id. `filled`: the right side was left filling the page, so it is what stays up. */
 export function useSides(has: boolean, working: boolean | null, asked: readonly string[], filled: boolean): Sides {
-  const narrow = useSyncExternalStore(subscribe, () => matchMedia(query).matches) && has;
+  // Where the column at the left leaves no room for 320 of conversation and 320 beside it. Read at once, not measured after the page is drawn: a
+  // page that was narrow all along is not one that has just turned to a tab.
+  const [{ side }] = useWidths();
+  const narrow = useOfWindow(width => !bothFit(side, width)) && has;
   const [picked, front] = useState<boolean | null>(null);
   // Widened, what was picked is forgotten: narrowed again it is as for the first time.
   if (!narrow && picked !== null) front(null);

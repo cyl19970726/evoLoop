@@ -157,7 +157,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   });
   const chosen = dragging ?? (saying ? pick.range : null);
   const render = useCallback((line: Line) => (
-    <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-small leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
+    <div data-line={line.at} data-group={path} className={`flex h-full whitespace-pre text-caption leading-6 ${within(chosen, path, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}`}>
       <span aria-hidden="true" className={`w-[3px] flex-none ${line.changed ? "bg-[var(--role-green)]" : ""}`} />
       <span data-gutter="" className="w-12 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.at}</span>
       <span className="select-text">{isCut(line.at, line.text) ? line.text.slice(0, lineLimit) : line.spans ? line.spans.map((span, index) => <span key={index} className={span.cls ?? undefined}>{span.text}</span>) : line.text}</span>

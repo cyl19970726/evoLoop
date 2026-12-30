@@ -1223,7 +1223,11 @@ export class CodexAppServerAdapter implements RuntimePort {
     this.owned(binding);
     const fresh=this.freshThreads.get(binding.nativeThreadId);
     return !!fresh&&!fresh.claimed&&fresh.connectionId===this.connectionId&&
-      sameBinding(fresh.binding,binding);
+      this.provenBy(fresh.binding,binding);
+  }
+  /** Where model and effort ride on each turn/start, the proof of a Thread that has begun nothing holds for another of either as well. */
+  private provenBy(started:RuntimeBinding,binding:RuntimeBinding):boolean {
+    return sameBinding(started,binding)||!this.features.executionProfileSwitch&&nextTurnRevisionOnly(started,binding);
   }
 
   private validateBinding(binding: RuntimeBinding): void {
@@ -1464,7 +1468,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       }
       this.owned(binding); // Providers can yield across disconnect or binding changes.
       if(first&&this.freshThreads.get(binding.nativeThreadId)===fresh&&
-        fresh.connectionId===this.connectionId&&sameBinding(fresh.binding,binding)&&
+        fresh.connectionId===this.connectionId&&this.provenBy(fresh.binding,binding)&&
         fresh.config===policyJson(config??null)&&fresh.tools===policyJson(currentTools??[])){
         this.freshThreads.delete(binding.nativeThreadId);
         if(currentNames.size)this.declaredTools.set(binding.nativeThreadId,currentNames);

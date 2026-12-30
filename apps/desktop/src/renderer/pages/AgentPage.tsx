@@ -11,6 +11,7 @@ import { OpenFile } from "./agent/context";
 import { OpenLocal } from "./agent/Markdown";
 import { besideScene, Scene } from "./scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "./scene/narrow";
+import { useParted } from "./scene/parted";
 import { useLeft } from "./session/left";
 import { useSmallBox } from "./session/smallbox";
 
@@ -26,6 +27,7 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   // Narrowed, the two sides are one row of tabs.
   const asked = waitingIn(useResource("decisions").data, member.sessionIds);
   const sides = useSides(!!session, member.chat ? member.state === "working" : null, asked, open && right.wide), { narrow, front } = sides;
+  const { column, style, line } = useParted(!narrow && open && !right.wide);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
@@ -51,13 +53,14 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
     className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button> : null;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(open, right.wide)}`}>
+      <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(open, right.wide)}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
             taskHere={taskHere} above={above} area={chatArea(sides)} covered={sides.aside} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
         </OpenFile.Provider></OpenLocal.Provider>
           : <><PageHead title={member.name} /><Empty words={member.lead ? "它现在没有开着的会话" : "它现在没有开着的会话，等统筹给它开一个"} /></>}
       </div>
+      {line}
       {(narrow || open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}
         <Scene key={session} sessionId={session!} own={null} tab={right.tab ?? "changes"} tabbed={tabbed(sides, () => change({ wide: false }))}

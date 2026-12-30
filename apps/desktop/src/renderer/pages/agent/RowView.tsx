@@ -292,7 +292,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const block = (title: string, body: string, tone = "text-foreground") => (
     <figure className="overflow-hidden rounded-lg border border-border bg-field">
       <figcaption className="border-b border-border px-3 py-1 text-caption text-muted-foreground">{title}</figcaption>
-      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-label leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
+      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-caption leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
     </figure>
   );
   return (
@@ -383,7 +383,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
           看详情<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
         </button>}
       </div>}
-      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
+      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-caption text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
     </section>
   );
 }
