@@ -108,6 +108,19 @@ test("the real Codex adapter behind the wrapper, against a stand-in for its prog
   }
   assert.deepEqual(w.notes, []);
 });
+test("what the owner changes while the agent still writes a long file is the owner's: the time of a change begins when it is made", async t => {
+  const w = await world(t), before = w.read("a.txt"), pause = () => new Promise(done => setTimeout(done, 400));
+  const writing = (turnId: string, id: string, state: "running" | "completed", more: object = {}) => w.report(turnId, id, "tool", state, null, "fileChange", more);
+  const turnId = await w.turn(async turn => {
+    for (const id of ["given-up", "patch"]) writing(turn, id, "running", { onlyWritten: true });
+    await pause(); w.put("mine.txt", "the owner's\n"); await pause();
+    writing(turn, "given-up", "running", { onlyWritten: true, state: "interrupted" }); await pause();
+    writing(turn, "patch", "running"); w.put("a.txt", `${before}agent\n`); w.patched(turn, ["a.txt"]); writing(turn, "patch", "completed");
+  }, "startConversationTurn", undefined, true);
+  const seen = (await w.get<SceneChanges>("changes?range=turn")).body;
+  assert.deepEqual(seen.undo.available && seen.undo.paths, ["a.txt"]);
+  await w.post("undo", { operationId: randomUUID(), turnId, expectedTree: seen.tree }); assert.deepEqual([w.read("a.txt"), w.read("mine.txt")], [before, "the owner's\n"]);
+});
 test("undo and take it back over HTTP; asked twice it happens once; the next Turn takes the place of the offer", async t => {
   const w = await world(t), before = w.read("a.txt"), theirs = w.theirs();
   w.put("mine.txt", "the owner's, uncommitted\n");

@@ -639,6 +639,19 @@ test('live delta completes one stable Item; disconnect and bounded overflow forc
   h.service.close();
 });
 
+test('a change given up while it was written is told to those who have it and to nobody after',async()=>{
+  const h=harness(),initial=await h.service.updates(reader,project,key);
+  const {kind:_kind,role:_role,phase:_phase,body:_body,clientId:_client,...base}=agent('patch','turn-live') as WorkspaceMessage;
+  const say=(state:'running'|'interrupted')=>h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'entry',
+    entry:{...base,kind:'tool',name:'File change',summary:'File change',state,onlyWritten:true,durationMs:null,exitCode:null,detailAvailable:false,detailReason:null}});
+  say('running');const begun=await h.service.updates(reader,project,key,initial.cursor);
+  assert.deepEqual(begun.entries.map(entry=>entry.state),['running']);
+  say('interrupted');const over=await h.service.updates(reader,project,key,begun.cursor);
+  assert.deepEqual(over.entries.map(entry=>entry.state),['interrupted']);
+  assert.deepEqual((await h.service.updates(reader,project,key)).entries,[],'one who comes later');
+  h.service.close();
+});
+
 test('only a current scoped start owns active Turn identity across terminal, late events and disconnect',async()=>{
   const h=harness();h.historicalRunning();
   const turn=(turnId:string,state:'running'|'completed',boundary:'start'|'complete'):WorkspaceRuntimeUpdate=>({
