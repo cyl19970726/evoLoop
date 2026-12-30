@@ -207,13 +207,14 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
           {who ? who(answering, byNow) : answering}
           <div className="flex flex-none items-center gap-2">
             {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">{busy ? "还没停下来" : "帮手还没停下来"}</span>}
-            {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
-            {ways.length > 0 && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
+            {/* Only while it is working, and with something written, is there a choice to make; not while a stop holds it: then everything waits. */}
+            {ways.length > 0 && !!text.trim() && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
             {/* Where "停下" stands: nothing is running to stop. */}
             {!stop && go && <GoButton go={go} />}
-            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
-              className="flex h-[30px] flex-none items-center gap-2 rounded-md bg-destructive px-3 text-label font-semibold text-background transition-opacity duration-150 hover:opacity-90 disabled:cursor-default disabled:opacity-60">
-              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
+            {/* Grey-edged until it is pressed (canvas board 141): red is for what is being stopped. */}
+            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? {} : { "aria-label": "停下", title: "停下" }}
+              className={`flex h-[30px] flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-[30px] border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
+              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" && "正在停"}
             </button>}
             {hung.armed
               ? <button type="submit" title="再按一次就不发了" className="flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
