@@ -247,4 +247,17 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await press(".toasts button"); await till(async () => await many(".pair .edge") === 1, "the one that went, alone"); await press(".pair .edge");
     await till(async () => /我自己写的话/.test(await now()), "the board to be back"); await till(async () => (await list()).boards["2.dc.html"]?.x === boards["2.dc.html"].x, "it to stand where it stood");
   }, wall)),
+  t.test("a mouse's wheel brings the wall closer and farther where it points; two fingers on a trackpad move it", () => onPage(async ({ page }) => {
+    const board = () => page.run(`(() => { const b = document.querySelector(".board iframe").getBoundingClientRect(); return [b.x, b.y, b.width]; })()`);
+    const notch = async deltaY => { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY }); await pause(80); };
+    // As a trackpad sends them: three of the old units for a point. Several in one go are one slide.
+    const slide = (...points) => page.run(`for (const [dx, dy] of ${JSON.stringify(points)}) document.querySelector(".stage").dispatchEvent(new WheelEvent("wheel", { deltaX: dx, deltaY: dy, wheelDeltaY: -3 * dy, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`);
+    await pause(300); const first = await board();
+    await notch(-4.000244140625); const near = await board(); assert.ok(near[2] > first[2] * 1.1 && near[2] < first[2] * 1.2, `one notch closer: ${first} ${near}`);
+    const under = (600 - first[0]) / first[2]; assert.ok(Math.abs((600 - near[0]) / near[2] - under) < 0.01, "what was under the mouse stays there");
+    await notch(4.000244140625); const back = await board(); assert.ok(Math.abs(back[2] - first[2]) < 1, `one notch back: ${first} ${back}`);
+    await pause(300); await slide([0, 30], [0, 40], [0, 25]); await pause(80); const moved = await board();
+    assert.ok(Math.abs(moved[2] - back[2]) < 0.5 && Math.abs(back[1] - moved[1] - 95) < 1, `slid up, the same size, also by a step that could be a notch's: ${back} ${moved}`);
+    await pause(300); await slide([20, 0]); await pause(80); const aside = await board(); assert.ok(Math.abs(moved[0] - aside[0] - 20) < 1 && Math.abs(aside[2] - moved[2]) < 0.5, `slid aside: ${moved} ${aside}`);
+  })),
 ]));

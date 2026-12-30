@@ -82,13 +82,24 @@ function chooseFor(/** @type {ReturnType<typeof under>} */ at, /** @type {MouseE
   if (at.note) { if (!S.sel.notes.has(at.note)) select({ notes: [at.note] }); } else if (at.file) { if (at.el) { const mark = markOf(at.el); if (!(S.sel.board === at.file && S.sel.els.includes(mark))) select({ board: at.file, els: [mark] }); } else if (!S.sel.boards.has(at.file)) select({ boards: [at.file] }); } else if (at.section) { if (!S.sel.notes.has(at.section)) select({ notes: [at.section] }); } else select();
 }
 
-/** Two fingers move the wall; with ⌘ or a pinch they bring it closer. @param {WheelEvent} event */
+/** The turn of the wheel or the slide of the fingers that is going on: it stays what it began as. */
+let roll = { at: -Infinity, notched: false };
+/** A mouse's wheel goes by notches: whole 120s in the old measure, never sideways. A trackpad gives three of those for each point. @param {WheelEvent} event */
+function notched(event) {
+  const old = /** @type {any} */ (event).wheelDeltaY;
+  if (event.timeStamp - roll.at > 250) roll.notched = !event.deltaX && (event.deltaMode !== 0 || !!old && old % 120 === 0 && old !== -3 * event.deltaY);
+  roll.at = event.timeStamp;
+  return roll.notched;
+}
+/** A mouse's wheel brings the wall closer. Two fingers move it; with ⌘ or a pinch they bring it closer. @param {WheelEvent} event */
 function wheel(event) {
   if (event.target instanceof HTMLElement && event.target.closest(".say, .find")) return;
   event.preventDefault(); closeMenu();
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
   if (event.ctrlKey || event.metaKey) { const by = clamp(event.deltaY * unit, -120, 120); return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(-by * (event.ctrlKey && Math.abs(event.deltaY) < 50 ? 0.01 : 0.0035))); }
   if (event.shiftKey && !event.deltaX) return pan(-event.deltaY * unit, 0);
+  // Each notch the same step, whatever the machine makes of it in points; a wheel spun fast takes three at once at most.
+  if (notched(event)) return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(clamp(event.deltaMode ? -Math.sign(event.deltaY) : /** @type {any} */ (event).wheelDeltaY / 120, -3, 3) * 0.14));
   pan(-event.deltaX * unit, -event.deltaY * unit);
 }
 
