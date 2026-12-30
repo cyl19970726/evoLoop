@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ChildProcess, spawn } from "node:child_process";
+import { ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ async function setup(mode = "ok", extra: Partial<ClaudeAgentSdkAdapterOptions> =
     authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" };
   const launches = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean)
     .map(line => JSON.parse(line) as { pid: number; argv: string[]; envKeys: string[]; configDir: string; disableMemory: string | null; evoloopSessionId: string | null;
-      clientApp: string | null; claudeAiConnectors: string | null });
+      clientApp: string | null; claudeAiConnectors: string | null; dateOffset?: string });
   return { root, configDir, cwd, options, adapter, spec, launches,
     cleanup: async () => { await adapter.close(); await rm(root, { recursive: true, force: true }); } };
 }
@@ -693,6 +693,29 @@ test("a Session's own instructions reach the model with every Turn as system pro
     await settled(h.adapter, binding, (await h.adapter.startTurn(binding, `${marker(operationId)}\nTask`, operationId)).id);
     const [init] = await initRequests(join(h.root, "fake.log"));
     assert.deepEqual([init!.systemPrompt, init!.appendSystemPrompt, init!.systemPromptSnapshot], [[""], null, null]);
+  } finally { await h.cleanup(); }
+});
+
+test("Claude gives the model and shell the project's time zone on each Turn", async () => {
+  const h = await setup("project-time", { sessionInstructions: () => "Session rule", projectTime: async projectId =>
+    projectId === h.spec.projectId ? projectTime : null });
+  let projectTime = { timeZone: "Asia/Shanghai", instructions: "Project date: 2026-12-31" };
+  try {
+    const configured = await h.adapter.create(h.spec);
+    const unconfigured = await h.adapter.create({ ...h.spec, projectId: randomUUID(), sessionId: randomUUID() });
+    const run = async (binding: RuntimeBinding) => {
+      const turn = await h.adapter.startTurn(binding, "Write the date", randomUUID());
+      assert.equal((await settled(h.adapter, binding, turn.id)).status, "completed");
+    };
+    await run(configured);
+    projectTime = { timeZone: "Pacific/Honolulu", instructions: "Project date: 2026-12-30" };
+    await run(configured);
+    await run(unconfigured);
+    const hostOffset = execFileSync("date", ["+%z"], { env: { PATH: process.env.PATH }, encoding: "utf8" }).trim();
+    assert.deepEqual((await h.launches()).map(launch => launch.dateOffset), ["+0800", "-1000", hostOffset]);
+    assert.deepEqual((await initRequests(join(h.root, "fake.log"))).map(init => init.systemPrompt), [
+      ["Session rule\n\nProject date: 2026-12-31"], ["Session rule\n\nProject date: 2026-12-30"], ["Session rule"],
+    ]);
   } finally { await h.cleanup(); }
 });
 
