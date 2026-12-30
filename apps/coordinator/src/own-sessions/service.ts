@@ -847,9 +847,12 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id);
     const messageId = stepId("own-pull-request", projectId, id, operationId);
     await this.mayAsk(record);
-    await this.apply(projectId, id, operationId, "pull_request", null, async current => {
+    const maxOpen = await this.maxOpen(projectId);
+    await this.apply(projectId, id, operationId, "pull_request", null, async (current, tx) => {
       if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
       if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
+      // It is open again afterwards, unlike one that is ended by way of a pull request.
+      if (current.state === "kept") assertRoom(await store(tx).list(), maxOpen, true);
       return { ...current, state: "open", problem: null, pullRequestMessageId: messageId };
     });
     await this.ask(principal, record, messageId);

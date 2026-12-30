@@ -20,7 +20,8 @@ export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
 /** Whether one in this state counts towards `OwnSessionOptions.maxOpen`: one put aside does not, until it is taken up again. */
 export const holdsSlot = (state: OwnSessionState): boolean => state !== "ended" && state !== "kept";
-/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to the team). */
+/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to
+ * the team, `pull-request`). Ending one is never refused for it. */
 export const ownSessionsFull = "TOO_MANY_SESSIONS";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
