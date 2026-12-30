@@ -24,7 +24,10 @@ export function Divider({ label, clear = false, measure, range, words, onMove, o
   // A native view lies over the page and would hide the numbers: a still picture stands in for it while the line is dragged.
   const cover = useRef<Promise<() => void> | null>(null);
   const uncover = () => { void cover.current?.then(release => release()); cover.current = null; };
-  useEffect(() => uncover, []);
+  // By the keys there is no letting go: the numbers and the still picture stay a moment after the last key, then both go.
+  const settling = useRef<number | undefined>(undefined);
+  const settle = () => { window.clearTimeout(settling.current); settling.current = window.setTimeout(() => { setTag(null); uncover(); }, 600); };
+  useEffect(() => () => { window.clearTimeout(settling.current); uncover(); }, []);
   useLayoutEffect(() => {
     const [least, most] = range(), element = line.current!;
     element.setAttribute("aria-valuemin", String(least));
@@ -54,6 +57,7 @@ export function Divider({ label, clear = false, measure, range, words, onMove, o
         onPointerDown={event => {
           if (event.button !== 0) return;
           event.preventDefault();
+          window.clearTimeout(settling.current);
           event.currentTarget.setPointerCapture(event.pointerId);
           // Words marked are let go, as a press anywhere else would: the press is kept from doing it, so that dragging marks nothing.
           const marked = window.getSelection();
@@ -70,11 +74,13 @@ export function Divider({ label, clear = false, measure, range, words, onMove, o
           const by = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
           if (!by) return;
           event.preventDefault();
+          window.clearTimeout(settling.current);
           cover.current ??= coverPreview();
           const at = measure();
           if (move(at + by, at)) onDone();
         }}
-        onBlur={() => { setTag(null); uncover(); }}
+        onKeyUp={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") settle(); }}
+        onBlur={() => { window.clearTimeout(settling.current); setTag(null); uncover(); }}
         className={`group/line window-still absolute inset-y-0 w-[13px] cursor-col-resize touch-none outline-none ${clear ? "-left-[2px]" : "-left-[7px]"}`}>
         <span aria-hidden="true" className={`absolute inset-y-0 w-[3px] ${clear ? "left-0" : "left-[5px]"} group-hover/line:bg-foreground group-focus-visible/line:bg-foreground ${tag === null ? "" : "bg-foreground"}`} />
         {tag !== null && <span role="status" className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-3 py-1 font-mono text-small font-semibold text-background ${clear ? "left-[2px]" : "left-1/2"}`}>{tag}</span>}

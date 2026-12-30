@@ -57,6 +57,8 @@ test("the desktop pages: two lines are dragged", { skip, timeout: 120_000 }, asy
     await middle.focus(); await middle.press("ArrowRight");
     assert.equal((await widths())[1], talk + 16);
     assert.deepEqual((await written()).at(-1), { side: null, chat: talk + 16 });
+    // The numbers go by themselves a moment after the last key, with the line still in hand.
+    await middle.getByRole("status").waitFor({ state: "detached", timeout: 3_000 });
     // Pressed and not moved, nothing is written.
     const before = (await written()).length;
     await drag(side, 0);
