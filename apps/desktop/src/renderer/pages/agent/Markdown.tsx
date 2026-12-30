@@ -73,11 +73,12 @@ export const OpenOutside = createContext<((url: string) => void) | null>(null);
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed), outside = useContext(OpenOutside);
-  const linked = useContext(OpenLinked), full = !!linked && href.startsWith("/"), need = linked?.need;
+  const linked = useContext(OpenLinked), full = href.startsWith("/"), need = linked?.need;
   useEffect(() => { if (full) need?.(); }, [full, need]);
   if (!openable(href)) {
-    const open = linked?.open ?? openFile, path = open && (fromRoot(href, linked?.root ?? null) ?? linkedFile(href, changed));
-    return path ? <FileButton onClick={() => open(path)}>{children}</FileButton> : <span>{children}</span>;
+    const open = full ? linked?.open : linked?.openChanged ?? openFile;
+    const path = full ? fromRoot(href, linked?.root ?? null) : linkedFile(href, changed);
+    return open && path ? <FileButton onClick={() => open(path)}>{children}</FileButton> : <span>{children}</span>;
   }
   const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>

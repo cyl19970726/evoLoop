@@ -21,6 +21,7 @@ import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
 import { useParted } from "../scene/parted";
+import { useLinkedFiles } from "../scene/useLinkedFiles";
 import { WhoAnswers } from "./WhoAnswers";
 import { points } from "./points";
 import { Act } from "./Act";
@@ -36,7 +37,6 @@ import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
 import { later } from "../../../shared/replied";
 import { useSeen } from "../../shell/side";
-import { useRoot } from "./useRoot";
 import { useUndone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
@@ -96,7 +96,6 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
-  const { root, need } = useRoot(session);
   const openLinked = useCallback((path: string) => {
     const read = () => { setFile({ path, whole: true }); turn("files", { open: true }); };
     if (!isWebFile(path)) return read();
@@ -104,7 +103,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
     // Where the service cannot hand it out (an older one, or a file it does not serve) it is read as a file.
     void ask("preview.probe", { spaceId, sessionId: session.sessionId, ...page }).then(reply => { if (reply.ok && reply.value) show(page); else read(); });
   }, [turn, show, spaceId, session.sessionId]);
-  const linked = useMemo(() => ({ root, need, open: openLinked }), [root, need, openLinked]);
+  const linked = useLinkedFiles(session.sessionId, openLinked);
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
   // The preview is put away before the dialog is opened over the page.

@@ -1251,6 +1251,7 @@ test("an agent's page opens its right half: what it changed and what it serves",
   };
   const said = { ...words("a", "开发服务开着：http://127.0.0.1:5173/pay，另一个在 http://localhost:7000"), role: "assistant", author: { kind: "agent", id: "a", label: "开发甲" } };
   const opened = () => open(t, dist, { chat: chatOf([words("q", "改一下金额的显示"), said], [turn()]), resources, sceneReads });
+  const noRepository = { ...sceneReads.changes, base: null, branch: null, files: [], tree: null, unavailable: "这个会话的工作目录不是一个 Git 工作树，看不了改动" };
   const side = (page: any) => page.getByRole("region", { name: "现场" });
   const changed = (page: any) => page.locator('[data-group="src/money.js"]', { hasText: "const shown = format(amount);" });
   const to = (page: any, name: string) => page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: new RegExp(name) }).click();
@@ -1304,6 +1305,62 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.equal(await side(page).getByRole("button", { name: /撤销本轮|提交并创建 PR|终端/ }).count(), 0);
     const kept = (await sent("place.write")).at(-1)!;
     assert.deepEqual([kept.page, kept.id], ["agent", uuid(11)]);
+  });
+
+  await t.test("a full path inside the agent's working directory opens the file; outside paths are plain text", async t => {
+    const root = "/work/lead", path = "docs/我能帮你做什么.md", content = "统筹工作区里的说明正文";
+    const reply = { ...said, body: `写好了。在统筹工作区打开 [${path}](${root}/${path})。另有 [外部说明](${root}-other/${path}) 和 [上级文件](${root}/../outside.md)。` };
+    const { page, sent } = await open(t, dist, { chat: chatOf([reply], [turn()]), resources, sceneReads: {
+      changes: noRepository, tree: { items: [], truncated: false, root }, file: { kind: "text", path, byteSize: 60, text: content, truncated: false },
+    } });
+    const file = page.getByRole("button", { name: path, exact: true });
+    await file.waitFor({ timeout: 5_000 });
+    assert.equal(await side(page).count(), 0, "reading a link does not open the right half");
+    for (const name of ["外部说明", "上级文件"]) {
+      assert.equal(await page.getByText(name, { exact: true }).isVisible(), true);
+      assert.equal(await page.getByRole("button", { name, exact: true }).count() + await page.getByRole("link", { name, exact: true }).count(), 0);
+    }
+    await file.click();
+    await side(page).getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+    await side(page).getByText(content, { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("scene.read")).filter(item => item.read.name === "file").map(item => [item.sessionId, item.read.path]), [[sessionId, path]]);
+  });
+
+  await t.test("a directory without Git starts on files and remembers a different tab when reopened", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([said], [turn()]), resources, sceneReads: { changes: noRepository } });
+    const opener = page.getByRole("button", { name: "打开右边" });
+    await opener.click();
+    await side(page).getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+    assert.equal(JSON.parse((await sent("place.write")).at(-1)!.text).tab, null, "the default is not a choice");
+    await side(page).getByRole("tab", { name: "改动", exact: true }).click();
+    await side(page).getByText(noRepository.unavailable, { exact: true }).waitFor({ timeout: 5_000 });
+    await side(page).getByRole("button", { name: "收起右半边" }).click();
+    await opener.click();
+    await side(page).getByRole("tab", { name: "改动", selected: true }).waitFor({ timeout: 5_000 });
+    assert.equal(JSON.parse((await sent("place.write")).at(-1)!.text).tab, "changes");
+  });
+
+  await t.test("full file links share one directory read, including on returning to the conversation", async t => {
+    const root = "/work/lead";
+    const reply = { ...said, body: `写好了。[说明](${root}/说明.md) 和 [清单](${root}/清单.md)。` };
+    const { page, sent } = await open(t, dist, { chat: chatOf([reply], [turn()]), resources, sceneReads: { tree: { items: [], truncated: false, root } } });
+    const links = () => Promise.all(["说明", "清单"].map(name => page.getByRole("button", { name, exact: true }).waitFor({ timeout: 5_000 })));
+    const reads = async () => (await sent("scene.read")).filter(item => item.read.name === "tree").map(item => [item.sessionId, item.read.path]);
+    await links();
+    assert.deepEqual(await reads(), [[sessionId, ""]]);
+    await push(page, "scene", { what: ["files"] });
+    assert.deepEqual(await reads(), [[sessionId, ""]], "a file change does not reread the directory for links");
+    await toToday(page);
+    await to(page, "开发甲");
+    await links();
+    assert.deepEqual(await reads(), [[sessionId, ""]], "reopening the chat uses the cached directory");
+  });
+
+  await t.test("a saved tab wins on the first opening of a directory without Git", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([said], [turn()]), resources, sceneReads: { changes: noRepository },
+      places: { agent: JSON.stringify({ open: false, tab: "preview" }) } });
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await side(page).getByRole("tab", { name: "预览", selected: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("a line picked and said about goes into the agent's chat, with where it is", async t => {

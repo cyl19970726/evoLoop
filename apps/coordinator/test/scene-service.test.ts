@@ -320,11 +320,22 @@ test("one level of the tree; nothing outside the working directory, by .. or by 
   assert.deepEqual((await w.get<SceneTree>("tree?path=gone")).body.items.map(i => [i.name, i.change]), [["c.ts", "deleted"]]);
   for (const path of ["..", "../secret", "src/../..", "/etc", "out", "in", "in/deep", ".git", "src/%00"]) assert.ok([403, 404].includes((await w.get(`tree?path=${path}`)).status), path);
 });
-test("where a Session of one's own works is told with the top of its tree, to tell a reply's full paths by; a team Session's is not", async t => {
-  const w = await world(t, { "src/a.ts": "a\n" });
+test("where an authorized Session works is told with the top of its tree, to tell a reply's full paths by", async t => {
+  let teamDirectory: string | undefined;
+  const w = await world(t, { "src/a.ts": "a\n" }, { session: async (_project, id): Promise<{ cwd: string }> => ({ cwd: id === team && teamDirectory ? teamDirectory : w.wt }) });
   assert.equal((await w.get<SceneTree>("tree")).body.root, w.wt);
   assert.equal("root" in (await w.get<SceneTree>("tree?path=src")).body, false, "with the top only");
-  assert.equal("root" in (await w.get<SceneTree>("tree", team)).body, false);
+  w.as(who("reader", { sessionIds: [team] }));
+  assert.equal((await w.get<SceneTree>("tree", team)).body.root, w.wt);
+  assert.equal("root" in (await w.get<SceneTree>("tree?path=src", team)).body, false);
+  teamDirectory = join(w.wt, "..", "lead");
+  mkdirSync(teamDirectory);
+  writeFileSync(join(teamDirectory, "说明.md"), "统筹工作区里的说明正文\n");
+  const plain = (await w.get<SceneTree>("tree", team)).body;
+  assert.equal(plain.root, teamDirectory);
+  assert.deepEqual(plain.items.map(item => item.name), ["说明.md"]);
+  w.as(who("reader", { sessionIds: [own] }));
+  assert.equal((await w.get("tree", team)).status, 403);
 });
 test("who may look: the Session's own permission, and only the Sessions it names", async t => {
   const w = await world(t);
