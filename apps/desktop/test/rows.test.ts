@@ -475,3 +475,8 @@ test("why it stands, where the service's record does not say: what its last Turn
   assert.equal(brokeOn([]), null);
 });
 
+test("a list of steps handed over ahead of the words that began its Turn stands after them", () => {
+  const plan = { id: "plan:t2", turnId: "t2", occurredAt: null, kind: "plan", label: "Plan", body: "1. [inProgress] 改页脚", state: "running" } as unknown as WorkspaceEntry;
+  const entries = [plan, said("q", 0, "input", "看一下"), said("r", 1, "assistant", "好了"), said("q2", 5, "input", "改页脚", "t2"), ran("a", 6, "Command", {}, "t2")];
+  assert.deepEqual(ids(rowBuilder()([segment(entries, [turn("t1"), turn("t2", { state: "running" })])], closed, [], false)), ["q", "r", "q2", "plan:t2", "steps:a"]);
+});

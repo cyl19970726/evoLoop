@@ -286,6 +286,16 @@ const same = (a: Row, b: Row): boolean => {
 export const doneIn = (segment: ChatSegment | undefined): boolean =>
   !!segment && !segment.turns.some(turn => turn.state === "running") && segment.turns.some(turn => turn.id === segment.entries.at(-1)?.turnId && turn.state === "completed" && !turn.failure);
 
+/**
+ * A list of steps has no time of its own and can be handed over ahead of the words that began its Turn: it stands after them.
+ */
+function afterWords(entries: readonly WorkspaceEntry[]): readonly WorkspaceEntry[] {
+  const words = new Map<string, number>();
+  entries.forEach((entry, index) => { if (entry.turnId && entry.kind === "message" && entry.role === "input" && !words.has(entry.turnId)) words.set(entry.turnId, index); });
+  const early = entries.filter((entry, index) => entry.kind === "plan" && (words.get(entry.turnId ?? "") ?? -1) > index);
+  return early.length ? entries.flatMap((entry, index) => early.includes(entry) ? [] : entry.turnId && words.get(entry.turnId) === index ? [entry, ...early.filter(plan => plan.turnId === entry.turnId)] : [entry]) : entries;
+}
+
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
@@ -320,12 +330,12 @@ export function rowBuilder() {
     // Of the tries of one message, the last one that broke: only that one has a card.
     const cards = new Map<string, WorkspaceTurn>();
     for (const segment of segments) {
-      const { sessionKey, handover } = segment;
+      const { sessionKey, handover } = segment, entries = afterWords(segment.entries);
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
       if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
       const lastOf = new Map<string, number>();
-      segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
+      entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
       for (const turn of segment.turns) {
         const words = badly(turn) && lastOf.has(turn.id) && wordsOf(turn), known = words && cards.get(words);
         if (words && !(known && (known.startedAt ?? "") > (turn.startedAt ?? ""))) cards.set(words, turn);
@@ -347,7 +357,7 @@ export function rowBuilder() {
         });
         group = [];
       };
-      segment.entries.forEach((entry, index) => {
+      entries.forEach((entry, index) => {
         const taskId = entry.origin?.taskId ?? (entry.turnId ? turns.get(entry.turnId)?.origin?.taskId : null);
         const brings = !!taskId && !carded.has(taskId) && (isStep(entry) || !silent(entry));
         const input = entry.kind === "message" && entry.role === "input";

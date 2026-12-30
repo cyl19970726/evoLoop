@@ -7,7 +7,7 @@ import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
-import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../../shared/bridge";
 import { sessionsWaitingForYou, stillWaiting } from "../../../shared/team";
 import { circling, troublesNow } from "../../../shared/troubles";
@@ -31,7 +31,8 @@ import { Said } from "./Said";
 import { Changed, ChatContext, type ChatActions } from "./context";
 import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
-import { planOf } from "./plan";
+import { planOf, timeSteps, type StepTimes } from "./plan";
+import { PlanBar, type AtWork } from "./PlanBar";
 import { triesAt } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
 import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping, type Pressed } from "./stoppedWork";
@@ -43,7 +44,6 @@ import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
-import { WorkingLine } from "./WorkingLine";
 import { unsaidWait, useLate } from "./late";
 import { doneIn, placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
@@ -53,10 +53,11 @@ export function Empty({ words, children }: { words: string; children?: ReactNode
 }
 
 /** What was opened and answered in each chat, kept while the window lives: coming back shows the same. */
-const memory = new Map<string, { open: Set<string>; details: Map<string, Detail>; receipts: Receipt[]; sentAt: Map<string, SentAt> }>();
+/** `bare`: the Turns seen under way before they listed any step. */
+const memory = new Map<string, { open: Set<string>; details: Map<string, Detail>; receipts: Receipt[]; sentAt: Map<string, SentAt>; times: Map<string, StepTimes>; bare: Set<string> }>();
 function kept(name: string) {
   let found = memory.get(name);
-  if (!found) memory.set(name, found = { open: new Set(), details: new Map(), receipts: [], sentAt: new Map() });
+  if (!found) memory.set(name, found = { open: new Set(), details: new Map(), receipts: [], sentAt: new Map(), times: new Map(), bare: new Set() });
   return found;
 }
 
@@ -224,11 +225,21 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // What it wrote beside its steps the card does not say: that stays where it was.
   const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
   const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
-  const shown = alone ? withHeld(settled) : settled;
-  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
-
+  const listedRows = alone ? withHeld(settled) : settled;
+  // What it is doing stands on the box, not among the words: the line of it is taken out of the list, and the strip shows it.
+  const work = listedRows.find((row): row is Extract<Row, { kind: "working" }> => row.kind === "working");
+  const shown = work ? listedRows.filter(row => row !== work) : listedRows;
+  const atWork: AtWork | null = yours ? { state: "waiting", doing: "等你定", target: "", since: null } : work ?? null;
+  // The steps of the Turn under way, or of the one that ended last.
+  const turnAt = running ?? last?.turns.find(turn => turn.id === last.entries.at(-1)?.turnId) ?? null;
+  const plan = atWork && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
+  const steps = plan ? planOf(plan.body).steps : null;
+  if (running && !plan) memo.bare.add(running.id);
+  if (plan && steps) memo.times.set(plan.id, timeSteps(memo.times.get(plan.id) ?? (memo.bare.has(plan.turnId!) ? { words: [], state: [], from: [], ms: [] } : undefined), steps, Date.parse(plan.observedAt)));
+  const barPlan = plan?.id ?? null;
   const actions = useMemo<ChatActions>(() => ({
+    barPlan,
+    showPlan: () => { kept(name).open = new Set(kept(name).open).add("plan-bar"); redraw(); },
     spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting, told,
     toggle: id => {
       const open = new Set(kept(name).open);
@@ -256,7 +267,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     agentId: who.id, agentName: who.name, askAbout,
     openTask: taskId => onOpenTask && taskId !== taskHere ? () => onOpenTask(taskId) : null,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
+
+  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
+    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -271,7 +285,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
-  const nothing = view && !shown.length && !pending.length && !outgoing.length;
+  const nothing = view && !listedRows.length && !pending.length && !outgoing.length;
 
   // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
   // Only words to a seat carry anything, and only where there is a box.
@@ -316,7 +330,6 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} />)}
-                {yours && <WorkingLine state="waiting" doing="等你定" />}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
@@ -327,6 +340,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {/* Offline is told at the head. */}
       {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
+      {atWork && <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""}
+        began={running?.startedAt ?? null} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
       {footer ?? (maySpeak
         // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
         // covered the card is not seen though its head still reads as in sight.

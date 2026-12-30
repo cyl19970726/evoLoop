@@ -1,13 +1,12 @@
 /**
- * The one line at the bottom of a conversation, and of a session still being made: 环环 and what it is at. Of one height and one element from start
- * to end, so nothing above moves as the words and the drawing change. `state`: which kind of thing is going on; a stop is said on its card, not
- * here. `ran`: how long the command has run, which a reader of screens is not told of. `still`: done since before anybody looked.
+ * 环环 and one line of what is going on, where there is no conversation yet: a session still being made. A conversation has the strip on its box
+ * (PlanBar.tsx), which takes the kinds of thing going on, and 环环's drawing of each, from here.
  */
 import { Buddy, type Mood } from "./Buddy";
 import { figure } from "./Running";
 
 export type Doing = "thinking" | "writing" | "command" | "edit" | "read" | "waiting" | "done";
-const moods: Record<Doing, Mood> = { thinking: "think", writing: "think", command: "work", edit: "work", read: "work", waiting: "wait", done: "rest" };
+export const moods: Record<Doing, Mood> = { thinking: "think", writing: "think", command: "work", edit: "work", read: "work", waiting: "wait", done: "rest" };
 
 export function WorkingLine({ state, doing, target = "", ran = null, still = false }: { state: Doing; doing: string; target?: string; ran?: string | null; still?: boolean }) {
   return (

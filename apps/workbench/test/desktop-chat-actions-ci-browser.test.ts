@@ -349,12 +349,12 @@ test("the desktop pages: the line where a day turns, and how long a command has 
     const figure = page.getByRole("main").locator("span.tabular-nums");
     await figure.filter({ hasText: /^1[23] 秒$/ }).waitFor({ timeout: 3_000 });
     // What the conversation tells a reader of screens (the page's head has its own word of it, by the minute).
-    const told = page.getByRole("region", { name: "对话" }).getByRole("status");
+    const told = page.locator("[data-dock]").getByRole("status");
     assert.equal(await told.filter({ hasText: "npm run watch" }).innerText().then((text: string) => /秒/.test(text)), false, "not told over and over to a reader of screens");
     await pass(page, 3_000);
     await figure.filter({ hasText: /^1[56] 秒$/ }).waitFor({ timeout: 3_000 });
     const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
-    const drawn = page.getByRole("region", { name: "对话" }).locator(".buddy"), calm = [await drawn.getAttribute("data-mood"), await colour(figure)];
+    const drawn = page.locator("[data-dock] .buddy"), calm = [await drawn.getAttribute("data-mood"), await colour(figure)];
     assert.equal(calm[0], "work");
     await pass(page, 90_000);
     await figure.filter({ hasText: /^1 分 4\d 秒$/ }).waitFor({ timeout: 3_000 });
