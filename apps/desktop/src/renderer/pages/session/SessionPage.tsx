@@ -20,6 +20,7 @@ import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
+import { useParted } from "../scene/parted";
 import { WhoAnswers } from "./WhoAnswers";
 import { points } from "./points";
 import { Act } from "./Act";
@@ -75,6 +76,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
   const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
+  const { column, style, line } = useParted(!narrow && right.open && !right.wide);
   // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
   // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
   const outOfSight = sides.aside || narrow && !read;
@@ -153,20 +155,20 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
+      <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
           {opening}
           {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
-            <Act session={session} what="own.retry" label="再试" />
+            <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
           </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} covered={sides.aside}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
-            {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
+            {over === "kept" && <Act session={session} what="own.resume" label="接着做" onOpen={onOpenSession} />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
@@ -174,6 +176,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
              // While it works nothing can be taken back or put back.
              notice: writing ? null : undone.foot, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
+      {line}
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}

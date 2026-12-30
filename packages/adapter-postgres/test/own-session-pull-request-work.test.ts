@@ -85,7 +85,7 @@ const workDeps: PullRequestWorkDeps = { uow, now, principal: async (_, actorId) 
 const seats = new SeatService({ uow, execute: (principal: Principal, command: unknown) =>
   workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, undefined, true),
   authority: async () => null, revision: async () => "1", identities: async () => identities,
-  grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
+  grants: async () => ({ messagesEnabled: true, ownSessionsMaxOpen: 50, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
   signer: async () => "receiver" } as unknown as SeatServiceDeps);
 /** What `gh` says of each pull request, by its number. */
 const says = new Map<number, PullRequestDetails>();

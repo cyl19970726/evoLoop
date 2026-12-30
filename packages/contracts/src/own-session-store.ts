@@ -37,7 +37,9 @@ export interface OwnSessionChoice { model: string; name: string; effort: string 
  */
 export interface OwnSessionModelChange { from: OwnSessionChoice; to: OwnSessionChoice;
   /** When it was written on the Session: a Turn that began later is one with `to`. */
-  at: string; refused: { why: string; code: string | null } | null }
+  at: string; refused: { why: string; code: string | null } | null;
+  /** Asked for and not on the Session yet, which could not take it so early: the record's own `model` is still the one before. */
+  asked?: true }
 export interface OwnSessionRecord {
   projectId: string; id: string; seatId: string; sessionId: string; roleId: string;
   title: string; mode: OwnSessionMode;

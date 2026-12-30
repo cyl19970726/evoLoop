@@ -752,6 +752,29 @@ for(const entry of ['message','run'] as const)test('immutable initial effort rea
   assert.equal(status.observedResumes,0);
 });
 
+for(const [version,rides] of [['codex-cli 0.170.0',true],['codex-cli 0.166.0-alpha.6',false]] as const)
+  test(`another model before the first Turn on ${version}: ${rides?'that Turn is asked with it, and nothing is resumed':'refused, and the start still stands'}`,async t=>{
+    const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-sequence'],expectedVersion:version,verifyBinding:async()=>true});
+    t.after(()=>adapter.close());await adapter.open();
+    const binding=await adapter.create({...fullSpec,executionProfileRevisionId:'profile-first',reasoningEffort:'high'});
+    const revised={...binding,resumeProfile:{...binding.resumeProfile!,model:'gpt-6-luna',reasoningEffort:'low',executionProfileRevisionId:'profile-second',earlierModels:[fullSpec.model!]}};
+    const internals=adapter as unknown as {request(method:string,params:Record<string,unknown>,...rest:unknown[]):Promise<unknown>};
+    const sent:unknown[]=[],request=internals.request.bind(adapter);
+    internals.request=(method,params,...rest)=>{if(method!=='turn/start')return request(method,params,...rest);
+      // The stand-in takes its one model only.
+      sent.push([params.model,params.effort]);return request(method,{...params,model:fullSpec.model},...rest);};
+    if(!rides){
+      await assert.rejects(adapter.registerBinding(revised),/conflicting runtime binding/);
+      assert.equal(adapter.hasFreshStartProof(binding),true);return;
+    }
+    await adapter.registerBinding(revised);
+    assert.equal(adapter.hasFreshStartProof(revised),true);
+    assert.equal((await adapter.qualifyConversationThread(revised)).available,true);
+    await adapter.startConversationTurn(revised,'ordinary','message-op');
+    const status=await adapter.inspect(revised) as {observedResumes:number;observedTurnStarts:number};
+    assert.deepEqual([status.observedTurnStarts,status.observedResumes,sent],[1,0,[['gpt-6-luna','low']]]);
+  });
+
 test('full sequence keeps message and business inputs on one owned Thread',async t=>{
   const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,'full-sequence'],
     expectedVersion:'codex-cli 0.164.0-alpha.11.1'});

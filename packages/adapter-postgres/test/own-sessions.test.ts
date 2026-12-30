@@ -64,14 +64,14 @@ const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomU
 const run = (principal: Principal, command: unknown, guard?: Parameters<typeof workflow.execute>[4]) =>
   workflow.execute(principal, command as Parameters<typeof workflow.execute>[1], [], undefined, guard, true);
 const seats = new SeatService({ uow, execute: run, authority: async () => null, revision: async () => "1", identities: async () => identities,
-  grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
+  grants: async () => ({ messagesEnabled: true, ownSessionsMaxOpen: 50, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
   signer: async () => "receiver" } as unknown as SeatServiceDeps);
 const deps: OwnSessionServiceDeps = { uow, canWrite: () => true, now, newId: randomUUID, nudge: () => {}, refresh: async () => {},
   configuration: async () => ({ ownSessions: config, ownSessionsError: null, projectOwners: [{ projectId, actorId: "owner" }], messages: true, inputs: true }),
   identities: async () => identities, execute: (principal, command) => workflow.execute(principal, command as Parameters<typeof workflow.execute>[1]),
   say: (principal, project, seatId, request) => seats.send(principal, project, seatId, request),
   unsay: (principal, project, seatId, messageId, request) => seats.cancel(principal, project, seatId, messageId, request),
-  records: () => liveOwnSessions(pool), providers: ["codex"], roots: null };
+  records: () => liveOwnSessions(pool), gitHubLogin: async () => null, providers: ["codex"], roots: null };
 let service = new OwnSessionService(deps);
 
 /** The runner's part: the native Session is there and bound. */
@@ -336,7 +336,7 @@ test("each route answers with the contract's shape; the two lists are bare array
     effort: 1, next: 1, modelProblem: 1, modelRefused: 1, repliedAt: 1 } satisfies Record<keyof OwnSession, 1>;
 
   const options = await call<OwnSessionOptions>("GET", "/options");
-  fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
+  fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1, maxOpen: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
   fields(options.repositories[0]!, { id: 1, name: 1, defaultBranch: 1 });
   fields(options.models[0]!, { model: 1, name: 1, runtime: 1, default: 1 });
 

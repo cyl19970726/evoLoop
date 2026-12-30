@@ -18,6 +18,10 @@ const effort = z.string().trim().min(1).max(40);
 export const ownSessionMode = z.enum(["branch_new", "branch_existing", "look", "talk"]);
 export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
+/** Whether one in this state counts towards `OwnSessionOptions.maxOpen`: one put aside does not, until it is taken up again. */
+export const holdsSlot = (state: OwnSessionState): boolean => state !== "ended" && state !== "kept";
+/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to the team). */
+export const ownSessionsFull = "TOO_MANY_SESSIONS";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
 /** `effort`: how deep it thinks; null is the engine's own default. */
@@ -81,6 +85,9 @@ export interface OwnSession {
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
+  /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
+   * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
+  pullRequestBlocked?: string;
   /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
   work?: OwnSessionWork | null;
   /** When its last Turn that is over ended with nothing amiss: it has replied. Null when there was none, and when that one failed or was stopped;
@@ -98,6 +105,9 @@ export interface OwnSessionOptions {
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
   models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
   terminal: boolean;
+  /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too.
+   * `pull-request` takes up one that was put aside as well; ending one is never refused for it. */
+  maxOpen?: number;
 }
 /** Most recent first. One with `checkedOutAt` cannot be chosen. */
 export interface OwnSessionBranch { name: string; lastAt: string; checkedOutAt: string | null }
@@ -139,7 +149,7 @@ export const ownSessionModelRefusals = {
   otherRuntime: "OWN_SESSION_OTHER_RUNTIME",
   /** The project does not offer it. */
   notOffered: "MODEL_NOT_AUTHORIZED",
-  /** Its first Turn is not over. */
+  /** Its first Turn is not over. Services before 2026-12-31 only: now the change is kept, and shown as `next`. */
   firstTurn: "OWN_SESSION_FIRST_TURN",
 } as const;
 /** `OwnSession.modelRefused.code`: before it changes over the engine has the model before sum up what was said, and that one's quota is spent. The same change
@@ -147,6 +157,8 @@ export const ownSessionModelRefusals = {
 export const ownSessionOldModelSpent = "OWN_SESSION_OLD_MODEL_SPENT";
 /** The Session to go on from (`continues`) has a Turn running: wait for it, or stop it first. */
 export const ownSessionContinuedBusy = "OWN_SESSION_CONTINUED_BUSY";
+/** Asked for a pull request that cannot be opened from the service's machine (`OwnSession.pullRequestBlocked`): nothing was stopped, said or pushed. */
+export const gitHubNotLoggedIn = "GITHUB_NOT_LOGGED_IN";
 /** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):
  * edits made since then refuse the request, so the owner looks again. Edits made after it was accepted, while the Session
  * stops, put it back to `open` with a `problem`. With `discard` and `plain`, `dropUnsent` names the words `ending` listed
