@@ -46,8 +46,9 @@ test("a list of files a server makes up is not one; a page that only sounds like
     '<!DOCTYPE HTML>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Directory listing for /</title>\n</head>',
     "<html>\n<head><title>Index of /</title></head>\n<body>",
     '<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset="utf-8">\n    <title>listing directory /</title>',
-    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Files within shop/</title><style></style>',
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Files within shop&#47;</title><style></style>',
     '<!doctype html>\n<meta name="viewport" content="width=device-width">\n<pre>\n<a href="index.js">index.js</a>\n</pre>\n',
+    '<!doctype html>\n<meta name="viewport" content="width=device-width">\n<pre>\n</pre>\n',
   ]) assert.equal(await probe(await web(t, html(made))), false, made);
   for (const own of [
     "<title>Index of products</title>",
@@ -56,9 +57,11 @@ test("a list of files a server makes up is not one; a page that only sounds like
     '<h1>Shop</h1><pre><a href="/">up</a></pre>',
     "",
   ]) assert.equal(await probe(await web(t, html(own))), true, own);
-  // The head is sent and the rest takes its time: not waited for.
-  const slow = await web(t, (_, answer) => { answer.writeHead(200, { "content-type": "text/html" }).write("<head><title>Shop</title></head>"); });
-  assert.equal(await probe(slow), true);
+  // One that sends some of itself, or none yet, and then takes its time is a page all the same: not waited for.
+  for (const sent of ["<head><title>Shop</title></head>", "<!DOCTYPE html><body><p>loading", ""]) {
+    const slow = await web(t, (_, answer) => { answer.writeHead(200, { "content-type": "text/html" }).flushHeaders(); answer.write(sent); });
+    assert.equal(await probe(slow), true, sent);
+  }
 });
 
 test("its own redirects are followed, one elsewhere is not", async t => {

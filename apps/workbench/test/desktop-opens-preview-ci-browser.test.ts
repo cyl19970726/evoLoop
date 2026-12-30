@@ -90,6 +90,21 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.equal(await tab(page, /有新的/).count(), 0);
   });
 
+  await t.test("a server with no page yet turns nothing; its page written later is turned to when the Turn is over", async t => {
+    const { page, sent } = await entered(t, { open: false });
+    // Only a list of files, as the application's probe says of it: asked again twice, and given up.
+    await page.evaluate(() => { (window as any).notPages = [3000]; });
+    await serve(page, listening([3000, 1]));
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length === 3, undefined, { timeout: 15_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    const wrote = { id: "w", kind: "tool", turnId: running.id, sequence: 2, occurredAt: at(2), state: "completed", name: "Write", title: "index.html", files: [{ kind: "add", path: "index.html" }] };
+    await page.evaluate(() => { (window as any).notPages = []; });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, wrote, reply("做好了")], [turn({ state: "completed", completedAt: at(3) })])) });
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await goneTo(page, 3000);
+  });
+
   await t.test("what is being typed, a pinyin still being composed with it, stays where it is", async t => {
     const { page } = await entered(t, { open: false });
     const box = page.getByRole("textbox", { name: "给它发消息" });

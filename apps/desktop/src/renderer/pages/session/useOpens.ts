@@ -20,7 +20,9 @@ import { firstLook, isWebFile, look, relativeFile, take, webFile, type Address, 
  * that have ended and been looked at for a web file, or had ended before the first look. */
 interface Kept { watched: Watched; pending: Address | null; chosen: number; over: Set<string>;
   /** The Turn in which the person last said which page themselves; and the paths already asked for in place of a port's root. */
-  chosenIn?: string | null; asked: Set<string> }
+  chosenIn?: string | null; asked: Set<string>;
+  /** Ports of servers that had no page to show when they began: asked again when a Turn that wrote a web file is over. */
+  unbuilt: Set<number> }
 const memory = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -117,7 +119,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
         ? addressesIn(entry.body) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
     if (!kept) {
-      memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, asked: new Set(),
+      memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, asked: new Set(), unbuilt: new Set(),
         over: new Set(chat.data.segments.flatMap(segment => segment.turns).filter(turn => turn.state === "completed").map(turn => turn.id)) });
       returning.current = false;
       return;
@@ -167,6 +169,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
         const page = await firstPage(addresses), stays = !!page && await staysPut();
         // They have said which page since this was asked: theirs stands.
         if (kept.chosen !== chosen) return;
+        if (page) kept.unbuilt.delete(page.port);
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
         if (page) {
@@ -175,7 +178,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
           else if (what === "mark") keep(kept, onIt(page) ? null : page);
           break;
         }
-        if (tried === again.length) break;
+        if (tried === again.length) { if (from === "service") for (const address of addresses) kept.unbuilt.add(address.port); break; }
         await new Promise(done => setTimeout(done, again[tried]));
       }
     }
@@ -200,24 +203,30 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
     // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
     // where the replies said, where the preview stands, and there.
     const serving = new Set(now.current.listed.map(service => service.port)), at = shown.current;
-    if (await firstPage([
+    const served = await firstPage([
       ...entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? addressesIn(entry.body) : []),
       ...at && at.port !== null && at.state !== "failed" ? [{ port: at.port, path: at.path }] : [],
       ...now.current.listed.map(service => ({ port: service.port, path: "/" })),
-    ].filter(address => serving.has(address.port)))) return;
-    const tree = links.some(href => href.startsWith("/")) ? await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "tree", path: "" } }) : null;
-    const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
-    const linked = links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? (untold ? relativeFile(href) : null) ?? []);
-    const path = webFile(untold ? [...written, ...linked] : written, linked);
-    if (!path) return;
-    const page = await firstPage([{ port: FILES, path: filePath(path) }]), stays = !!page && await staysPut();
+    ].filter(address => serving.has(address.port)));
+    // One that had nothing to show when it began and has now is turned to as it would have been then.
+    if (served && !kept.unbuilt.delete(served.port)) return;
+    const page = served ?? await writtenPage(written, untold, links);
+    const stays = !!page && await staysPut();
     // Meanwhile they may have said which page, and then theirs stands; so does a server's or a reply's address gone to while this was asked.
     if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
-    const what = take(kept.watched, "file", page, busy(stays));
+    const what = take(kept.watched, served ? "service" : "file", page, busy(stays));
     if (what === "open") { keep(kept, null); now.current.open(page); }
     else if (what === "mark") keep(kept, onIt(page) ? null : page);
+  };
+  /** The web file a Turn wrote that is shown as it lies, where it answers. */
+  const writtenPage = async (written: readonly string[], untold: boolean, links: readonly string[]): Promise<Address | null> => {
+    const tree = links.some(href => href.startsWith("/")) ? await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "tree", path: "" } }) : null;
+    const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
+    const linked = links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? (untold ? relativeFile(href) : null) ?? []);
+    const path = webFile(untold ? [...written, ...linked] : written, linked);
+    return path ? firstPage([{ port: FILES, path: filePath(path) }]) : null;
   };
   /** What they did in the page the preview shows would be lost by turning it elsewhere, and it can still be reached. */
   const staysPut = async (): Promise<boolean> => {
