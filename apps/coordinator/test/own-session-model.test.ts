@@ -6,7 +6,7 @@ import type { OwnSessionModelChange, OwnSessionModelNow, OwnSessionRecord, OwnSe
 import { DomainError } from "@evoloop/contracts/ports";
 import { QUOTA_SPENT_SUMMING_UP, type RuntimeModelList, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { ownSessionEntries } from "../src/own-sessions/composition.js";
-import { OwnSessionModelWork, toBegin, type OwnSessionModelDeps } from "../src/own-sessions/model.js";
+import { OwnSessionModelWork, type OwnSessionModelDeps } from "../src/own-sessions/model.js";
 
 const at = "2026-12-01T00:00:00.000Z", [A, B, C] = [{ model: "a", name: "甲", effort: null }, { model: "b", name: "乙", effort: "high" }, { model: "c", name: "丙", effort: null }] as const;
 const recordWith = (over: Partial<OwnSessionRecord> = {}) => ({ projectId: "p", id: "o", sessionId: "s", state: "open", version: 4, runtime: "codex", model: "a", modelName: "甲", effort: null, modelChange: null, owner: "me", ...over }) as OwnSessionRecord;
@@ -83,8 +83,12 @@ test("asked for before the Session takes it: kept and shown as what comes next, 
   assert.equal(await session(stands, [], early).work.put(owner, recordWith(), "b", "high", "x"), false);
   await assert.rejects(session(stands, [], { preflightModel: async () => { throw new DomainError("FORBIDDEN", "x"); } }).work.put(owner, recordWith(), "b", "high", "x"), failsWith("FORBIDDEN"));
   const kept = session(null).work.keep(recordWith(), b, "high", at);
-  assert.deepEqual([kept.model, kept.modelChange], ["a", { from: A, to: B, at, refused: null, asked: true }]); assert.deepEqual(toBegin(kept), B, "one that has yet to be made is made with it"); assert.equal(toBegin(recordWith()).model, "a");
-  const { work } = session(null), of = ({ model, name }: { model: string; name: string }) => ({ model, name, runtime: "codex" }), next = { model: of(B), effort: "high" };
+  assert.deepEqual([kept.model, kept.modelChange], ["a", { from: A, to: B, at, refused: null, asked: true }]);
+  const { work } = session(null), of = ({ model, name }: { model: string; name: string }) => ({ model, name, runtime: "codex" });
+  // One that has yet to be made is made with it, and may go back; not when the project took it back meanwhile.
+  assert.deepEqual(work.settle(kept, [b]), { model: "b", modelName: "乙", effort: "high", modelChange: { from: A, to: B, at, refused: null } }); assert.equal(work.settle(recordWith(), [b]), null);
+  const gone = recordWith(work.settle(kept, [{ ...b, runtime: "claude" }])!); assert.deepEqual([gone.model, gone.modelChange!.refused!.why, gone.modelChange!.asked], ["a", "没换成，还在用 甲：乙 现在没有开放。", undefined]);
+  const next = { model: of(B), effort: "high" };
   for (const profile of [null, stands, now({ model: "a", effort: null }), now({ begun: false })]) { const shown = await work.shown(kept, profile); assert.deepEqual([shown.model, shown.next, shown.modelProblem], [of(A), next, null], JSON.stringify(profile)); }
   // Too early still: nothing is written. Then it is a change as any other.
   assert.equal(await session(stands, [], early).work.follow(kept, me), null); assert.equal(await session(null).work.follow(kept, me), null);
@@ -93,7 +97,12 @@ test("asked for before the Session takes it: kept and shown as what comes next, 
   // It was made with it: only written. Changed back in the meantime, that counts.
   const made = session(now({ begun: false })); assert.deepEqual(await made.work.follow(kept, me), done); assert.deepEqual(made.state.commands, []);
   const back = work.keep(kept, { ...b, model: "a", name: "甲" }, null, at), undone = session(now({ begun: false }));
-  assert.deepEqual([toBegin(back).model, (await undone.work.follow(back, me))!.modelChange, undone.state.now!.model], ["a", null, "a"]);
+  assert.deepEqual([work.settle(back, []), (await undone.work.follow(back, me))!.modelChange!.to, undone.state.now!.model, undone.state.now!.effort], [{ model: "a", modelName: "甲", effort: null, modelChange: null }, { ...A, effort: "medium" }, "a", "medium"], "a level it was made with gives way to the default, by its name");
+  // While that waits for the Session, its owner chooses another: that one stays.
+  const race = session(now({ model: "a", effort: null }), [], { preflightModel: async () => { if (race.state.now!.model === "a") { race.state.now = now({ model: "c", effort: null }); throw new DomainError("SESSION_BUSY", "x"); } } });
+  assert.equal(await race.work.follow(kept, me), null); assert.deepEqual([race.state.now!.model, race.state.commands], ["c", []]);
+  // Something that passes is not said to have failed.
+  for (const code of ["RECOVERY_BLOCKED", "PROFILE_NOT_ACTIVE", "RUNTIME_READ_UNAVAILABLE"]) assert.equal(await session(stands, [], { preflightModel: async () => { throw new DomainError(code, "x"); } }).work.follow(kept, me), null, code);
   // Not allowed any more by then: said, and it goes on with the one it has.
   const no = await session(stands, [], { preflightModel: async () => { throw new DomainError("FORBIDDEN", "x"); } }).work.follow(kept, me);
   assert.equal(no!.model, "a"); assert.match(no!.modelChange!.refused!.why, /没有用这个模型的授权/); assert.equal((await work.shown(recordWith(no!), stands)).next, null);

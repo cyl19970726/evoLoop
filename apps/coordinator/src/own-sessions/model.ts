@@ -51,10 +51,10 @@ const running = (turn: { state: string }) => turn.state !== "completed" && turn.
 const pendingIn = (change: OwnSessionModelChange | null) => change && !change.refused ? change : null;
 /** What was asked for before the Session could take it. */
 const askedIn = (record: OwnSessionRecord) => record.modelChange?.asked && !record.modelChange.refused ? record.modelChange : null;
-/** What a Session that has yet to be made is made with. */
-export const toBegin = (record: OwnSessionRecord): { model: string; effort: string | null } => askedIn(record)?.to ?? record;
 /** The Session cannot take a change yet, and will. */
 const NOT_YET: readonly string[] = [ownSessionModelRefusals.firstTurn, "SESSION_NOT_READY"];
+/** Nor now, for something that passes: nothing the owner has to know of a change that is kept. */
+const LATER: readonly string[] = [...PASSING, "RUNTIME_READ_UNAVAILABLE", "RUNTIME_UNAVAILABLE", "RECOVERY_BLOCKED", "PROFILE_ACTIVATION_UNRESOLVED", "PROFILE_NOT_ACTIVE"];
 
 /** Why a change was not saved, in the owner's words. */
 function inWords(error: unknown): unknown {
@@ -101,6 +101,12 @@ export class OwnSessionModelWork {
     return levels?.defaultEffort ?? (current === null || !levels?.efforts.length || levels.efforts.includes(current) ? current : levels.efforts[0]!);
   }
 
+  /** The level that is asked for with a choice that names none, of a Session that has one (`levelFor`); undefined while the engine's list cannot be read. */
+  private async standingEffort(record: OwnSessionRecord, choice: OwnSessionChoice, current: string | null): Promise<string | null | undefined> {
+    if (choice.effort !== null || current === null || record.runtime !== "codex") return choice.effort;
+    const levels = await this.levels(record.runtime);
+    return levels ? this.levelFor(record.runtime, levels(choice.model), null, current) : undefined;
+  }
   private read<T>(record: OwnSessionRecord, action: (reader: Reader) => Promise<T>) { return this.deps.uow.read(record.projectId, action); }
 
   /** What clients see of it. `now`: what the Session's profile says; null while it has none. */
@@ -169,14 +175,22 @@ export class OwnSessionModelWork {
     }
   }
   /** Has it on the Session, or says that the Session cannot take it yet: then it is kept (`keep`), and put there as soon as it can be (`follow`). */
-  async put(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string): Promise<boolean> {
+  async put(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }): Promise<boolean> {
     if (record.state === "preparing") return false;
-    try { await this.revise(principal, record, model, effort, reason); return true; }
+    try { return await this.revise(principal, record, model, effort, reason, instead); }
     catch (error) { if (error instanceof DomainError && NOT_YET.includes(error.code)) return false; throw error; }
   }
   /** Kept also when it is what the record says: the Session may have been made with what was asked for before. */
   keep(record: OwnSessionRecord, target: OwnSessionModel, effort: string | null, at: string): OwnSessionRecord {
     return { ...record, modelChange: { from: pendingIn(record.modelChange)?.from ?? chosen(record), to: { model: target.model, name: target.name, effort }, at, refused: null, asked: true } };
+  }
+  /** What was kept, for a Session that has yet to be made: it is made with it, unless the project offers it no more. Null when nothing was. */
+  settle(record: OwnSessionRecord, offered: readonly OwnSessionModel[]): Partial<OwnSessionRecord> | null {
+    if (!askedIn(record)) return null;
+    const { from, to, at } = record.modelChange!;
+    if (to.model !== record.model && !offered.some(value => value.model === to.model && value.runtime === record.runtime))
+      return { modelChange: { from: chosen(record), to, at, refused: { why: `没换成，还在用 ${record.modelName}：${to.name} 现在没有开放。`, code: null } } };
+    return { model: to.model, modelName: to.name, effort: to.effort, modelChange: same(from, to) ? null : { from, to, at, refused: null } };
   }
   /** The record after the owner's change was saved on the Session, in the transaction that writes it. */
   async after(record: OwnSessionRecord, target: OwnSessionModel, reader: Pick<Reader, "ownSessions">): Promise<OwnSessionRecord> {
@@ -213,14 +227,20 @@ export class OwnSessionModelWork {
   }
   /** What was asked for too early, on the Session as soon as it takes it; until then nothing is written. */
   private async putAsked(record: OwnSessionRecord, asked: OwnSessionModelChange, now: OwnSessionModelNow, owner: () => Promise<Principal | null>): Promise<Partial<OwnSessionRecord> | null> {
-    const { from, to } = asked;
+    const { from } = asked;
+    let to = asked.to;
     if (!same(now, to)) {
       const principal = await owner();
       if (!principal) return null;
-      try { if (!await this.put(principal, record, to.model, to.effort, "使用者在第一轮做完以前换的")) return null; }
+      // Kept before the Session had a level of its own, which cannot be taken back to none.
+      const effort = await this.standingEffort(record, to, now.effort);
+      if (effort === undefined) return null;
+      to = { ...to, effort };
+      // Its owner chose another in the meantime: that is what counts, and the next look goes by it.
+      try { if (!await this.put(principal, record, to.model, to.effort, "使用者在第一轮做完以前换的", now)) return null; }
       catch (error) {
         if (!(error instanceof DomainError)) throw error;
-        if (PASSING.includes(error.code) || error.code.startsWith("RUNTIME_")) return null;
+        if (LATER.includes(error.code)) return null;
         const name = await this.names(record);
         return { model: now.model, modelName: name(now.model), effort: now.effort, modelChange: { ...asked, from: same(from, now) ? from : { model: now.model, name: name(now.model), effort: now.effort }, refused: { why: error.message, code: null } } };
       }
@@ -247,12 +267,8 @@ export class OwnSessionModelWork {
     if (!principal) return null;
     try {
       if (same(now, to)) {
-        let effort = from.effort;
-        if (effort === null && to.effort !== null && record.runtime === "codex") {
-          const levels = await this.levels(record.runtime);
-          if (!levels) return null;
-          effort = this.levelFor(record.runtime, levels(from.model), null, to.effort);
-        }
+        const effort = await this.standingEffort(record, from, to.effort);
+        if (effort === undefined) return null;
         // Its owner chose another in the meantime: that is what counts, and the next look goes by it.
         if (!await this.revise(principal, record, from.model, effort, "引擎没有接受新模型，换回原来的", to)) return null;
       }

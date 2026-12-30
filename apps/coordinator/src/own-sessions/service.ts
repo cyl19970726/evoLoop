@@ -20,7 +20,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { OwnSessionModelWork, toBegin, type OwnSessionModelDeps } from "./model.js";
+import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
@@ -987,10 +987,12 @@ export class OwnSessionService {
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
     if (!session) {
-      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts)), { model, effort } = toBegin(record);
+      const settled = this.models.settle(record, config.models);
+      if (settled) { record = await this.move(record, settled); await this.deps.refresh(); }
+      const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
       const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
         sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
-        model, ...(effort ? { reasoningEffort: effort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" });
+        model: record.model, ...(record.effort ? { reasoningEffort: record.effort } : {}), sandbox: "danger-full-access", approvalPolicy: "never" });
       if (result.status !== "applied") { await this.move(record, { state: "failed", problem: `会话没开成：${result.message.slice(0, 500)}` }); return; }
       ({ session, seat } = await facts());
     }
@@ -1013,6 +1015,8 @@ export class OwnSessionService {
         if (!await store(tx).update({ ...record, state: "open", problem: record.problem ?? missing, version: record.version + 1 }))
           throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
       });
+      // Asked for since it was reserved: at once, so that its first Turn may still begin with it.
+      if (record.modelChange?.asked) await this.followModel(await this.record(record.projectId, record.id));
       this.deps.nudge();
     } else this.deps.nudge();
   }
