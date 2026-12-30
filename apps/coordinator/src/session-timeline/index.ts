@@ -286,7 +286,9 @@ export class SessionTimelineService {
           !event.entry.nativeItemId&&!event.entry.order?.key)return;
       if(event.entry.nativeKind==='contextCompaction')this.resetInputProofs();
       entry=bufferEntry({...event.entry,freshness:'live'});
-      state.entries.delete(entry.id);state.entries.set(entry.id,entry);
+      state.entries.delete(entry.id);
+      // A change that was given up while it was written: whoever has it hears so, and nobody else is told of it.
+      if(!(entry.kind==='tool'&&entry.onlyWritten&&entry.state!=='running'))state.entries.set(entry.id,entry);
     }else if(event.kind==='text-delta'){
       const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
       if(old?.kind!=='message'||old.role!=='assistant')return;

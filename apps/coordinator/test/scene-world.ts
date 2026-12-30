@@ -42,8 +42,8 @@ export async function world(t: TestContext, files?: Record<string, string>, over
   t.after(followRuntimes(new Proxy({} as SceneService, { get: (_t, key) => (state.scene as never as Record<string | symbol, (...a: unknown[]) => unknown>)[key]!.bind(state.scene) }),
     { onWorkspaceUpdate: l => { on.update.push(l); return () => {}; }, onRuntimeEvent: l => { on.event.push(l); return () => {}; }, onWorkspaceDisconnect: () => () => {} }));
   /** One thing the agent does, reported as it begins (`running`) and ends. */
-  const report = (turnId: string, id: string, kind: "tool" | "message", stateNow: "running" | "completed", durationMs: number | null = null, nativeKind = "commandExecution") => { for (const l of on.update) l({ projectId, sessionId: own, threadId: "thread", turnId, observedAt: new Date().toISOString(), kind: "entry",
-    entry: { id, turnId, nativeItemId: id, kind, state: stateNow, ...(kind === "message" ? { role: "assistant", body: "words" } : { durationMs, nativeKind }) } as never }); };
+  const report = (turnId: string, id: string, kind: "tool" | "message", stateNow: "running" | "completed", durationMs: number | null = null, nativeKind = "commandExecution", more: object = {}) => { for (const l of on.update) l({ projectId, sessionId: own, threadId: "thread", turnId, observedAt: new Date().toISOString(), kind: "entry",
+    entry: { id, turnId, nativeItemId: id, kind, state: stateNow, ...(kind === "message" ? { role: "assistant", body: "words" } : { durationMs, nativeKind }), ...more } as never }); };
   const command = async (turnId: string, work: () => unknown) => { const id = randomUUID(); report(turnId, id, "tool", "running"); await work(); report(turnId, id, "tool", "completed"); };
   /** Files the engine says it changed itself. */
   const patched = (turnId: string, paths: string[]) => { for (const l of on.event) l({ method: "item/completed", projectId, sessionId: own, params: { turnId, item: { id: randomUUID(), type: "fileChange", status: "completed", changes: paths.map(path => ({ path: join(repo.wt, path), kind: { type: "update" }, diff: "" })) } } } as never); };
