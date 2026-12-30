@@ -167,6 +167,10 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
     for (const { from, addresses } of found) {
       for (let tried = 0; ; tried += 1) {
         const page = await firstPage(addresses), stays = !!page && await staysPut();
+        // Nothing to show yet: asked again when a Turn that wrote a web file is over. Noted at the first asking, since the next Turn or their own
+        // choice ends this one; not a port something has been opened of.
+        if (!page && !tried && from === "service") for (const { port } of addresses)
+          if (![...kept.watched.opened].some(name => name.startsWith(`${port}/`))) kept.unbuilt.add(port);
         // They have said which page since this was asked: theirs stands.
         if (kept.chosen !== chosen) return;
         if (page) kept.unbuilt.delete(page.port);
@@ -178,7 +182,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
           else if (what === "mark") keep(kept, onIt(page) ? null : page);
           break;
         }
-        if (tried === again.length) { if (from === "service") for (const address of addresses) kept.unbuilt.add(address.port); break; }
+        if (tried === again.length) break;
         await new Promise(done => setTimeout(done, again[tried]));
       }
     }
@@ -203,20 +207,21 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
     // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
     // where the replies said, where the preview stands, and there.
     const serving = new Set(now.current.listed.map(service => service.port)), at = shown.current;
-    const served = await firstPage([
+    // Those that had nothing to show when they began are asked first. One the preview stands on is not turned: it is read again there.
+    const late = await firstPage([...kept.unbuilt].filter(port => serving.has(port) && port !== at?.port).map(port => ({ port, path: "/" })));
+    if (late) kept.unbuilt.delete(late.port);
+    else if (await firstPage([
       ...entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? addressesIn(entry.body) : []),
       ...at && at.port !== null && at.state !== "failed" ? [{ port: at.port, path: at.path }] : [],
       ...now.current.listed.map(service => ({ port: service.port, path: "/" })),
-    ].filter(address => serving.has(address.port)));
-    // One that had nothing to show when it began and has now is turned to as it would have been then.
-    if (served && !kept.unbuilt.delete(served.port)) return;
-    const page = served ?? await writtenPage(written, untold, links);
+    ].filter(address => serving.has(address.port)))) return;
+    const page = late ?? await writtenPage(written, untold, links);
     const stays = !!page && await staysPut();
     // Meanwhile they may have said which page, and then theirs stands; so does a server's or a reply's address gone to while this was asked.
     if (!page || kept.chosen !== chosen || kept.watched.turn === turnId && kept.watched.opened.size !== had) return;
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
-    const what = take(kept.watched, served ? "service" : "file", page, busy(stays));
+    const what = take(kept.watched, late ? "service" : "file", page, busy(stays));
     if (what === "open") { keep(kept, null); now.current.open(page); }
     else if (what === "mark") keep(kept, onIt(page) ? null : page);
   };

@@ -105,6 +105,54 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await goneTo(page, 3000);
   });
 
+  /** A second Turn after the one that runs, over with a web file written in it, or still running. */
+  const second = (running: boolean, ...before: unknown[]) => chatOf([asked, ...before, words("q2", "接着做", "t2"), ...running ? [] : [
+    { id: "w2", kind: "tool", turnId: "t2", sequence: 4, occurredAt: at(5), state: "completed", name: "Write", title: "index.html", files: [{ kind: "add", path: "index.html" }] },
+    { ...words("a2", "做好了", "t2"), role: "assistant" }]],
+  [turn({ completedAt: at(3) }), turn({ id: "t2", state: running ? "running" : "completed", startedAt: at(4), completedAt: running ? null : at(6) })], running ? { session: "working" } : {});
+  const probes = (page: any, count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length >= n, count, { timeout: 15_000 });
+
+  await t.test("a port its reply has opened on another path is not turned to again when a later Turn writes a page", async t => {
+    const { page, sent } = await entered(t, {});
+    await page.evaluate(() => { (window as any).notPages = ["3000/"]; });
+    await serve(page, listening([3000, 1]));
+    const said = reply("开好了：http://localhost:3000/shop/");
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(said)) });
+    await goneTo(page, 3000);
+    // The port's first page has been asked about to the last.
+    await probes(page, 4);
+    await tab(page, "改动").click();
+    await page.evaluate(() => { (window as any).notPages = []; });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false, said)) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "changes" && item[1].read.range === "turn"), undefined, { timeout: 5_000 });
+    await page.waitForTimeout(400);
+    assert.equal((await sent("preview.go")).length, 1);
+    await tab(page, "改动", true).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the next Turn begun while a server with no page yet is being asked: its page is still turned to", async t => {
+    const { page } = await entered(t, { open: false });
+    await page.evaluate(() => { (window as any).holdProbes = true; });
+    await serve(page, listening([3000, 1]));
+    await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(true)) });
+    await settle(page);
+    await page.evaluate(() => { (window as any).holdProbes = false; (window as any).probing[0](false); });
+    await settle(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
+    await goneTo(page, 3000);
+  });
+
+  await t.test("an older server with a page does not keep a new one, with none yet, from being asked again", async t => {
+    const { page } = await entered(t, { open: false }, listening([3001, -30]));
+    await page.evaluate(() => { (window as any).notPages = [3000]; });
+    await serve(page, listening([3001, -30], [3000, 1]));
+    await probes(page, 1);
+    await page.evaluate(() => { (window as any).notPages = []; });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
+    await goneTo(page, 3000);
+  });
+
   await t.test("what is being typed, a pinyin still being composed with it, stays where it is", async t => {
     const { page } = await entered(t, { open: false });
     const box = page.getByRole("textbox", { name: "给它发消息" });
