@@ -5,7 +5,7 @@ import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthC
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
-  ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
@@ -20,6 +20,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { GitHubLogins } from "./github-login.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
@@ -84,6 +85,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   hooks?: OwnSessionHooks;
   /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
   pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
+  /** Why no pull request can be opened from this machine, or null; throws when that cannot be told. `gh` unless a test gives one. */
+  gitHubLogin?(repository: string, signal: AbortSignal): Promise<string | null>;
   /** Has a pull request tried by somebody else, for a project that names who (./work.ts); not there, pull requests are only shown. */
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
@@ -183,8 +186,10 @@ export class OwnSessionService {
   private prScanning = false;
   private prScannedAt = 0;
   private readonly models: OwnSessionModelWork;
+  private readonly logins: GitHubLogins;
   constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
-    this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } }); }
+    this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } });
+    this.logins = new GitHubLogins({ signal: this.halt.signal, ...deps.gitHubLogin ? { ask: deps.gitHubLogin } : {}, ...deps.pullRequestClock ? { clock: deps.pullRequestClock } : {}, changed: repository => { void this.loginChanged(repository); } }); }
 
   start(intervalMs = 2000): void {
     this.timer = setInterval(() => { void this.tick(); }, intervalMs);
@@ -197,7 +202,12 @@ export class OwnSessionService {
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
+    await this.logins.drain();
     await this.untold.drain();
+  }
+  /** What the buttons of its Sessions say is another thing now. */
+  private async loginChanged(repository: string): Promise<void> {
+    for (const record of await this.deps.records().catch(() => [])) if (record.repository?.path === repository) this.untold.add(record.projectId, record.sessionId);
   }
 
   // ---- who may ----
@@ -292,14 +302,14 @@ export class OwnSessionService {
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record);
+    const work = await this.work(record), blocked = this.logins.why(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -840,7 +850,8 @@ export class OwnSessionService {
     this.requireWrite();
     const record = await this.own(principal, projectId, id);
     const messageId = stepId("own-pull-request", projectId, id, operationId);
-    await this.mayAsk(record);
+    // A repeat is answered by what it did, also where nothing more could be asked for now.
+    if (!await this.read(projectId, records => records.operation(operationId))) await this.mayAsk(record);
     await this.apply(projectId, id, operationId, "pull_request", null, async current => {
       if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
       if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
@@ -860,6 +871,9 @@ export class OwnSessionService {
       fail("INVALID_STATE", `工作目录不在了，或者现在读不到，建不了 PR。提交过的都还在分支 ${record.branch} 上。`);
     const main = await this.mainLine(record);
     if (record.branch && record.branch === main) fail("INVALID_STATE", `这个会话开在主线 ${main} 上，从这里提会直接推进主线。让它另开一条分支再提 PR。`);
+    // Asked before anything is stopped or said: the agent would push first, and find out only then.
+    const blocked = record.repository && record.branch ? await this.logins.ask(record.repository.path) : null;
+    if (blocked) fail(gitHubNotLoggedIn, `${blocked}什么都没推，改动都还在。`);
   }
 
   private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
@@ -883,6 +897,7 @@ export class OwnSessionService {
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
+      this.logins.look(records);
       for (const record of records) if (record.state === "open" || record.pullRequestMessageId)
         void this.heldByCommands(record.projectId, record.sessionId).catch(error => { console.warn(`The commands of a stopped Turn could not be looked at: ${said(error)}`); });
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)

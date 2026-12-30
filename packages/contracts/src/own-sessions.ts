@@ -81,6 +81,9 @@ export interface OwnSession {
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
+  /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
+   * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
+  pullRequestBlocked?: string;
   /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
   work?: OwnSessionWork | null;
   /** When its last Turn that is over ended with nothing amiss: it has replied. Null when there was none, and when that one failed or was stopped;
@@ -147,6 +150,8 @@ export const ownSessionModelRefusals = {
 export const ownSessionOldModelSpent = "OWN_SESSION_OLD_MODEL_SPENT";
 /** The Session to go on from (`continues`) has a Turn running: wait for it, or stop it first. */
 export const ownSessionContinuedBusy = "OWN_SESSION_CONTINUED_BUSY";
+/** Asked for a pull request that cannot be opened from the service's machine (`OwnSession.pullRequestBlocked`): nothing was stopped, said or pushed. */
+export const gitHubNotLoggedIn = "GITHUB_NOT_LOGGED_IN";
 /** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):
  * edits made since then refuse the request, so the owner looks again. Edits made after it was accepted, while the Session
  * stops, put it back to `open` with a `problem`. With `discard` and `plain`, `dropUnsent` names the words `ending` listed
