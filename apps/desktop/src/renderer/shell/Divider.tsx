@@ -29,10 +29,14 @@ export function Divider({ label, measure, range, words, onMove, onDone, onReset 
     element.setAttribute("aria-valuemax", String(most));
     element.setAttribute("aria-valuenow", String(measure()));
   });
-  const move = (to: number) => {
+  /** Takes it `to`, within its range. False while that is still `from`, where it stood, as when it is pushed into a stop it is already at: nothing
+   * is pinned then, so a column that had only given way to the window keeps the width it was left at. */
+  const move = (to: number, from: number | null) => {
     const [least, most] = range(), at = Math.round(Math.max(least, Math.min(most, to)));
-    onMove(at);
     setTag(words(at));
+    if (at === from) return false;
+    onMove(at);
+    return true;
   };
   const end = () => {
     const was = drag.current;
@@ -54,15 +58,15 @@ export function Divider({ label, measure, range, words, onMove, onDone, onReset 
           setTag(words(measure()));
         }}
         // Pressed and not moved, nothing is pinned: a line never dragged stays where the window puts it.
-        onPointerMove={event => { const now = drag.current; if (!now || !now.moved && event.clientX === now.x) return; now.moved = true; move(now.from + event.clientX - now.x); }}
+        onPointerMove={event => { const now = drag.current; if (!now || !now.moved && event.clientX === now.x) return; if (move(now.from + event.clientX - now.x, now.moved ? null : now.from)) now.moved = true; }}
         onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
         onDoubleClick={() => { setTag(null); onReset(); }}
         onKeyDown={event => {
           const by = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
           if (!by) return;
           event.preventDefault();
-          move(measure() + by);
-          onDone();
+          const at = measure();
+          if (move(at + by, at)) onDone();
         }}
         onBlur={() => setTag(null)}
         className="group/line window-still absolute inset-y-0 -left-[7px] w-[13px] cursor-col-resize touch-none outline-none">

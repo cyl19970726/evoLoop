@@ -65,16 +65,18 @@ test("the desktop pages: two lines are dragged", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("left as they were on coming back, and a window that narrows keeps both sides at 320 or makes them one row of tabs", async () => {
-    const { page, side, middle, widths, drag } = await at(1440, { widths: JSON.stringify({ side: 360, chat: 700 }) });
+    const { page, side, middle, widths, drag, written } = await at(1440, { widths: JSON.stringify({ side: 360, chat: 700 }) });
     await page.waitForFunction(() => document.querySelector("aside[aria-label=项目导航]")!.getBoundingClientRect().width === 360, undefined, { timeout: 5_000 });
     assert.equal((await widths())[1], 700);
     await page.setViewportSize({ width: 900, height: 800 });
     await page.waitForFunction(() => document.querySelector("aside[aria-label=项目导航]")!.getBoundingClientRect().width < 360, undefined, { timeout: 5_000 });
     const [column, talk, work] = await widths();
     assert.deepEqual([column, talk, work], [260, 320, 320]);
-    // The most the column at the left takes is what leaves the two their 320.
+    // The most the column at the left takes is what leaves the two their 320. Pushed further, and by the keys, nothing moves and nothing is written.
     await drag(side, 400);
+    await side.focus(); await side.press("ArrowRight");
     assert.equal((await widths())[0], 260);
+    assert.deepEqual(await written(), []);
     // Narrower still, the column gives way as far as usual and no further, and then the two are one row of tabs.
     await page.setViewportSize({ width: 870, height: 800 });
     await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
