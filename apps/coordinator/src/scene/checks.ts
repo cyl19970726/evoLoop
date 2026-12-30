@@ -29,7 +29,7 @@ const tallyLine = /^\s*ℹ (pass|fail) (\d+)\s*$/;
 /** The cancelled count of the same sum: a test that timed out fails with "ℹ fail 0" and "ℹ cancelled 1". */
 const cancelLine = /^\s*ℹ cancelled (\d+)\s*$/;
 /** What a runner prints after the tally when the run failed though the counts do not say so. */
-const runFailed = /^\s*(?:npm (?:error\b|ERR!)|FAILED\b)|\bELIFECYCLE\b|ERR_PNPM|\bfailures:/i;
+const runFailed = /^\s*(?:npm (?:error\b|ERR!)|FAILED[ \t])|\bELIFECYCLE\b|ERR_PNPM|\b[Ff]ailures:(?!\s*(?:0\b|none\b))/;
 /** Only a tally in the last lines of the output is read, and only its tail: what came after it is another command's say. */
 const TALLY_LINES = 12, TALLY_CHARS = 65_536;
 const quiet = new Set(["cd", "export", "set", "source", ".", "pushd", "unset", "ulimit"]);

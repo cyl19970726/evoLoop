@@ -229,6 +229,10 @@ test("what the runner printed after the tally says the run failed: the line has 
   assert.equal(readOf("npm test | tail", 0, failedLine), false);
   const failures = `${pass}\nIntegration test failures: 2`;
   assert.equal(readOf("npm test | tail", 0, failures), false);
+  // A zero or none count, and a "Failed to" that is not a FAILED line, say nothing: the run has passed.
+  assert.equal(readOf("npm test | tail", 0, `${pass}\nTest failures: 0`), true);
+  assert.equal(readOf("npm test | tail", 0, `${pass}\nfailures: none`), true);
+  assert.equal(readOf("npm test | tail", 0, `${pass}\nFailed to load source map for x`), true);
   assert.equal(readOf("npm test | tail", 0, pass), true, "a tally with nothing after it is its run's own say");
 });
 test("only what listens from inside this working tree is its own", async t => {
