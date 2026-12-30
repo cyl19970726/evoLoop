@@ -189,7 +189,7 @@ export class OwnSessionService {
   private readonly logins: GitHubLogins;
   constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
     this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } });
-    this.logins = new GitHubLogins({ signal: this.halt.signal, ...deps.gitHubLogin ? { ask: deps.gitHubLogin } : {}, ...deps.pullRequestClock ? { clock: deps.pullRequestClock } : {}, changed: repository => { void this.loginChanged(repository); } }); }
+    this.logins = new GitHubLogins({ signal: this.halt.signal, ...deps.gitHubLogin ? { ask: deps.gitHubLogin } : {}, ...deps.pullRequestClock ? { clock: deps.pullRequestClock } : {} }); }
 
   start(intervalMs = 2000): void {
     this.timer = setInterval(() => { void this.tick(); }, intervalMs);
@@ -204,10 +204,6 @@ export class OwnSessionService {
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
     await this.logins.drain();
     await this.untold.drain();
-  }
-  /** What the buttons of its Sessions say is another thing now. */
-  private async loginChanged(repository: string): Promise<void> {
-    for (const record of await this.deps.records().catch(() => [])) if (record.repository?.path === repository) this.untold.add(record.projectId, record.sessionId);
   }
 
   // ---- who may ----
@@ -897,6 +893,8 @@ export class OwnSessionService {
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
+      const changed = this.logins.takeChanged();
+      for (const record of records) if (record.repository && changed.has(record.repository.path)) this.untold.add(record.projectId, record.sessionId);
       this.logins.look(records);
       for (const record of records) if (record.state === "open" || record.pullRequestMessageId)
         void this.heldByCommands(record.projectId, record.sessionId).catch(error => { console.warn(`The commands of a stopped Turn could not be looked at: ${said(error)}`); });
