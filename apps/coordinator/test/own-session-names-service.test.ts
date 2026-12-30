@@ -26,6 +26,8 @@ test("after its first Turn it has a short name; the owner's stands, said or give
   const view = await titled(id, "金额显示"), [question] = asked();
   assert.deepEqual([question.model, question.sandbox, question.config.project_doc_max_bytes], ["gpt-6-sol", "read-only", 0]);
   assert.ok(question.text.includes(first) && question.text.includes("收到。"), "what it answered is there as well");
+  assert.equal(view.firstWords, first, "all it was told first, whatever its name is now");
+  const list = await ok("/own-sessions"); assert.equal((list.items ?? list).find((one: { id: string }) => one.id === id).firstWords, first);
   // Nothing was said in the Session by that, and the list keeps its order.
   const [row] = await rows("SELECT last_at,seat_id FROM own_session WHERE own_session_id=$1", [id]); assert.equal((row!.last_at as Date).toISOString() < view.repliedAt, true);
   const timeline = JSON.stringify((await ok(`/session-work/${encodeURIComponent(view.sessionKey)}/timeline?limit=50`)).entries);
