@@ -4,7 +4,7 @@ import "../../../scripts/test-database-guard.mjs";
 // The whole service, with a stand-in engine. Needs `npm run build:packages`.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { holdsSlot } from "@evoloop/contracts/own-sessions";
 import { at, colleague, mine, ok, over, rows, until } from "./own-session-harness.js";
@@ -30,6 +30,10 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   config.ownSessions.projects[0].maxOpen = 2; writeFileSync(at("integrations.json"), JSON.stringify(config), { mode: 0o600 });
   assert.equal((await ok("/own-sessions/options")).maxOpen, 2);
 
+  // Both the engine and the service ask this one: no pull request is ever made, and there is none.
+  mkdirSync(at("bin"), { recursive: true });
+  writeFileSync(at("bin/gh"), `#!/bin/sh\n[ "$2" = create ] && exit 1\necho '[]'\n`, { mode: 0o755 });
+
   const first = await make("第一个", { mode: "branch_new", repositoryId: "app" }), second = await make("第二个"), refused = making("第三个");
   full(await mine("/own-sessions", refused), /^最多同时开 2 个，先结束或者留着一个。$/);
   assert.equal((await mine(`/own-sessions/${refused.id}`)).status, 404);
@@ -51,9 +55,9 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   // With room for one each of them does it, asked with the very request that was refused; and asked for once more it is only answered, though there is no room left.
   await end(second, "plain");
   for (const [n, [path, body]] of ways.entries()) {
-    await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1) await over(first);
-    // What became of the pull request is written a moment after its Turn; from then on the Session is blocked, not idle.
-    if (n === 3) await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem);
+    await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1 || n === 3) await over(first);
+    // What became of the pull request is written a moment later.
+    if (n === 3) assert.equal((await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem)).problem, "没建成 PR：这条分支还没有开着的 PR。");
     full(await mine("/own-sessions", making("没位置")), /最多同时开 2 个/);
     await ok(path, body);
     await end(first, "keep");
