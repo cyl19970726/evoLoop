@@ -1,4 +1,5 @@
 /** 卡住的 (canvas board Goals, at the right): what wants something done, each with one thing to press. */
+import { ChevronRight } from "lucide-react";
 import { useSettles } from "../agent/settle";
 import type { Pile } from "../../../shared/goal-map";
 import type { Stuck } from "./stuck";
@@ -15,7 +16,7 @@ function Item({ item, lit, onLight, onTask, onGoal }: { item: Stuck; lit: boolea
         className={`flex w-full flex-col gap-1 rounded-md border border-l-[3px] px-3 py-2.5 text-left transition-colors duration-150 hover:bg-selected ${edge(item.place)} ${lit ? "border-y-primary border-r-primary bg-selected" : "border-y-line-strong border-r-line-strong"}`}>
         <span className="line-clamp-3 text-small font-semibold leading-[1.5]">{item.title}</span>
         {item.more && <span className="text-label text-text-secondary">{item.more}</span>}
-        <span className="text-label text-primary">{item.goalId ? "看这个目标" : item.taskId ? "看这件" : lit ? "不点亮了" : "在画布上点亮"}</span>
+        <span className="flex items-center gap-1 text-label">{item.goalId ? "看这个目标" : item.taskId ? "看这件" : lit ? "不点亮了" : "在画布上点亮"}<ChevronRight size={14} aria-hidden="true" className="flex-none" /></span>
       </button>
     </li>
   );

@@ -128,7 +128,7 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
         <span className="flex-none text-label text-text-secondary">{when} 交的</span>
         {!failed && (
           <span className="ml-auto flex flex-none items-center gap-2">
-            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label"><TriangleAlert size={14} aria-hidden="true" className="text-warning" />{lacking(state.missing)}</span>}
+            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label"><TriangleAlert size={14} aria-hidden="true" className="text-text-secondary" />{lacking(state.missing)}</span>}
             <IconButton compact label="缩小" icon={<Minus aria-hidden="true" />} disabled={zoom <= zooms[0]!} onClick={() => step(-1)} />
             <span className="w-11 text-center text-label tabular-nums">{Math.round(zoom * 100)}%</span>
             <IconButton compact label="放大" icon={<Plus aria-hidden="true" />} disabled={zoom >= zooms.at(-1)!} onClick={() => step(1)} />
@@ -144,7 +144,7 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
                 <p role="status">离线</p>
               </> : <>
                 <p role="alert">{state.message ?? "这份文档没有开起来。"}</p>
-                <button type="button" className={button} onClick={again}>重读</button>
+                <button type="button" className={button} onClick={again}>重试</button>
               </>}
             </div>
           ) : state.state === "loading" && <div className="px-5 py-5"><Reading /></div>}

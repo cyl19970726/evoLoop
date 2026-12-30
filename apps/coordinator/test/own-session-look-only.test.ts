@@ -13,7 +13,7 @@ import { at, ok, over, restart, rows, until } from "./own-session-harness.js";
 const RULE = LOOK_ONLY_INSTRUCTIONS;
 const lines = (file: string) => existsSync(at(file)) ? readFileSync(at(file), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 /** What the stand-in Codex was told on each thread/start and thread/resume, for one working directory. */
-const told = (cwd: string) => lines("codex/told.jsonl").filter(value => value.cwd === cwd) as Array<{ method: string; developerInstructions: string | null }>;
+const told = (cwd: string) => lines("codex/told.jsonl").filter(value => value.cwd === cwd) as Array<{ method: string; developerInstructions: string | null; listsSteps: boolean }>;
 /**
  * Every user message the stand-in Codex received in a thread of this working directory, once each, with the service's fixed
  * envelope (the operation marker and the line naming the sender) taken off: what is left is what was said.
@@ -69,7 +69,7 @@ test("a look-only Session: the words stay the owner's, and the rule is the Sessi
   for (const messageId of [later, after]) assert.ok(!JSON.stringify(await stored(messageId)).includes("只看代码"));
   const resumed = told(look.cwd).filter(value => value.method === "thread/resume");
   assert.ok(resumed.length >= 1, JSON.stringify(told(look.cwd)));
-  for (const value of told(look.cwd)) assert.equal(value.developerInstructions, RULE, JSON.stringify(value));
+  for (const value of told(look.cwd)) assert.deepEqual([value.developerInstructions, value.listsSteps], [RULE, true], JSON.stringify(value));
 
   // A Session that may change things is told how to run and stop a service, by the same road, and nothing of looking only.
   const free = await opened("branch_new", "改 money.js");
@@ -91,4 +91,12 @@ test("a Session without a repository is told to ask with the tool that asks, and
   for (const value of told(talk.cwd)) assert.equal(value.developerInstructions, TALK_INSTRUCTIONS, JSON.stringify(value));
   assert.equal((await ok(`/own-sessions/${talk.id}`)).waitingYou, true, "what the client says 等你 of");
   const seen = await work(); assert.equal((seen.session ?? seen).awaitingReader, true, JSON.stringify(seen).slice(0, 600));
+});
+
+test("the steps it lists are on its page while it works and once it is done, and nothing of them is made up", async () => {
+  const listed = await opened("branch_new", "列计划"), none = await opened("branch_new", "改 money.js");
+  const plans = async (sessionId: string) => { const page = await ok(`/session-work/${encodeURIComponent(`owned:${sessionId}`)}/timeline?limit=50`);
+    return [...page.entries, ...page.live.entries].filter((entry: { kind: string }) => entry.kind === "plan") as Array<{ state: string; body: string }>; };
+  assert.deepEqual((await plans(listed.view.sessionId)).map(({ state, body }) => [state, body]), [["completed", "1. [completed] 看现在的样子\n2. [completed] 改结算页\n3. [completed] 补测试并跑通"]]);
+  assert.deepEqual(await plans(none.view.sessionId), []);
 });

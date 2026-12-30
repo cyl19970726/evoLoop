@@ -87,7 +87,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
     <EngineMark engine={session.model.runtime} />
     {instead && !session.next ? <span title={`原来用 ${session.model.name}`} className={name}>临时用 {instead}</span> : <span title={wanted.model.name} className={name}>{wanted.model.name}</span>}
     <HowHard effort={shown} />
-    {session.next && <span className="flex flex-none items-center gap-1 text-running"><Clock3 size={12} aria-hidden="true" />下一轮起</span>}
+    {session.next && <span className="flex flex-none items-center gap-1 text-text-secondary"><Clock3 size={12} aria-hidden="true" />下一轮起</span>}
   </>;
   return (
     <>

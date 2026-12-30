@@ -811,7 +811,7 @@ test("the Task page: what only the person can do is said there, only on what is 
     await main.getByRole("button", { name: "让统筹开工" }).click();
     const said = main.getByRole("alert").filter({ hasText: "发出去没有不清楚" });
     await said.waitFor({ timeout: 8_000 });
-    assert.equal(await said.locator("svg.text-warning").count(), 1, "the warning triangle, not the cross");
+    assert.equal(await said.locator("svg.text-text-secondary").count(), 1, "the grey triangle, not the cross");
     assert.equal(await said.locator("svg.text-destructive").count(), 0);
   });
 

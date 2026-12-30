@@ -18,7 +18,7 @@ const Title = ({ children, more }: { children: ReactNode; more?: ReactNode }) =>
 
 function When({ at, who }: { at: string | null; who: string }) {
   if (!at) return <span role="img" aria-label={`不告诉${who}`} className="block h-px w-3.5 bg-line-strong" />;
-  return <span className={`inline-block whitespace-nowrap rounded-[5px] border px-2.5 py-0.5 text-label ${at === "马上" ? "border-(--running)" : "border-warning text-warning"}`}>{at}</span>;
+  return <span className={`inline-block whitespace-nowrap rounded-[5px] border border-line-strong px-2.5 py-0.5 text-label ${at === "马上" ? "" : "text-text-secondary"}`}>{at}</span>;
 }
 
 function Bar({ name, count, most, look }: { name: string; count: number; most: number; look: string }) {
@@ -40,9 +40,9 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
   const outsideOf = (who: Outside, words: string): Node => {
     if (who.kind === "one") { const led = ledBy(who.name); return { body: faceOf(who.name).body, under: led ? `${led.title}组长，${words}` : words }; }
     if (who.kind === "lead") return { body: leadFace?.body, under: words };
-    const { name, title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face id={name} name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
+    const { title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
   };
-  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
+  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, said.waits ? "bg-warning" : "bg-muted-foreground/60"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (
     <div className="@container flex flex-col gap-3.5">
       <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>

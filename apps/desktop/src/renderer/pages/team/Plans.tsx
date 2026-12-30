@@ -5,7 +5,6 @@ import { apartRows, countedToday, planRows, type PlanLook, type PlanRow } from "
 import type { TeamMember } from "../../../shared/team";
 import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { useTrust } from "../trust";
-import { colourOf } from "./Face";
 
 const looks: Record<PlanLook, { dot: string; ink: string }> = {
   good: { dot: "bg-(--role-green)", ink: "" }, wrong: { dot: "bg-destructive", ink: "text-destructive" }, going: { dot: "bg-running", ink: "" }, none: { dot: "bg-idle", ink: "text-text-secondary" },
@@ -26,12 +25,12 @@ export function usePlans(now: number) {
 /** Where there is no room it goes on in the next line, and only at a place where one may stop. */
 const Broken = ({ words }: { words: string }) => words.split(/(?<=，)|(?=（)/).map(part => <span key={part} className="inline-block whitespace-nowrap">{part}</span>);
 
-/** The second of two in the same colour is darker, so that one sees where it begins. */
+/** Whose share is whose is in the words beside it: the pieces are two greys in turn, so that one sees where each begins. */
 function Bar({ parts, elsewhere }: Pick<PlanRow, "parts" | "elsewhere">) {
   return (
     <span aria-hidden="true" className="flex h-2 min-w-0 overflow-hidden rounded-sm bg-selected">
       {parts.map(({ member, share }, n) => <span key={member ?? "rest"} title={member ? undefined : elsewhere ?? undefined} className={`h-full flex-none ${member ? "" : "bg-idle"}`}
-        style={{ width: `${share * 100}%`, ...member && { background: colourOf(member) }, ...member && n > 0 && parts[0]!.member && colourOf(parts[0]!.member) === colourOf(member) && { opacity: .7 } }} />)}
+        style={{ width: `${share * 100}%`, ...member && { background: n % 2 ? "var(--text-muted)" : "var(--text-secondary)" } }} />)}
     </span>
   );
 }

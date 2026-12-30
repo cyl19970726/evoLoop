@@ -51,7 +51,7 @@ export function Records({ detail, revisions, unread, name, day }: { detail: Fact
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <>
-    {short && <p role="status" title="有些记录还没读到" className="flex items-center gap-1.5 pb-2 text-label"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />记录不全</p>}
+    {short && <p role="status" title="有些记录还没读到" className="flex items-center gap-1.5 pb-2 text-label"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />记录不全</p>}
     <ol aria-label="记录" className="flex flex-col">
       {lines.map(line => line.use ? <li key={line.id} className="border-t border-border py-3 first:border-t-0"><UseRecord record={line.use} name={name} day={day} /></li> : (
         <li key={line.id} className="flex flex-col gap-1 border-t border-border py-3 first:border-t-0">

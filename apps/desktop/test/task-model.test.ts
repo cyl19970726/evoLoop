@@ -79,7 +79,7 @@ test("real use whose day has not come says when and where, not that it waits for
   assert.equal(note(true), "到订单页用一次");
   // Not the person's turn yet: no colour of 等你, and nothing has been waiting.
   const step = (forYou: boolean) => stepsOf(detail, "me", name, null, { id: "t", place: "handed_over", forYou } as never, null, "Asia/Shanghai").at(-1)!;
-  assert.deepEqual([step(false).tone, step(false).since, step(true).tone, step(true).since], ["working", null, "yours", at(5)]);
+  assert.deepEqual([step(false).tone, step(false).since, step(true).tone, step(true).since], ["idle", null, "yours", at(5)]);
 });
 
 test("one hand-in makes one record: all seen accepts, something wrong sends back with the words, anything less makes none", () => {

@@ -181,7 +181,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
             const speaker = by === null ? null : signed ? { id: who(by)?.id ?? by, name: nameOf(by) } : whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
-                {speaker?.name ? <Face id={speaker.id} name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}
+                {speaker?.name ? <Face name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <p className="flex items-baseline gap-2"><b className="truncate font-semibold">{speaker?.name ?? "没认出是谁"}</b><span className="flex-none text-label tabular-nums text-text-secondary">{zone && readTime(at, zone, now)}</span></p>
                   {/* A picture it names is not among what was handed over: it is only named. */}

@@ -136,9 +136,9 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const conversation = page.getByRole("region", { name: "对话" }), listed = conversation.getByRole("region", { name: "计划" });
     assert.equal(await listed.getByRole("listitem").count(), 0, "its list is on the card only");
     assert.equal((await listed.innerText()).replace(/\s+/g, " ").trim(), "计划 先只改样式，不动数据", "what it wrote beside its steps stays where it was");
-    // In the folded line a step that did not come off is of the colour of the words beside it.
+    // In the folded line only the count of what did not come off is of another colour than the words.
     const folded = page.getByRole("button", { name: /1 步没成/ });
-    assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 1);
+    assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 2);
     await card(page).getByRole("button", { name: "换一种办法", exact: true }).waitFor({ timeout: 3_000 });
     await shot(page, "own-stop");
     await card(page).getByRole("button", { name: "改了 2 个文件" }).click();

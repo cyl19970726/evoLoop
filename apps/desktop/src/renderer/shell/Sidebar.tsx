@@ -41,7 +41,7 @@ function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: {
   const { asks, stuck, coming, word, dot } = memberNow(member, waiting, own, offline, returning), zone = useZone();
   useUntil(member.retryAt);
   const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
-  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
+  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
@@ -112,7 +112,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
               mark={<span aria-hidden="true" className="mx-[1px] size-1.5 flex-none rounded-full border border-muted-foreground" />} />
           </div>
         ))}
-        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-foreground">会话没读到</p>}
+        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-text-secondary">会话没读到</p>}
       </nav>
     </div>
   );
@@ -186,7 +186,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
           {team.data?.members.map(member => (
             <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-foreground">团队没读到</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-text-secondary">团队没读到</p>}
         </nav>
       </div>
 

@@ -74,7 +74,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions } });
     const mine = page.getByRole("navigation", { name: "我的会话" });
     assert.deepEqual(await mine.getByRole("button").allInnerTexts().then((list: string[]) => list.map(item => item.replace(/\s+/g, " ").trim())),
-      ["导出退款记录 等你", "登录页修一下 运行中", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天", "先留着 1 个"]);
+      ["导出退款记录 等你", "登录页修一下 在做", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天", "先留着 1 个"]);
     await page.getByRole("button", { name: /^新会话/ }).click();
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await mine.getByRole("button", { name: /登录页修一下/ }).click();

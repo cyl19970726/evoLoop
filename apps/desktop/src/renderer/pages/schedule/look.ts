@@ -2,7 +2,7 @@
 import type { Look, Ran } from "../../../shared/schedules";
 
 const dots: Record<Look, string> = {
-  done: "bg-done", late: "bg-warning", doing: "bg-running", cancelled: "border border-line-strong", queued: "border border-dashed border-figure-rest", past: "bg-idle", ahead: "border border-figure-rest",
+  done: "bg-done", late: "bg-muted-foreground", doing: "bg-running", cancelled: "border border-line-strong", queued: "border border-dashed border-figure-rest", past: "bg-idle", ahead: "border border-figure-rest",
   skipped: "border-2 border-destructive", missed: "border-2 border-destructive", failed: "bg-destructive",
   seen: "border-2 border-done", unsure: "border border-dashed border-figure-rest", waiting: "border border-figure-rest",
 };
@@ -23,7 +23,7 @@ export const dotText = (look: Look, { often, named }: { often: boolean; named: b
 
 /** Cancelled, waiting and missed are hollow, so that they are not taken for done. */
 const squares: Record<Ran, string> = {
-  done: "bg-(--role-green)/65", late: "bg-warning", open: "bg-running", cancelled: "border border-line-strong", skipped: "bg-destructive", queued: "border border-dashed border-figure-rest", unknown: "bg-idle",
+  done: "bg-(--role-green)/65", late: "bg-muted-foreground", open: "bg-running", cancelled: "border border-line-strong", skipped: "bg-destructive", queued: "border border-dashed border-figure-rest", unknown: "bg-idle",
   failed: "bg-destructive", missed: "border-2 border-destructive", seen: "border-2 border-done",
 };
 export const squareLook = (ran: Ran): string => `h-4 w-3 flex-none rounded-[2px] ${squares[ran]}`;

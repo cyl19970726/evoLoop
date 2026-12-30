@@ -22,6 +22,7 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { GitHubLogins } from "./github-login.js";
+import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
@@ -92,6 +93,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
   pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
+  /** Gives a Session a short name after its first Turn, or the one asked for in it (./naming.ts); not there, it keeps its first words. */
+  names?: Pick<OwnSessionNames, "look" | "stop">;
   /** Looks whether an answer has come to something asked of the team (./questions.ts). */
   answers?(): Promise<void>;
   /** The clock the pull requests are followed by; `Date.now` unless a test gives one. */
@@ -108,10 +111,6 @@ const said = (error: unknown) => (error instanceof Error ? error.message : Strin
 const fail = (code: string, message: string): never => { throw new DomainError(code, message); };
 const store = (reader: { ownSessions?: unknown }): OwnSessionStore =>
   (reader.ownSessions as OwnSessionStore | undefined) ?? fail("CAPABILITY_UNAVAILABLE", "这个实例开不了自己的会话。");
-const titleOf = (text: string) => {
-  const first = text.trim().split("\n")[0]!.trim();
-  return first.length > 40 ? `${first.slice(0, 39)}…` : first;
-};
 const ACTIVE_TURN = ["dispatching", "running", "unknown"];
 /** Why words were kept while their Session was still being made. Once it is ready the reason is out of date, and the next round sends them. */
 const NOT_MADE_YET: readonly SeatHoldCode[] = ["SEAT_NO_SESSION", "SESSION_NEEDS_WAKE", "SESSION_STARTING"];
@@ -202,6 +201,7 @@ export class OwnSessionService {
     // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
+    await this.deps.names?.stop();
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
     await this.logins.drain();
     await this.untold.drain();
@@ -941,6 +941,7 @@ export class OwnSessionService {
 
   private async advance(projectId: string, id: string): Promise<void> {
     const record = await this.record(projectId, id);
+    this.deps.names?.look(record);
     if (record.state === "preparing") await this.prepare(record);
     else if (record.state === "ending") await this.finish(record);
     else if (record.state === "open" && (await this.rescue(record) || await this.followModel(record))) return;

@@ -85,7 +85,7 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
     onConfirm={() => { setDiscarding(false); void end("discard"); }} onCancel={() => setDiscarding(false)} />;
   // On the one that was pressed, in place of what it says at its side.
   const under = (how: How) => doing === how && (working ? "正在停它" : "正在办");
-  const reread = <Way icon={RotateCw} name="重读" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
+  const reread = <Way icon={RotateCw} name="重试" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
   const keep = (side: string) => session.state === "open" && <Way icon={Clock} name={working ? "打断，先留着" : "先留着，下次接着改"} side={under("keep") || side} disabled={busy} blocked={blocked} onClick={() => void end("keep")} />;
   return (
     // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else. With no connection none comes.
@@ -176,7 +176,7 @@ function Listed({ title, label, names, more }: { title: string; label: string; n
 }
 
 function Unread({ icon, name }: { icon: LucideIcon; name: string }) {
-  return <Stands icon={icon} name={name}><span className="text-warning">没读到</span></Stands>;
+  return <Stands icon={icon} name={name}><span className="text-text-secondary">没读到</span></Stands>;
 }
 
 /** `blocked`: why it cannot be pressed now; the keyboard still reaches it, and the reason is read there. */

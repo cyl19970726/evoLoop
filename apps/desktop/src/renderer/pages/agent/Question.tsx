@@ -58,6 +58,7 @@ function setFlight(key: string, flight: Flight | null): void {
 }
 const watchFlights = (tell: () => void) => { flying.add(tell); return () => { flying.delete(tell); }; };
 const checking = "还没确认收到，正在核对。";
+const lost = "还没确认收到，可以再选一次。";
 
 /** `onAnswered` gets what was said, for the line that stays behind. */
 /** `talkTo`: the chat that reaches the Session that asked, when the page has one; else that Session's own. */
@@ -95,7 +96,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     // An answer that got there takes the card away: what was asked is read again, and given a while. A card still here may be answered again,
     // for the service takes only one; that it did not arrive is not known, only that nothing says it did.
     void ask("resource.refresh", { spaceId, ref: { name: "decisions" } });
-    const timer = setTimeout(() => { open("还没确认收到，可以再选一次。"); onFailed?.(false); }, 6000);
+    const timer = setTimeout(() => { open(lost); onFailed?.(false); }, 6000);
     return () => clearTimeout(timer);
   }, [unsure, asking, refused, spaceId, key]);
 
@@ -172,16 +173,16 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   const line = foot ? "text-label" : "border-t border-border px-3 py-2 text-label";
   const notices = <>
     {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground">{sending}</span></p>}
-    {trouble && <p role="alert" className={`${line} text-warning`}>{trouble}</p>}
-    {unsaid && <p role="alert" className={`${line} text-warning`}>{unsaid}</p>}
+    {trouble && <p role="alert" className={`${line} ${trouble === checking || trouble === lost ? "text-text-secondary" : "text-destructive"}`}>{trouble}</p>}
+    {unsaid && <p role="alert" className={`${line} text-destructive`}>{unsaid}</p>}
     {!online && trouble !== unsent && <p role="status" className={`${line} text-text-secondary`}>离线，接上以后才能选</p>}
-    {online && old && <p role="status" className={`${line} text-warning`}>没读到最新的，先不能回答</p>}
+    {online && old && <p role="status" className={`${line} text-text-secondary`}>没读到最新的，先不能回答</p>}
   </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
     <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
-      className={`appear overflow-clip rounded-lg border border-line-strong outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
+      className={`appear overflow-clip rounded-lg border border-warning outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && !old && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online || old} onChoose={label => choose(part, label)} />)}</div>

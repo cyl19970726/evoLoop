@@ -8,7 +8,7 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
-import { colourOf, ink, mark, placeOf } from "../goals/look";
+import { colourOf, ink, mark, placeOf, roundMark } from "../goals/look";
 import type { Neighbours, Turn } from "./side";
 import { readOf, referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
@@ -73,13 +73,13 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
             {standing && <span className={`flex items-center gap-1.5 text-label ${ink[colourOf(standing)]}`}>
-              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
+              <span aria-hidden="true" className={`size-2 rounded-full border ${roundMark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
           </div>
           {complaint}
           <Story detail={detail} big />
           <OtherPictures />
           <h3 className="text-heading font-semibold">怎样算完成</h3>
-          <Acceptance detail={detail} pulls={pulls} name={name} onRecords={() => onTwo("records")} />
+          <Acceptance detail={detail} pulls={pulls} name={name} myTry={steps.some(step => step.name === "试" && step.tone === "yours" && step.state === "now")} onRecords={() => onTwo("records")} />
         </article>
       </div>
       <aside aria-label="这件任务" className="flex w-[276px] flex-none flex-col gap-6 overflow-y-auto border-l border-border px-[18px] py-6 @max-[860px]:w-auto @max-[860px]:overflow-visible @max-[860px]:border-l-0 @max-[860px]:border-t @max-[860px]:px-5">
@@ -136,7 +136,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
       <div className="flex flex-col">
         {(before.length > 0 || unread > 0) && <><Side tasks={before} note={unread > 0 ? `${unread} 件没读到` : null} onOpenTask={onOpenTask} />{link}</>}
         <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
-        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
+        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
       </div>
       {age}
     </Part>

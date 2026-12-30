@@ -61,7 +61,7 @@ export const OpenLocal = createContext<((address: { port: number; path: string }
 /** Words that open a file on the right: seen for what they are before the pointer is on them. The mark is not read out, nor copied. */
 export function FileButton({ onClick, className = "", children }: { onClick: () => void; className?: string; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left text-primary underline-offset-4 hover:underline ${className}`}>
+    <button type="button" onClick={onClick} className={`inline max-w-full select-text rounded-sm text-left underline underline-offset-4 ${className}`}>
       <FileText size={12} aria-hidden="true" className="mr-1 inline select-none align-[-1px]" />{children}
     </button>
   );
@@ -82,8 +82,8 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
   }
   const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
-    <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
-    {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
+    <a href={href} className="underline underline-offset-4" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
+    {shut && <span role="alert" className="text-label text-destructive">（打不开：只打开 https 链接）</span>}
   </>;
 }
 

@@ -68,7 +68,7 @@ export function Table({ rows, zone, now, chosen, hoursShown, recentShown, step, 
             <button type="button" data-opens={row.id} aria-current={chosen === row.id ? "true" : undefined} onClick={() => onOpen(row.id)}
               className={`grid min-h-[52px] w-full items-stretch gap-3 px-4 text-left transition-colors duration-150 ${columns} ${chosen === row.id ? "bg-selected" : "hover:bg-selected"}`}>
               <span className={`flex min-w-0 items-center gap-3 py-2 ${row.resting ? "text-muted-foreground" : ""}`}>
-                {row.by && <Face id={row.by.id} name={row.by.name} />}
+                {row.by && <Face name={row.by.name} />}
                 <span className="flex min-w-0 flex-col">
                   <b className="truncate font-semibold">{row.title}</b>
                   <span className="truncate text-label text-text-secondary">{[row.by?.name, row.how].filter(Boolean).join("，")}</span>

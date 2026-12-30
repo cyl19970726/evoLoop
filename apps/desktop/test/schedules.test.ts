@@ -212,8 +212,8 @@ test("one that ran late is not drawn as one on time: the day's dot says what the
   const row = routineRow(item({ lastTrigger: late, ...{ recent: [{ plannedAtUtc: late.plannedAtUtc, observedAtUtc: late.observedAtUtc, state: "created", task: { taskId: "t", state: "done" } }] } }), zone, now);
   assert.equal(row.ticks[0]!.look, "late");
   assert.equal(row.runs[0]!.ran, "late");
-  assert.match(dotLook(row.ticks[0]!.look, row.often), /bg-warning/);
-  assert.match(squareLook(row.runs[0]!.ran), /bg-warning/);
+  assert.match(dotLook(row.ticks[0]!.look, row.often), /bg-muted-foreground/);
+  assert.match(squareLook(row.runs[0]!.ran), /bg-muted-foreground/);
   assert.equal(dayTicks(item({ lastTrigger: { ...late, observedAtUtc: null } }), zone, now).ticks[0]!.look, "done", "nothing says when it was opened: not called late");
 });
 

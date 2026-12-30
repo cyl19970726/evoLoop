@@ -25,12 +25,14 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     assert.ok((await box(rows(page))).bottom <= (await box(part(page).getByText("磁盘还剩"))).top);
     const pieces = (name: string) => row(page, name).locator("[aria-hidden] > span").evaluateAll((all: Element[]) => { const whole = all[0]!.parentElement!.getBoundingClientRect().width; return all.map(one => [Math.round(one.getBoundingClientRect().width / whole * 640), getComputedStyle(one).backgroundColor, getComputedStyle(one).opacity]); });
     const idle = await token(page, "--idle"), faces = await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").evaluateAll((all: Element[]) => Object.fromEntries(all.map(one => [one.getAttribute("aria-label"), getComputedStyle(one.querySelector("[aria-hidden]")!).color])));
-    const two = async (name: string, [first, a]: [string, number], [second, b]: [string, number], rest: number) => assert.deepEqual(await pieces(name), [[a, faces[first], "1"], [b, faces[second], faces[first] === faces[second] ? "0.7" : "1"], [rest, idle, "1"]], name);
-    await two("ChatGPT", ["开发甲", 360], ["开发乙", 190], 90); await two("Claude", ["统筹", 120], ["独立体验", 70], 20); await two("Kimi", ["A 群助手", 190], ["B 群助手", 130], 60);
+    // Names have no colour of their own: every face is the same, and the two pieces are told apart by two greys, whoever they are.
+    const grey = await token(page, "--text-secondary"), muted = await token(page, "--text-muted");
+    assert.deepEqual([...new Set(Object.values(faces))], [grey]);
+    const two = async (name: string, a: number, b: number, rest: number) => assert.deepEqual(await pieces(name), [[a, grey, "1"], [b, muted, "1"], [rest, idle, "1"]], name);
+    await two("ChatGPT", 360, 190, 90); await two("Claude", 120, 70, 20); await two("Kimi", 190, 130, 60);
     assert.deepEqual(await row(page, "ChatGPT").locator("[title*=别处]").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("title"))), ["别处用掉的 90 万"]);
-    // 统筹 and 开发甲 have the same colour: the piece of the second is darker.
     await put(page, itsPlans([plan("claude", [[0, 120], [5, 70]], 20)])); await row(page, "Claude").getByText("统筹、开发甲").waitFor({ timeout: 3_000 });
-    assert.equal(faces["统筹"], faces["开发甲"]); await two("Claude", ["统筹", 120], ["开发甲", 70], 20);
+    await two("Claude", 120, 70, 20);
     assert.equal(await row(page, "Kimi").locator("[title*=别处]").count(), 0, "all of it is the team's");
   });
 
