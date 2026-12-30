@@ -53,6 +53,9 @@ export function Divider({ label, measure, range, words, onMove, onDone, onReset 
           if (event.button !== 0) return;
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
+          // Words marked are let go, as a press anywhere else would: the press is kept from doing it, so that dragging marks nothing.
+          const marked = window.getSelection();
+          if (marked && !marked.isCollapsed) marked.removeAllRanges();
           drag.current = { x: event.clientX, from: measure(), moved: false };
           cover.current ??= coverPreview();
           setTag(words(measure()));

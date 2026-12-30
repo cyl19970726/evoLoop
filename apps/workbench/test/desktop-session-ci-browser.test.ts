@@ -349,7 +349,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
     await enter(page, "核对口径");
     await page.setViewportSize({ width, height: 700 });
-    if (width < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+    if (width < 888) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     const side = page.getByRole("region", { name: "现场" });
     await side.getByRole("tab", { name: "文件" }).click();
     const body = side.getByRole("region", { name: notes });
@@ -365,9 +365,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
 
   await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
-    // The right side has less than the list and 360 for the file at 760 and 1000, and both at 1440. At 900 the two sides are one row of tabs, so it
-    // has all but the column at the left, which holds both.
-    for (const [width, narrow] of [[760, true], [900, false], [1000, true], [1440, false]] as const) {
+    // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440. At 880 the two sides are one row of tabs, so
+    // it has all but the column at the left, which holds both.
+    for (const [width, narrow] of [[760, true], [880, false], [900, true], [1000, true], [1440, false]] as const) {
       const { page, body, list, back } = await reading(t, width);
       await inside(body.getByText(stepLine), width, `at ${width} the words`);
       assert.ok((await body.boundingBox())!.width >= 150, `at ${width} the file has no room`);
@@ -411,7 +411,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await back.isVisible(), false);
     await shot(page, "narrow-1000-widened");
     // One row of tabs: what filled the page is what stays up, the box under it, and there is nothing to widen or put away.
-    await page.setViewportSize({ width: 900, height: 700 });
+    await page.setViewportSize({ width: 880, height: 700 });
     await box.waitFor({ timeout: 5_000 });
     await body.getByText(stepLine).waitFor({ timeout: 5_000 });
     assert.equal(await side.getByRole("button", { name: /放大右半边|缩回右半边|收起右半边/ }).count(), 0);
@@ -810,22 +810,23 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await opener(page).count(), 0);
   });
 
-  await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
+  await t.test("the box says who answers; while it works and something is typed both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
     const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
     const who = page.getByRole("group", { name: "谁在答" });
     assert.equal((await who.innerText()).replace(/\s+/g, " ").trim(), "Claude Code 示例模型 高");
     // Said, not to be pressed.
     assert.equal(await who.getByRole("button").count(), 0);
-    await way(page, "插进这一轮").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
-    assert.equal(await way(page, "这轮完了再说").isChecked(), false);
     const box = page.getByRole("textbox", { name: "给它发消息" });
     await box.fill("顺便看看登出");
+    await way(page, "插进这一轮").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
+    assert.equal(await way(page, "这轮完了再说").isChecked(), false);
     await box.press("Enter");
     await box.fill("再看看登录");
     await box.press("Meta+Enter");
     assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["interject", "queue"]);
     // Sent the other way once: the lit one is as it was, and nothing was written down.
+    await box.fill("完了再跑一遍");
     assert.equal(await way(page, "插进这一轮").isChecked(), true);
     assert.deepEqual(await kept(sent), []);
 
@@ -841,15 +842,16 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
     await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
     await enter(page, "核对口径");
+    await box.fill("接着说");
     assert.equal(await way(page, "这轮完了再说").isChecked(), true);
   });
 
   await t.test("what was chosen last is what is lit when the app comes up again", async t => {
     const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true), places: { composer: "queue" } });
     await enter(page, "核对口径");
-    await way(page, "这轮完了再说").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
     const box = page.getByRole("textbox", { name: "给它发消息" });
     await box.fill("顺便看看登出");
+    await way(page, "这轮完了再说").and(page.getByRole("radio", { checked: true })).waitFor({ timeout: 5_000 });
     await box.press("Enter");
     assert.deepEqual((await sent("chat.send")).map(item => item.whenBusy), ["queue"]);
   });
@@ -861,10 +863,10 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       else resources[`resource:interjectable:${sessionId}`] = read({ can });
       const { page, sent } = await open(t, dist, { chat: working, resources });
       await enter(page, "核对口径");
-      await way(page, "这轮完了再说").waitFor({ timeout: 5_000 });
-      assert.equal(await ways(page).getByRole("radio").count(), 1);
       const box = page.getByRole("textbox", { name: "给它发消息" });
       await box.fill("顺便看看登出");
+      await way(page, "这轮完了再说").waitFor({ timeout: 5_000 });
+      assert.equal(await ways(page).getByRole("radio").count(), 1);
       await box.press("Enter");
       await box.fill("再看看登录");
       await box.press("Meta+Enter");
@@ -876,6 +878,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("down to a chat 320 wide the two ways stay beside the send button and nothing leaves the box", async t => {
     const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
+    await page.getByRole("textbox", { name: "给它发消息" }).fill("看看");
     await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
     const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
     const width = () => form.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
@@ -915,8 +918,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
       if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
       await page.setViewportSize({ width: window, height });
-      // Under 968 the page draws itself again as one row of tabs: the words are read once it has.
-      if (window < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+      // Under 888 the page draws itself again as one row of tabs: the words are read once it has.
+      if (window < 888) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+      await page.getByRole("textbox", { name: "给它发消息" }).fill("看看");
       await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
       await stood(page);
       const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
