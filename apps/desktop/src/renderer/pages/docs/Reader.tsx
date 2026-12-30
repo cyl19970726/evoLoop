@@ -89,13 +89,13 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
             : current.format === "html" ? <Drawing key={current.id} documentId={id} revisionId={current.id} name={doc.title} when={[who, when].filter(Boolean).join("，")} />
               : <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={0} aria-label="正文" role="region">
                 <article ref={article} className="relative mx-auto flex max-w-[760px] flex-col gap-4 px-7 py-6">
-                  <h2 className="select-text text-[22px] font-semibold leading-snug [overflow-wrap:anywhere]">{doc.title}</h2>
+                  <h2 className="select-text text-heading font-semibold [overflow-wrap:anywhere]">{doc.title}</h2>
                   <p className="flex items-center gap-2 text-label text-muted-foreground">
                     <span>{[who, when].filter(Boolean).join("，")}</span>
                     {mark}
                   </p>
                   {unheard && <p role="status" className="text-text-secondary">手册没读到。这里是最后写的一版。</p>}
-                  {body !== null && <div className="text-body leading-[1.75] [&_h1]:mt-2 [&_h1]:text-[18px] [&_h2]:mt-3 [&_h2]:text-[17px] [&_h3]:mt-2 [&_h3]:text-[15.5px]">
+                  {body !== null && <div className="text-body leading-6 [&_h1]:mt-2 [&_h1]:text-heading [&_h2]:mt-3 [&_h2]:text-body [&_h3]:mt-2 [&_h3]:text-body">
                     <DocumentImages documentId={id} revisionId={current.id} words={body}><Markdown source={withoutTitle(rule ? withoutSettings(body) : body, doc.title)} /></DocumentImages>
                   </div>}
                   {words?.problem && <p role="alert" className="text-text-secondary">{words.problem}</p>}

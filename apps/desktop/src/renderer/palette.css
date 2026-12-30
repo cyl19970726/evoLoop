@@ -45,6 +45,12 @@
   --brand-soft-pressed: #1f2125;
   --radius-control: 6px;
   --radius-row: 6px;
-  --radius-card: 8px;
+  --radius-card: 10px;
   --radius-panel: 10px;
+  /* Board 134: corners of 6 and 10 (and 2), rows and controls of 32. */
+  --radius-inline: 6px;
+  --radius-pill: 6px;
+  --radius-segmented: 6px;
+  --radius-segment-chosen: 2px;
+  --control-height-compact: 32px;
 }

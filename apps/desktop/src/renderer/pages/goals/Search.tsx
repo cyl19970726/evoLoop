@@ -17,7 +17,7 @@ export function Search({ value, onValue, found, onTask }: { value: string | null
   const listed = found?.slice(0, mostShown) ?? [], here = Math.min(at, listed.length - 1);
   return (
     <div className="relative flex h-8 w-[150px] min-[1100px]:w-[240px] items-center gap-2 rounded-md border border-line-strong bg-field pl-2.5 focus-within:border-text-secondary">
-      <Glass size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+      <Glass size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
       <input ref={box} autoFocus aria-label="搜索任务" value={value} onChange={event => { setAt(0); onValue(event.target.value); }} className="min-w-0 flex-1 bg-transparent text-label outline-none"
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
@@ -25,12 +25,12 @@ export function Search({ value, onValue, found, onTask }: { value: string | null
           else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setAt(Math.max(0, Math.min(listed.length - 1, here + (event.key === "ArrowDown" ? 1 : -1)))); }
           else if (event.key === "Enter" && listed[here]) { event.preventDefault(); onTask(listed[here]); }
         }} />
-      <button type="button" aria-label="不找了" onClick={() => onValue(null)} className="flex size-7 flex-none items-center justify-center text-text-secondary hover:text-foreground"><X size={14} aria-hidden="true" /></button>
+      <button type="button" aria-label="不找了" onClick={() => onValue(null)} className="flex size-8 flex-none items-center justify-center text-text-secondary hover:text-foreground"><X size={16} aria-hidden="true" /></button>
       {found && value.trim() && (
         <div className="absolute right-0 top-[calc(100%+6px)] z-10 w-[380px] overflow-hidden rounded-lg border border-line-strong bg-card py-1 shadow-lg">
           {!found.length && <p role="status" className="px-3 py-2 text-label">没有这样的任务</p>}
           {listed.map((task, n) => (
-            <button key={task.id} type="button" onClick={() => onTask(task)} onPointerMove={() => setAt(n)} className={`flex h-9 w-full items-center gap-2.5 px-3 text-left text-label ${n === here ? "bg-selected" : ""}`}>
+            <button key={task.id} type="button" onClick={() => onTask(task)} onPointerMove={() => setAt(n)} className={`flex h-8 w-full items-center gap-2.5 px-3 text-left text-label ${n === here ? "bg-selected" : ""}`}>
               <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[pileColourOf(task)]}`} /><span className="min-w-0 flex-1 truncate">{task.title}</span><span className="flex-none text-text-secondary">{placeOf(task)}</span>
             </button>
           ))}

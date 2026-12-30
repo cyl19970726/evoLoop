@@ -76,7 +76,7 @@ export default function DocView({ sessionId, path, text, choose }: { sessionId: 
     return <Near key={at.path} path={at.path} alt={alt} choose={choose} />;
   }, [path, choose]);
   return (
-    <div ref={setScroller} role="region" aria-label="排好版" tabIndex={0} className="min-h-0 flex-1 overflow-auto px-5 py-4 text-small leading-[1.7]">
+    <div ref={setScroller} role="region" aria-label="排好版" tabIndex={0} className="min-h-0 flex-1 overflow-auto px-5 py-4 text-small leading-6">
       <Session.Provider value={sessionId}><Scroller.Provider value={scroller}>
         <OpenOutside.Provider value={openExternal}><PlaceImage.Provider value={place}>
           <Markdown source={withoutSettings(text)} />

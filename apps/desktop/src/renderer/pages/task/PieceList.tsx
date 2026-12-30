@@ -16,12 +16,12 @@ export const shutWords = "打不开";
 export function CopyButton({ text }: { text: string }) {
   const [copied, copy] = useCopied();
   return <button type="button" className={button} onClick={() => copy(null, text)}>
-    <CopiedIcon done={copied} size={14} />{copied === null ? "复制地址" : copied ? "已复制" : "没复制成"}</button>;
+    <CopiedIcon done={copied} size={16} />{copied === null ? "复制地址" : copied ? "已复制" : "没复制成"}</button>;
 }
 
 export function PieceIcon({ kind }: { kind: Piece["kind"] }) {
   const Icon = kind ? icons[kind] : FileText;
-  return <Icon size={14} aria-hidden="true" className="flex-none text-muted-foreground" />;
+  return <Icon size={16} aria-hidden="true" className="flex-none text-muted-foreground" />;
 }
 
 /** Where a row goes outside; none: it is read in 交来的. */
@@ -31,7 +31,7 @@ function Row({ piece, stacked, onShow }: { piece: Piece; stacked: boolean; onSho
   const [shut, setShut] = useState(false);
   const url = outside(piece), To = url ? ExternalLink : ChevronRight;
   const state = stacked && piece.pull?.state ? states[piece.pull.state] : null;
-  const to = <To size={14} aria-hidden="true" className="flex-none text-muted-foreground" />;
+  const to = <To size={16} aria-hidden="true" className="flex-none text-muted-foreground" />;
   return (
     <li className="flex flex-col gap-1.5">
       <button type="button" onClick={() => url ? void ask("external.open", { url }).then(reply => setShut(!reply.ok)) : onShow(piece.key)}

@@ -1,10 +1,10 @@
 /** What can be seen of one side of 团队. A part is here only when it is made. */
 function Among<P extends string>({ label, parts, at, onGo }: { label: string; parts: ReadonlyArray<readonly [P, string]>; at: P; onGo: (part: P) => void }) {
   return (
-    <nav aria-label={label} className="inline-flex flex-none rounded-[7px] border border-line-strong p-0.5">
+    <nav aria-label={label} className="inline-flex h-8 flex-none rounded-md border border-line-strong p-0.5">
       {parts.map(([part, name]) => (
         <button key={part} type="button" aria-current={part === at ? "page" : undefined} onClick={() => onGo(part)}
-          className={`h-7 rounded-[5px] px-3.5 transition-colors duration-150 ${part === at ? "bg-selected" : "text-text-secondary hover:text-foreground"}`}>{name}</button>
+          className={`rounded-sm px-3.5 transition-colors duration-150 ${part === at ? "bg-selected" : "text-text-secondary hover:text-foreground"}`}>{name}</button>
       ))}
     </nav>
   );

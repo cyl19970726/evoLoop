@@ -38,3 +38,9 @@ export function shortened(rows: ReadonlyArray<Pick<OwnSession, "id" | "title">>)
     return shared >= alike && rest ? [[row.id, `…${rest}`]] : [];
   }));
 }
+
+/** What a row says on the way over: all that was said to it first, under its name where that name is not how those words begin. */
+export function onTheWay({ title, firstWords }: Pick<OwnSession, "title" | "firstWords">): string {
+  if (!firstWords) return title;
+  return firstWords.trim().startsWith(title.replace(/…$/, "")) ? firstWords : `${title}\n${firstWords}`;
+}

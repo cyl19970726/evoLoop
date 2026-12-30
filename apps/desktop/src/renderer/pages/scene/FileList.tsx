@@ -16,7 +16,7 @@ export function Counts({ added, removed, className = "" }: { added: number; remo
   );
 }
 
-const unreadMark = <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-text-secondary" /></span>;
+const unreadMark = <span className="flex flex-none" title="没读到"><CircleHelp size={16} aria-label="没读到" className="text-text-secondary" /></span>;
 
 export function FileColumn({ files, at, go }: { files: readonly Listed[]; /** The one on screen. */ at: string | null; go(path: string): void }) {
   const names = useMemo(() => shortNames(files.map(file => file.path)), [files]);
@@ -41,7 +41,7 @@ export function FileButton({ files, at, go }: { files: readonly Listed[]; at: st
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" className="flex h-8 flex-none items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-small hover:bg-selected">
-          {files.length} 个文件<ChevronDown size={13} aria-hidden="true" />
+          {files.length} 个文件<ChevronDown size={16} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[60vh] w-[288px] overflow-y-auto">

@@ -25,12 +25,12 @@ export function LoginPage({ notice, onDone, onCancel }: { notice: AppView["notic
         <form onSubmit={submit} className="flex w-[360px] flex-col gap-4" aria-label="登录">
           <Logo size={32} />
           <h1 className="text-heading font-semibold">登录 evoLoop</h1>
-          <Field label="服务地址">{control => <Input {...control} value={address} onChange={event => setAddress(event.target.value)} placeholder="https://" autoFocus={!address} autoCapitalize="off" spellCheck={false} required />}</Field>
-          <Field label="访问令牌">{control => <Input {...control} type="password" value={token} onChange={event => setToken(event.target.value)} autoFocus={!!address} autoComplete="off" required />}</Field>
-          <div className="min-h-5 text-small">{error && <NotDone>{error.message}</NotDone>}</div>
+          <Field label="服务地址">{control => <Input {...control} className="h-8" value={address} onChange={event => setAddress(event.target.value)} placeholder="https://" autoFocus={!address} autoCapitalize="off" spellCheck={false} required />}</Field>
+          <Field label="访问令牌">{control => <Input {...control} className="h-8" type="password" value={token} onChange={event => setToken(event.target.value)} autoFocus={!!address} autoComplete="off" required />}</Field>
+          <div className="min-h-6 text-small">{error && <NotDone>{error.message}</NotDone>}</div>
           <div className="flex gap-2">
-            <Button type="submit" variant="primary" disabled={busy || !address.trim() || !token.trim()}>{busy ? "正在登录" : "登录"}</Button>
-            {onCancel && <Button type="button" variant="ghost" onClick={onCancel}>取消</Button>}
+            <Button type="submit" variant="primary" className="h-8" disabled={busy || !address.trim() || !token.trim()}>{busy ? "正在登录" : "登录"}</Button>
+            {onCancel && <Button type="button" variant="ghost" className="h-8" onClick={onCancel}>取消</Button>}
           </div>
         </form>
       </main>

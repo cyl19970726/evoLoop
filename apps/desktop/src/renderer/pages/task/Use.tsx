@@ -115,7 +115,7 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
   };
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);
-  const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
+  const action = "flex h-8 items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   // Not to be pressed for want of what is read: the buttons stay, dimmed, and say why to who rests on them.
   const why = !online ? "现在离线，接上以后再点" : current === "old" && !newer ? "没读到最新的任务，先不能点" : null, dimmed = why ? "cursor-default opacity-50" : "";
   return (

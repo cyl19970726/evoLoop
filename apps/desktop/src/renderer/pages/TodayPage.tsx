@@ -334,10 +334,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
               {standing.length || stuck.length
                 ? <>{standing.length
-                    ? <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-destructive text-destructive"><span className="size-2.5 rounded-full bg-destructive" /></span>
-                    : <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-line-strong text-text-secondary"><AlertTriangle size={18} /></span>}
+                    ? <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full border border-destructive text-destructive"><span className="size-2.5 rounded-full bg-destructive" /></span>
+                    : <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full border border-line-strong text-text-secondary"><AlertTriangle size={16} /></span>}
                   <p className="text-heading">{[standing.length && `${standing.length} 个停住了`, stuck.length && `${stuck.length} 个可能卡住`].filter(Boolean).join("，")}</p></>
-                : <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
+                : <><span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={16} /></span>
                   <p className="text-heading">{unread ? "没有等你的决定和提问" : "没有等你的事"}</p></>}
               <dl className="ml-auto flex gap-8">
                 {numbers.map(([name, count]) =>
@@ -389,7 +389,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
                   {(allSaid ? saidToday : saidToday.slice(0, saidShown)).map(item => (
-                    <li key={item.id} className="flex min-h-[40px] items-center gap-3 border-t border-border px-3.5 first:border-t-0">
+                    <li key={item.id} className="flex min-h-12 items-center gap-3 border-t border-border px-3.5 first:border-t-0">
                       <span className="min-w-0 flex-1 truncate text-text-secondary">{item.title}</span>
                       <span className="max-w-[50%] flex-none truncate font-semibold">{item.answer}</span>
                     </li>
@@ -414,7 +414,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                             <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
                             <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
                           </>}
-                          {progressUnread && <span role="status" aria-label="进度没读到" title="进度没读到" className="flex flex-none text-muted-foreground"><CircleHelp size={14} aria-hidden="true" /></span>}
+                          {progressUnread && <span role="status" aria-label="进度没读到" title="进度没读到" className="flex flex-none text-muted-foreground"><CircleHelp size={16} aria-hidden="true" /></span>}
                         </div>
                       )}
                     </li>

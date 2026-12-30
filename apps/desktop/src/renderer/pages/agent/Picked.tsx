@@ -122,7 +122,7 @@ export function Picked() {
     <div data-picked="" role="group" aria-label="选中的字" style={{ ...place }} className={`${barFrame} absolute`}>
       {boxed && marked.ask && <button type="button" onMouseDown={event => event.preventDefault()} className={barButton}
         onClick={() => { askAbout(saidPointed(marked.ask!.who, marked.ask!.at, marked.ask!.quote)); setMarked(null); }}>
-        <Quote size={13} aria-hidden="true" />问这句
+        <Quote size={16} aria-hidden="true" />问这句
       </button>}
       <CopyButton read={() => ({ html: marked.html, text: marked.text })} />
     </div>

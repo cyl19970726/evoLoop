@@ -334,7 +334,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
-      <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
+      <div className="relative flex min-h-12 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
         <span className="relative flex-none">
           <IconButton compact label={props.found ? "重新读取，有新的" : behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => props.found ? props.found() : preview.reload()} />
@@ -343,7 +343,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
-            className={`h-7 min-w-16 flex-[1_1_64px] rounded-md border bg-transparent px-2.5 font-mono text-label outline-none ${elsewhere ? "border-destructive" : "border-border focus-visible:border-figure-rest"}`} />
+            className={`h-8 min-w-16 flex-[1_1_64px] rounded-md border bg-transparent px-2.5 font-mono text-label outline-none ${elsewhere ? "border-destructive" : "border-border focus-visible:border-figure-rest"}`} />
         </Why>
         {/* The box only turns red to the eye: it is said once, too. */}
         {elsewhere && <span role="alert" className="sr-only">{notOurs}</span>}
@@ -360,7 +360,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
           <DropdownMenu open={which} onOpenChange={openWhich}>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label="看哪个服务" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-                {fromTerminal ? "终端里开的" : "服务"}<ChevronDown size={12} aria-hidden="true" />
+                {fromTerminal ? "终端里开的" : "服务"}<ChevronDown size={16} aria-hidden="true" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[240px]">
@@ -368,7 +368,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
                 <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { props.chose?.(); setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
                   <span className="flex-none font-mono">:{service.port}</span><span className="min-w-0 flex-1 truncate">{service.name}</span>
                   {service.by === "terminal" && <span className="flex-none text-text-secondary">终端里开的</span>}
-                  {service.port === shownPort && <Check size={13} className="flex-none" aria-label="已选" />}
+                  {service.port === shownPort && <Check size={16} className="flex-none" aria-label="已选" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -377,13 +377,13 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
         <DropdownMenu open={menu} onOpenChange={openMenu}>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label="画面宽度" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
-              <span>{width ?? "跟着窗口"}{width !== null && shownPort !== null && size.height > 0 && <span className="@max-[400px]:hidden"> × {size.height}</span>}</span><ChevronDown size={12} aria-hidden="true" />
+              <span>{width ?? "跟着窗口"}{width !== null && shownPort !== null && size.height > 0 && <span className="@max-[400px]:hidden"> × {size.height}</span>}</span><ChevronDown size={16} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[160px]">
             {widths.map(item => (
               <DropdownMenuItem key={item.name} onSelect={() => setWidth(item.value)}>
-                <span className="min-w-0 flex-1">{item.name}</span>{item.value === width && <Check size={13} aria-label="已选" />}
+                <span className="min-w-0 flex-1">{item.name}</span>{item.value === width && <Check size={16} aria-label="已选" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -392,12 +392,12 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
-            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-[1.6] shadow-[var(--shadow-overlay)]">
+            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-6 shadow-[var(--shadow-overlay)]">
             <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
             <span id="outside-words">它能连外网，也可能读到你别的网页的登录。</span>
             <div className="flex justify-end gap-2.5">
-              <Button autoFocus className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => openLeaving(false)}>不打开</Button>
-              <Button variant="primary" className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
+              <Button autoFocus className="h-8 px-[18px] @max-[260px]:px-2.5" onClick={() => openLeaving(false)}>不打开</Button>
+              <Button variant="primary" className="h-8 px-[18px] @max-[260px]:px-2.5" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
             </div>
           </div>
         )}
@@ -406,7 +406,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
         <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-label">
-          {state?.state === "failed" && <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
+          {state?.state === "failed" && <X size={16} aria-hidden="true" className="flex-none text-destructive" />}
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}

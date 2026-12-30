@@ -11,7 +11,7 @@ export function NotDone({ unknown = false, title, className = "", children }: { 
   const Icon = unknown ? AlertTriangle : X;
   return (
     <div role="alert" title={title} className={`flex items-start gap-2 ${className}`}>
-      <Icon size={14} aria-hidden="true" className={`h-[1lh] flex-none ${unknown ? "text-text-secondary" : "text-destructive"}`} />
+      <Icon size={16} aria-hidden="true" className={`h-[1lh] flex-none ${unknown ? "text-text-secondary" : "text-destructive"}`} />
       <span className={`min-w-0 flex-1 ${title ? "truncate" : "text-pretty break-keep [overflow-wrap:anywhere]"}`}>{children}</span>
     </div>
   );

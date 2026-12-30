@@ -23,7 +23,7 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
   const stretch = ([first, last]: [number, number]) => ({ left: along(first, from), width: `${(last - first) / day * 100}%` });
   const between = ([first, last]: [number, number]) => stretchWords(clockTime(first, zone), clockTime(last, zone));
   return (
-    <span className="relative block h-full min-h-10 w-full" aria-hidden="true">
+    <span className="relative block h-full min-h-12 w-full" aria-hidden="true">
       {band && <>
         {/* Solid only where there are records; a thin line where it is not known; nothing where nothing was. */}
         {band.unknown && <span title={`${between(band.unknown)} 不知道`} className="absolute top-1/2 border-t border-line-strong" style={stretch(band.unknown)} />}
@@ -66,7 +66,7 @@ export function Table({ rows, zone, now, chosen, hoursShown, recentShown, step, 
         {rows.map(row => (
           <li key={row.id}>
             <button type="button" data-opens={row.id} aria-current={chosen === row.id ? "true" : undefined} onClick={() => onOpen(row.id)}
-              className={`grid min-h-[52px] w-full items-stretch gap-3 px-4 text-left transition-colors duration-150 ${columns} ${chosen === row.id ? "bg-selected" : "hover:bg-selected"}`}>
+              className={`grid min-h-12 w-full items-stretch gap-3 px-4 text-left transition-colors duration-150 ${columns} ${chosen === row.id ? "bg-selected" : "hover:bg-selected"}`}>
               <span className={`flex min-w-0 items-center gap-3 py-2 ${row.resting ? "text-muted-foreground" : ""}`}>
                 {row.by && <Face name={row.by.name} />}
                 <span className="flex min-w-0 flex-col">

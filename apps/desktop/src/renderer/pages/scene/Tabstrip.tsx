@@ -46,7 +46,7 @@ function More({ side, onGo }: { side: "left" | "right"; onGo: () => void }) {
   return (
     <span className={`absolute inset-y-0 flex items-center ${side === "left" ? "left-0 bg-linear-to-r pr-3" : "right-0 bg-linear-to-l pl-3"} from-background from-60% to-transparent`}>
       <button type="button" tabIndex={-1} aria-label={words} title={words} onClick={onGo}
-        className="flex size-6 items-center justify-center rounded-full border border-line-strong bg-raised text-foreground hover:bg-selected"><Icon size={14} aria-hidden="true" /></button>
+        className="flex size-6 items-center justify-center rounded-full border border-line-strong bg-raised text-foreground hover:bg-selected"><Icon size={16} aria-hidden="true" /></button>
     </span>
   );
 }

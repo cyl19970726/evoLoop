@@ -19,10 +19,10 @@ export interface TaskRow {
 
 /** Only what was really used gets the tick (goals/look.ts). Sent back and cancelled have a sign of their own, the others the canvas's mark. */
 function Sign({ place }: { place: TaskPlace | null }) {
-  if (place === null) return <Minus size={14} aria-hidden="true" className="flex-none text-muted-foreground" />;
-  if (place === "used") return <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />;
-  if (place === "rework") return <RotateCcw size={13} aria-hidden="true" className="flex-none text-destructive" />;
-  if (place === "cancelled") return <X size={14} aria-hidden="true" className="flex-none text-muted-foreground" />;
+  if (place === null) return <Minus size={16} aria-hidden="true" className="flex-none text-muted-foreground" />;
+  if (place === "used") return <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />;
+  if (place === "rework") return <RotateCcw size={16} aria-hidden="true" className="flex-none text-destructive" />;
+  if (place === "cancelled") return <X size={16} aria-hidden="true" className="flex-none text-muted-foreground" />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full border ${roundMark[place]}`} />;
 }
 
@@ -38,7 +38,7 @@ export function TaskItem({ id, row, onOpen, onSeen }: { id: string; row: TaskRow
   const settles = useSettles(), seen = row.asked || row.gone ? undefined : whenSeen(onSeen);
   return (
     <li ref={settles} className="min-w-0">
-      <button ref={seen} type="button" data-task={id} onClick={event => onOpen(event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
+      <button ref={seen} type="button" data-task={id} onClick={event => onOpen(event.detail === 0)} className="flex h-12 w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
         {row.gone ? <Sign place={row.gone.place} /> : <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />}
         {/* The name has its room first, so that which Task it is can be told; what is said on the right gives way. */}
         {/* One that no longer waits is greyed: it is not in the number above. */}

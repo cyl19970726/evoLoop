@@ -70,7 +70,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
   };
   const of = (number: number) => number || 1;
 
-  const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
+  const action = "flex h-8 items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
       <h2 className="flex items-baseline gap-2.5 text-body font-semibold">{waitingFor ? `等${waitingFor}后看` : "请你看"} {places.length || 1} 处
@@ -87,7 +87,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
             return (
               <li key={place.number} aria-current={now ? "step" : undefined} className={`flex gap-3 rounded-lg border p-3.5 ${now ? "border-muted-foreground" : "border-border"} bg-card`}>
                 <span className={`flex size-6 flex-none items-center justify-center rounded-full text-label font-semibold ${place.state === "passed" ? "bg-(--role-green) text-background" : place.state === "failed" ? "bg-destructive text-background" : now ? "bg-warning text-background" : "border border-line-strong text-muted-foreground"}`}>
-                  {place.state === "passed" ? <Check size={14} aria-label="看到了" /> : place.state === "failed" ? <X size={14} aria-label="不对" /> : of(place.number)}
+                  {place.state === "passed" ? <Check size={16} aria-label="看到了" /> : place.state === "failed" ? <X size={16} aria-label="不对" /> : of(place.number)}
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <b className={`select-text whitespace-pre-wrap font-semibold ${place.state ? "text-text-secondary" : ""}`}>{place.how}</b>
@@ -107,14 +107,14 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
                           if (words.trim()) { event.preventDefault(); event.currentTarget.blur(); return; }
                           set(place.number, null); setAsked(null);
                         }} placeholder="哪里不对"
-                        className="h-[34px] min-w-0 flex-1 rounded-md border border-line-strong bg-transparent px-2.5 outline-none focus-visible:shadow-[var(--focus-ring)]" />
+                        className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-transparent px-2.5 outline-none focus-visible:shadow-[var(--focus-ring)]" />
                       {/* With nothing written there is nothing to lose: it may still turn out to be there. */}
                       {!words.trim() && <button type="button" disabled={locked} onClick={() => { set(place.number, { seen: true }); setAsked(null); }} className={`${action} flex-none border border-line-strong hover:bg-selected`}>看到了</button>}
                       <button type="submit" disabled={locked || !words.trim()} className={`${action} flex-none bg-brand text-on-brand`}>这处不对</button>
                     </form>
                   ) : now ? (
                     <span className="flex gap-2 pt-1.5">
-                      <button type="button" disabled={locked} onClick={() => set(place.number, { seen: true })} className={`${action} bg-brand text-on-brand`}><Check size={14} aria-hidden="true" />看到了</button>
+                      <button type="button" disabled={locked} onClick={() => set(place.number, { seen: true })} className={`${action} bg-brand text-on-brand`}><Check size={16} aria-hidden="true" />看到了</button>
                       <button type="button" disabled={locked} onClick={() => open(place.number)} className={`${action} border border-line-strong hover:bg-selected`}>不对</button>
                     </span>
                   ) : null}
@@ -122,7 +122,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
                 {/* What was said comes back into its box; a place only seen goes back to not looked at. */}
                 {place.state && !place.recorded && !locked && <button type="button" aria-label={`重看第 ${of(place.number)} 处`}
                   onClick={() => { set(place.number, place.state === "failed" ? { seen: false, words } : null); setAsked(place.state === "failed" ? place.number : null); }}
-                  className="h-7 flex-none self-start rounded-md px-2 text-label text-text-secondary hover:bg-selected hover:text-foreground">改</button>}
+                  className="h-8 flex-none self-start rounded-md px-2 text-label text-text-secondary hover:bg-selected hover:text-foreground">改</button>}
               </li>
             );
           })}
@@ -130,7 +130,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
             <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || unsaid.length > 0)} onClick={() => why || hold.press(said)} className={`${action} bg-brand text-on-brand ${why ? "cursor-default opacity-50" : ""}`}>
-              {(busy || hold.holding) && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+              {(busy || hold.holding) && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
             </button></Why>
             {unsaid.length > 0 && <span className="text-label">{`第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`}</span>}
@@ -143,7 +143,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
       {taken && back && <Reading what={readingBack} />}
       {hold.note && !closed && <p role="status" className="text-label">{hold.note}</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
-        ? <p role="status" className="flex items-center gap-1.5 font-semibold"><X size={15} aria-hidden="true" className="text-destructive" />退回了</p>
+        ? <p role="status" className="flex items-center gap-1.5 font-semibold"><X size={16} aria-hidden="true" className="text-destructive" />退回了</p>
         : <p role="status" className="font-semibold">通过了</p>)}
       {others.length > 0 && (
         <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">
@@ -151,7 +151,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
           <ul className="flex flex-col gap-2">
             {others.map(other => (
               <li key={other.id} className="flex items-start gap-2 text-text-secondary">
-                {other.good ? <Check size={15} aria-hidden="true" className="mt-[3px] flex-none text-(--role-green)" /> : <X size={15} aria-label="没通过" className="mt-[3px] flex-none text-destructive" />}
+                {other.good ? <Check size={16} aria-hidden="true" className="mt-[3px] flex-none text-(--role-green)" /> : <X size={16} aria-label="没通过" className="mt-[3px] flex-none text-destructive" />}
                 <span className="min-w-0 select-text"><b className="mr-2 font-semibold text-foreground">{other.who}</b>{other.words}</span>
               </li>
             ))}
@@ -159,7 +159,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
         </section>
       )}
       <button type="button" onClick={onStory} className="mt-auto flex w-full items-center gap-3 rounded-lg border border-border px-3.5 py-3 text-left hover:bg-selected">
-        <FileText size={16} aria-hidden="true" className="flex-none text-text-secondary" /><span className="flex-1">为什么做、怎么做</span><ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
+        <FileText size={16} aria-hidden="true" className="flex-none text-text-secondary" /><span className="flex-1">为什么做、怎么做</span><ChevronRight size={16} aria-hidden="true" className="text-muted-foreground" />
       </button>
     </div>
   );

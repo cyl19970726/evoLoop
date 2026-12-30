@@ -154,7 +154,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
-      <div className="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-3.5 transition-colors duration-150 focus-within:border-figure-rest">
+      <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           onPaste={event => {
@@ -165,11 +165,11 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
         {/* A small window gives way on this row in turn: the repository down to its icon, then 怎么开 down to its least, and only then the model's name. */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1">
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
             // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
             shown={<span className="flex h-[1lh] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden">
-              <span className="flex h-[1lh] flex-none items-center"><GitBranch size={13} aria-hidden="true" /></span><span className="min-w-[3em] max-w-max flex-[1_1_3em] truncate">{repository.name}</span>
+              <span className="flex h-[1lh] flex-none items-center"><GitBranch size={16} aria-hidden="true" /></span><span className="min-w-[3em] max-w-max flex-[1_1_3em] truncate">{repository.name}</span>
             </span>}>
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
@@ -196,8 +196,8 @@ function Pick({ label, shown, children, align = "start", wide, whole, onClose }:
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {/* The model's is a grid so that the least it takes counts three letters of the name, not all of it and not none. */}
-        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
-          {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
+        <button type="button" aria-label={label} className={`h-8 items-center gap-1 rounded-md px-1.5 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-12 max-w-[280px] shrink-[1000000]"}`}>
+          {shown}<ChevronDown size={16} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className={`overflow-y-auto ${wide ? "max-h-[min(460px,var(--radix-dropdown-menu-content-available-height))] w-[304px]" : "max-h-[320px] w-[240px]"}`} onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
@@ -215,8 +215,8 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
         {/* A branch name can be long, and gives way before anything else; the other words only after everything else. */}
-        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7.5em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[1000000]" : "shrink-[100]"}`}>
-          <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-24 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[100000000]" : "shrink-[10000]"}`}>
+          <span className="truncate">{shown}</span><ChevronDown size={16} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[296px]" onCloseAutoFocus={back.onCloseAutoFocus}>
@@ -225,8 +225,8 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
           : <>
             <Choice name={modeNames.branch_new} side="建议" chosen={mode === "branch_new"} onSelect={() => pick("branch_new", null)} />
             <DropdownMenuItem onSelect={event => { event.preventDefault(); setBranches(true); }}>
-              <span className="flex w-4 flex-none justify-center">{mode === "branch_existing" && <Check size={13} aria-label="已选" />}</span>
-              <span className="min-w-0 flex-1">{modeNames.branch_existing}</span><ChevronRight size={13} aria-hidden="true" />
+              <span className="flex w-4 flex-none justify-center">{mode === "branch_existing" && <Check size={16} aria-label="已选" />}</span>
+              <span className="min-w-0 flex-1">{modeNames.branch_existing}</span><ChevronRight size={16} aria-hidden="true" />
             </DropdownMenuItem>
             <Choice name={modeNames.look} chosen={mode === "look"} onSelect={() => pick("look", null)} />
             <Choice name={modeNames.talk} chosen={mode === "talk"} onSelect={() => pick("talk", null)} />
@@ -246,7 +246,7 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
   }, [spaceId, repositoryId, q, tries]);
   return (
     <>
-      <DropdownMenuItem onSelect={event => { event.preventDefault(); back(); }}><ChevronLeft size={13} aria-hidden="true" />{modeNames.branch_existing}</DropdownMenuItem>
+      <DropdownMenuItem onSelect={event => { event.preventDefault(); back(); }}><ChevronLeft size={16} aria-hidden="true" />{modeNames.branch_existing}</DropdownMenuItem>
       <DropdownMenuSeparator />
       {/* The menu takes letters for jumping between its rows; in this box they are what is searched for. */}
       <input aria-label="找分支" placeholder="找分支" value={q} autoFocus onChange={event => setQ(event.target.value)} onKeyDown={event => {
@@ -258,7 +258,7 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
       <div ref={rows} className="max-h-[260px] overflow-y-auto">
         {read && "items" in read && read.items.map(item => (
           <DropdownMenuItem key={item.name} disabled={!!item.checkedOutAt} onSelect={() => onPick(item.name)}>
-            <span className="flex w-4 flex-none justify-center">{item.name === chosen && <Check size={13} aria-label="已选" />}</span>
+            <span className="flex w-4 flex-none justify-center">{item.name === chosen && <Check size={16} aria-label="已选" />}</span>
             <span className="min-w-0 flex-1 truncate font-mono text-label">{item.name}</span>
             <span className="flex-none text-caption text-muted-foreground">{item.checkedOutAt ? "别处在用" : shortDay(item.lastAt, zone)}</span>
           </DropdownMenuItem>
@@ -279,8 +279,8 @@ function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
   const items = list.data?.filter(item => item.state !== "ended") ?? [];
   if (!items.length) return list.error && !list.data ? <p role="status" className="text-label">会话没读到</p> : null;
   return (
-    <section aria-label="接着做" className="rounded-[10px] border border-border">
-      <h2 className="flex h-11 items-center border-b border-border px-3.5 font-semibold">接着做</h2>
+    <section aria-label="接着做" className="rounded-lg border border-border">
+      <h2 className="flex h-12 items-center border-b border-border px-3.5 font-semibold">接着做</h2>
       {items.map(item => <Line key={item.id} item={item} state={ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
     </section>
   );
@@ -288,7 +288,7 @@ function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
 
 function Line({ item, state, onOpen }: { item: OwnSession; state: ReturnType<typeof ownState>; onOpen: (id: string) => void }) {
   return (
-    <button type="button" onClick={() => onOpen(item.id)} className="flex h-[52px] w-full items-center gap-3 border-b border-border px-3.5 text-left last:rounded-b-[10px] last:border-b-0 hover:bg-selected">
+    <button type="button" onClick={() => onOpen(item.id)} className="flex h-12 w-full items-center gap-3 border-b border-border px-3.5 text-left last:rounded-b-lg last:border-b-0 hover:bg-selected">
       <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />
       {/* A small window takes from the branch first: the name keeps some room, and nothing stands out of the frame. */}
       <span className="min-w-[7em] flex-1 truncate">{item.title}</span>

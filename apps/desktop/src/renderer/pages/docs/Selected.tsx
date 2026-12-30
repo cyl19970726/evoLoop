@@ -43,8 +43,8 @@ export function Selected({ region, revisionId, onSay, onTask }: { region: RefObj
   const press = (then: (picked: Marked) => void) => () => { then(marked.picked); window.getSelection()?.removeAllRanges(); setMarked(null); };
   return (
     <div data-picked="" role="group" aria-label="选中的字" style={{ top: marked.top, left: marked.left }} className={`${barFrame} absolute`}>
-      <button type="button" onMouseDown={event => event.preventDefault()} onClick={press(onSay)} className={barButton}><MessageSquare size={13} aria-hidden="true" />说一句</button>
-      <button type="button" onMouseDown={event => event.preventDefault()} onClick={press(onTask)} className={barButton}><SquareCheck size={13} aria-hidden="true" />变成任务</button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={press(onSay)} className={barButton}><MessageSquare size={16} aria-hidden="true" />说一句</button>
+      <button type="button" onMouseDown={event => event.preventDefault()} onClick={press(onTask)} className={barButton}><SquareCheck size={16} aria-hidden="true" />变成任务</button>
     </div>
   );
 }
