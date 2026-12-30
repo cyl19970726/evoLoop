@@ -45,7 +45,7 @@ import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./
 import { Bubble, RowView } from "./RowView";
 import { WorkingLine } from "./WorkingLine";
 import { unsaidWait, useLate } from "./late";
-import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
+import { doneIn, placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 export function Empty({ words, children }: { words: string; children?: ReactNode }) {
@@ -75,6 +75,8 @@ export interface Speaker {
   troubles?: readonly SessionTrouble[] | undefined;
   /** When the service asks the model again for what it was told. */
   retryAt?: string | undefined;
+  /** One's own Session, by its ID there: what stops its helpers goes by that. `helpers`: some are at work, as far as is known. */
+  own?: { id: string; helpers: boolean } | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
@@ -155,14 +157,17 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const offline = useOffline(chat);
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
-  const busy = view?.session === "working";
+  // The list of one's own Sessions is read a moment after a Turn of theirs is done: with helpers still at work, it is those that go on by then.
+  const busy = view?.session === "working" && !(who.own?.helpers && doneIn(last));
   const waitsToTry = !offline && !!who.retryAt && (view?.session ?? who.state) === "idle";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
-  const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
+  const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.own);
+  // Helpers it opened go on after its Turn. Until the conversation is read it is not known whether that is over.
+  const helped = !!who.own?.helpers && !!view && !offline;
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
   const mayDecide = useResource("me").data?.mayRelease === true, { data: recovery, readAt: recoveryAt } = useResourceIf("recovery", sessionId), refused = recovery?.mayInterrupt === false;
   // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.
-  const stops = busy && mayDecide && !refused && !offline ? stopping : undefined;
+  const stops = (busy || helped) && mayDecide && !refused && !offline ? stopping : undefined;
   const stoppedIds = [...byYou].join();
   // A Turn that asked waits for the answer: nothing is being done.
   const blockedOnYou = pending.some(item => item.kind === "turn");
@@ -170,9 +175,11 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
   // Done is said once the service has said that nothing waits, and at once: that the Session itself is idle can be heard a moment later.
   const rests = !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
-  const built = builder.current(segments, memo, marks?.length ? [...receipts, ...marks] : receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
+  const built = builder.current(segments, memo, marks?.length ? [...receipts, ...marks] : receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests,
+    // Not under words that are about to begin a Turn, nor beside a question: 环环 is with that.
+    helped && !pending.length && !going.length);
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
   const { rows, left } = placeSending(built, new Map(segments.flatMap(segment => segment.turns.map(turn => [turn.id, turn] as const))), going.map(message => ({ message, at: memo.sentAt.get(message.operationId)! })));
   const placed = new Set(going.filter(item => !left.includes(item)).map(item => item.operationId));
@@ -190,7 +197,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
   const pressed = useRef<Pressed | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
-  if (stopping.phase !== "ready") pressed.current ??= { waited: new Set(waitingOwn.map(item => item.id)), run: false };
+  if (stopping.phase !== "ready" && !stopping.helpers) pressed.current ??= { waited: new Set(waitingOwn.map(item => item.id)), run: false };
   // Its Turn is over, and what the service says of the stop is read a moment later: until then the line stays as it was.
   else if (!failure || !byYou.has(failure.turn.id) || hold && hold.state !== "unread") pressed.current = null;
   // That it is a Task's run can be read a moment after the press.
@@ -216,7 +223,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const listed = hold?.state === "resuming" ? null : failure?.plan ?? null;
   // What it wrote beside its steps the card does not say: that stays where it was.
   const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
-  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && row.state === "done" ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
+  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
   const shown = alone ? withHeld(settled) : settled;
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;

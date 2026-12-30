@@ -76,3 +76,15 @@ test("in the list, 用过了 stands where the day would, and never over what the
   assert.equal(list("idle", "kept"), "先留着");
   assert.equal(list("idle", "ending"), "正在结束");
 });
+
+test("its Turn is over and a helper it opened still writes: it is working, whatever it has replied", () => {
+  const said = (more: object, asks = false, offline = false) => { const { dot, side } = ownState({ state: "open", activity: "idle", helpersAtWork: true, ...more } as unknown as OwnSession, asks, offline, "昨天", true); return `${dot} ${side}`; };
+  assert.equal(said({}), "bg-running 运行中");
+  assert.equal(said({ work: { step: "used" } }), "bg-running 运行中");
+  assert.equal(said({ helpersAtWork: undefined }), "bg-foreground 回完了", "none at work: as before");
+  assert.equal(said({}, false, true), "bg-idle 离线", "with no connection it is not known to go on");
+  // What the person has to do about it is said first.
+  assert.equal(said({}, true), "bg-warning 等你");
+  assert.equal(said({ activity: "blocked" }), "bg-destructive 停住了");
+  assert.equal(said({ state: "ending" }), "bg-idle 正在结束");
+});

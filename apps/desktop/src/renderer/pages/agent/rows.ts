@@ -282,12 +282,17 @@ const same = (a: Row, b: Row): boolean => {
   });
 };
 
+/** Whether the last Turn here got done and none runs: that is known here a moment before the state of the Session says so. */
+export const doneIn = (segment: ChatSegment | undefined): boolean =>
+  !!segment && !segment.turns.some(turn => turn.state === "running") && segment.turns.some(turn => turn.id === segment.entries.at(-1)?.turnId && turn.state === "completed" && !turn.failure);
+
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
   /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. `rests`: nothing
-   * waits, neither words nor a question: once its last Turn is done the line stays, and says so. */
-  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null, rests = false): Row[] => {
+   * waits, neither words nor a question: once its last Turn is done the line stays, and says so. `helpers`: those it opened are still at work,
+   * which is said once its own Turn is over. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null, rests = false, helpers = false): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
     // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
     const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
@@ -426,7 +431,8 @@ export function rowBuilder() {
       // What a Turn that has ended left marked as running is not what is being done.
       const over = new Set(segment?.turns.filter(turn => turn.state !== "running").map(turn => turn.id));
       push({ kind: "working", id: "working", ...doingNow(segment?.entries.filter(entry => !entry.turnId || !over.has(entry.turnId)) ?? []) }, null);
-    } else if (rests && last?.turnId && segment!.turns.some(turn => turn.id === last.turnId && turn.state === "completed" && !turn.failure))
+    } else if (helpers) push({ kind: "working", id: "working", state: "command", doing: "帮手还在干", target: "", since: null }, null);
+    else if (rests && doneIn(segment))
       push({ kind: "working", id: "working", state: "done", doing: "做完了", target: "", since: null }, null);
     // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
     // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
