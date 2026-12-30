@@ -74,7 +74,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   const reads = [["team", teamRead] as const, ["settings", settingsRead] as const, ["skills", skillsRead] as const, ...each("trials", trials, roles), ...each("standing", standings, asked)]
     .sort(([, a], [, b]) => (a.readAt ? Date.parse(a.readAt) : Infinity) - (b.readAt ? Date.parse(b.readAt) : Infinity) || 0);
   const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{reads.map(([key, read]) => <Age key={key} read={read} />)}</span></PageHead>;
-  if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
+  if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" again={[{ name: "team" }]} /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => roleFacts(id, { trials: pending(id) ? null : trials.get(id)!, standing: standings.get(id)?.data ?? null, settings: settingsRead, skills: skillsRead }), now);
   const drawn = ([mark]: (typeof marks)[number]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)), seen = marks.filter(drawn);
@@ -122,7 +122,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
               <tr key={row.id} aria-label={member.name} className={`h-[45px] border-t border-border ${row.id === one ? "[&>*]:bg-selected" : ""}`}>
                 <th scope="row" className={`${pinned} bg-card font-normal`}>
                   <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
-                    <Face id={member.id} name={member.name} />
+                    <Face name={member.name} />
                     <span className="min-w-0 leading-[1.3]">
                       <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
                       {vendorFor(member) && <span className="block truncate text-caption text-muted-foreground">{vendorFor(member)}</span>}
@@ -173,8 +173,8 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                   {dots.length > 0 && <li className="flex items-center gap-1.5"><Sign mark={null} />{dots.join("；")}</li>}
                 </ul>
               </div>
-              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? reading.general ? "谁试过什么，正在读" : "谁试过什么没读到" : reading.skill ? "谁带着哪些 Skill，正在读" : "谁带着哪些 Skill 没读到"}</p>)}
-              {!settings && !without(settingsRead) && <p role="status">谁要用什么{answered(settingsRead) ? "没读到" : "，正在读"}</p>}
+              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status" className="text-text-secondary">{kind === "general" ? reading.general ? "谁试过什么，正在读" : "谁试过什么没读到" : reading.skill ? "谁带着哪些 Skill，正在读" : "谁带着哪些 Skill 没读到"}</p>)}
+              {!settings && !without(settingsRead) && <p role="status" className="text-text-secondary">谁要用什么{answered(settingsRead) ? "没读到" : "，正在读"}</p>}
               {columns.length > 0 ? table : !unread && <p>还没有一个人试过{skills && "，也没有给谁配 Skill"}。</p>}
             </div>}
           </div>

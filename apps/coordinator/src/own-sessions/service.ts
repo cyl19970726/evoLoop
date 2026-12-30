@@ -647,7 +647,7 @@ export class OwnSessionService {
     };
     const checks = await part("checks", hooks.latestCheck, null), services = await part("services", hooks.services, []),
       terminals = await part("terminals", hooks.openTerminals, []);
-    const ignored = state?.ignored ?? { names: [], partial: [] };
+    const ignored = state?.ignored ?? { names: left?.unsaved ?? [], partial: [] };
     return { changes: state?.changes ?? null, tree: state?.mark ?? null,
       unpushed: at ? await repo.unpushed(at, record.branch, record.baseCommit, record.mode === "branch_existing") : 0,
       unbranched: at ? await repo.unbranched(at) : 0,

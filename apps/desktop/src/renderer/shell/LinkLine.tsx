@@ -25,7 +25,7 @@ export function LinkLine({ link, headed = false }: { link: LinkView; headed?: bo
   const words = link.state === "stopped" ? link.error.message : link.state !== "offline" ? "等钥匙串" : link.heardAt && zone ? `离线 ${readTime(link.heardAt, zone)}` : "离线";
   return (
     <div role="status" className="mx-2.5 mb-2 flex items-start gap-2 text-label text-text-secondary">
-      <span aria-hidden="true" className="mt-[7px] size-1.5 flex-none rounded-full bg-warning" />
+      <span aria-hidden="true" className={`mt-[7px] size-1.5 flex-none rounded-full ${keychain ? "bg-warning" : "bg-destructive"}`} />
       <span className="flex-1">{words}</span>
       {!keychain && <button type="button" onClick={() => void ask("link.retry", { spaceId: id })} className="flex-none rounded-sm text-foreground hover:underline">再试</button>}
     </div>

@@ -47,13 +47,13 @@ export function ReachMap({ reach, leader, people, nodeOf, outsideOf, nameOf }: {
       </>}
     </div>
   );
-  const node = (key: string, x: number, y: number, across: number, inner: Node, strong = false) => <li key={key} style={{ left: x, top: y, width: across, height: tall }} className={`absolute flex items-center rounded-md border bg-raised px-3 ${strong ? "border-(--role-green)" : "border-line-strong"}`}><Inner {...inner} /></li>;
+  const node = (key: string, x: number, y: number, across: number, inner: Node, strong = false) => <li key={key} style={{ left: x, top: y, width: across, height: tall }} className={`absolute flex items-center rounded-md border bg-raised px-3 ${strong ? "border-text-secondary" : "border-line-strong"}`}><Inner {...inner} /></li>;
   return (
     <div ref={box} className="relative" style={{ height: map.high }}>
       <div aria-hidden="true" className={`absolute inset-0 ${frame}`} />
       {outer.length > 0 && <div aria-hidden="true" style={{ width: map.edge - 6 }} className="absolute inset-y-1.5 left-1.5 rounded-md border border-dashed border-line-strong" />}
       <svg aria-hidden="true" width={width} height={map.high} className="absolute inset-0">
-        {map.nets.map(({ says, parts, tips, always, above }) => <g key={says} className={above ? "text-(--running)" : "text-text-secondary"} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+        {map.nets.map(({ says, parts, tips, always, above }) => <g key={says} className={above ? "text-foreground" : "text-text-secondary"} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d={parts.map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("")} strokeDasharray={always ? undefined : "4 4"} />{tips.length > 0 && <path d={tips.map(({ x, y, to }) => tip(x, y, to)).join("")} />}</g>)}
       </svg>
       <ul>

@@ -46,7 +46,7 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
   if (!words) return <span />;
   return (
     <button type="button" title={[words, coming && !stop && !asks && triesAt(member.retryAt, zone)].filter(Boolean).join("，")} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
-      className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
+      className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks ? "text-warning" : works && !stuck ? "" : "text-text-secondary"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
     </button>
   );
@@ -77,7 +77,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const used = usePlans(clock), vendorFor = useVendor(clock), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
-  if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
+  if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" again={[{ name: "team" }]} /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
   // With no connection it is known up to the last reading what goes on.
@@ -101,7 +101,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const all = (
     <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
       <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
-        <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
+        <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-text-secondary" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
       </div>
       <ul>
         {rows.map(row => {
@@ -109,7 +109,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
           return (
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
               <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
-                <Face id={member.id} name={member.name} />
+                <Face name={member.name} />
                 <span className="min-w-0 leading-[1.3]">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
                   {vendor && <span className="block truncate text-caption text-muted-foreground">{vendor}</span>}

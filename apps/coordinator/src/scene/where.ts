@@ -1,7 +1,8 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { git } from "./git.js";
+import { writePlain } from "./plain-files.js";
 
 export interface WhereDeps {
   root: string;
@@ -122,7 +123,7 @@ export class Whereabouts {
   /** False: it is what was kept already. */
   private async keep(key: string, tree: string | null): Promise<boolean> {
     if (await this.kept(key) === tree) return false;
-    if (tree === null) await rm(join(this.dir, key), { force: true }); else { await mkdir(this.dir, { recursive: true, mode: 0o700 }); await writeFile(join(this.dir, key), tree); }
+    if (tree === null) await rm(join(this.dir, key), { force: true }); else { await mkdir(this.dir, { recursive: true, mode: 0o700 }); await writePlain(join(this.dir, key), tree); }
     return true;
   }
   /** One after another for each Session, in the order the engine told them. */

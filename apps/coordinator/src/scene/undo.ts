@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { access, chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, rmdir, symlink } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -327,8 +328,8 @@ async function put(from: string, at: string): Promise<void> {
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
     // Another disk: copied beside its place first, so the last step is still one step.
-    const beside = `${at}.evoloop-scene`;
-    try { if ((await lstat(from)).isSymbolicLink()) await symlink(await readlink(from), beside); else await copyFile(from, beside, constants.COPYFILE_FICLONE); await rename(beside, at); } catch (failure) { await rm(beside, { force: true }); throw failure; }
+    const beside = `${at}.${randomUUID()}.evoloop-scene`;
+    try { if ((await lstat(from)).isSymbolicLink()) await symlink(await readlink(from), beside); else await copyFile(from, beside, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL); await rename(beside, at); } catch (failure) { await rm(beside, { force: true }); throw failure; }
   }
 }
 /** Takes a directory away that has nothing but directories in it. */

@@ -1,4 +1,5 @@
 /** 列表: every Task under the place it stands at. The same Tasks and the same numbers as on the canvas, in plain rows. */
+import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { goalTitle, pileNames, pileOf, pilesInOrder, type GoalMap, type GoalMapTask, type Pile } from "../../../shared/goal-map";
 import { isShown, longestFirst } from "./layout";
@@ -32,7 +33,7 @@ export function TaskList({ map, now, onlyOpen, only, onAll, byKeys, find, top, o
     byKeys.current = false;
     (back.current ?? scroller.current!.querySelector<HTMLElement>("button[data-task]"))?.focus({ preventScroll: true });
   }, [byKeys]);
-  const all = <button type="button" ref={back} onClick={onAll} className="ml-auto flex h-7 flex-none items-center rounded-md px-2.5 text-label font-normal text-primary hover:bg-selected">看全部任务</button>;
+  const all = <button type="button" ref={back} onClick={onAll} className="ml-auto flex h-7 flex-none items-center rounded-md px-2.5 text-label font-normal hover:bg-selected">看全部任务<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>;
   // Rows that are not where they were take no press for a moment: it was meant for the one that was there. What the reader scrolls does not count.
   const order = pilesInOrder.map(place => longestFirst(shown.filter(task => pileOf(task) === place)).map(task => task.id).join()).join(";"), quietUntil = useRef(0);
   useLayoutEffect(() => { quietUntil.current = performance.now() + 500; }, [order]);

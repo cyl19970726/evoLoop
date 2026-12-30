@@ -57,13 +57,13 @@ function Can({ member, reads, zone, now }: { member: TeamMember; reads: RoleRead
 
 /** Nobody is to pass their own work: who looked at it last is said where it can be seen. One without a name is not written by a number. */
 function Checked({ id, me }: { id: string; me: string | undefined }) {
-  const members = useResource("team").data?.members, { map, sessions, read } = useGiven(id), last = map && sessions ? checkedLast(map, sessions) : null;
+  const { map, sessions, read } = useGiven(id), last = map && sessions ? checkedLast(map, sessions) : null;
   const name = last && (last.id === me ? "你" : last.name);
   if (!name) return null;
   return (
     <p className="flex h-10 items-center gap-2.5 rounded-lg border border-line-strong bg-card px-3.5">
       <span className="flex-none text-text-secondary">最近谁验它</span>
-      {last.id !== me && <Face id={members?.find(each => each.name === name)?.id ?? last.id} name={name} size="small" />}
+      {last.id !== me && <Face name={name} size="small" />}
       <b className="min-w-0 flex-1 truncate font-semibold">{name}</b>
       <Age read={read} />
     </p>
@@ -87,7 +87,7 @@ export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /**
     <section aria-label={`${member.name}这个人`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         <header className="flex items-center gap-3">
-          <Face id={member.id} name={member.name} size="head" />
+          <Face name={member.name} size="head" />
           <div className="min-w-0 flex-1 leading-[1.4]">
             <h2 className="truncate text-[15px] font-semibold">{member.name}</h2>
             {beside && <p className="truncate text-label text-text-secondary">{beside}</p>}

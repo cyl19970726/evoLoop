@@ -5,7 +5,7 @@
 import { Check, Minus, RotateCcw, X } from "lucide-react";
 import type { TaskPlace } from "../../../shared/goal-map";
 import { useSettles } from "../agent/settle";
-import { ink, mark } from "../goals/look";
+import { ink, roundMark } from "../goals/look";
 import "../goals/goals.css";
 
 export interface TaskRow {
@@ -23,7 +23,7 @@ function Sign({ place }: { place: TaskPlace | null }) {
   if (place === "used") return <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />;
   if (place === "rework") return <RotateCcw size={13} aria-hidden="true" className="flex-none text-destructive" />;
   if (place === "cancelled") return <X size={14} aria-hidden="true" className="flex-none text-muted-foreground" />;
-  return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full border ${mark[place]}`} />;
+  return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full border ${roundMark[place]}`} />;
 }
 
 /** It asks for its Task's record once it comes near the view. */

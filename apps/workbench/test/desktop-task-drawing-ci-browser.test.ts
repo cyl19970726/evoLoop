@@ -106,7 +106,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await push("webdoc", { state: "failed", message: "这份文档的原件读不到。", offline: false, missing: [] });
     await panel.getByText("这份文档的原件读不到。").waitFor({ timeout: 5_000 });
     await asked("webdoc.hide", hidden);
-    await panel.getByRole("button", { name: "重读" }).click();
+    await panel.getByRole("button", { name: "重试" }).click();
     await asked("webdoc.retry");
     const shown = await count("webdoc.show");
     await push("webdoc", { state: "loading", message: null, offline: false, missing: [] });
@@ -195,7 +195,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     // Why it was not read is on the words, for who rests on them.
     await main.getByTitle("你没有看这份文档的权限。").filter({ hasText: "没读到" }).waitFor({ timeout: 5_000 });
     await page.evaluate(() => { (window as any).fails = null; });
-    await main.getByRole("button", { name: "重读" }).click();
+    await main.getByRole("button", { name: "重试" }).click();
     await main.getByRole("region", { name: "画稿画面" }).waitFor({ timeout: 5_000 });
   });
 

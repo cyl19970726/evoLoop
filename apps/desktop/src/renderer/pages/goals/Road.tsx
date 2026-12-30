@@ -1,6 +1,6 @@
 /** 走到哪 as it is drawn (canvas board GoalDone): each goal's line with its stations, its own card, and under all of it those at their end. */
 import { memo } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { figure, goalTitle, watched, type GoalMap, type GoalMeasure } from "../../../shared/goal-map";
 import { ask } from "../../data/hooks";
 import { lineAt, roadSummary, type RoadDrawing, type RoadRow, type StationState } from "./stations";
@@ -14,7 +14,7 @@ export const namedStates = [["achieved", "达成", "border-(--role-green) bg-(--
 /** Where a number was read: a sentence, or an address that opens. */
 export function Source({ words }: { words: string }) {
   return /^https?:\/\/\S+$/.test(words)
-    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="block max-w-full truncate rounded-sm text-left text-primary hover:underline">{words}</button>
+    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="flex max-w-full items-center gap-1 rounded-sm text-left hover:underline"><span className="truncate">{words}</span><ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>
     : <span title={words} className="block truncate">{words}</span>;
 }
 
@@ -42,12 +42,12 @@ function GoalCard({ map, row, onGoal, onNumbers, onWrong }: { map: GoalMap; row:
   return (
     <section aria-label={name} className={`${card} flex flex-col gap-2 overflow-hidden border-text-secondary p-4`} style={at(row.card)}>
       <h2 className="flex-none text-[17px] font-semibold leading-[1.45]"><button type="button" title={name} onClick={() => onGoal(goal.id)} className="line-clamp-2 rounded-sm text-left hover:underline">{name}</button></h2>
-      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-[1.55]"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-warning">还没定看哪个数</span>}</p>}
+      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-[1.55]"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-text-secondary">还没定看哪个数</span>}</p>}
       {seen?.set && <div className="flex flex-none items-end justify-between gap-2">
         <span className="min-w-0 truncate leading-[1.2]"><span className="text-muted-foreground">现在：</span>{seen.now ? <><b className="text-[26px] font-semibold tabular-nums">{seen.now.amount}</b>{seen.now.unit && <span> {seen.now.unit}</span>}</> : "还没读过"}</span>
         {held && held.readings.length > 1 && <Spark held={held} />}
       </div>}
-      {held?.unreadDays && <p className="flex-none text-label text-warning">{held.unreadDays} 天没读了</p>}
+      {held?.unreadDays && <p className="flex-none text-label text-text-secondary">{held.unreadDays} 天没读了</p>}
       {seen?.set && seen.now && <div className="min-w-0 flex-none text-label leading-[1.5] text-text-secondary"><p>{seen.now.on}读的</p><Source words={seen.now.source} /></div>}
       <p className={`mt-auto flex-none text-label ${sum.late ? "text-destructive" : "text-text-secondary"}`}>{sum.words}</p>
       <span className="flex flex-none gap-1.5">
