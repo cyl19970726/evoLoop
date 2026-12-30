@@ -29,7 +29,7 @@ test("what the scene asks the database: the Session, whether it works, who share
   t.after(() => scene.close());
   const who = { actorId: "reader", projectIds: [projectId], permissions: ["session"] } as Principal;
   const seen = await scene.processes(who, projectId, alone);
-  assert.deepEqual(seen.commands, [{ entryId: "e", turnId: "t2", nativeItemId: "i", command: "npm test", state: "failed", exitCode: 1, startedAt: "2026-12-24T00:00:00.000Z", endedAt: "2026-12-24T00:00:01.500Z" }]);
+  assert.deepEqual(seen.commands, [{ entryId: "e", turnId: "t2", nativeItemId: "i", command: "npm test", state: "failed", exitCode: 1, check: false, startedAt: "2026-12-24T00:00:00.000Z", endedAt: "2026-12-24T00:00:01.500Z" }]);
   assert.equal(seen.unavailable?.includes("共用") ?? false, false); assert.match((await scene.processes(who, projectId, one)).unavailable!, /共用这个目录/);
   await pool.query("UPDATE runtime_session SET state='closed',version=version+1 WHERE session_id=$1", [two]);
   assert.equal((await scene.processes(who, projectId, one)).unavailable?.includes("共用") ?? false, false, "a closed Session shares nothing");

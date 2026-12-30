@@ -30,3 +30,33 @@ test("a command of which it is not known how it came out, or that was ended from
   // The page keeps the latest of the same text: without these an earlier one that passed would stand for it. A client from before reads `failed`.
   assert.deepEqual(listed.map(({ state, unsure }) => [state, unsure]), [["completed", undefined], ["failed", undefined], ["failed", undefined], ["running", undefined], ["failed", true], ["failed", true]]);
 });
+test("a check whose line ended well is told by its run's own tally, not by the line's exit code", () => {
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  const fail = ["✔ works", "✖ breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  const ran = (preview: string, exitCode: number | null, output: string | null, state: "completed" | "failed" | "running" = "completed"): WorkspaceEntry =>
+    ({ ...command(preview, { preview }), exitCode, state, ...(output === null ? {} : { detail: { input: null, output, error: null, resources: [] } }) });
+  const listed = commandsOf({ entries: [
+    ran("npm test | tail", 0, fail), ran("npm test; echo done", 0, pass), ran("npm test | tail", 0, null), ran("node --import tsx --test", null, pass),
+    ran("npm test", 1, null), ran("ls -l", 0, fail)] });
+  assert.deepEqual(listed.map(item => item.check), [false, true, null, true, false, undefined]);
+});
+test("with several checks on one line the tally is the test run's own say: one failed fails the line, one unknown makes it unknown", () => {
+  const aPass = ["✔ a", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
+  const aFail = ["✔ a", "✖ a breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
+  const bPass = ["✔ b", "ℹ pass 3", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
+  const tscOut = "src/a.ts:3:5 - error TS2322: Type 'number' is not assignable to type 'string'.";
+  const ran = (id: string, line: string, output: string): WorkspaceEntry =>
+    ({ ...command(id, { preview: line }), exitCode: 0, detail: { input: null, output, error: null, resources: [] } });
+  const listed = commandsOf({ entries: [
+    ran("a", "node --test a | tail -5; npx tsc --noEmit | tail", `${aPass}\n${tscOut}`), ran("b", "node --test a | tail; node --test b | tail", `${aFail}\n${bPass}`),
+    ran("c", "node --test a | tail; node --test b | tail", `${aPass}\n${bPass}`)] });
+  assert.deepEqual(listed.map(item => item.check), [null, false, true]);
+});
+test("of an entry of several lines the shell is not known, so no `set -e` is assumed: the last line's code says nothing of the ones before it", () => {
+  const ran = (id: string, commandStart: string, exitCode: number): WorkspaceEntry =>
+    ({ ...command(id, { preview: "checks", commandStart }), exitCode });
+  const listed = commandsOf({ entries: [
+    ran("a", "set -e\nnpm test\nnpm run build", 0), ran("b", "npm test\nnpm run build", 0), ran("c", "set -e\nnpm test | tail\nnpm run build", 0)] });
+  // How the test came out is not told by the code that ended the entry, and without `set -e` it is not told at all: not "passed".
+  assert.deepEqual(listed.map(item => item.check), [null, null, null]);
+});
