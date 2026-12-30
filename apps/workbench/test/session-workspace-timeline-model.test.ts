@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceRecord, WorkspaceTool } from "@evoloop/contracts/session-timeline";
-import { mergeWorkspaceEntries, mergeWorkspaceTurns, workspaceEntryKey, workspaceReadingGroups, workspaceReadingOrder } from "../src/features/sessions/workspaceTimelineModel";
+import { mergeWorkspaceEntries, mergeWorkspaceTurns, settleEndedTools, workspaceEntryKey, workspaceReadingGroups, workspaceReadingOrder } from "../src/features/sessions/workspaceTimelineModel";
 import { pinnedToolIds, turnLabel, turnReasoningTokensText } from "../src/features/sessions/conversationPresentation";
 
 const stamp = "2026-11-01T12:00:00.000Z";
@@ -36,6 +36,7 @@ test("a change that was only written and then given up is not shown", () => {
   const writing = tool("patch", "turn", { state: "running", onlyWritten: true }), over = { ...writing, state: "interrupted" as const };
   assert.deepEqual(mergeWorkspaceEntries([], [writing]).map(entry => entry.id), ["patch"]);
   assert.deepEqual(mergeWorkspaceEntries([writing], [over]), []);
+  assert.deepEqual(settleEndedTools([writing], [{ id: "turn", state: "interrupted" }]), []); assert.deepEqual(settleEndedTools([writing], [{ id: "turn", state: "running" }]), [writing]);
 });
 
 test("native entry reading order follows the supplied sequence, not observed or occurrence time", () => {

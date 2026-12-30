@@ -63,7 +63,7 @@ export function entryOf(bundled: Entry[], { id, context_window, max_context_wind
   return { ...plain, slug: id, display_name: id, description: "A model behind the stand's gateway.", priority: 1, visibility: "list",
     context_window: window, max_context_window: window, input_modalities: (modalities?.input ?? ["text"]).filter(kind => kind === "text" || kind === "image"),
     supported_reasoning_levels: efforts.map(effort => ({ effort, description: effort })), default_reasoning_level: efforts[0],
-    model_messages: null, apply_patch_tool_type: null, supports_search_tool: false, supports_image_detail_original: false,
+    model_messages: null, apply_patch_tool_type: "freeform", supports_search_tool: false, supports_image_detail_original: false,
     service_tiers: [], additional_speed_tiers: [], availability_nux: null, upgrade: null };
 }
 

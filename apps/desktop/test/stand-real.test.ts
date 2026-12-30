@@ -24,10 +24,10 @@ test("a model the engine carries keeps the engine's own entry behind the gateway
     assert.deepEqual(entryOf(bundled, { id: "codex/gpt-new", ...said }), { ...own, slug: "codex/gpt-new", visibility: "list" }, "a gateway that says nothing takes nothing away");
 });
 
-test("a model the engine does not carry is made from a plain entry, without the patch tool and without another model's words", () => {
+test("a model the engine does not carry is made from a plain entry, with the patch tool and without another model's words", () => {
   const entry = entryOf(bundled, { id: "kimi/k-new", context_window: 1_000_000, reasoning_levels: ["none", "low", "high"], modalities: { input: ["text", "image", "video"] } });
   assert.equal(entry.slug, "kimi/k-new"); assert.equal(entry.base_instructions, "edit files only with the patch tool");
-  assert.deepEqual([entry.apply_patch_tool_type, entry.supports_search_tool, entry.model_messages, entry.context_window], [null, false, null, 272_000]);
+  assert.deepEqual([entry.apply_patch_tool_type, entry.supports_search_tool, entry.model_messages, entry.context_window], ["freeform", false, null, 272_000]);
   assert.deepEqual([entry.input_modalities, entry.default_reasoning_level], [["text", "image"], "low"]);
   assert.deepEqual([entry.upgrade, entry.availability_nux, entry.service_tiers, entry.additional_speed_tiers], [null, null, [], []]);
   assert.throws(() => entryOf([bundled[0]!], { id: "kimi/k-new" }), /no plain model entry/);

@@ -208,10 +208,17 @@ test("a change that was only written and then given up leaves nothing; one that 
   log.mergeTurns([turn("t", "running", minute(1))]);
   log.take(writing("a")); assert.deepEqual(states(), ["a running"]);
   log.take(writing("a", "interrupted")); assert.deepEqual(states(), []);
-  log.take(made("running")); log.take(writing("a", "interrupted")); log.take(made("completed")); assert.deepEqual(states(), ["a completed"], "begun with after all");
+  log.take(made("running")); log.take(writing("a", "interrupted")); assert.deepEqual(states(), ["a running"]); log.take(made("completed")); assert.deepEqual(states(), ["a completed"], "begun with after all");
   log.take(writing("b", "interrupted")); assert.deepEqual(states(), ["a completed"], "never seen being written");
   log.take(writing("c")); log.mergeTurns([turn("t", "interrupted", minute(1))]); log.take(writing("d")); assert.deepEqual(states(), ["a completed"], "the word of its end was missed");
   log.mergeLive({ entries: [made("completed"), writing("e")], turns: [], activeTurnId: "t" } as never); assert.deepEqual(states(), ["a completed"], "the service had not heard of it yet");
+  // Given up while this client was away: neither the record nor the service knows of it when it is back.
+  const live = { freshness: "live", entries: [], turns: [], activeTurnId: "t2" } as never;
+  log.mergeTurns([turn("t2", "running", minute(2))]); log.take({ ...writing("f"), turnId: "t2" } as WorkspaceEntry);
+  const asked = log.halves(); log.take({ ...writing("g"), turnId: "t2" } as WorkspaceEntry); log.dropGivenUp(asked, [made("completed")], live, true); assert.deepEqual(states(), ["a completed", "g running"]);
+  // A client that did not know the mark has kept one on this computer.
+  const again = new ChatLog(); again.restore([made("completed"), writing("h", "interrupted"), writing("i")], [], [turn("t", "interrupted", minute(1))]);
+  assert.deepEqual(again.native.map(entry => entry.nativeItemId), ["a"]);
 });
 
 test("a sending that waits for the service says when the service would not take it", async t => {
