@@ -151,7 +151,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const render = useCallback((row: Row) => {
     if (row.type === "unread") return (
       <Why words="没读到">
-        <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
+        <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
           <CircleHelp size={14} aria-hidden="true" className="flex-none text-text-secondary" />
           <span className="min-w-0 truncate font-mono text-small">{row.path}</span>
         </div>
@@ -163,7 +163,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       const { file, open } = row;
       return (
         <button type="button" aria-expanded={open} onClick={() => setShut(now => { const next = new Set(now); if (!next.delete(file.path)) next.add(file.path); return next; })}
-          className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 text-left">
+          className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 text-left">
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span className="flex min-w-0 items-baseline gap-2" title={file.path}>
             <b className="min-w-0 flex-none truncate font-mono text-small font-semibold">{lastOf(file.path)}</b>
@@ -234,7 +234,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         : <div className="flex min-h-0 flex-1">
           {many && wide && <FileColumn files={files} at={lit} go={go} />}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" {...handlers} onWheelCapture={byHand} onPointerDownCapture={byHand} onKeyDownCapture={byHand}>
-            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} onTop={row => setAtTop(pathOf(row))} />
+            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row))} />
           </div>
         </div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}

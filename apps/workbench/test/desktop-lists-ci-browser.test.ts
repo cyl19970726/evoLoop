@@ -8,7 +8,8 @@ import { options, session, enter } from "./desktop-session-fixtures";
 const added = (lines: number) => `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, n) => `+line ${n + 1}`).join("\n")}`;
 const file = (path: string, lines = 30) => ({ path, change: "modified", added: lines, removed: 0, patch: added(lines), patchTruncated: false });
 const changed = (files: unknown[]) => ({ range: "branch", base: "main", branch: "fix/x", asOf: at(30), tree: "t", truncated: false, unavailable: null, undo: { available: false, reason: "不能撤", restore: null }, files });
-const five = [file("src/own/service.ts"), file("src/own/room.ts"), file("test/room/service.ts"), file("web/NewPage.tsx"), file("web/last.ts", 3)];
+const long = (path: string) => ({ ...file(path), patch: added(29) + `\n+${"很长的一行".repeat(80)}` });
+const five = [long("src/own/service.ts"), file("src/own/room.ts"), file("test/room/service.ts"), file("web/NewPage.tsx"), file("web/last.ts", 3)];
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
 const own = session(5, "核对口径", { changes: { files: 5, added: 123, removed: 0 } });
 const scene = (files: unknown[]) => ({ chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([own]) },
@@ -60,6 +61,11 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     await list.waitFor({ timeout: 5_000 });
     assert.equal(await part.getByRole("button", { name: "5 个文件" }).count(), 0);
     assert.equal((await list.boundingBox())!.width, 248);
+    // A long line makes the diff scroll sideways; each file's head still ends where the sight does, its count with it.
+    const diff = part.getByRole("region", { name: "改了哪些行" });
+    assert.equal(await diff.evaluate((list: HTMLElement) => list.scrollWidth > list.clientWidth), true);
+    // Only the heads near the screen are drawn.
+    assert.deepEqual(await diff.evaluate((list: HTMLElement) => [...new Set([...list.querySelectorAll("button[aria-expanded]")].map(head => Math.round(head.getBoundingClientRect().width) - list.clientWidth))]), [0]);
     const lit = async () => list.locator("[aria-current=true]").getAttribute("title");
     assert.equal(await lit(), "src/own/service.ts");
     await list.getByRole("button", { name: /NewPage\.tsx/ }).click();
