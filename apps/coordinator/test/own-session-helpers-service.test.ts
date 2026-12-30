@@ -2,9 +2,9 @@
 // the commands are real processes, the engine is the stand-in, whose helper runs a command that was stopped again, as a real one does.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { alive, command, open, press, say, waitOf, type Session } from "./own-session-commands.js";
+import { alive, command, open, press, say, turns, waitOf, type Session } from "./own-session-commands.js";
 import { at, crash, mine, ok, over, projectId, rows, until, wait, theirs as stranger } from "./own-session-harness.js";
 
 /** How often whoever looks at the Session was told to read it again. */
@@ -53,6 +53,11 @@ test("its helpers are over after its Turn: it goes on by itself, once, told whic
   assert.match(said!.content, /2 个里 1 个交了、1 个没做成/); assert.match(said!.content, /交了：数一遍文件/); assert.match(said!.content, /没办成：核对一遍数字（原因：模型那边没有额度了）/);
   const { entries } = await ok(`/session-work/${encodeURIComponent(`owned:${session.sessionId}`)}/timeline?limit=50`), shown = entries.filter((one: { kind: string; role?: string }) => one.kind === "message" && one.role === "input");
   assert.deepEqual(shown.map((one: { said?: string; author: { kind: string } }) => [one.said, one.author.kind]).sort(), [["helpers_done", "system"], [undefined, "actor"]].sort());
+  // The two reads of messages do not call it the owner's either, and the model is told that it is no answer of theirs.
+  const listed = (await ok(`/session-work/${encodeURIComponent(`owned:${session.sessionId}`)}/messages`)).items.map((one: { id: string; content: string; senderClass: string }) => [one.id, one.content.startsWith("你开的帮手"), one.senderClass]);
+  assert.deepEqual(listed.map((one: unknown[]) => one.slice(1)).sort(), [[false, "user"], [true, "system"]]);
+  assert.equal((await ok(`/session-messages/${listed.find((one: unknown[]) => one[1])[0]}`)).message.senderClass, "system");
+  assert.match(readFileSync(at("codex/threads.jsonl"), "utf8").split("\n").find(line => line.includes("2 个里 1 个交了"))!, /不等于他点头/);
   await wait(3_000); assert.equal((await goneOn(session)).length, 1, "and no more"); const after = await ok(`/own-sessions/${session.id}`); assert.ok(!("helpers" in after)); assert.equal(after.activity, "idle");
 });
 
@@ -70,4 +75,22 @@ test("helpers the owner stopped, or whose results his own words had before them,
   // A helper that is over while the owner's own Turn runs, and that Turn waits for it: its result was before that one.
   const waited = command("sleep 1"); await say(session, "开个帮手"); await waited.nth(1); await helped(session, false);
   await wait(4_500); assert.deepEqual(await goneOn(session), []);
+});
+
+/** The engine that ran the latest Turn ends, as if it had crashed; the service starts another a few seconds later. */
+const engineGone = () => {
+  const { pid } = readFileSync(at("codex/threads.jsonl"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { kind: string; pid: number }).findLast(one => one.kind === "asked")!;
+  process.kill(pid, "SIGKILL");
+};
+
+test("the engine is gone while a helper is at work: it goes on once there is one again, told that this came to nothing", async () => {
+  const its = command("exec sleep 600"), session = await open("放个帮手"); await its.nth(1); await helped(session, true); engineGone();
+  const [said] = await until("it goes on", () => goneOn(session), found => found.length === 1 && found[0]!.state === "replied"); assert.match(said!.content, /没办成：数一遍文件（原因：引擎断了）/);
+});
+
+test("the owner says something while that still waits for the engine: theirs goes, and it does not", async () => {
+  const its = command("exec sleep 600"), session = await open("放个帮手"); await its.nth(1); await helped(session, true); engineGone();
+  await until("it waits", () => goneOn(session), found => found.length === 1 && found[0]!.state === "queued"); await say(session, "先说说进展");
+  await until("theirs is answered", () => turns(session, "先说说进展"), count => count === 1); await over(session.id); await wait(3_000);
+  assert.deepEqual((await goneOn(session)).map(one => [one.state, one.stopped]), [["cancelled", false]]);
 });

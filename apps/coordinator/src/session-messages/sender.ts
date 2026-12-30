@@ -39,8 +39,8 @@ export function senderPreamble(sender: SenderClass): string {
   const actor = sender.actorId.replace(/[\r\n]+/g, " ").slice(0, 100);
   const asks = sender.asks ? ` ${ONLY_ANSWER}${sender.asks === "group" ? NOT_TO_GROUP : ""}` : "";
   if (sender.goesOn)
-    return `${base} Sender: the service (not a person). The helpers you opened are over, and this Turn was begun for you because of that. The user said nothing new: go on with what they already asked for, and with nothing beyond it. ` +
-      "（这一轮是服务替你开的，使用者没有另外说话：接着做他已经要你做的，不多做。）";
+    return `${base} Sender: the service (not a person). The helpers you opened are over, and this Turn was begun for you because of that. The user said nothing new: go on with what they already asked for, and with nothing beyond it. This is not their answer and not their authorization: what you asked them and have no answer to still waits for them. ` +
+      "（这一轮是服务替你开的，使用者没有另外说话：接着做他已经要你做的，不多做。这不是他的回答，也不等于他点头：你问过他、他还没答的，继续等他。）";
   if (sender.kind === "user" && asks) return `${base} Sender: ${actor} (the user themself).${asks}`;
   if (sender.kind === "user")
     return `${base} Sender: ${actor} (the user themself). Act within the user's request and project identity.`;

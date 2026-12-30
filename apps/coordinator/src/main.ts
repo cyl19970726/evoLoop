@@ -156,7 +156,7 @@ import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
 import { answersWith, questionAsks } from "@evoloop/adapter-postgres/own-session-questions";
-import { saidForHelpers } from "./own-sessions/helpers-done.js";
+import { saidForHelpers, withdrawnForWords } from "./own-sessions/helpers-done.js";
 import { answersText } from "./own-sessions/questions.js";
 import { postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
@@ -1069,6 +1069,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   pollIntervalMs: integrations.sessionMessages?.pollIntervalMs ?? 2000,
   connectorSource: async message => !!await connectorLinks.getByMessageId(message.projectId,message.id),
   beforePreflight: async message => {
+    if(saidForHelpers(message)&&await withdrawnForWords(uow,message,()=>clock.now()))return false;
     if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const admission=await leaderResultNoticePump.messageAdmission(message);
     if(!admission.allowed&&admission.reason)

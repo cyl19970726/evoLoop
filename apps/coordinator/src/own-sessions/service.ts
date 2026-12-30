@@ -592,7 +592,8 @@ export class OwnSessionService {
   async stopHelpers(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
     this.requireWrite();
     const { sessionId } = await this.own(principal, projectId, id);
-    if (this.deps.hooks?.helpersAtWork?.(sessionId) && !this.resting.has(sessionId)) this.resting.set(sessionId, this.rest(projectId, sessionId));
+    if (!this.deps.hooks?.helpersAtWork?.(sessionId)) this.helpersDone.leave(sessionId);
+    else if (!this.resting.has(sessionId)) this.resting.set(sessionId, this.rest(projectId, sessionId));
     await Promise.race([this.resting.get(sessionId), delay(HELPERS_ANSWER_MS)]);
     return this.get(principal, projectId, id);
   }

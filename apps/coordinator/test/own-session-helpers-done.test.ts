@@ -22,7 +22,7 @@ test("only once all are over, with one its model has not had before it, and none
 
 test("what it is told: which came to something and which did not, and why; at the last time, to stop there", () => {
   const all = helpersText([helper(), helper({ asked: null })], false);
-  assert.match(all, /2 个里都交了/); assert.match(all, /^1\. 交了：看小屏$/m); assert.match(all, /^2\. 交了$/m); assert.doesNotMatch(all, /不要说成都成了|到头了/);
+  assert.match(all, /2 个都交了/); assert.match(all, /^1\. 交了：看小屏$/m); assert.match(all, /^2\. 交了$/m); assert.doesNotMatch(all, /不要说成都成了|到头了/);
   const one = helpersText([helper(), helper({ state: "failed", asked: `核对\n${"长".repeat(200)}`, problem: "没有额度" }), helper({ state: "stopped" })], true);
   assert.match(one, /3 个里 1 个交了、2 个没做成/); assert.match(one, /^2\. 没办成：核对 长{57}…（原因：没有额度）$/m); assert.match(one, /^3\. 中途停了，没做完：看小屏$/m);
   assert.match(one, /没成的直说是哪个/); assert.match(one, /到头了/);
@@ -39,7 +39,7 @@ function made(helpers: () => RuntimeHelper[], start: Partial<Facts> = {}) {
       turnsSince: async () => facts.turn ? [facts.turn] : [], lastSaid: async () => "2026-01-02T00:00:00.000Z", messagesSince: async (_: string, at: string | null) => { asked.push(at); return [...others, ...messages()]; } } } as unknown as Transaction;
   const done = new HelpersDone({ uow: { read: async (_: string, action: (reader: unknown) => unknown) => action(tx) } as unknown as UnitOfWork, helpers, atWork: () => atWork, principal: async () => ({ actorId: "me" }) as Principal,
     post: async (_, command, guard) => { between(); await guard(tx); if (refuses) return { status: "rejected", operationId: "x", code: "FORBIDDEN", message: "no" }; posted.push(command as never); return { status: "applied", operationId: "x" } as never; }, nudge: () => { nudged += 1; } });
-  return { look: () => done.look(record), facts, posted, others, asked, nudged: () => nudged, busy: (now: boolean) => { atWork = now; }, meanwhile: (what: () => void) => { between = what; }, refuse: () => { refuses = true; } };
+  return { look: () => done.look(record), leave: () => done.leave(record.sessionId), facts, posted, others, asked, nudged: () => nudged, busy: (now: boolean) => { atWork = now; }, meanwhile: (what: () => void) => { between = what; }, refuse: () => { refuses = true; } };
 }
 
 test("it says so once for the same helpers, as a message known for the service's own; and again for others", async () => {
@@ -68,6 +68,11 @@ test("not after a Turn that was stopped or failed, whatever comes later; nor a s
   const s = made(() => [helper()]); s.refuse(); await s.look(); await s.look(); assert.deepEqual([s.posted.length, s.nudged()], [0, 1]);
 });
 
+test("not for those that had just ended when the owner had them stopped; but for others", async () => {
+  let now = [helper()]; const s = made(() => now); s.leave(); await s.look(); assert.equal(s.posted.length, 0);
+  now = [helper({ startedAt: 5_000 })]; await s.look(); assert.equal(s.posted.length, 1);
+});
+
 test("so many times in a row and no more, whatever else the service said between; the last one says it is the last", async () => {
   let at = 0; const s = made(() => [helper({ startedAt: at })]); s.others.push({ projectId: "p", id: "a-notice", operationId: "of-its-own" });
   for (at = 1; at <= GOES_ON + 3; at += 1) await s.look();
@@ -80,5 +85,5 @@ test("nobody takes it for the owner's words: not the page, and not the model", a
   const s = made(() => [helper()]); await s.look(); const [one] = s.posted, message = { projectId: "p", id: one!.messageId, operationId: one!.operationId, senderActorId: "me", content: one!.content, state: "queued", context: null, createdAt: "", updatedAt: "" } as unknown as SessionMessageRecord;
   const shown = messageEntry(message); assert.deepEqual([shown.said, shown.author, shown.origin?.initiatingActorId], ["helpers_done", { kind: "system", id: null, label: "服务" }, null]);
   const words = messageEntry({ ...message, operationId: "another" }); assert.deepEqual([words.said, words.author.kind, words.author.id], [undefined, "actor", "me"]);
-  const opening = senderPreamble({ kind: "system", actorId: "me", goesOn: true }); assert.match(opening, /使用者没有另外说话/); assert.doesNotMatch(opening, /the user themself|authorization/);
+  const opening = senderPreamble({ kind: "system", actorId: "me", goesOn: true }); assert.match(opening, /使用者没有另外说话/); assert.match(opening, /not their authorization/); assert.match(opening, /不等于他点头：你问过他、他还没答的，继续等他/); assert.doesNotMatch(opening, /the user themself/);
 });

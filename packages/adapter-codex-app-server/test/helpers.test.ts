@@ -156,4 +156,21 @@ test("one told to stop is known by that, also when it would not; one the Session
   helpers.stopNow("main"); await new Promise(done => setImmediate(done)); ends("two", "h1");
   assert.deepEqual(seen(), [["one", "stopped", true], ["two", "done", true], ["three", "stopped", false]]);
   refuses.clear(); ends("main", "m1"); begins("main", "m2"); opens("main", "four"); begins("four", "h9"); helpers.clear(); assert.deepEqual(seen(), [["four", "failed", false]]);
+  assert.equal(helpers.of("main")[0]!.problem, "引擎断了");
+});
+
+test("one its Session waited for is no news to it, also when its end is told after that of the wait; its next piece of work is", () => {
+  const { helpers, begins, ends, opens, says } = engine(), unread = () => helpers.of("main").map(one => [one.id, one.unread]);
+  const waited = (states: Record<string, string>) => says("main", { type: "collabAgentToolCall", tool: "wait", senderThreadId: "main", receiverThreadIds: Object.keys(states), agentsStates: Object.fromEntries(Object.entries(states).map(([id, status]) => [id, { status, message: null }])) });
+  begins("main", "m1"); for (const id of ["one", "two"]) { opens("main", id); begins(id, `${id}-1`); }
+  waited({ one: "completed", two: "running" }); ends("one", "one-1"); says("main", { type: "agentMessage", id: "a" }); ends("two", "two-1");
+  assert.deepEqual(unread(), [["one", false], ["two", true]]);
+  begins("one", "one-2"); ends("one", "one-2"); says("main", { type: "agentMessage", id: "b" }); assert.deepEqual(unread(), [["one", true], ["two", true]]);
+});
+
+test("neither what it was given nor why it failed is told with a credential in it", () => {
+  const { helpers, begins, opens, says } = engine(), key = `sk-${"a1".repeat(12)}`;
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); says("one", { type: "userMessage", content: [{ type: "text", text: `用 API_KEY=${key} 试一次` }] });
+  helpers.notice("turn/completed", { threadId: "one", turn: { id: "h1", status: "failed", error: { message: `${"长".repeat(390)} Bearer ${key}` } } });
+  const [one] = helpers.of("main"); assert.match(one!.asked!, /试一次/); assert.ok(one!.problem!.length <= 400); assert.doesNotMatch(JSON.stringify(one), /sk-|a1a1|Bearer/);
 });

@@ -1,4 +1,5 @@
 import { RuntimeServerError, type RuntimeHelper } from "@evoloop/contracts/runtime";
+import { redactSecrets } from "./workspace-map.js";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
@@ -7,10 +8,11 @@ const SHOWS_MS = 2_000;
 /** How many commands, and how many helpers, are remembered. */
 const KEPT = 10_000;
 interface Command { helper: string; id: string; from: number; to: number | null }
-/** `endedAs`: which of all that was heard its end was. */
-type Work = Omit<RuntimeHelper, "id"> & { turnId: string; endedAs: number };
-/** What a helper was asked, at most: it is there to tell one from another. */
+/** `endedAs`: which of all that was heard its end was. `given`: its Session waited for it and was given what it answered, though its end was not told yet. */
+type Work = Omit<RuntimeHelper, "id"> & { turnId: string; endedAs: number; given: boolean };
+/** What a helper was asked, or why it failed, at most and without credentials: it is there to tell one from another. */
 const ASKED = 400;
+const shown = (words: string) => redactSecrets(words).slice(0, ASKED);
 /** Whether it is a tool the model used, whose result it is given. The rest is words, and that a helper is over, which is told whatever the model does. */
 const isTool = (item: Record<string, unknown>) => !["agentMessage", "reasoning", "plan", "userMessage"].includes(String(item.type)) && !(item.type === "subAgentActivity" && item.kind === "completed");
 const wordsOf = (item: Record<string, unknown>) => (Array.isArray(item.content) ? item.content : []).map(part => record(part)?.text).filter(text).join("\n").trim();
@@ -54,10 +56,10 @@ export class Helpers {
     if (item) for (const helper of namedIn(item)) this.named(helper, threadId);
     if (item?.type === "commandExecution" && text(item.id) && !this.session(threadId)) this.command(threadId, item.id, method === "item/completed", item.durationMs);
     if (item && this.session(threadId)) this.read(threadId, method, item);
-    if (item?.type === "userMessage") { const work = this.works.get(threadId); if (work && work.asked === null) work.asked = wordsOf(item).slice(0, ASKED) || null; }
+    if (item?.type === "userMessage") { const work = this.works.get(threadId); if (work && work.asked === null) work.asked = shown(wordsOf(item)) || null; }
     if (method === "turn/started" && text(turnId)) {
       this.stopped.delete(threadId); this.running.set(threadId, turnId);
-      if (this.session(threadId)) this.begun(threadId); else this.works.set(threadId, { turnId, asked: null, state: "working", startedAt: Date.now(), endedAt: null, problem: null, unread: false, rested: false, endedAs: 0 });
+      if (this.session(threadId)) this.begun(threadId); else this.works.set(threadId, { turnId, asked: null, state: "working", startedAt: Date.now(), endedAt: null, problem: null, unread: false, rested: false, endedAs: 0, given: false });
       this.look(threadId); this.rest(threadId);
     }
     if (method === "turn/completed" && text(turnId)) { const turn = record(params.turn)!; this.over(threadId, turnId, turn.status === "completed" ? "done" : turn.status === "failed" ? "failed" : "stopped", record(turn.error)?.message); }
@@ -93,11 +95,18 @@ export class Helpers {
     return this.commands.filter(one => this.openers(one.helper).includes(threadId)).map(one => [one.from, one.to]);
   }
   /** The engine is gone, and its helpers with it; a command one left may not be. */
-  clear(): void { for (const [helper, turnId] of [...this.running]) this.over(helper, turnId, "failed"); this.stopped.clear(); }
+  clear(): void { for (const [helper, turnId] of [...this.running]) this.over(helper, turnId, "failed", "引擎断了"); this.stopped.clear(); }
 
   /** What the Session's Turn has had before it. Only its model's words after a tool was done show that: what it says in the same breath as it opens one does not. */
   private read(threadId: string, method: string, item: Record<string, unknown>): void {
-    if (method === "item/completed" && isTool(item)) this.toolDone.set(threadId, this.heard);
+    if (method === "item/completed" && isTool(item)) {
+      this.toolDone.set(threadId, this.heard);
+      // The end of the wait and that of the helper come on two Threads, a millisecond apart (seen on 0.170.0): nothing says which is first.
+      if (item.tool === "wait") for (const [helper, now] of Object.entries(record(item.agentsStates) ?? {})) {
+        const work = this.works.get(helper);
+        if (work && ["completed", "errored", "interrupted", "shutdown"].includes(String(record(now)?.status))) work.given = true;
+      }
+    }
     const at = this.toolDone.get(threadId);
     if (method === "item/started" && (item.type === "agentMessage" || item.type === "reasoning") && at !== undefined)
       for (const [helper, work] of this.works) if (this.openedBy.get(helper) === threadId && work.endedAt !== null && work.endedAs < at) work.unread = false;
@@ -145,7 +154,7 @@ export class Helpers {
     this.running.delete(threadId);
     const work = this.works.get(threadId);
     if (work?.turnId === turnId) {
-      Object.assign(work, { state, endedAt: Date.now(), endedAs: this.heard, unread: true, problem: state === "failed" && text(problem) ? problem.slice(0, ASKED) : null });
+      Object.assign(work, { state, endedAt: Date.now(), endedAs: work.given ? 0 : this.heard, unread: true, problem: state === "failed" && text(problem) ? shown(problem) : null });
       // Nobody was ever told whose it is, or its Session is not driven here: it is only kept for a while.
       if (this.works.size > KEPT) for (const [helper, one] of this.works) if (one.endedAt !== null) { this.works.delete(helper); break; }
     }
