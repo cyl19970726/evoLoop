@@ -105,6 +105,19 @@ test("the desktop pages: two lines are dragged", { skip, timeout: 120_000 }, asy
     await page.close();
   });
 
+  await t.test("one line dragged while what was written cannot be read does not lose what the other was left at", async () => {
+    const { page, middle, drag, written } = await at(1440);
+    await page.addInitScript(`(() => {
+      const bridge = window.evoloop, request = bridge.request;
+      bridge.request = (name, input) => name === "place.read" && input.page === "widths" ? Promise.resolve({ ok: false, code: "X", message: "x" }) : request(name, input);
+    })()`);
+    await page.reload();
+    await enter(page, "核对口径");
+    await drag(middle, 50);
+    assert.deepEqual(await written(), []);
+    await page.close();
+  });
+
   await t.test("a right side that fills the page or is put away has no line", async () => {
     const { page, middle, widths } = await at(1440);
     await page.getByRole("button", { name: "放大右半边" }).click();

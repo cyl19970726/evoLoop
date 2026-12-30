@@ -24,32 +24,40 @@ export const sideRoom = (window: number, shown: number): number => window - show
 export const bothFit = (side: number | null, window: number): boolean => window - sideShown(side, window) >= 2 * paneLeast;
 
 const none: Widths = { side: null, chat: null };
-const held = new Map<string, Widths>(), asked = new Set<string>(), listeners = new Set<() => void>();
+const held = new Map<string, Widths>(), dragged = new Map<string, Partial<Widths>>(), listeners = new Set<() => void>();
+/** The reading of what was written, for each Space: whether it was read. One that could not be is asked for again. */
+const reading = new Map<string, Promise<boolean>>();
 const put = (spaceId: string, next: Widths) => { held.set(spaceId, next); listeners.forEach(listener => listener()); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const number = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 
-function load(spaceId: string) {
-  if (asked.has(spaceId)) return;
-  asked.add(spaceId);
-  void ask("place.read", { spaceId, page: "widths" }).then(reply => {
-    if (!reply.ok) { asked.delete(spaceId); return; }
-    // Dragged while it was being read: what the person just did stands.
-    if (held.has(spaceId)) return;
+function load(spaceId: string): Promise<boolean> {
+  let read = reading.get(spaceId);
+  if (!read) reading.set(spaceId, read = ask("place.read", { spaceId, page: "widths" }).then(reply => {
+    if (!reply.ok) { reading.delete(spaceId); return false; }
+    let kept = none;
     try {
-      const kept = JSON.parse(reply.value.text ?? "") as Partial<Widths>;
-      put(spaceId, { side: number(kept.side), chat: number(kept.chat) });
+      const written = JSON.parse(reply.value.text ?? "") as Partial<Widths>;
+      kept = { side: number(written.side), chat: number(written.chat) };
     } catch { /* Nothing written, or nothing that can be understood. */ }
-  });
+    // What was dragged while it was being read stands over it.
+    put(spaceId, { ...kept, ...dragged.get(spaceId) });
+    return true;
+  }));
+  return read;
 }
 
 /** The widths, what changes them while a line is dragged, and what writes them down once it is let go. */
 export function useWidths(): [Widths, (more: Partial<Widths>) => void, () => void] {
   const { id: spaceId } = useSpace();
   const widths = useSyncExternalStore(subscribe, () => held.get(spaceId) ?? none);
-  useEffect(() => load(spaceId), [spaceId]);
-  const change = useCallback((more: Partial<Widths>) => put(spaceId, { ...held.get(spaceId) ?? none, ...more }), [spaceId]);
-  const save = useCallback(() => void ask("place.write", { spaceId, page: "widths", text: JSON.stringify(held.get(spaceId) ?? none) }), [spaceId]);
+  useEffect(() => void load(spaceId), [spaceId]);
+  const change = useCallback((more: Partial<Widths>) => {
+    dragged.set(spaceId, { ...dragged.get(spaceId), ...more });
+    put(spaceId, { ...held.get(spaceId) ?? none, ...more });
+  }, [spaceId]);
+  // Written over only once it has been read: what one line was left at is not lost by dragging the other.
+  const save = useCallback(() => void load(spaceId).then(read => { if (read) void ask("place.write", { spaceId, page: "widths", text: JSON.stringify(held.get(spaceId)) }); }), [spaceId]);
   return [widths, change, save];
 }
 

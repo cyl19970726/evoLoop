@@ -13,7 +13,7 @@ export function useParted(parted: boolean) {
   return {
     column,
     style: parted && widths.chat !== null ? { width: `min(${widths.chat}px, calc(100% - ${paneLeast}px))` } : undefined,
-    line: parted ? <Divider label="拖对话和右边的宽窄" measure={() => column.current!.offsetWidth} range={() => [paneLeast, room() - paneLeast]} words={at => `对话 ${at}　右边 ${room() - at}`}
+    line: parted ? <Divider label="拖对话和右边的宽窄" clear measure={() => column.current!.offsetWidth} range={() => [paneLeast, room() - paneLeast]} words={at => `对话 ${at}　右边 ${room() - at}`}
       onMove={at => setWidths({ chat: at })} onDone={saveWidths} onReset={() => { setWidths({ chat: null }); saveWidths(); }} /> : null,
   };
 }

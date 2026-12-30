@@ -1,13 +1,15 @@
 /**
  * A line between two columns that is dragged (canvas board 136): 13 to take hold of, the 1 that is seen being a column's own border; white and 3
- * wide under the pointer, while dragged and with the keyboard on it. While it moves it says how wide both sides are. A double-click puts it back,
+ * wide under the pointer, while dragged and with the keyboard on it. Where a column's scrollbar lies just left of
+ * the line (`clear`), the 13 lie mostly to its right. While it moves it says how wide both sides are. A double-click puts it back,
  * the arrow keys move it 16. It stands in the row between the two columns and takes no room there.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { coverPreview } from "../pages/scene/cover";
 
-export function Divider({ label, measure, range, words, onMove, onDone, onReset }: {
+export function Divider({ label, clear = false, measure, range, words, onMove, onDone, onReset }: {
   label: string;
+  clear?: boolean;
   /** How wide the column on its left is now. */
   measure: () => number;
   range: () => readonly [least: number, most: number];
@@ -68,13 +70,14 @@ export function Divider({ label, measure, range, words, onMove, onDone, onReset 
           const by = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
           if (!by) return;
           event.preventDefault();
+          cover.current ??= coverPreview();
           const at = measure();
           if (move(at + by, at)) onDone();
         }}
-        onBlur={() => setTag(null)}
-        className="group/line window-still absolute inset-y-0 -left-[7px] w-[13px] cursor-col-resize touch-none outline-none">
-        <span aria-hidden="true" className={`absolute inset-y-0 left-[5px] w-[3px] group-hover/line:bg-foreground group-focus-visible/line:bg-foreground ${tag === null ? "" : "bg-foreground"}`} />
-        {tag !== null && <span role="status" className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-3 py-1 font-mono text-small font-semibold text-background">{tag}</span>}
+        onBlur={() => { setTag(null); uncover(); }}
+        className={`group/line window-still absolute inset-y-0 w-[13px] cursor-col-resize touch-none outline-none ${clear ? "-left-[2px]" : "-left-[7px]"}`}>
+        <span aria-hidden="true" className={`absolute inset-y-0 w-[3px] ${clear ? "left-0" : "left-[5px]"} group-hover/line:bg-foreground group-focus-visible/line:bg-foreground ${tag === null ? "" : "bg-foreground"}`} />
+        {tag !== null && <span role="status" className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-3 py-1 font-mono text-small font-semibold text-background ${clear ? "left-[2px]" : "left-1/2"}`}>{tag}</span>}
       </div>
     </div>
   );
