@@ -14,6 +14,7 @@ import type { SeatAssignRequest, SeatAttachmentCode, SeatDetail, SeatHoldCode, S
   SeatGrantGap, SeatReader, SeatRecord, SeatRegisterRequest, SeatSegment, SeatSendRequest, SeatSuccessionPreview, SeatSummary, SeatTenure,
   SeatTenureRecord, SeatTransaction, SeatWaitCode, SeatWorkPage, SeatBlock } from "@evoloop/contracts/seats";
 import { sameIds } from "../direct-input/service.js";
+import { takeUp } from "../own-sessions/room.js";
 import { attachmentBlock, letsOthersPass, noSessionForRestricted, recoveryBlock, seatBlock, UNCONFIRMED, WAITING } from "./blocks.js";
 import { missingGrants, type SessionGrants } from "./grants.js";
 
@@ -47,7 +48,7 @@ export interface SeatServiceDeps {
     get(principal: Principal, projectId: string, inputId: string): Promise<DirectInputReceipt>;
   } | undefined;
   /** Read on every use: private configuration with the applied team.yml composed in. */
-  grants(projectId: string): Promise<SessionGrants & { messagesEnabled: boolean;
+  grants(projectId: string): Promise<SessionGrants & { messagesEnabled: boolean; /** How many own Sessions may be open at once; null: the project has no entry. */ ownSessionsMaxOpen: number | null;
     hubGrant(actorId: string, sessionId: string): boolean }>;
   identities(): Promise<AuthConfig>;
   /** The identity a Session receives messages as, or null when the service cannot tell (the message route then refuses). */
@@ -378,7 +379,7 @@ export class SeatService {
     this.requireWrite();
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
-    const { messagesEnabled } = await this.deps.grants(projectId);
+    const { messagesEnabled, ownSessionsMaxOpen } = await this.deps.grants(projectId);
     const mediaIds = [...new Set(request.attachmentIds?.map(id => id.toLowerCase()))];
     const saved = await this.transaction(projectId, async (tx, store) => {
       const seat = await store.get(seatId) ?? notFound("这个席位");
@@ -400,8 +401,7 @@ export class SeatService {
         if (own && (own.state === "ended" || own.state === "ending" && own.pullRequestMessageId !== request.messageId))
           throw new DomainError("INVALID_STATE", own.state === "ended" ? "这个会话已经结束了。" : "这个会话正在结束，发不进去了。");
         // New words to a Session put aside take it up again, in the transaction that saves them; a repeat does not get here.
-        if (own?.state === "kept" && !await tx.ownSessions!.update({ ...own, state: "open", problem: null, version: own.version + 1, lastAt: this.deps.now() }))
-          throw new DomainError("VERSION_CONFLICT", "这个会话刚刚变过，再发一次。");
+        if (own?.state === "kept") await takeUp(tx.ownSessions!, own, ownSessionsMaxOpen, this.deps.now());
       }
       if (await tx.sessionMessages?.getSessionMessage(request.messageId)) conflict();
       if (request.context && !await tx.getTaskRevision(request.context.taskId, request.context.taskRevisionId)) notFound("这个任务版本");

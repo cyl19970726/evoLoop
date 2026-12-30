@@ -5,7 +5,7 @@ import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthC
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
-  ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
@@ -15,11 +15,13 @@ import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
+import { assertRoom } from "./room.js";
 import { Untold } from "../runtime/untold.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { GitHubLogins } from "./github-login.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
 import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
@@ -84,6 +86,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   hooks?: OwnSessionHooks;
   /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
   pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
+  /** Why no pull request can be opened from this machine, or null; throws when that cannot be told. `gh` unless a test gives one. */
+  gitHubLogin?(repository: string, signal: AbortSignal): Promise<string | null>;
   /** Has a pull request tried by somebody else, for a project that names who (./work.ts); not there, pull requests are only shown. */
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
@@ -183,8 +187,10 @@ export class OwnSessionService {
   private prScanning = false;
   private prScannedAt = 0;
   private readonly models: OwnSessionModelWork;
+  private readonly logins: GitHubLogins;
   constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
-    this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } }); }
+    this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } });
+    this.logins = new GitHubLogins({ signal: this.halt.signal, ...deps.gitHubLogin ? { ask: deps.gitHubLogin } : {}, ...deps.pullRequestClock ? { clock: deps.pullRequestClock } : {} }); }
 
   start(intervalMs = 2000): void {
     this.timer = setInterval(() => { void this.tick(); }, intervalMs);
@@ -197,6 +203,7 @@ export class OwnSessionService {
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
+    await this.logins.drain();
     await this.untold.drain();
   }
 
@@ -223,6 +230,10 @@ export class OwnSessionService {
     const found = await this.entry(principal, projectId);
     return found.project ?? fail("FORBIDDEN", found.reason!);
   }
+  /** Null without an entry for the project. */
+  async maxOpen(projectId: string): Promise<number | null> {
+    return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === projectId)?.maxOpen ?? null;
+  }
   private requireWrite() { if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。"); }
   private usable(project: OwnSessionsProject) {
     const usable = project.models.filter(value => this.deps.providers.includes(value.runtime));
@@ -235,7 +246,7 @@ export class OwnSessionService {
     const models = found.project ? this.usable(found.project) : [];
     if (!found.project || !models.length) return { allowed: false, reason: found.reason ?? "没有可用的模型：配置里的运行时都没启用。",
       repositories: [], models: [], terminal: false };
-    return { allowed: true, reason: null, models: await this.models.offered(models), terminal: found.project.terminal,
+    return { allowed: true, reason: null, models: await this.models.offered(models), terminal: found.project.terminal, maxOpen: found.project.maxOpen,
       repositories: found.project.repositories.map(({ id, name, defaultBranch }) => ({ id, name, defaultBranch })) };
   }
 
@@ -292,14 +303,14 @@ export class OwnSessionService {
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record);
+    const work = await this.work(record), blocked = this.logins.why(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -454,8 +465,7 @@ export class OwnSessionService {
       if (again) { if (again.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。"); return; }
       const existing = await records.list();
       if (existing.some(value => value.id === request.id)) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      if (existing.filter(value => value.state !== "ended").length >= project.maxOpen)
-        fail("TOO_MANY_SESSIONS", `最多同时开 ${project.maxOpen} 个，先结束一个。`);
+      assertRoom(existing, project.maxOpen);
       if (await tx.seats?.message(request.messageId) || await tx.sessionMessages?.getSessionMessage(request.messageId))
         fail("ALREADY_EXISTS", "这个消息编号已经用过了。");
       let roleId = await records.roleFor(model.runtime);
@@ -540,11 +550,13 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id), project = await this.allowed(principal, projectId);
     if (!await this.read(projectId, records => records.operation(request.operationId))) {
       const target = this.models.target(record, this.usable(project), request), effort = await this.models.effort(record, target, request.effort);
-      await this.models.revise(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
+      const there = await this.models.put(principal, record, target.model, effort, "使用者在自己开的会话里换模型");
       // The background may have written the record since: what stands on the Session is saved, and that somebody else changed it too is no reason to refuse.
-      await this.apply(projectId, id, request.operationId, "model", request, (current, tx) => this.models.after(current, target, tx));
-      await this.deps.refresh();
-      await this.models.openGate(principal, record);
+      await this.apply(projectId, id, request.operationId, "model", request, async (current, tx) => there ? this.models.after(current, target, tx) : this.models.keep(current, target, effort, this.deps.now()));
+      if (there) {
+        await this.deps.refresh();
+        await this.models.openGate(principal, record);
+      }
       this.deps.nudge();
     } else await this.apply(projectId, id, request.operationId, "model", request, async () => null);
     const session = await this.get(principal, projectId, id), now = session.next ?? { model: session.model, effort: session.effort ?? null };
@@ -554,8 +566,10 @@ export class OwnSessionService {
   async resume(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
     this.requireWrite();
     await this.own(principal, projectId, id);
+    const maxOpen = await this.maxOpen(projectId);
     await this.apply(projectId, id, operationId, "resume", null, async (record, tx) => {
       if (record.state !== "kept") fail("INVALID_STATE", "只有先留着的会话能接着做。");
+      assertRoom(await store(tx).list(), maxOpen, true);
       // Pressing it is the owner's own act here and now: a stop they made is released with it, by the rule their words go by.
       await releaseOwnStop(tx, principal, projectId, record.sessionId, this.deps.now(), () => this.deps.newId());
       return { ...record, state: "open", problem: null };
@@ -840,10 +854,14 @@ export class OwnSessionService {
     this.requireWrite();
     const record = await this.own(principal, projectId, id);
     const messageId = stepId("own-pull-request", projectId, id, operationId);
-    await this.mayAsk(record);
-    await this.apply(projectId, id, operationId, "pull_request", null, async current => {
+    // A repeat is answered by what it did, also where nothing more could be asked for now.
+    if (!await this.read(projectId, records => records.operation(operationId))) await this.mayAsk(record);
+    const maxOpen = await this.maxOpen(projectId);
+    await this.apply(projectId, id, operationId, "pull_request", null, async (current, tx) => {
       if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
       if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
+      // It is open again afterwards, unlike one that is ended by way of a pull request.
+      if (current.state === "kept") assertRoom(await store(tx).list(), maxOpen, true);
       return { ...current, state: "open", problem: null, pullRequestMessageId: messageId };
     });
     await this.ask(principal, record, messageId);
@@ -860,6 +878,9 @@ export class OwnSessionService {
       fail("INVALID_STATE", `工作目录不在了，或者现在读不到，建不了 PR。提交过的都还在分支 ${record.branch} 上。`);
     const main = await this.mainLine(record);
     if (record.branch && record.branch === main) fail("INVALID_STATE", `这个会话开在主线 ${main} 上，从这里提会直接推进主线。让它另开一条分支再提 PR。`);
+    // Asked before anything is stopped or said: the agent would push first, and find out only then.
+    const blocked = record.repository && record.branch ? await this.logins.ask(record.repository.path) : null;
+    if (blocked) fail(gitHubNotLoggedIn, `${blocked}什么都没推，改动都还在。`);
   }
 
   private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
@@ -883,6 +904,9 @@ export class OwnSessionService {
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
+      const changed = this.logins.takeChanged();
+      for (const record of records) if (record.repository && changed.has(record.repository.path)) this.untold.add(record.projectId, record.sessionId);
+      this.logins.look(records);
       for (const record of records) if (record.state === "open" || record.pullRequestMessageId)
         void this.heldByCommands(record.projectId, record.sessionId).catch(error => { console.warn(`The commands of a stopped Turn could not be looked at: ${said(error)}`); });
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)
@@ -972,10 +996,11 @@ export class OwnSessionService {
         if (record.repository) await repo.rememberIgnored(record.cwd);
       } catch (error) {
         // Cut off by the service stopping: nothing failed.
-        if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
+        if (!this.stopped) await this.move(await this.record(record.projectId, record.id), { state: "failed", problem: `工作目录没建好：${said(error)}` });
         return;
       }
-      record = await this.move(record, { prepared: true });
+      // It may have taken minutes: a new name or another model since then is no reason to do it again.
+      record = await this.move(await this.record(record.projectId, record.id), { prepared: true });
       if (record.mode === "branch_new") await repo.dropCarried(record.repository!.path, record.id).catch(() => undefined);
       if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
     }
@@ -984,6 +1009,10 @@ export class OwnSessionService {
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
     if (!session) {
+      // Read again: making the working copy may have taken minutes.
+      const offered = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)?.models ?? [];
+      const settled = this.models.settle(record, offered);
+      if (settled) { record = await this.move(record, settled); await this.deps.refresh(); }
       const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
       const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
         sessionId: record.sessionId, roleId: record.roleId, cwd: record.cwd, authorizationScope: ownSessionScope(record.id),
@@ -1010,6 +1039,8 @@ export class OwnSessionService {
         if (!await store(tx).update({ ...record, state: "open", problem: record.problem ?? missing, version: record.version + 1 }))
           throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
       });
+      // Asked for since it was reserved: at once, so that its first Turn may still begin with it.
+      if (record.modelChange?.asked) await this.followModel(await this.record(record.projectId, record.id));
       this.deps.nudge();
     } else this.deps.nudge();
   }
