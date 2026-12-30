@@ -287,12 +287,14 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     assert.ok(await page.run(`document.querySelector(".find").getBoundingClientRect().top >= document.querySelector(".bar.left").getBoundingClientRect().bottom`), "under the row");
     await page.run(`dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`); await narrow(720); await press('.bar.right [data-tab="versions"]'); await rest(); assert.equal((await row()).length, 3);
   }, { files: { "1.dc.html": files["1.dc.html"], "2.dc.html": files["2.dc.html"], "3.dc.html": files["3.dc.html"] }, index: { pages: [{ id: "a", name: "现在" }, { id: "b", name: "页面" }, { id: "c", name: "想清楚的" }], boards: { "1.dc.html": { x: 0, y: 0, w: 900, h: 500, page: "a" }, "2.dc.html": { x: 0, y: 0, w: 900, h: 500, page: "b" }, "3.dc.html": { x: 0, y: 0, w: 900, h: 500, page: "c" } }, notes: {} } })),
-  t.test("laid out anew from outside so that nothing is left where one looked: all of it is shown; else one stays where one was", () => onPage(async ({ page, folder, many, rest }) => {
+  t.test("laid out anew from outside so that nothing is left where one looked: all of it is shown; else one stays where one was", () => onPage(async ({ page, folder, key, type, pull, many, rest }) => {
     const seen = file => page.run(`(() => { const b = document.querySelector('.board[data-file="${file}"]')?.getBoundingClientRect(); return !!b && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight; })()`);
     const stood = () => page.run(`document.querySelector(".world").style.transform`);
     await rest(); assert.equal(await many(".bar.left .leaf"), 0); const was = await stood();
     const left = () => page.run(`document.querySelector('.board[data-file="2.dc.html"]').getBoundingClientRect().left`), there = await left();
     await folder().changeIndex(({ index }) => { index.boards["2.dc.html"].x += 40; }); await till(async () => await left() !== there, "the change to arrive"); await rest(); assert.equal(await stood(), was, "something is still there: not moved");
+    // Words begun and left in a closed box do not hold the view where it is.
+    await key(...C); await pull([600, 400], [600, 400]); await type("先记一句"); await key(...Esc); await key(...Esc); assert.equal(await many(".pin.begun"), 1); assert.equal(await many("div.say"), 0); assert.equal(await stood(), was);
     // The boards are carried far off, on the one page there is.
     await folder().changeIndex(({ index }) => { for (const at of Object.values(index.boards)) at.x += 40_000; }); await till(async () => await stood() !== was && await seen("1.dc.html"), "what was carried off to be shown");
     // Not from under what one is writing into.
@@ -306,7 +308,8 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await till(async () => await many(".bar.left .leaf") === 2 && !await many(".board"), "the page to be empty"); await rest();
     await folder().changeIndex(({ index }) => { index.boards["2.dc.html"] = { ...index.boards["2.dc.html"], x: 60_000, page: "a" }; }); await till(() => seen("2.dc.html"), "what was put there to be shown");
     // Pages are made, and what one looked at goes to another of them.
+    const before = await stood();
     await folder().changeIndex(({ index }) => { index.pages = [{ id: "a", name: "现在" }, { id: "b", name: "旧稿" }]; index.boards["1.dc.html"] = { ...index.boards["1.dc.html"], page: "b" }; index.boards["2.dc.html"] = { ...index.boards["2.dc.html"], x: -30_000, page: "a" }; });
-    await till(async () => await many(".bar.left .leaf") === 2 && await seen("2.dc.html"), "the page that is left to be shown");
+    await till(async () => await many(".bar.left .leaf") === 2 && await stood() !== before && await seen("2.dc.html"), "the page that is left to be shown");
   }, { files: { "1.dc.html": files["1.dc.html"], "2.dc.html": files["2.dc.html"] }, index: { boards: { "1.dc.html": { x: 0, y: 0, w: 900, h: 500 }, "2.dc.html": { x: 980, y: 0, w: 900, h: 500 } }, notes: {} } })),
 ]));

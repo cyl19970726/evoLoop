@@ -293,10 +293,10 @@ addEventListener("hashchange", () => goTo(location.hash));
 
 /** The service was started again, maybe by a newer program: this page is of the one before. */
 let old = false;
-/** Something is being written, shown or held. */
-function busy() { return !!S.writing || unsent() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active"); }
+/** Something is being written, shown or held. Words left in a closed box move nothing: only an open one counts. */
+function busy() { return !!S.writing || saying() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active"); }
 /** Whatever a new start of the page would take away. */
-const inHand = () => S.saving || busy();
+const inHand = () => S.saving || unsent() || busy();
 /** Takes the page anew once nothing is in hand; till then it goes on as it is. It comes back to where it stood. */
 function anew() {
   if (inHand()) return void setTimeout(anew, 400);
