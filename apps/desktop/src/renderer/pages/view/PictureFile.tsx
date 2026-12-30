@@ -36,7 +36,7 @@ function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSi
         {picture.failed}
         {/* At the bottom left: what came of keeping a copy stays at the top right. */}
         {picture.url && stale && <p role="status" className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-small shadow-lg">
-          <X aria-hidden="true" className="size-3.5 flex-none text-destructive" />旧图：{stale}
+          <X aria-hidden="true" className="size-4 flex-none text-destructive" />旧图：{stale}
         </p>}
       </Stage>
     </section>

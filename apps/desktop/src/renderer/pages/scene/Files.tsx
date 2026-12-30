@@ -28,8 +28,8 @@ const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(()
 
 const marks = { modified: "改", added: "新", deleted: "删" } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
-/** A note says why in a whole sentence, which takes lines of its own: about 12 of its characters go across the list, one fewer for each folder in. */
-const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(32, 12 + 20 * Math.ceil(node.name.length / Math.max(6, 12 - node.depth))) : 32;
+/** A note says why in a whole sentence, which takes lines of its own: about 11 of its characters go across the list, one fewer for each folder in. */
+const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(32, 12 + 20 * Math.ceil(node.name.length / Math.max(5, 11 - node.depth))) : 32;
 const nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
 
 /** Reads one open directory and hands it up; draws nothing. */

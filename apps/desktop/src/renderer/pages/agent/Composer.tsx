@@ -213,7 +213,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
             {!stop && go && <GoButton go={go} />}
             {/* Grey-edged until it is pressed (canvas board 141): red is for what is being stopped. */}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? {} : { "aria-label": "停下", title: "停下" }}
-              className={`flex h-8 flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-[30px] border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
+              className={`flex h-8 flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-8 border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" && "正在停"}
             </button>}
             {hung.armed

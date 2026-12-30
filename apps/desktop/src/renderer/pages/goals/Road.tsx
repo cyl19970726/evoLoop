@@ -42,7 +42,7 @@ function GoalCard({ map, row, onGoal, onNumbers, onWrong }: { map: GoalMap; row:
   return (
     <section aria-label={name} className={`${card} flex flex-col gap-2 overflow-hidden border-text-secondary p-4`} style={at(row.card)}>
       <h2 className="flex-none text-body font-semibold"><button type="button" title={name} onClick={() => onGoal(goal.id)} className="line-clamp-2 rounded-sm text-left hover:underline">{name}</button></h2>
-      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-6"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-text-secondary">还没定看哪个数</span>}</p>}
+      {seen && <p title={seen.set ? seen.target : undefined} className="line-clamp-3 flex-none leading-5"><span className="text-muted-foreground">要到：</span>{seen.set ? seen.target : <span className="text-text-secondary">还没定看哪个数</span>}</p>}
       {seen?.set && <div className="flex flex-none items-end justify-between gap-2">
         <span className="min-w-0 truncate"><span className="text-muted-foreground">现在：</span>{seen.now ? <><b className="text-title font-semibold tabular-nums">{seen.now.amount}</b>{seen.now.unit && <span> {seen.now.unit}</span>}</> : "还没读过"}</span>
         {held && held.readings.length > 1 && <Spark held={held} />}
@@ -69,19 +69,19 @@ export const Road = memo(function Road({ map, drawn, sees, lit, onGoal, onStatio
           <span aria-hidden="true" className="goal-road absolute rounded-md" style={at(line)} />
           <span aria-hidden="true" className="absolute rounded-md bg-(--role-green)" style={at({ ...line, w: row.done })} />
           {marker !== null && <>
-            <span className="absolute flex h-8 w-[88px] items-center justify-center rounded-md bg-ink text-label font-semibold text-on-ink" style={{ left: Math.max(line.x - 2, marker - 44), top: top + 20 }}>现在在这</span>
-            <span aria-hidden="true" className="absolute h-8 w-0.5 bg-ink" style={{ left: marker - 1, top: top + 50 }} />
+            <span className="absolute flex h-8 w-[88px] items-center justify-center rounded-md bg-ink text-label font-semibold text-on-ink" style={{ left: Math.max(line.x - 2, marker - 44), top: top + 24 }}>现在在这</span>
+            <span aria-hidden="true" className="absolute h-8 w-0.5 bg-ink" style={{ left: marker - 1, top: top + 56 }} />
           </>}
           {row.stations.map(({ station: { stage, state, words }, node, card: box }) => {
             const see = sees(stage.id);
             return (
               <div key={stage.id}>
-                <span aria-hidden="true" className={`absolute flex size-8 items-center justify-center rounded-full border-[3px] text-background shadow-[0_0_0_5px_var(--background)] ${dot[state]}`} style={{ left: node - 14, top: line.y - 10 }}>{state === "achieved" && <Check size={16} strokeWidth={3} />}</span>
+                <span aria-hidden="true" className={`absolute flex size-8 items-center justify-center rounded-full border-[3px] text-background shadow-[0_0_0_5px_var(--background)] ${dot[state]}`} style={{ left: node - 16, top: line.y - 12 }}>{state === "achieved" && <Check size={16} strokeWidth={3} />}</span>
                 <button type="button" data-on={lit === state ? "" : undefined} aria-label={`${stage.name}，${words}${stage.current ? "，现在在这" : ""}`} onClick={() => onStation(goal.id, stage.id)}
                   className={`${card} goal-card flex flex-col gap-[7px] overflow-hidden px-2.5 py-[11px] text-left hover:border-text-secondary`} style={at(box)}>
                   <span className={`flex-none truncate text-label ${tone[state]}`}>{words}</span>
                   <span title={stage.name} className="line-clamp-3 flex-none text-label font-semibold">{stage.name}</span>
-                  {see && <span title={see} className="line-clamp-3 text-label leading-6 text-text-secondary">要看到：{see}</span>}
+                  {see && <span title={see} className="line-clamp-3 text-label leading-5 text-text-secondary">要看到：{see}</span>}
                   <span className="mt-auto flex-none text-caption tabular-nums text-muted-foreground">{stage.dueOn?.slice(5) ?? ""}</span>
                 </button>
               </div>

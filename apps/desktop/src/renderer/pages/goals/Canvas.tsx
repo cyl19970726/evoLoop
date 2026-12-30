@@ -23,7 +23,7 @@ function Mini({ mover, bounds, boxes }: { mover: Mover; bounds: Box; boxes: read
   };
   if (mover.whole) return null;
   return (
-    <div role="img" aria-label="小地图" className="goal-in absolute bottom-[68px] right-4 cursor-pointer overflow-hidden rounded-lg border border-line-strong bg-card" style={{ width: miniSize.w, height: miniSize.h, touchAction: "none" }}
+    <div role="img" aria-label="小地图" className="goal-in absolute bottom-[76px] right-4 cursor-pointer overflow-hidden rounded-lg border border-line-strong bg-card" style={{ width: miniSize.w, height: miniSize.h, touchAction: "none" }}
       onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); go(event); }} onPointerMove={event => { if (event.buttons & 1) go(event); }}>
       <MiniBoxes boxes={boxes} bounds={bounds} />
       <span className="absolute rounded-[2px] border-[1.5px] border-foreground" style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }} />

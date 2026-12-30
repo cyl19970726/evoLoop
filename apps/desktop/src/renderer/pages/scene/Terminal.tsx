@@ -26,7 +26,7 @@ import { Reading } from "../../shell/Reading";
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
 
 interface Line { at: number; text: string }
-const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
+const height = () => 24, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
 /** As long as the main process refuses typing after a loss. */
 const quietMs = 1000;

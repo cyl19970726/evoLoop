@@ -134,14 +134,14 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
         {[...first.map(draw), ...more.length ? [(
           <button key="more" type="button" aria-expanded={!!opened} onClick={() => setOpened(opened ? null : new Set(more.map(row => row.item.id)))}
             className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-label text-text-secondary hover:bg-selected-on-shell">
-            {opened ? <ChevronDown aria-hidden="true" size={16} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={16} className="-mx-[2px] flex-none" />}
+            {opened ? <ChevronDown aria-hidden="true" size={16} className="-mx-1 flex-none" /> : <ChevronRight aria-hidden="true" size={16} className="-mx-1 flex-none" />}
             <span className="min-w-0 flex-1 truncate">还有 {more.length} 个</span>
           </button>
         )] : [], ...opened ? more.map(draw) : []]}
         {putAside.length > 0 && (
           <button type="button" aria-expanded={keptOpen} onClick={() => showKept(!keptOpen)}
             className="flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-label text-text-secondary hover:bg-selected-on-shell">
-            {keptOpen ? <ChevronDown aria-hidden="true" size={16} className="-mx-[2px] flex-none" /> : <ChevronRight aria-hidden="true" size={16} className="-mx-[2px] flex-none" />}
+            {keptOpen ? <ChevronDown aria-hidden="true" size={16} className="-mx-1 flex-none" /> : <ChevronRight aria-hidden="true" size={16} className="-mx-1 flex-none" />}
             <span className="min-w-0 flex-1 truncate">先留着</span>
             <span className="flex-none text-caption">{putAside.length} 个</span>
           </button>
