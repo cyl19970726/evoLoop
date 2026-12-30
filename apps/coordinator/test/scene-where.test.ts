@@ -37,7 +37,9 @@ test("it changed a file in another working tree: the pane lists that tree's chan
   w.turn(); w.patch([join(w.one, "new.txt")]);
   const { body } = await w.get<SceneChanges>("changes?range=uncommitted", team);
   assert.deepEqual([body.branch, body.files.map(f => f.path), body.unavailable], ["one", ["new.txt"], null]);
-  assert.ok((await w.get<SceneTree>("tree", team)).body.items.some(i => i.name === "new.txt" && i.change === "added"));
+  const tree = (await w.get<SceneTree>("tree", team)).body;
+  assert.equal(tree.root, w.one);
+  assert.ok(tree.items.some(i => i.name === "new.txt" && i.change === "added"));
   assert.deepEqual((await w.get<SceneChanges>("changes?range=uncommitted")).body.files.map(f => f.path), ["home.txt"], "the owner's own Session stays where it is");
 });
 
