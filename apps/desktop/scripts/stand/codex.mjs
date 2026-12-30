@@ -18,6 +18,8 @@
  *   先整理  the same, while the engine has the conversation summed up for the next model by the one before it.
  *   认不出型号  the engine says it does not know the model, before the Turn begins; the next Turn is without it. Goes with the others.
  *   原地打转    compacts again and again with the window 91% full after each, until it is stopped.
+ * A question outside every Session (an ephemeral thread told in one line what it is for, as when a Session is to be named) is answered with what stands in
+ * <stand>/switch/name, `无` without one, and leaves nothing but a line in <state>/questions.jsonl.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -224,9 +226,22 @@ const told = (method, threadId, config) => appendFileSync(join(state, "told.json
   developerInstructions: config?.developer_instructions ?? null })}\n`);
 const known = (threadId, missing) => { const thread = threads.get(threadId); if (!thread) throw { code: -32600, message: missing }; return thread; };
 
+/** Threads for one question, by id: in no list and in no book. */
+const passing = new Map();
+const passingTurn = (threadId, input) => {
+  const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "name");
+  appendFileSync(join(state, "questions.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text })}\n`);
+  setImmediate(() => {
+    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: `say-${id}`, phase: "final_answer", text: existsSync(file) ? readFileSync(file, "utf8").trim() : "无" } } });
+    send({ method: "turn/completed", params: { threadId, turn: { id, status: "completed" } } });
+  });
+  return { turn: { id, status: "inProgress" } };
+};
 const methods = {
   "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
-  "thread/start": ({ cwd, model, config }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); loaded.add(id); told("thread/start", id, config); return settings(threads.get(id)); },
+  "thread/start": ({ cwd, model, config, sandbox, ephemeral, baseInstructions }) => { const id = randomUUID();
+    if (ephemeral && baseInstructions) { passing.set(id, { id, cwd, model, sandbox, baseInstructions, config }); return { thread: { id } }; }
+    keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); loaded.add(id); told("thread/start", id, config); return settings(threads.get(id)); },
   "thread/resume": ({ threadId, model, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); if (!loaded.has(threadId)) { loaded.add(threadId); thread.model = model ?? thread.model; } told("thread/resume", threadId, config); return settings(thread); },
   "thread/read": ({ threadId }) => ({ thread: shown(known(threadId, `thread not loaded: ${threadId}`)) }),
   "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
@@ -241,8 +256,10 @@ const methods = {
   // In no list of items, as in the real one.
   "thread/inject_items": ({ threadId, items }) => { known(threadId, `thread not found: ${threadId}`); note({ kind: "ahead", threadId, text: items.map(item => item.content[0].text).join("\n") }); return {}; },
   "thread/archive": () => ({}),
+  "thread/unsubscribe": ({ threadId }) => { passing.delete(threadId); return {}; },
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
   "turn/start": ({ threadId, input, clientUserMessageId, model, effort }) => {
+    if (passing.has(threadId)) return passingTurn(threadId, input);
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };

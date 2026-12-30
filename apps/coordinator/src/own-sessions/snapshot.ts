@@ -10,10 +10,12 @@ const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用
  * run `sed -i …` as it stands, it declined and named the tool, which says nothing to the person who gave the command.
  */
 const AS_GIVEN = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+/** The service reads it in the owner's words and does it (./naming.ts); a Session told nothing of that says it cannot, or looks for a file to change. */
+const NAMED = "他让你给这个会话改名字，左边列表里的名字会照他的话换，你答应一声就行，不用改文件，也不要说你改不了。";
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
-export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}`;
+export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}\n${NAMED}`;
 /** What an own Session without a repository is told. */
-export const TALK_INSTRUCTIONS = `${ASKING}\n${AS_GIVEN}`;
+export const TALK_INSTRUCTIONS = `${ASKING}\n${NAMED}\n${AS_GIVEN}`;
 const serviceInstructions = (start: string) => `要给人看的服务，${start}开好以后自己用 curl 请求一次地址，拿到页面了再说开好了。不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开。开好以后把本机地址写在回话里就行，客户端会自己打开预览，不用说你切换不了。
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。
 ${TALK_INSTRUCTIONS}

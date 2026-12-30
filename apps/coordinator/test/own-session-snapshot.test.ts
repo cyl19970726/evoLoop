@@ -61,9 +61,9 @@ test("every own Session is told to ask with the tool that asks; one that is not 
   const rows = [{ ...row("look", "session-look", "look"), ...inRepository }, row("talk", "session-talk", "talk"), { ...row("talk2", "session-talk-claude", "talk"), runtime_provider: "claude" },
     { ...row("free", "session-free", "branch_new"), ...inRepository }, { ...row("one", "session-claude", "branch_new"), ...inRepository, runtime_provider: "claude" }];
   const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
-  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", renames = "他让你给这个会话改名字，左边列表里的名字会照他的话换", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
   await snapshot.refresh();
-  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asks).length, 2, `${id} is told once`);
+  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, renames]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
   for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);
   assert.ok(told("session-look").startsWith("这个会话只看代码：不要改任何文件，也不要提交。") && !told("session-look").includes(asGiven), "a command that changes files would be one it is given too");
   // One that only talks has no repository: nothing of servers or of pull requests.
