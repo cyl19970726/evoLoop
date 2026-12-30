@@ -75,9 +75,31 @@ test("the desktop pages: two lines are dragged", { skip, timeout: 120_000 }, asy
     // The most the column at the left takes is what leaves the two their 320.
     await drag(side, 400);
     assert.equal((await widths())[0], 260);
+    // Narrower still, the column gives way as far as usual and no further, and then the two are one row of tabs.
+    await page.setViewportSize({ width: 870, height: 800 });
+    await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => document.querySelector("aside[aria-label=项目导航]")!.getBoundingClientRect().width === 248, undefined, { timeout: 5_000 });
+    assert.equal(await middle.count(), 0);
+    // What was left comes back with the room.
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.waitForFunction(() => document.querySelector("aside[aria-label=项目导航]")!.getBoundingClientRect().width === 360, undefined, { timeout: 5_000 });
     await page.setViewportSize({ width: 760, height: 800 });
     await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     assert.equal(await middle.count(), 0);
+    await page.close();
+  });
+
+  await t.test("an agent's page with its right side open is dragged the same, and the two pages keep one width", async () => {
+    const { page, middle, widths, drag } = await at(1440);
+    const [, talk] = (await widths()) as [number, number, number];
+    await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await middle.waitFor({ timeout: 5_000 });
+    await drag(middle, 100);
+    assert.equal((await widths())[1], talk + 100);
+    await enter(page, "核对口径");
+    await middle.waitFor({ timeout: 5_000 });
+    assert.equal((await widths())[1], talk + 100);
     await page.close();
   });
 

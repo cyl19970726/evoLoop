@@ -1,5 +1,5 @@
 /** One session of one's own (canvas boards DevTerm, DevEnd): the conversation on the left, what it works on to the right. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
@@ -8,8 +8,6 @@ import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
 import { waitingIn } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
-import { Divider } from "../../shell/Divider";
-import { paneLeast, useWidths } from "../../shell/widths";
 import { NotDone } from "../../shell/NotDone";
 import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
@@ -22,6 +20,7 @@ import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
+import { useParted } from "../scene/parted";
 import { WhoAnswers } from "./WhoAnswers";
 import { points } from "./points";
 import { Act } from "./Act";
@@ -77,9 +76,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
   const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
-  // The line between the conversation and the right side, and where it was dragged to. Filling the page, or in one row of tabs, there is none.
-  const [widths, setWidths, saveWidths] = useWidths(), column = useRef<HTMLDivElement>(null);
-  const parted = !narrow && right.open && !right.wide, room = () => column.current!.parentElement!.clientWidth;
+  const { column, style, line } = useParted(!narrow && right.open && !right.wide);
   // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
   // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
   const outOfSight = sides.aside || narrow && !read;
@@ -158,8 +155,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
-      <div ref={column} style={parted && widths.chat !== null ? { width: `min(${widths.chat}px, calc(100% - ${paneLeast}px))` } : undefined}
-        className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
+      <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
           {opening}
@@ -180,8 +176,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
              // While it works nothing can be taken back or put back.
              notice: writing ? null : undone.foot, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
-      {parted && <Divider label="拖对话和右边的宽窄" measure={() => column.current!.offsetWidth} range={() => [paneLeast, room() - paneLeast]} words={at => `对话 ${at}　右边 ${room() - at}`}
-        onMove={at => setWidths({ chat: at })} onDone={saveWidths} onReset={() => { setWidths({ chat: null }); saveWidths(); }} />}
+      {line}
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}

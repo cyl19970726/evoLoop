@@ -206,7 +206,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
       <ConfirmDialog open={asked !== null} title="退出登录？" description={asked ? goes(asked) : ""} confirmLabel={asked && (asked.unsent || asked.unreadable) ? "退出并删掉" : "一起退出"} danger
         onConfirm={() => { setAsked(null); void logout(true); }} onCancel={() => setAsked(null)} />
     </aside>
-    <Divider label="拖左边栏的宽窄" measure={() => column.current!.offsetWidth} range={() => [sideLeast, sideRoom(window.innerWidth)]} words={at => `左边栏 ${at}`}
+    <Divider label="拖左边栏的宽窄" measure={() => column.current!.offsetWidth} range={() => [sideLeast, sideRoom(window.innerWidth, shown)]} words={at => `左边栏 ${at}`}
       onMove={at => setWidths({ side: at })} onDone={saveWidths} onReset={() => { setWidths({ side: null }); saveWidths(); }} />
     </>
   );

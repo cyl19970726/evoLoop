@@ -11,10 +11,15 @@ export const paneLeast = 320;
 
 export interface Widths { side: number | null; chat: number | null }
 
-/** The widest the side may be in a window this wide: less than its most where the two beside it would else go under theirs. Where they cannot both
- * be kept anyway, it is as wide as it was left. */
-export const sideRoom = (window: number): number => window - 2 * paneLeast >= sideLeast ? Math.min(sideMost, window - 2 * paneLeast) : sideMost;
-export const sideShown = (kept: number | null, window: number): number => Math.max(sideLeast, Math.min(sideRoom(window), kept ?? sideUsual));
+/** How wide the side is in a window this wide. One left wider than usual gives way, as far as usual, to keep the two beside it at theirs; what was
+ * left is not forgotten, and comes back with the room. */
+export function sideShown(kept: number | null, window: number): number {
+  const left = Math.max(sideLeast, Math.min(sideMost, kept ?? sideUsual));
+  return left <= sideUsual ? left : Math.max(sideUsual, Math.min(left, window - 2 * paneLeast));
+}
+/** The widest it can be dragged: where the two beside it fit now, to where they are both at their least, so that dragging it never turns them into
+ * a row of tabs. Where they do not fit anyway, as far as usual, which is as far as it would be shown. */
+export const sideRoom = (window: number, shown: number): number => window - shown >= 2 * paneLeast ? Math.min(sideMost, window - 2 * paneLeast) : sideUsual;
 /** Whether the conversation and the right side fit beside each other. */
 export const bothFit = (side: number | null, window: number): boolean => window - sideShown(side, window) >= 2 * paneLeast;
 
