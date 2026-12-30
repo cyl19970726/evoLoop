@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { isValidTimeZone } from "@evoloop/contracts/stage-projection";
+import { dayIn, isValidTimeZone } from "@evoloop/contracts/stage-projection";
 
 /** The IANA name of the time zone a project lives by, or null when none is written for it. */
 export type ProjectTimeZone = (projectId: string) => Promise<string | null>;
+
+export function projectTurnTime(instant: string, timeZone: string) {
+  return { timeZone, instructions: `For this turn, use the project time zone ${timeZone}. At the start of this turn, today's date in the project is ${dayIn(instant, timeZone)}. Run date for the current project date and time.` };
+}
+
 export interface ProjectTimeZones {
   projectTimeZones: Array<{ projectId: string; timeZone: string }>;
   /** Which entries were left out and why: paths and rules, never values. */

@@ -50,10 +50,10 @@ export interface ChatActions {
 /** Where the page has a right half, opens its changes at a file; null: one whose path cannot be read, and only the changes are opened. */
 export const OpenFile = createContext<((path: string | null) => void) | null>(null);
 /**
- * On a session of one's own: what a link to a file of its working directory opens. `root`: that directory, once the service has said it; `need`
- * asks for it, when a reply first links to a full path.
+ * What file links in a chat open. `need` asks for the working directory on the first full path. `openChanged` handles relative links to files
+ * named by edit steps.
  */
-export const OpenLinked = createContext<{ root: string | null; need(): void; open(path: string): void } | null>(null);
+export const OpenLinked = createContext<{ root: string | null; need(): void; open(path: string): void; openChanged(path: string): void } | null>(null);
 /** The files changed in the conversation on screen. */
 export const Changed = createContext<ReadonlySet<string>>(new Set<string>());
 

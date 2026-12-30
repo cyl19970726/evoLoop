@@ -312,9 +312,15 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
     <div className="flex min-h-0 flex-1">
       <nav aria-label="终端" className="w-[176px] flex-none overflow-y-auto border-r border-border px-2 pb-2">
         {caption("它开的")}
-        {commands.map(item => <Entry key={item.entryId} on={command?.command === item.command} name={item.command}
-          dot={item.state === "running" ? "bg-running" : item.unsure ? "bg-line-strong" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
-          note={item.state === "running" ? "在跑" : item.unsure ? "结果未确认" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
+        {commands.map(item => {
+          // One with a check in it is told by how the check came out, read deeper than the line's own exit code: `npm test | tail` ends as `tail` does.
+          const checked = item.state === "completed" && item.check !== undefined;
+          const dot = item.state === "running" ? "bg-running" : item.unsure || checked && item.check === null ? "bg-line-strong"
+            : item.check === false || item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]";
+          const note = item.state === "running" ? "在跑" : item.unsure || checked && item.check === null ? "结果未确认"
+            : item.check === false || item.state === "failed" || item.exitCode ? "没过" : "跑完了";
+          return <Entry key={item.entryId} on={command?.command === item.command} name={item.command} dot={dot} note={note} onClick={() => setShown(now => ({ ...now, command: item.command }))} />;
+        })}
         {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
         {!commands.length && !services.length && (read.data || read.error ? <p className="px-2.5 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2.5" />)}
         {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
