@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, constants } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
@@ -9,6 +9,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { PullRequestCheck } from "@evoloop/contracts/pull-requests";
 import { checkOf } from "../chat-media/pull-requests.js";
 import { NO_INDEX } from "../scene/git.js";
+import { makePlain, plainDirectory, readPlain, writePlain } from "../scene/plain-files.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -187,11 +188,10 @@ async function one(cwd: string): Promise<{ tree: string; names: string[]; added:
     const index = join(directory, "index"), env = { GIT_INDEX_FILE: index };
     // The worktree's index, so that unchanged files are not read again. The copy keeps the index's own time: git reads a file
     // again when it is not older than the index, and a newer time on the copy would hide an edit of the same size and second.
-    const real = await line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    const real = join(await gitDirectory(cwd), "index");
     try {
-      const written = await stat(real);
-      await copyFile(real, index);
-      await utimes(index, written.atime, Math.floor(written.mtimeMs / 1000));
+      const { bytes, atime, mtimeMs } = await readPlain(real);
+      await writePlain(index, bytes, { atime, mtime: new Date(Math.floor(mtimeMs / 1000) * 1000) });
     } catch { await git(cwd, ["read-tree", "HEAD"], { env }); }
     // Git refuses to add a repository with no commit, and would refuse the whole add with it: those are counted apart.
     const bare: string[] = [];
@@ -354,6 +354,7 @@ async function putAside(directory: string): Promise<string[]> {
   }
   return found;
 }
+/** A file of its own in there is this and the name: `--git-path` would answer with what a link of that name leads to. */
 const gitDirectory = (cwd: string) => line(cwd, ["rev-parse", "--absolute-git-dir"]);
 /** How many commits go with the worktree unless they are kept: those on no branch, and the changes git put aside, which are one too. */
 export const unbranched = async (cwd: string): Promise<number> => await onNoBranch(cwd) + (await putAside(await gitDirectory(cwd))).length;
@@ -471,7 +472,7 @@ const NAMED_INSIDE = 20;
 /** Entries read inside one ignored directory; what lies past this is not known, so it counts as changed. */
 const READ_INSIDE = 200_000;
 
-const baseline = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-ignored.json"]);
+const baseline = async (cwd: string) => join(await gitDirectory(cwd), "evoloop-ignored.json");
 /** Name to size and time; a wholly ignored directory is one entry. */
 async function withTimes(cwd: string, ignored: readonly string[]): Promise<Record<string, string>> {
   const found: Record<string, string> = {};
@@ -486,7 +487,7 @@ async function withTimes(cwd: string, ignored: readonly string[]): Promise<Recor
 export async function rememberIgnored(cwd: string): Promise<void> {
   // What git cannot take in, such as a file nobody may read, must not keep the Session from being made: then all that is ignored counts as new at the end.
   const { ignored } = await workingState(cwd).catch((error: Error) => { console.warn(`Ignored files of an own Session were not noted: ${error.message}`); return { ignored: [] }; });
-  await writeFile(await baseline(cwd), JSON.stringify(await withTimes(cwd, ignored)));
+  await writePlain(await baseline(cwd), JSON.stringify(await withTimes(cwd, ignored)));
 }
 /**
  * The files of one directory written, or put there, since `since`. `all` is false when there may be more than those named.
@@ -524,8 +525,9 @@ export interface NewIgnored {
  */
 export async function newIgnored(cwd: string, ignored: readonly string[]): Promise<NewIgnored> {
   const file = await baseline(cwd);
-  const before = await readFile(file, "utf8").then(text => JSON.parse(text) as Record<string, string>, () => ({} as Record<string, string>));
-  const since = await stat(file).then(fact => fact.mtimeMs, () => 0);
+  const kept = await readPlain(file).catch(() => null), since = kept?.mtimeMs ?? 0;
+  let before: Record<string, string> = {};
+  try { if (kept) before = JSON.parse(kept.bytes.toString("utf8")) as Record<string, string>; } catch { /* not what was noted: then all of it counts as new */ }
   const names: string[] = [], partial: string[] = [];
   for (const [name, at] of Object.entries(await withTimes(cwd, ignored))) {
     if (before[name] !== at) { names.push(name); continue; }
@@ -598,9 +600,10 @@ export async function keepCommits(cwd: string, id: string): Promise<void> {
  * listed beside them, in `<list>.json`.
  */
 async function listed(directory: string, list: string, kind: string, paths: readonly string[]): Promise<Array<[string, string]>> {
-  await mkdir(directory, { recursive: true });
   const names = paths.map((path, n): [string, string] => [`${n + 1}-${createHash("sha1").update(path).digest("hex").slice(0, 12)}.${kind}`, path]);
-  await writeFile(join(directory, `${list}.json`), JSON.stringify(Object.fromEntries(names), null, 2));
+  await writePlain(join(directory, `${list}.json`), JSON.stringify(Object.fromEntries(names), null, 2));
+  // tar writes through a link that has one of these names already.
+  for (const [file] of names) if (await lstat(join(directory, file)).then(info => info.isSymbolicLink(), () => false)) await rm(join(directory, file));
   return names;
 }
 /**
@@ -608,7 +611,7 @@ async function listed(directory: string, list: string, kind: string, paths: read
  * bundle in the repository's own git directory, kept as long as the other discarded work.
  */
 export async function keepNested(cwd: string, id: string, inner: readonly InnerGit[]): Promise<void> {
-  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  const directory = await makePlain(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
   const files = await listed(directory, "submodules", "bundle", inner.map(one => one.name));
   for (const [n, [file]] of files.entries()) {
     const module = inner[n]!;
@@ -629,7 +632,7 @@ export async function keepNested(cwd: string, id: string, inner: readonly InnerG
 }
 /** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */
 export async function keepRepositories(cwd: string, id: string, paths: readonly string[]): Promise<void> {
-  const directory = join(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
+  const directory = await makePlain(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
   for (const [file, path] of await listed(directory, "repositories", "tar.gz", paths))
     await run("tar", ["-czf", join(directory, file), "-C", cwd, "--", path], { cwd, env: environment(), timeoutMs: 600_000 });
 }
@@ -641,8 +644,9 @@ export async function dropOldDiscarded(repository: string, now: Date): Promise<v
     if (ref && at && Number(at) * 1000 < old) await git(repository, ["update-ref", "-d", ref]);
   }
   const beside = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE);
-  for (const name of await readdir(beside).catch(() => [] as string[]))
-    if ((await stat(join(beside, name))).mtimeMs < old) await rm(join(beside, name), { recursive: true, force: true });
+  // A link there leads to what is not the service's to clear.
+  if (await plainDirectory(beside)) for (const name of await readdir(beside).catch(() => [] as string[]))
+    if ((await lstat(join(beside, name))).mtimeMs < old) await rm(join(beside, name), { recursive: true, force: true });
 }
 
 /**
@@ -693,7 +697,7 @@ export async function carry(cwd: string, id: string, branch: string | null): Pro
   await git(cwd, ["update-ref", `${CARRIED}/${id}`, kept]);
   return line(cwd, ["rev-parse", `${kept}^`]);
 }
-const left = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-not-carried"]);
+const left = async (cwd: string) => join(await gitDirectory(cwd), "evoloop-not-carried");
 /**
  * Of `names`, which the tree here has otherwise than `kept`, those whose file is not the one kept, byte for byte. A file that was committed before its
  * line endings had a rule is stored anew whenever git looks into it, and whether it does hangs on the times of the file and of the index.
@@ -736,10 +740,10 @@ export async function layOut(cwd: string, id: string): Promise<void> {
   }
   const missing = [files.length ? `没带过来：${named(files)}，还在原来那个会话的目录里。` : "",
     inner.length ? `没带过来：${named(inner)}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "", ...notes].join("");
-  await writeFile(await left(cwd), missing);
+  await writePlain(await left(cwd), missing);
 }
 /** What the Session that this one goes on from had and this one has not, for the owner to read; null when that is nothing. */
-export const notCarried = (cwd: string): Promise<string | null> => left(cwd).then(path => readFile(path, "utf8")).then(text => text || null, () => null);
+export const notCarried = (cwd: string): Promise<string | null> => left(cwd).then(readPlain).then(({ bytes }) => bytes.toString("utf8") || null, () => null);
 export const dropCarried = (repository: string, id: string) => git(repository, ["update-ref", "-d", `${CARRIED}/${id}`]);
 /** Those of a day ago that no Session waits for: the service was stopped before it wrote the Session down, or after it had laid them out. */
 export async function dropLostCarried(repository: string, waiting: ReadonlySet<string>, now: Date): Promise<void> {

@@ -1,5 +1,6 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { writePlain } from "./plain-files.js";
 import { listProcesses, SAME_START_MS, type LeftRunning } from "./processes.js";
 
 /**
@@ -26,7 +27,7 @@ export class LivingCommands {
     const now = [...found, ...away.length ? alive(away, await listProcesses()) : []];
     if (!now.length) { await rm(file, { force: true }); return; }
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    await writeFile(`${file}.new`, JSON.stringify(now), { mode: 0o600 }); await rename(`${file}.new`, file);
+    await writePlain(file, JSON.stringify(now));
   }
   /** Files of which nothing lives any more: their Session has no Turn that would find it out. */
   async sweep(): Promise<void> {

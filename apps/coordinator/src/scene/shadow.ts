@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { commandOf, fields, git, NO_INDEX, type GitOptions } from "./git.js";
+import { readPlain, writePlain } from "./plain-files.js";
 import { parseWalk, walk, type Closed, type Listed, type Unlisted } from "./walk.js";
 
 /** One file above this size, or files above the other in one snapshot, are not kept: a disk full of copies would stop everything else. */
@@ -98,7 +99,7 @@ export class Shadow {
       // This file wins over every other one that gives attributes.
       await writeFile(join(plain, "info", "attributes"), "* -text !eol !crlf -filter -ident !working-tree-encoding merge\n");
       await this.saveAltered(started ? await this.alteredAtFirst() : []);
-      await writeFile(join(this.root, "worktree"), this.worktree);
+      await writePlain(join(this.root, "worktree"), this.worktree);
       await writeFile(join(this.dir, "ready"), "");
     }
     // What readers left behind when the service was stopped.
@@ -108,8 +109,8 @@ export class Shadow {
   /** With its time: git reads a file again when it is as new as the index, and must go on doing so. */
   private async copyIndex(from: string, to = join(this.dir, "index")): Promise<void> {
     // A Date is rounded: the last half millisecond of a second would become the next one, and git, which looks at whole seconds, would take a change in it for none.
-    const { atime, mtimeMs } = await stat(from);
-    await copyFile(from, to, constants.COPYFILE_FICLONE); await utimes(to, atime, new Date(Math.floor(mtimeMs)));
+    const { bytes, atime, mtimeMs } = await readPlain(from);
+    await writePlain(to, bytes, { atime, mtime: new Date(Math.floor(mtimeMs)) });
   }
   private raw(args: string[], options: Partial<GitOptions> = {}) { return git(args, { cwd: this.worktree, ...options, env: { GIT_DIR: this.dir, GIT_WORK_TREE: this.worktree } }); }
 
@@ -140,7 +141,7 @@ export class Shadow {
   private get alteredFile() { return join(this.looking?.dir ?? this.root, "altered"); }
   private alteredNow: string[] | null = null;
   private async altered(): Promise<string[]> { return this.alteredNow ??= fields(await readFile(this.looking && !await exists(this.alteredFile) ? this.looking.parent.alteredFile : this.alteredFile, "utf8")); }
-  private async saveAltered(paths: string[]): Promise<void> { this.alteredNow = [...paths].sort(); await writeFile(this.alteredFile, this.alteredNow.map(path => `${path}\0`).join("")); }
+  private async saveAltered(paths: string[]): Promise<void> { this.alteredNow = [...paths].sort(); await writePlain(this.alteredFile, this.alteredNow.map(path => `${path}\0`).join("")); }
   /** Among the files that came with the owner's index, which was not read again: the working tree may have them in another form. */
   private async alteredAtFirst(): Promise<string[]> {
     const staged = new Map(fields((await this.raw(["ls-files", "-z", "--stage"])).text).map(line => { const [about, path] = line.split("\t") as [string, string], [mode, sha] = about.split(" ") as [string, string]; return [path, { mode, sha }] as const; }).filter(([, e]) => e.mode.startsWith("100")));
@@ -161,7 +162,7 @@ export class Shadow {
   async snapshot(room = Infinity): Promise<Snapshot> {
     const { common } = await this.open();
     await utimes(this.root, new Date(), new Date()).catch(() => undefined);
-    await copyFile(join(common, "info", "exclude"), join(this.dir, "info", "exclude")).catch(() => undefined);
+    await readPlain(join(common, "info", "exclude")).then(({ bytes }) => writePlain(join(this.dir, "info", "exclude"), bytes)).catch(() => undefined);
     const where = await this.place();
     for (let attempt = 1; ; attempt++) {
       try { return { ...await this.record(room), ...where }; }
