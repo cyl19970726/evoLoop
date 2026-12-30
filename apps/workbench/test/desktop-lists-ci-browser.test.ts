@@ -2,7 +2,7 @@
 // See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, at, read, words, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { modulePath, skip, at, read, words, step, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
 import { options, session, enter } from "./desktop-session-fixtures";
 
 const added = (lines: number) => `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, n) => `+line ${n + 1}`).join("\n")}`;
@@ -102,6 +102,19 @@ test("the desktop pages: the files of 改动 and the rows of one's own sessions"
     await part.getByRole("region", { name: "改了哪些行" }).waitFor({ timeout: 5_000 });
     await page.waitForTimeout(500);
     assert.equal(await top(part), "src/own/service.ts");
+  });
+
+  await t.test("come to from a name in the chat, the file asked for is the lit one, though it cannot come to the top", async t => {
+    const edit = { ...step(1), name: "Edit", summary: "Changed", preview: "改了一个文件", detailAvailable: false, changeTotals: { files: 1, added: 3, removed: 0 }, files: [{ path: "web/near.ts", kind: "update", added: 3, removed: 0 }] };
+    const answer = { ...words("b", "改好了 `web/near.ts`。"), role: "assistant", phase: "final" };
+    const { page } = await open(t, dist, { ...scene(five), chat: chatOf([words("q", "改一下"), edit, answer], [turn()]) });
+    await page.setViewportSize({ width: 2200, height: 800 });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "web/near.ts", exact: true }).click();
+    const list = page.getByRole("navigation", { name: "改了哪些文件" });
+    await list.waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(500);
+    assert.equal(await list.locator("[aria-current=true]").getAttribute("title"), "web/near.ts");
   });
 
   await t.test("with one file there is no list and no button", async t => {

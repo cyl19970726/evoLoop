@@ -78,10 +78,10 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
   const [opened, setOpened] = useState<{ path: string } | null>(null);
-  // The file gone to from the list of them: it stays lit until the person moves the diff by hand. And the one now at the top.
+  // The file gone to, from the list of them or from elsewhere, stays lit until the person moves the diff by hand. And the one now at the top.
   const [went, setWent] = useState<{ key: string; path: string; glide: true } | null>(null);
   const [atTop, setAtTop] = useState<string | null>(null), [held, setHeld] = useState(false);
-  if (focus !== opened) { setOpened(focus); setWent(null); setHeld(false); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
+  if (focus !== opened) { setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
   const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
@@ -190,12 +190,12 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
-  // Another span is another list: where one went in the last says nothing of it.
-  useEffect(() => setHeld(false), [showing]);
   const files = useMemo(() => list.flatMap((row): Listed[] => row.type === "file" ? [{ path: row.file.path, added: row.file.added, removed: row.file.removed, unread: row.unread }]
     : row.type === "unread" ? [{ path: row.path, added: 0, removed: 0, unread: true }] : []), [list]);
   const many = !!data && !data.unavailable && files.length > 1;
-  const lit = many ? (held && went ? went.path : atTop) ?? files[0]!.path : null;
+  const pinned = held ? went?.path ?? focus?.path : undefined;
+  const lit = many ? (files.some(file => file.path === pinned) ? pinned! : atTop) ?? files[0]!.path : null;
+  useEffect(() => { byHand.current = false; }, [focus]);
   // Gone to once: another span, or the list taken away and put back, does not go there again.
   const sought = useRef<object | null>(null), byHand = useRef(false);
   const go = (path: string) => {
@@ -220,7 +220,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); choose(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); setHeld(false); choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
                 {key === showing && <Check size={13} aria-label="已选" />}
               </DropdownMenuItem>
