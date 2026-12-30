@@ -87,7 +87,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
     <EngineMark engine={session.model.runtime} />
     {instead && !session.next ? <span title={`原来用 ${session.model.name}`} className={name}>临时用 {instead}</span> : <span title={wanted.model.name} className={name}>{wanted.model.name}</span>}
     <HowHard effort={shown} />
-    {session.next && <span className="flex flex-none items-center gap-1 text-text-secondary"><Clock3 size={12} aria-hidden="true" />下一轮起</span>}
+    {session.next && <span className="flex flex-none items-center gap-1 text-text-secondary"><Clock3 size={16} aria-hidden="true" />下一轮起</span>}
   </>;
   return (
     <>
@@ -96,9 +96,9 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
         {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
-            <button type="button" disabled={asking} className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
+            <button type="button" disabled={asking} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
               {written}
-              {asking ? <LoaderCircle size={12} aria-hidden="true" className="flex-none animate-spin motion-reduce:animate-none" /> : <ChevronDown size={12} aria-hidden="true" className="flex-none" />}
+              {asking ? <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin motion-reduce:animate-none" /> : <ChevronDown size={16} aria-hidden="true" className="flex-none" />}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="max-h-[min(460px,var(--radix-dropdown-menu-content-available-height))] w-[304px] overflow-y-auto" onCloseAutoFocus={back.onCloseAutoFocus}>
@@ -107,7 +107,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
             {elsewhere && <>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="whitespace-normal">换到 {engineNames[elsewhere.runtime as Engine]} 要新开一个会话</DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => { back.chosen(); void goOn(elsewhere, null); }}><span className="flex w-4 flex-none justify-center"><SquarePen size={13} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { back.chosen(); void goOn(elsewhere, null); }}><span className="flex w-4 flex-none justify-center"><SquarePen size={16} aria-hidden="true" /></span><span className="min-w-0 flex-1 truncate">带着要点新开一个</span></DropdownMenuItem>
             </>}
           </DropdownMenuContent>
         </DropdownMenu>}

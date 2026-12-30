@@ -9,7 +9,7 @@ import { beside } from "./Whole";
 const Row = memo(function Row({ task, goal, time, onOpen }: { task: GoalMapTask; goal: string; time: string; onOpen: (taskId: string) => void }) {
   return (
     <li className="border-t border-border first:border-t-0">
-      <button type="button" data-task={task.id} onClick={() => onOpen(task.id)} className="flex min-h-10 w-full items-center gap-4 px-3.5 text-left hover:bg-selected">
+      <button type="button" data-task={task.id} onClick={() => onOpen(task.id)} className="flex min-h-12 w-full items-center gap-4 px-3.5 text-left hover:bg-selected">
         <span className="min-w-0 flex-[3] truncate">{task.title}</span>
         <span className="min-w-0 flex-[2] truncate text-label text-text-secondary">{goal}</span>
         <span className="w-[132px] flex-none truncate text-right text-caption tabular-nums text-text-secondary">{time}</span>
@@ -33,7 +33,7 @@ export function TaskList({ map, now, onlyOpen, only, onAll, byKeys, find, top, o
     byKeys.current = false;
     (back.current ?? scroller.current!.querySelector<HTMLElement>("button[data-task]"))?.focus({ preventScroll: true });
   }, [byKeys]);
-  const all = <button type="button" ref={back} onClick={onAll} className="ml-auto flex h-7 flex-none items-center rounded-md px-2.5 text-label font-normal hover:bg-selected">看全部任务<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>;
+  const all = <button type="button" ref={back} onClick={onAll} className="ml-auto flex h-8 flex-none items-center rounded-md px-2.5 text-label font-normal hover:bg-selected">看全部任务<ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>;
   // Rows that are not where they were take no press for a moment: it was meant for the one that was there. What the reader scrolls does not count.
   const order = pilesInOrder.map(place => longestFirst(shown.filter(task => pileOf(task) === place)).map(task => task.id).join()).join(";"), quietUntil = useRef(0);
   useLayoutEffect(() => { quietUntil.current = performance.now() + 500; }, [order]);

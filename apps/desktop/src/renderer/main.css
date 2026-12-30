@@ -9,6 +9,23 @@
 @import "./palette.css";
 @source "../../../../packages/ui/src";
 
+/* Few sizes (board 134): type 12/16, 14/20, 16/24, 20/28 and 28/36. The names of @evoloop/ui stay and are set to those. */
+:root {
+  --font-tab: 12px; --font-label: 14px; --font-small: 14px; --font-figure: 14px; --font-date: 20px; --font-figure-large: 28px; --font-display: 28px;
+}
+@theme {
+  --text-tab--line-height: 16px; --text-caption--line-height: 16px;
+  --text-label--line-height: 20px; --text-small--line-height: 20px; --text-figure--line-height: 20px;
+  --text-body--line-height: 24px;
+  --text-heading--line-height: 28px; --text-date--line-height: 28px;
+  --text-title--line-height: 36px; --text-display--line-height: 36px; --text-figure-large--line-height: 36px;
+}
+/* Icons are 16 with a line of 1.5: in the 24 the library draws in, that is 2.25. */
+.lucide { stroke-width: 2.25; }
+/* The parts of @evoloop/ui draw 500 and, in a compact button, an icon of 14: here it is 600 and 16. */
+.font-medium { font-weight: 600; }
+button[class*="control-height-compact"] > svg { width: 16px; height: 16px; }
+
 /* The top of the window moves it; what can be pressed there does not. */
 @utility window-drag { -webkit-app-region: drag; }
 @utility window-still { -webkit-app-region: no-drag; }

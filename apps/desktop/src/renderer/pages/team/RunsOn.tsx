@@ -19,8 +19,8 @@ const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure
 
 function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIcon | null; words: string; beside?: string | false }) {
   return (
-    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border border-line-strong bg-card px-4`}>
-      {Icon && <Icon size={15} strokeWidth={1.5} aria-hidden="true" className={`flex-none ${inks[look] || "text-text-secondary"}`} />}<b className={`min-w-0 flex-1 truncate font-semibold ${look === "unsure" ? "" : inks[look]}`}>{words}</b>
+    <li className={`flex h-12 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border border-line-strong bg-card px-4`}>
+      {Icon && <Icon size={16} aria-hidden="true" className={`flex-none ${inks[look] || "text-text-secondary"}`} />}<b className={`min-w-0 flex-1 truncate font-semibold ${look === "unsure" ? "" : inks[look]}`}>{words}</b>
       {beside && <span className="flex-none whitespace-nowrap text-label tabular-nums text-text-secondary">{beside}</span>}
     </li>
   );
@@ -47,7 +47,7 @@ export function RunsOn({ now, zone, members, used }: { now: number; zone: string
   const asOf = [plans && used.old && used.read.readAt, cards && old && read.readAt].filter(at => !!at).map(String).sort()[0];
   return (
     <section aria-label="靠什么在跑">
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">靠什么在跑</h2>
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-label font-semibold">靠什么在跑</h2>
         {plans && zone && <span className="text-caption tabular-nums text-muted-foreground">{fromWords(plans, zone, now)}</span>}
         {asOf && <AsOf words={zone ? `截至 ${readTime(asOf, zone)}` : "没读到最新的"} />}
       </div>

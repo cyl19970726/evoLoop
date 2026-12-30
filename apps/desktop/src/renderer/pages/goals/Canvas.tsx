@@ -23,10 +23,10 @@ function Mini({ mover, bounds, boxes }: { mover: Mover; bounds: Box; boxes: read
   };
   if (mover.whole) return null;
   return (
-    <div role="img" aria-label="小地图" className="goal-in absolute bottom-[68px] right-4 cursor-pointer overflow-hidden rounded-lg border border-line-strong bg-card" style={{ width: miniSize.w, height: miniSize.h, touchAction: "none" }}
+    <div role="img" aria-label="小地图" className="goal-in absolute bottom-[76px] right-4 cursor-pointer overflow-hidden rounded-lg border border-line-strong bg-card" style={{ width: miniSize.w, height: miniSize.h, touchAction: "none" }}
       onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); go(event); }} onPointerMove={event => { if (event.buttons & 1) go(event); }}>
       <MiniBoxes boxes={boxes} bounds={bounds} />
-      <span className="absolute rounded-[3px] border-[1.5px] border-foreground" style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }} />
+      <span className="absolute rounded-[2px] border-[1.5px] border-foreground" style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }} />
     </div>
   );
 }
@@ -38,13 +38,13 @@ const MiniBoxes = memo(function MiniBoxes({ boxes, bounds }: { boxes: readonly M
 
 function Zoom({ mover, onWhole }: { mover: Mover; onWhole: () => void }) {
   const percent = useSyncExternalStore(mover.subscribe, () => Math.round(mover.view.scale * 100));
-  const press = "flex size-[30px] items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground";
+  const press = "flex size-8 items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground";
   return (
-    <div role="toolbar" aria-label="缩放" className="absolute bottom-4 right-4 flex h-10 items-center gap-0.5 rounded-lg border border-line-strong bg-card px-1">
-      <button type="button" aria-label="缩小" title="缩小  −" onClick={() => mover.zoom(mover.middle, 1 / zoomStep, true)} className={press}><Minus size={15} aria-hidden="true" /></button>
+    <div role="toolbar" aria-label="缩放" className="absolute bottom-4 right-4 flex h-12 items-center gap-0.5 rounded-lg border border-line-strong bg-card px-1">
+      <button type="button" aria-label="缩小" title="缩小  −" onClick={() => mover.zoom(mover.middle, 1 / zoomStep, true)} className={press}><Minus size={16} aria-hidden="true" /></button>
       <span className="w-12 text-center text-label tabular-nums text-text-secondary">{percent}%</span>
-      <button type="button" aria-label="放大" title="放大  +" onClick={() => mover.zoom(mover.middle, zoomStep, true)} className={press}><Plus size={15} aria-hidden="true" /></button>
-      <button type="button" onClick={onWhole} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><ArrowUpRight size={14} aria-hidden="true" />看全图<kbd className="font-sans text-caption text-muted-foreground">0</kbd></button>
+      <button type="button" aria-label="放大" title="放大  +" onClick={() => mover.zoom(mover.middle, zoomStep, true)} className={press}><Plus size={16} aria-hidden="true" /></button>
+      <button type="button" onClick={onWhole} className="flex h-8 items-center gap-2 rounded-md px-2.5 text-label text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><ArrowUpRight size={16} aria-hidden="true" />看全图<kbd className="font-sans text-caption text-muted-foreground">0</kbd></button>
     </div>
   );
 }
@@ -53,7 +53,7 @@ export type Marks = ReadonlyArray<readonly [string, string, string]>;
 const places: Marks = legend.map(([place, name]) => [place, mark[place], name]);
 const Legend = memo(function Legend({ marks }: { marks: Marks }) {
   return (
-    <ul aria-label="颜色" className="pointer-events-none absolute bottom-4 left-4 flex h-10 items-center gap-4 rounded-lg border border-line-strong bg-card px-3.5 text-label text-text-secondary">
+    <ul aria-label="颜色" className="pointer-events-none absolute bottom-4 left-4 flex h-12 items-center gap-4 rounded-lg border border-line-strong bg-card px-3.5 text-label text-text-secondary">
       {marks.map(([key, look, name]) => <li key={key} className="flex items-center gap-2 whitespace-nowrap"><span aria-hidden="true" className={`size-3 flex-none rounded-[2px] border-[1.5px] ${look}`} />{name}</li>)}
     </ul>
   );

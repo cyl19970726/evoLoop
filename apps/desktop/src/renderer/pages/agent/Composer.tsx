@@ -182,7 +182,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
       {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-destructive">{stop.trouble}</p>}
       {go?.trouble && <NotDone unknown={go.trouble === unheard} className="pb-1.5 text-label">{go.trouble}</NotDone>}
-      <div className={`@container flex flex-col gap-2.5 rounded-[10px] border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
+      <div className={`@container flex flex-col gap-2.5 rounded-lg border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
         {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
         {seatId && <Tray tiles={hung.tiles} remove={takeOff} />}
@@ -195,12 +195,12 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
             event.preventDefault();
             offer(files, true);
           }}
-          className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
+          className="min-h-6 w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
         <div className="flex flex-wrap items-center justify-end gap-2">
           {seatId && !takesNone(spaceId) && <>
             <input ref={chooser} type="file" multiple hidden aria-label="选图或文件" onChange={event => { offer([...event.target.files ?? []], false); event.target.value = ""; }} />
             <button type="button" aria-label="带图或文件" title={offline ? "现在离线" : "带图或文件"} disabled={offline} onClick={() => chooser.current?.click()}
-              className="mr-auto flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground disabled:cursor-default disabled:opacity-40">
+              className="mr-auto flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground disabled:cursor-default disabled:opacity-40">
               <Paperclip size={16} aria-hidden="true" />
             </button>
           </>}
@@ -213,13 +213,13 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
             {!stop && go && <GoButton go={go} />}
             {/* Grey-edged until it is pressed (canvas board 141): red is for what is being stopped. */}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? {} : { "aria-label": "停下", title: "停下" }}
-              className={`flex h-[30px] flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-[30px] border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
+              className={`flex h-8 flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-8 border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" && "正在停"}
             </button>}
             {hung.armed
-              ? <button type="submit" title="再按一次就不发了" className="flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
+              ? <button type="submit" title="再按一次就不发了" className="flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
               : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || stuck} title={offline ? "离线，草稿会留着" : "发送"}
-                className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
+                className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
                 <ArrowUp size={16} aria-hidden="true" />
               </button>}
           </div>
@@ -233,9 +233,9 @@ function PointedChip({ pointed, remove }: { pointed: Pointed; remove: () => void
   const Icon = pointedIcons[pointed.kind];
   return (
     <div role="group" aria-label="带着选中的一处" className="flex h-8 items-center gap-2 rounded-md border border-line-strong pl-2.5 pr-1 text-label">
-      <Icon size={14} aria-hidden="true" className="flex-none text-brand" />
+      <Icon size={16} aria-hidden="true" className="flex-none text-brand" />
       <span className="min-w-0 flex-1 truncate">{shownName(pointed)}</span>
-      <button type="button" aria-label="移除" onClick={remove} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={13} aria-hidden="true" /></button>
+      <button type="button" aria-label="移除" onClick={remove} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={16} aria-hidden="true" /></button>
     </div>
   );
 }

@@ -63,7 +63,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
       <header className="flex flex-none items-center gap-3 px-5 pb-1 pt-4">
         {who && <Face name={who.name} size="head" />}
         <div className="flex min-w-0 flex-1 flex-col">
-          <h2 className="select-text text-[16px] font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
+          <h2 className="select-text text-body font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
           {who && <span className="text-label text-text-secondary">{who.name}在做</span>}
         </div>
         <button type="button" aria-label="关上" onClick={onShut} className="flex size-8 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>
@@ -71,7 +71,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-3">
         <Part name="什么时候">
           <div className="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">
-            <b className="text-[26px] font-semibold leading-8">{main}</b>
+            <b className="text-title font-semibold">{main}</b>
             <p className="flex min-w-0 flex-col">
               {often && <span className="font-semibold">{often}</span>}
               <span className="text-text-secondary">{item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : next && `下一次 ${next}`}</span>
@@ -86,7 +86,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{task.title}</span><span className="flex-none text-label text-muted-foreground">{outcomeWords("created", task.state)}</span><span aria-hidden="true" className="text-muted-foreground">›</span>
           </button>
         </Part>}
-        {missed && <Part name="错过了怎么办"><p className="flex items-center gap-2.5 rounded-lg border border-border px-4 py-3"><RotateCcw size={14} aria-hidden="true" className="flex-none text-muted-foreground" />{missed}</p></Part>}
+        {missed && <Part name="错过了怎么办"><p className="flex items-center gap-2.5 rounded-lg border border-border px-4 py-3"><RotateCcw size={16} aria-hidden="true" className="flex-none text-muted-foreground" />{missed}</p></Part>}
       </div>
       {lead && <Tell key={item.id} about={{ key: `schedule:${item.id}`, name: item.title, label: "想改时间或做法", asks: "想改时间或做法，直接说" }} lead={lead} onOpenAgent={onOpenAgent}
         compose={words => `关于定时的事“${item.title}”：${words}`} />}

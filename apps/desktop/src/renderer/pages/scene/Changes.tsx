@@ -1,5 +1,5 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, Undo2, X } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
@@ -8,6 +8,8 @@ import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
+import { Counts, FileButton, FileColumn, type Listed } from "./FileList";
+import { lastOf } from "./names";
 import { refused, useIO, type Read } from "./io";
 import { offersPr, prButton, useAskedForPr } from "./asked";
 import { useLines, within, type Range } from "./lines";
@@ -25,9 +27,25 @@ type Row =
   | { type: "say"; key: string; path: string }
   /** A file, or a folder, that could not be read: it stands with the rest, marked. */
   | { type: "unread"; key: string; path: string };
-const heights: Record<Row["type"], number> = { file: 40, line: 24, note: 32, say: 62, unread: 40 };
+const heights: Record<Row["type"], number> = { file: 32, line: 24, note: 32, say: 62, unread: 32 };
 const heightOf = (row: Row) => row.type === "line" && row.line.kind === "hunk" ? 12 : heights[row.type];
 const keyOf = (row: Row) => row.key;
+const pathOf = (row: Row): string => row.type === "file" ? row.file.path : row.path;
+/** As wide as this the files stand beside the diff; narrower, they are in a button. */
+const beside = 640;
+function useWide(): [(element: HTMLElement | null) => void, boolean] {
+  const [element, hold] = useState<HTMLElement | null>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    if (!element) return;
+    const measure = () => setWide(element.clientWidth >= beside);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [hold, wide];
+}
 const placeOf = (row: Row): Placed => row.type === "line" ? { group: row.path, kind: row.line.kind, text: row.line.text, number: row.line.now ?? row.line.old }
   : { group: row.type === "file" ? row.file.path : row.path, kind: row.type, text: "", number: null };
 const tags = { add: "新", delete: "删", rename: "改名", update: null } as const;
@@ -60,7 +78,10 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
   const [opened, setOpened] = useState<{ path: string } | null>(null);
-  if (focus !== opened) { setOpened(focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
+  // The file gone to, from the list of them or from elsewhere, stays lit until the person moves the diff by hand. And the one now at the top.
+  const [went, setWent] = useState<{ key: string; path: string; glide: true } | null>(null);
+  const [atTop, setAtTop] = useState<string | null>(null), [held, setHeld] = useState(false);
+  if (focus !== opened) { setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
   const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
@@ -130,8 +151,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const render = useCallback((row: Row) => {
     if (row.type === "unread") return (
       <Why words="没读到">
-        <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
-          <CircleHelp size={14} aria-hidden="true" className="flex-none text-text-secondary" />
+        <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
+          <CircleHelp size={16} aria-hidden="true" className="flex-none text-text-secondary" />
           <span className="min-w-0 truncate font-mono text-small">{row.path}</span>
         </div>
       </Why>
@@ -142,12 +163,16 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       const { file, open } = row;
       return (
         <button type="button" aria-expanded={open} onClick={() => setShut(now => { const next = new Set(now); if (!next.delete(file.path)) next.add(file.path); return next; })}
-          className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 text-left">
-          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-          <span className="min-w-0 truncate font-mono text-small" title={file.path}>{file.path}</span>
-          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-text-secondary" /></span>}
+          className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 text-left">
+          {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          <span className="flex min-w-0 items-baseline gap-2" title={file.path}>
+            {/* The folder gives way first, then the name: neither runs over what follows. */}
+            <b className="min-w-0 truncate font-mono text-small font-semibold">{lastOf(file.path)}</b>
+            <span className="min-w-0 shrink-[10000] truncate text-label text-text-secondary">{file.path.slice(0, -lastOf(file.path).length - 1)}</span>
+          </span>
+          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={16} aria-label="没读到" className="text-text-secondary" /></span>}
           {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
-          <span className="ml-auto flex-none font-mono text-label"><span className="text-[var(--role-green)]">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
+          <Counts added={file.added} removed={file.removed} className="ml-auto" />
         </button>
       );
     }
@@ -165,34 +190,58 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
+  const files = useMemo(() => list.flatMap((row): Listed[] => row.type === "file" ? [{ path: row.file.path, added: row.file.added, removed: row.file.removed, unread: row.unread }]
+    : row.type === "unread" ? [{ path: row.path, added: 0, removed: 0, unread: true }] : []), [list]);
+  const many = !!data && !data.unavailable && files.length > 1;
+  const pinned = held ? went?.path ?? focus?.path : undefined;
+  const lit = many ? (files.some(file => file.path === pinned) ? pinned! : atTop) ?? files[0]!.path : null;
+  useEffect(() => { byHand.current = false; }, [focus]);
+  // Gone to once: another span, or the list taken away and put back, does not go there again.
+  const sought = useRef<object | null>(null), byHand = useRef(false);
+  const go = (path: string) => {
+    if (shut.has(path)) setShut(new Set([...shut].filter(other => other !== path)));
+    byHand.current = false;
+    setHeld(true);
+    setWent({ key: data?.files.some(file => file.path === path) ? `f:${path}` : `u:${path}`, path, glide: true });
+  };
+  // A press that moves nothing leaves the lit file as it is.
+  const hand = () => { byHand.current = true; };
+  const [measured, wide] = useWide();
+  const total = data && !data.unavailable && !data.truncated && !unread.length ? data.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }) : null;
   return (
-    <section aria-label="改动" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-11 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
+    <section ref={measured} aria-label="改动" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-12 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
+        {many && !wide && <FileButton files={files} at={lit} go={go} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={`看哪些改动：${rangeNames[showing]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
-              {rangeNames[showing]}<ChevronDown size={13} aria-hidden="true" />
+              {rangeNames[showing]}<ChevronDown size={16} aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); choose(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); setHeld(false); choose(key); if (saying) props.point(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
-                {key === showing && <Check size={13} aria-label="已选" />}
+                {key === showing && <Check size={16} aria-label="已选" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
         {!!loose && <span className="flex-none text-small">其中 {loose} 个还没提交</span>}
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
+        {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
         : !data.files.length && !unread.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small">没有改动</p>
-        : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={top} /></div>}
+        : <div className="flex min-h-0 flex-1">
+          {many && wide && <FileColumn files={files} at={lit} go={go} />}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col" {...handlers} onWheelCapture={hand} onPointerDownCapture={hand} onKeyDownCapture={hand}>
+            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} sought={sought} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row))} onMoved={() => { if (byHand.current) setHeld(false); }} />
+          </div>
+        </div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
     </section>
@@ -335,9 +384,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const verdict = !check ? null : !ran ? "改过以后还没重跑检查" : ran.passed === true ? "检查通过" : ran.passed === false ? "检查没过" : "看不出过没过";
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
-  const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
+  const sign = <Sign size={16} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
   if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
-  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
+  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
       {!asked && waiting && <div className="px-4">{waiting}</div>}
@@ -371,7 +420,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             </>}
           </div>
           {!!asked.running?.length && <p className="pt-2 text-small">它的服务还开着（{asked.running.map(item => item.port ? `${item.name} :${item.port}` : item.name).join("、")}），撤完可能又写文件</p>}
-          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={14} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
+          {unseen && <div role="alert" className="flex items-center gap-2 pt-2 text-small"><X size={16} aria-hidden="true" className="flex-none text-destructive" /><span className="min-w-0 flex-1">{unseen}</span><Button variant="secondary" size="compact" className="flex-none" onClick={() => { looked.current = asked.paths ?? []; setUnseen(null); }}>看过了</Button></div>}
           {waiting}
           <div className="flex gap-2 pt-2">
             <Button variant="primary" size="compact" disabled={busy || !back || !!unseen || !!held} onClick={() => void doUndo()}>撤销这 {back} 个</Button>
@@ -380,10 +429,10 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         </div>
       )}
       {said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
-      <div className="flex min-h-[52px] flex-wrap items-center gap-2 px-4 py-2">
+      <div className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
         {said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
-            {sign}{said}{shown === check.command ? <ChevronDown size={13} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={13} aria-hidden="true" className="text-text-secondary" />}
+            {sign}{said}{shown === check.command ? <ChevronDown size={16} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={16} aria-hidden="true" className="text-text-secondary" />}
           </button>}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">

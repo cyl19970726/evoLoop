@@ -58,7 +58,7 @@ function Standing({ stop, members, zone, now, onLead }: { stop: Stop; members: r
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
       <p className="min-w-0 flex-1 select-text text-pretty"><StopWords stop={stop} members={members} zone={zone} now={now} /></p>
-      {onLead && <button type="button" onClick={onLead} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看它怎么处理</button>}
+      {onLead && <button type="button" onClick={onLead} className="flex h-8 flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看它怎么处理</button>}
     </li>
   );
 }
@@ -110,7 +110,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
               <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
                 <Face name={member.name} />
-                <span className="min-w-0 leading-[1.3]">
+                <span className="min-w-0">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
                   {vendor && <span className="block truncate text-caption text-muted-foreground">{vendor}</span>}
                 </span>
@@ -128,10 +128,10 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="团队" actions={!!forYou && (
-        <button type="button" onClick={onToday} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
-          <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
+        <button type="button" onClick={onToday} className="flex h-8 items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
+          <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={16} aria-hidden="true" className="text-muted-foreground" />
         </button>
-      )}><Tabs at="members" onGo={onSide} /><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+      )}><Tabs at="members" onGo={onSide} /><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
       <div ref={body} className="flex min-h-0 flex-1">
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
           <div className="min-w-0 flex-1 overflow-y-auto">

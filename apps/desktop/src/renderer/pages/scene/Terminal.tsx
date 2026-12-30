@@ -26,7 +26,7 @@ import { Reading } from "../../shell/Reading";
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
 
 interface Line { at: number; text: string }
-const height = () => 23, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
+const height = () => 24, key = (line: Line) => String(line.at), place = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
 /** As long as the main process refuses typing after a loss. */
 const quietMs = 1000;
@@ -68,7 +68,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
   const { isCut, show, whole } = useWhole<number>();
   const render = useCallback((line: Line) => (
     <div data-line={line.at} data-group={command.entryId}
-      className={`flex h-full select-text whitespace-pre px-4 text-caption leading-[23px] ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
+      className={`flex h-full select-text whitespace-pre px-4 text-caption leading-6 ${within(chosen, command.entryId, line.at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : ""}
         ${/^\s*[✓✔]/.test(line.text) ? "text-[var(--role-green)]" : /^\s*[✗✖✘]/.test(line.text) ? "text-destructive" : "text-text-secondary"}`}>
       {isCut(line.at, line.text) ? <>{line.text.slice(0, lineLimit)}<Rest length={line.text.length} show={() => show(line.at)} /></> : line.text || " "}
     </div>
@@ -78,7 +78,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
 
   return (
     <section aria-label="命令的输出" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
+      <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
         <h3 className="min-w-0 truncate font-mono text-label" title={command.command}>{command.command}</h3>
         <span className="flex-1" />
         {again && <Button variant="secondary" size="compact" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
@@ -230,7 +230,7 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
 const ago = (since: string) => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 1 ? "刚开" : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`; };
 function Entry({ on, dot, name, note, onClick }: { on: boolean; dot: string; name: string; note: string; onClick(): void }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} title={name} className={`flex min-h-[50px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${on ? "bg-selected" : "hover:bg-selected"}`}>
+    <button type="button" aria-pressed={on} onClick={onClick} title={name} className={`flex min-h-12 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${on ? "bg-selected" : "hover:bg-selected"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} />
       <span className="min-w-0 flex-1"><span className="block truncate text-small">{name}</span><span className="block truncate text-label text-text-secondary">{note}</span></span>
     </button>
@@ -336,9 +336,9 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
         {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
-            <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
+            <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
               <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
-              {waiting && <span role="status" aria-label={waiting} title={waiting} className="flex flex-none text-text-secondary"><LoaderCircle size={13} aria-hidden="true" className="animate-spin" /></span>}
+              {waiting && <span role="status" aria-label={waiting} title={waiting} className="flex flex-none text-text-secondary"><LoaderCircle size={16} aria-hidden="true" className="animate-spin" /></span>}
               <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
               {of?.state === "elsewhere" && <Why words="这个终端在别处打开了"><Button variant="secondary" size="compact" className="flex-none" onClick={() => setAgain(count => count + 1)}>接回这里</Button></Why>}
               <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void askToClose(terminal.id)} />

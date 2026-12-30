@@ -123,7 +123,7 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
             {!!stands.repositories?.length && <Listed title="里面另有的仓库，删之前整个存一份，留 7 天" label="另有的仓库" names={stands.repositories} more={stands.moreRepositories} />}
             {!!stands.submoduleCommits?.length && <Listed title="子模块里没推的提交，删之前存一份，留 7 天" label="有没推提交的子模块" names={stands.submoduleCommits} />}
             {!!(goneCount || partial.length) && <li className="flex gap-3 border-b border-border py-2.5 text-small">
-              <Trash2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
+              <Trash2 size={16} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
               <div className="min-w-0 flex-1">
                 <p>结束会删掉，不留底</p>
                 <ul aria-label="会删掉的文件" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
@@ -151,8 +151,8 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
 
 function Stands({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
   return (
-    <li className="flex h-[41px] items-center gap-3 border-b border-border text-small">
-      <Icon size={14} aria-hidden="true" className="flex-none text-text-secondary" />
+    <li className="flex h-12 items-center gap-3 border-b border-border text-small">
+      <Icon size={16} aria-hidden="true" className="flex-none text-text-secondary" />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="flex-none text-text-secondary">{children}</span>
     </li>
@@ -163,7 +163,7 @@ function Stands({ icon: Icon, name, children }: { icon: LucideIcon; name: string
 function Listed({ title, label, names, more }: { title: string; label: string; names: string[]; more?: number | undefined }) {
   return (
     <li className="flex gap-3 border-b border-border py-2.5 text-small">
-      <FolderGit2 size={14} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
+      <FolderGit2 size={16} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
       <div className="min-w-0 flex-1">
         <p>{title}</p>
         <ul aria-label={label} className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
@@ -184,8 +184,8 @@ function Way({ icon: Icon, name, side, first = false, danger = false, disabled, 
   return (
     <Why words={blocked ?? null}>
       <button type="button" disabled={!blocked && disabled} aria-disabled={!!blocked || undefined} onClick={blocked ? undefined : onClick}
-        className={`flex h-[50px] items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
-        <Icon size={15} aria-hidden="true" className="flex-none" />
+        className={`flex h-12 items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
+        <Icon size={16} aria-hidden="true" className="flex-none" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {side && <span className="min-w-0 max-w-[55%] flex-none truncate text-label font-normal text-text-secondary">{side}</span>}
       </button>

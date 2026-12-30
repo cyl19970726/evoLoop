@@ -21,13 +21,13 @@ function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSi
   const zoom = useZoom(path, picture.size), image = useRef<HTMLImageElement>(null);
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1 pl-4 pr-2.5">
+      <div className="relative flex min-h-12 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1 pl-4 pr-2.5">
         <h3 className="min-w-0 truncate text-small font-semibold" title={path}>{nameOf(path)}</h3>
         <Measures size={picture.size} bytes={byteSize} />
         {/* Where there is no room the tools take a line of their own, all together. */}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
           {!picture.none && <><ZoomTools zoom={zoom} />
-          <span aria-hidden="true" className="h-5 border-l border-line-strong" /></>}
+          <span aria-hidden="true" className="h-6 border-l border-line-strong" /></>}
           <KeepTools key={picture.url ?? ""} keep={keep} name={nameOf(path)} size={picture.size} bytes={picture.bytes} image={() => image.current} drawn={!picture.none} />
           {extra}
         </div>
@@ -36,7 +36,7 @@ function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSi
         {picture.failed}
         {/* At the bottom left: what came of keeping a copy stays at the top right. */}
         {picture.url && stale && <p role="status" className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-small shadow-lg">
-          <X aria-hidden="true" className="size-3.5 flex-none text-destructive" />旧图：{stale}
+          <X aria-hidden="true" className="size-4 flex-none text-destructive" />旧图：{stale}
         </p>}
       </Stage>
     </section>

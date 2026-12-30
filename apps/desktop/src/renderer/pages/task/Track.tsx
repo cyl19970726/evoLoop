@@ -20,11 +20,11 @@ export function Track({ steps, now, day, down = false }: { steps: Step[]; now: n
       {steps.map((step, index) => (
         <li key={step.name} aria-current={step.state === "now" ? "step" : undefined} className="flex gap-2.5">
           <span aria-hidden="true" className="flex w-3.5 flex-none flex-col items-center pt-[3px]">
-            {step.state === "done" ? <Check size={14} className="flex-none text-(--role-green)" /> : <span className={`mt-[3px] size-2.5 flex-none rounded-full ${dot(step)}`} />}
+            {step.state === "done" ? <Check size={16} className="flex-none text-(--role-green)" /> : <span className={`mt-[3px] size-2.5 flex-none rounded-full ${dot(step)}`} />}
             {index < steps.length - 1 && <span className={`mt-1 w-px flex-1 ${step.state === "done" ? "bg-(--role-green)" : "bg-border"}`} />}
           </span>
           <span className="flex min-w-0 flex-col pb-2.5">
-            <b className={step.state === "ahead" ? "font-medium text-muted-foreground" : "font-semibold"}>{step.name}</b>
+            <b className={step.state === "ahead" ? "font-normal text-muted-foreground" : "font-semibold"}>{step.name}</b>
             <span className="sr-only">{stands(step)}</span>
             {said(step) && <span className={`text-label [overflow-wrap:anywhere] ${word(step)}`}>{said(step)}</span>}
           </span>
@@ -38,7 +38,7 @@ export function Track({ steps, now, day, down = false }: { steps: Step[]; now: n
           <li key={step.name} aria-current={step.state === "now" ? "step" : undefined} className="flex min-w-0 flex-1 flex-col gap-[7px]">
             <span aria-hidden="true" className={`h-1 rounded-full ${bar(step)}`} />
             <span className="flex items-center gap-2 whitespace-nowrap">
-              <b className={step.state === "now" ? "font-semibold" : step.state === "done" ? "font-medium" : "font-medium text-muted-foreground"}>{step.name}</b>
+              <b className={step.state === "now" ? "font-semibold" : step.state === "done" ? "font-normal" : "font-normal text-muted-foreground"}>{step.name}</b>
               <span className="sr-only">{stands(step)}</span>
               {/* Cut off where it does not fit: the whole of it for the pointer resting on it. */}
               <span title={said(step) || undefined} className={`min-w-0 truncate text-label ${word(step)}`}>{said(step)}</span>

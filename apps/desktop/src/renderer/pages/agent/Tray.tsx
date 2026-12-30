@@ -40,7 +40,7 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
         {/* What the service said of it: under the pointer, on the keyboard, and read with the button. */}
         <Why words={tile.bad.why}>
           <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)}
-            className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={13} aria-hidden="true" /></button>
+            className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={16} aria-hidden="true" /></button>
         </Why>
       </span>
       {/* Two that cannot go look alike: each says which file it is. */}
@@ -56,11 +56,11 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
     </li>
   );
   return (
-    <li className="flex h-11 max-w-full items-center gap-2 rounded-md border border-line-strong pl-3 pr-1 text-label" {...waiting ? { "aria-busy": true } : {}}>
-      {turning ? <span role="status" aria-label={`正在传 ${tile.name}`} className="flex">{ring}</span> : <FileText size={14} aria-hidden="true" className="flex-none text-text-secondary" />}
+    <li className="flex h-12 max-w-full items-center gap-2 rounded-md border border-line-strong pl-3 pr-1 text-label" {...waiting ? { "aria-busy": true } : {}}>
+      {turning ? <span role="status" aria-label={`正在传 ${tile.name}`} className="flex">{ring}</span> : <FileText size={16} aria-hidden="true" className="flex-none text-text-secondary" />}
       <span className={`min-w-0 max-w-[220px] truncate ${waiting ? "text-text-secondary" : ""}`}>{tile.name}</span>
       {tile.byteSize !== null && <span className="flex-none text-muted-foreground">{size(tile.byteSize)}</span>}
-      <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={13} aria-hidden="true" /></button>
+      <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)} className="flex size-6 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected"><X size={16} aria-hidden="true" /></button>
     </li>
   );
 }
@@ -84,5 +84,5 @@ function Drawn({ url, name, className }: { url: string; name: string; className:
 }
 function Named({ name }: { name: string }) {
   // In the lower part of the square: the button that takes it off is in the upper corner.
-  return <span className="flex size-full items-end px-0.5 pb-1"><span className="line-clamp-2 w-full text-center text-caption leading-[14px] text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
+  return <span className="flex size-full items-end px-0.5 pb-1"><span className="line-clamp-2 w-full text-center text-caption leading-4 text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
 }

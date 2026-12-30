@@ -80,7 +80,7 @@ export function Bubble({ tone, children, below, rise }: { tone?: "queued" | "fai
     : tone === "gone" ? "bg-selected text-muted-foreground line-through" : "bg-selected text-foreground";
   return (
     <div className={`flex flex-col items-end gap-1.5 py-2.5 ${rise?.rising ? "rise-clip" : ""}`}>
-      <div onAnimationEnd={rise?.risen} style={rise?.rising && rise.into ? { animationDelay: `-${rise.into}ms` } : undefined} className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-[1.65] [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin} ${rise?.rising ? "rise-up" : ""}`}>{children}</div>
+      <div onAnimationEnd={rise?.risen} style={rise?.rising && rise.into ? { animationDelay: `-${rise.into}ms` } : undefined} className={`max-w-[560px] select-text whitespace-pre-wrap rounded-lg px-3.5 py-[9px] leading-6 [overflow-wrap:anywhere] transition-[background-color,border-color] duration-150 ${skin} ${rise?.rising ? "rise-up" : ""}`}>{children}</div>
       {below}
     </div>
   );
@@ -96,13 +96,13 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
   const zone = useZone();
   return (
     <details className="group/sent py-1">
-      <summary className="flex min-h-7 w-fit max-w-full cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
-        <CornerDownRight size={13} aria-hidden="true" className="flex-none" />
+      <summary className="flex min-h-8 w-fit max-w-full cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <CornerDownRight size={16} aria-hidden="true" className="flex-none" />
         <span className="min-w-0 truncate">{line}</span>
         {at && <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>}
-        <ChevronRight size={12} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
+        <ChevronRight size={16} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
       </summary>
-      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-[1.7]"><Markdown source={body} /></div>
+      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6"><Markdown source={body} /></div>
     </details>
   );
 }
@@ -127,10 +127,10 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   if (!mine) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
-        <CornerDownRight size={13} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
+        <CornerDownRight size={16} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
         {entry.occurredAt && <time className="ml-auto text-caption text-muted-foreground" dateTime={entry.occurredAt}>{readTime(entry.occurredAt, zone)}</time>}
       </header>
-      <div className="px-3 py-2.5 leading-[1.7]"><Markdown source={entry.body} pictures={pictures} /></div>
+      <div className="px-3 py-2.5 leading-6"><Markdown source={entry.body} pictures={pictures} /></div>
       {media}
     </section>
   );
@@ -138,14 +138,14 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {media}
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
-      {!halting && <WayIcon way="queue" size={14} className="text-text-secondary" />}
+      {!halting && <WayIcon way="queue" size={16} className="text-text-secondary" />}
       <span title={halting ? undefined : line.unsaid || undefined}>{halting ?? line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
     {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
-    {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
+    {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={16} aria-hidden="true" />插进这一轮了</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
@@ -164,10 +164,10 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
   const { offline } = useChatActions(), running = entry.state === "running" && !offline;
   const pictures = usePictures(entry);
   return (
-    <article aria-busy={running} className="py-2.5 text-small leading-[1.7]">
+    <article aria-busy={running} className="py-2.5 text-small leading-6">
       {/* What "复制" reads: the words, without what is drawn under them. */}
       <div data-words=""><Markdown source={entry.body} pictures={pictures} /></div>
-      {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[1px] bg-running" />}
+      {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[2px] bg-running" />}
       {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
       {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
     </article>
@@ -196,11 +196,11 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
   return (
     <div className="flex flex-col items-start gap-1 py-1">
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
-        className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
+        className="group/steps flex min-h-8 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
         {/* Only the count is red (canvas board 141): the rest of the line stays as quiet as any. */}
         {failures > 0 && <span className="-ml-1.5 flex-none">，<span className="text-destructive">{failures} 步没成</span></span>}
-        <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
+        <ChevronRight size={16} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
   );
@@ -208,9 +208,9 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 
 function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
-  if (failed(step)) return { node: <X size={13} className="text-destructive" />, word: "失败" };
-  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-text-secondary" />, word: "结果未确认" };
-  return { node: <Check size={13} className="text-(--role-green)" />, word: "完成" };
+  if (failed(step)) return { node: <X size={16} className="text-destructive" />, word: "失败" };
+  if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={16} className="text-text-secondary" />, word: "结果未确认" };
+  return { node: <Check size={16} className="text-(--role-green)" />, word: "完成" };
 }
 
 function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
@@ -230,7 +230,7 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
       {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
       {row.live && timed(step) && <Elapsed since={step.occurredAt} />}
-      {openable ? <ChevronRight size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-3 flex-none" />}
+      {openable ? <ChevronRight size={16} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-4 flex-none" />}
     </>
   );
   const line = (
@@ -261,11 +261,11 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
           ? <button type="button" aria-expanded={row.open} onClick={onToggle} className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-label hover:bg-selected">{line}</button>
           : <div className="flex h-8 items-center gap-2.5 px-2 text-label">{line}</div>}
       {row.open && <div className="appear pb-2 pl-[30px] pr-2">
-        {thought ? <div className="text-label leading-[1.7] text-text-secondary"><Markdown source={step.body} /></div>
+        {thought ? <div className="text-label leading-6 text-text-secondary"><Markdown source={step.body} /></div>
           : files?.length ? <ul className="overflow-hidden rounded-lg border border-border">
             {files.map((file, index) => {
               const said = <>
-                <FileText size={13} aria-hidden="true" className="flex-none text-muted-foreground" />
+                <FileText size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono group-hover/file:underline">{file.path ?? "项目外的文件"}</span>
                 <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
               </>;
@@ -292,7 +292,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
   const block = (title: string, body: string, tone = "text-foreground") => (
     <figure className="overflow-hidden rounded-lg border border-border bg-field">
       <figcaption className="border-b border-border px-3 py-1 text-caption text-muted-foreground">{title}</figcaption>
-      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-caption leading-[1.55] [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
+      <pre tabIndex={0} className={`max-h-[240px] select-text overflow-auto whitespace-pre-wrap px-3 py-2 font-mono text-caption leading-6 [overflow-wrap:anywhere] ${tone}`}>{body}</pre>
     </figure>
   );
   return (
@@ -317,11 +317,11 @@ function Plan({ body }: { body: string }) {
   return (
     <section aria-label="计划" className="my-2.5 rounded-lg border border-border px-4 py-3">
       <h3 className="flex items-baseline gap-2 font-semibold">计划{steps.length > 0 && <span className="text-caption font-normal text-muted-foreground">{done} / {steps.length}</span>}</h3>
-      {rest && <div className="mt-2 text-small leading-[1.7]"><Markdown source={rest} /></div>}
+      {rest && <div className="mt-2 text-small leading-6"><Markdown source={rest} /></div>}
       {steps.length > 0 && <ol className="mt-2 flex flex-col gap-1.5">
         {steps.map((step, index) => <li key={index} className="flex items-center gap-2.5 text-label">
           <span aria-hidden="true" className="flex w-4 flex-none justify-center">
-            {step.state === "completed" ? <Check size={13} className="text-(--role-green)" /> : <span className={`size-[7px] rounded-full ${step.state === "inProgress" ? "bg-running" : "bg-idle"}`} />}
+            {step.state === "completed" ? <Check size={16} className="text-(--role-green)" /> : <span className={`size-[7px] rounded-full ${step.state === "inProgress" ? "bg-running" : "bg-idle"}`} />}
           </span>
           <span className="sr-only">{step.state === "completed" ? "完成" : step.state === "inProgress" ? "进行中" : "未开始"}：</span>
           <span className={step.state === "pending" ? "text-text-secondary" : "text-foreground"}>{step.words}</span>
@@ -336,7 +336,7 @@ function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { k
   if (entry.kind === "plan") return <Plan body={entry.body} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
-    <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
+    <div className="py-2.5 text-small leading-6"><Markdown source={entry.body} />{media}</div>
   );
   const drawing = isDrawing(entry) ? drawn(entry, turn, offline, zone) : null;
   const name = drawing ? drawing.words : entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
@@ -344,8 +344,8 @@ function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { k
   if (!name) return media;
   return (
     <div className="flex flex-col items-start py-1">
-      <p className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
-        {drawing?.look === "failed" ? <X size={13} aria-hidden="true" className="flex-none text-destructive" />
+      <p className="flex min-h-8 items-center gap-2 text-label text-muted-foreground">
+        {drawing?.look === "failed" ? <X size={16} aria-hidden="true" className="flex-none text-destructive" />
           : <span aria-hidden="true" className={`size-[5px] flex-none rounded-full ${drawing?.look === "running" ? "bg-running" : "bg-idle"}`} />}
         <span>{name}</span>
         {entry.imageName && <span className="font-mono text-caption">{entry.imageName}</span>}
@@ -375,12 +375,12 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {another && <button type="button" aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}
-          className="flex h-[30px] items-center gap-1.5 rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
-          {another.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
+          className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
+          {another.turns && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
         </button>}
         {row.changed > 0 && <Changed count={row.changed} open={openFile ? () => openFile(null) : null} />}
-        {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-7 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">
-          看详情<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
+        {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-8 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">
+          看详情<ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
         </button>}
       </div>}
       {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-caption text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
@@ -394,7 +394,7 @@ const longAgo = (at: string | null): boolean => !at || Date.now() - Date.parse(a
 /** How many files the stopped Turn changed. `open`: the changes beside the chat, which are those of the latest Turn; null: they are not to be had here. */
 function Changed({ count, open }: { count: number; open: (() => void) | null }) {
   const words = `改了 ${count} 个文件`;
-  return open ? <button type="button" onClick={open} className="flex h-7 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">{words}<ChevronRight size={12} aria-hidden="true" /></button>
+  return open ? <button type="button" onClick={open} className="flex h-8 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">{words}<ChevronRight size={16} aria-hidden="true" /></button>
     : <p className="text-label text-text-secondary">{words}</p>;
 }
 
@@ -440,7 +440,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const { undone } = receipt;
   if (undone) return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-      <Undo2 size={14} aria-hidden="true" className="flex-none text-text-secondary" />
+      <Undo2 size={16} aria-hidden="true" className="flex-none text-text-secondary" />
       <span className="min-w-0 flex-1 truncate">已撤销 {undone.files} 个文件</span>
       {undone.restored !== null && <span className="flex-none text-text-secondary">{undone.restored === 0 ? "恢复过，没放回来" : undone.restored < undone.files ? `后来恢复了 ${undone.restored} 个` : "后来恢复了"}</span>}
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
@@ -448,7 +448,7 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   );
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
-      <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" />
+      <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />
       <span className="min-w-0 flex-1 truncate text-text-secondary">{receipt.question}</span>
       <span className="flex-none font-semibold">{receipt.answer}</span>
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>

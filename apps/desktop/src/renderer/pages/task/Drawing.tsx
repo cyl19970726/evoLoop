@@ -122,13 +122,13 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
   const step = (by: number) => setZoom(was => zooms[Math.min(zooms.length - 1, Math.max(0, zooms.indexOf(was) + by))]!);
   return (
     <div className="flex min-h-[320px] min-w-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-2 border-b border-border px-3.5">
-        <Frame size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+      <div className="flex h-12 flex-none items-center gap-2 border-b border-border px-3.5">
+        <Frame size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
         <b className="min-w-0 truncate font-semibold">{name}</b>
         <span className="flex-none text-label text-text-secondary">{when} 交的</span>
         {!failed && (
           <span className="ml-auto flex flex-none items-center gap-2">
-            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label"><TriangleAlert size={14} aria-hidden="true" className="text-text-secondary" />{lacking(state.missing)}</span>}
+            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label"><TriangleAlert size={16} aria-hidden="true" className="text-text-secondary" />{lacking(state.missing)}</span>}
             <IconButton compact label="缩小" icon={<Minus aria-hidden="true" />} disabled={zoom <= zooms[0]!} onClick={() => step(-1)} />
             <span className="w-11 text-center text-label tabular-nums">{Math.round(zoom * 100)}%</span>
             <IconButton compact label="放大" icon={<Plus aria-hidden="true" />} disabled={zoom >= zooms.at(-1)!} onClick={() => step(1)} />
@@ -140,7 +140,7 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
           : failed ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
               {state.offline ? <>
-                <WifiOff size={24} aria-hidden="true" className="text-muted-foreground" />
+                <WifiOff size={16} aria-hidden="true" className="text-muted-foreground" />
                 <p role="status">离线</p>
               </> : <>
                 <p role="alert">{state.message ?? "这份文档没有开起来。"}</p>

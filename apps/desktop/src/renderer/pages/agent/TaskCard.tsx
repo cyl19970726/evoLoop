@@ -35,7 +35,7 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
       <div className="flex min-w-0 flex-col gap-3 p-4">
         <h3 className="select-text font-semibold">
           {open ? <button type="button" onClick={open} className="flex max-w-full items-center gap-1 rounded-md text-left underline-offset-4 hover:underline">
-            <span className="min-w-0">{data.task.title}</span><ChevronRight size={15} aria-hidden="true" className="flex-none text-muted-foreground" /></button> : data.task.title}
+            <span className="min-w-0">{data.task.title}</span><ChevronRight size={16} aria-hidden="true" className="flex-none text-muted-foreground" /></button> : data.task.title}
         </h3>
         <dl className="flex flex-col gap-2 text-small">
           <Fact name="状态"><span className="flex items-center gap-2"><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${placeDot(facts.status.place)}`} />{facts.status.words}</span></Fact>
@@ -44,7 +44,7 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
           {!!request && <Fact name="合并请求">#{request}</Fact>}
           {facts.check && <Fact name="检查"><span className={facts.check === "通过" ? "" : "text-destructive"}>{facts.check}</span></Fact>}
         </dl>
-        {member && member.id !== agentId && <button type="button" onClick={() => openMember(member.id)} className="mt-1 flex h-[30px] w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">去聊天</button>}
+        {member && member.id !== agentId && <button type="button" onClick={() => openMember(member.id)} className="mt-1 flex h-8 w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">去聊天</button>}
       </div>
       {facts.steps.length > 0 && <div className="min-w-0 border-t border-border p-4 min-[1100px]:border-l min-[1100px]:border-t-0">
         <h4 className="mb-2 font-semibold">进度</h4>
@@ -59,9 +59,9 @@ const stepWords: Record<TaskStep["state"], string> = { done: "完成", now: "进
 function StepLine({ step, at }: { step: TaskStep; at: string }) {
   const zone = useZone();
   return (
-    <li className="flex h-[30px] items-center gap-2.5 text-small">
+    <li className="flex h-8 items-center gap-2.5 text-small">
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
-        {step.state === "done" ? <Check size={13} className="text-(--role-green)" /> : step.state === "bad" ? <X size={13} className="text-destructive" />
+        {step.state === "done" ? <Check size={16} className="text-(--role-green)" /> : step.state === "bad" ? <X size={16} className="text-destructive" />
           : <span className={`size-[7px] rounded-full ${step.state === "now" ? at : "bg-idle"}`} />}
       </span>
       <span className="sr-only">{stepWords[step.state]}：</span>
