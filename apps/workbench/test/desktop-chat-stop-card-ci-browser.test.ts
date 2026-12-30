@@ -149,9 +149,10 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map(said => said.content), [goOn]);
     assert.equal((await sent("command.run")).length, 0, "nothing is released");
-    // It goes on: that card is history, one line, and the list stands in the conversation again.
+    // It goes on: that card is history, one line, and the list stands in the conversation again, as a line that unfolds.
     const next = [{ ...words("q2", goOn, "t2"), occurredAt: at(6) }, { ...step(8, "t2"), state: "running", exitCode: null, occurredAt: at(7) }];
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...entries, ...next], [turn({ state: "interrupted" }), turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })) });
+    await listed.getByRole("button", { name: "列了计划，3 步" }).click();
     await listed.getByRole("listitem").first().waitFor({ timeout: 3_000 });
     assert.equal((await card(page).innerText()).trim(), "这一轮没做完就中断了");
   });

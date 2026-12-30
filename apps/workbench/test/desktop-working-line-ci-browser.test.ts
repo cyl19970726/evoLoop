@@ -18,7 +18,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
 
   await t.test("a thought nobody may read, a command, an answer, a change: always one line, and it is never made again", async t => {
     const { page } = await open(t, dist, { chat: busy(thought("r1")) });
-    const talk = page.getByRole("region", { name: "对话" }), dot = talk.locator(".buddy"), line = talk.getByRole("status");
+    const talk = page.getByRole("region", { name: "对话" }), strip = page.locator("[data-dock]"), dot = strip.locator(".buddy"), line = strip.getByRole("status");
     const says = async (pattern: RegExp) => {
       await line.filter({ hasText: pattern }).waitFor({ timeout: 3_000 });
       assert.equal(await dot.count(), 1, `${pattern}: one line that moves`);
@@ -46,7 +46,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
 
   await t.test("with no connection: no line", async t => {
     const { page } = await open(t, dist, { chat: busy(tool("c", "npm test")) });
-    const dot = page.getByRole("region", { name: "对话" }).locator(".buddy");
+    const dot = page.locator("[data-dock] .buddy");
     await dot.waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await dot.waitFor({ state: "detached", timeout: 3_000 });
