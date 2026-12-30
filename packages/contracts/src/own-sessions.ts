@@ -20,8 +20,7 @@ export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
 /** Whether one in this state counts towards `OwnSessionOptions.maxOpen`: one put aside does not, until it is taken up again. */
 export const holdsSlot = (state: OwnSessionState): boolean => state !== "ended" && state !== "kept";
-/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to
- * the team, `pull-request`). Ending one is never refused for it. */
+/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to the team). */
 export const ownSessionsFull = "TOO_MANY_SESSIONS";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
@@ -103,7 +102,8 @@ export interface OwnSessionOptions {
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
   models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
   terminal: boolean;
-  /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too. */
+  /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too.
+   * `pull-request` takes up one that was put aside as well; ending one is never refused for it. */
   maxOpen?: number;
 }
 /** Most recent first. One with `checkedOutAt` cannot be chosen. */
