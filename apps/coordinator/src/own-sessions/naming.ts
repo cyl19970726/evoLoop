@@ -32,17 +32,30 @@ ${words}
 会话现在的名字：${title}
 ${quoted(first, answer)}`;
 
-/** Words that may ask for another name; whether they do is for the model to say. */
-const MAY_RENAME = /名字|名称|标题|命名|[改换起取]\S{0,4}名|会话\S{0,6}叫|\brenam|\bname\b|\btitle\b|\bcall (?:this|it)\b/iu;
+/** Words that may ask for another name; whether they do is for the model to say. Wide on purpose: one too many costs a question, one missed is never done. */
+const MAY_RENAME = /名字|名称|标题|命名|[改换起取]\S{0,4}名|名\S{0,2}[改换叫]|(?:[改换就]|以后)叫|叫它|会话\S{0,6}叫|\brenam|\bname\b|\btitle\b|\bcall (?:this|it)\b/iu;
 export const mayRename = (words: string) => words.length <= 500 && MAY_RENAME.test(words);
 
 const HAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-/** The name in what the model answered, or null when there is none in it that can stand. `given`: the owner's own, which may be longer. */
-export function nameIn(answer: string, given = false): string | null {
-  const line = answer.trim().split("\n").at(-1)!.replace(/\p{C}/gu, "").trim();
-  const name = line.replace(/^(?:名字|标题|name|title)\s*[:：]\s*/iu, "").replace(/^[\s"'“”‘’「『《`*#]+|[\s"'“”‘’」』》`*。.，,！!；;：:]+$/gu, "").replace(/\s+/gu, " ");
-  if (!name || name === "无") return null;
-  if (given) return name.length <= 40 ? name : null;
+/** What a model puts around a name; taken off in pairs only, for a sign on one side is the name's own. */
+const AROUND = [["**", "**"], ["`", "`"], ['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"]] as const;
+function bare(line: string): string {
+  const name = line.replace(/^(?:#+|[-*])\s+/u, "").replace(/^(?:名字|标题|name|title)\s*[:：]\s*/iu, "").replace(/[\s。.，,；;：:]+$/u, "").trim();
+  const pair = AROUND.find(([open, close]) => name.length > open.length + close.length && name.startsWith(open) && name.endsWith(close)
+    && !name.slice(open.length, -close.length).includes(open) && !name.slice(open.length, -close.length).includes(close));
+  const inner = pair ? name.slice(pair[0].length, -pair[1].length) : name;
+  return inner === line ? inner : bare(inner);
+}
+/** That there is none, however it was put: not only the one word asked for. */
+const NONE = /^(?:无(?:$|[\s\p{P}])|(?:没有|不是|不改|不用改|不确定|无法确定|无法判断|拿不准|none|null|no|n\/a)$)/iu;
+const plain = (text: string) => text.replace(/\s+/gu, " ").toLowerCase();
+/** The name in what the model answered, or null when there is none in it that can stand. `asked`: the owner's words; a name that is in them stands as they gave it. */
+export function nameIn(answer: string, asked = ""): string | null {
+  const name = bare(answer.trim().split("\n").at(-1)!.replace(/\p{C}/gu, "").trim()).replace(/\s+/gu, " ");
+  if (!name || NONE.test(name)) return null;
+  if (asked && plain(asked).includes(plain(name))) return name.length <= 40 ? name : null;
+  // One of the model's own is a few words. A sentence is it explaining itself.
+  if (/[，,。！!？?；;]/u.test(name)) return null;
   const han = name.match(HAN)?.length ?? 0, words = name.replace(HAN, " ").match(/[\p{L}\p{N}][^\s]*/gu)?.length ?? 0;
   return (han ? han + words <= 12 && name.length <= 24 : words <= 6 && name.length <= 40) ? name : null;
 }
@@ -66,12 +79,14 @@ export class OwnSessionNames {
   /** What was tried, by what it was for: how often, and when next. `next: null`: settled. In memory only: after a restart it is tried again. */
   private readonly tried = new Map<string, { count: number; next: number | null }>();
   private readonly halt = new AbortController();
+  /** Those being asked now, and those that wait for one of them to be done, first come first. */
+  private busy = 0; private readonly waiting: Array<() => void> = [];
   constructor(private readonly deps: OwnSessionNamesDeps, private readonly clock: () => number = Date.now) {}
 
   /** Looks whether this one is to be named now. Never waited for, and it never throws: the Session goes on without. */
   look(record: OwnSessionRecord): void {
     const key = `${record.projectId}/${record.id}`;
-    if (this.halt.signal.aborted || record.state !== "open" || this.asking.has(key) || this.asking.size >= AT_ONCE) return;
+    if (this.halt.signal.aborted || record.state !== "open" || this.asking.has(key)) return;
     this.asking.set(key, this.see(record).catch(error => { console.warn(`An own Session could not be named: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300)); })
       .finally(() => { this.asking.delete(key); }));
   }
@@ -80,47 +95,61 @@ export class OwnSessionNames {
 
   private due(what: string): boolean { const known = this.tried.get(what); return !known || known.next !== null && known.next <= this.clock(); }
   private settle(what: string): void { this.tried.set(what, { count: 0, next: null }); }
-  private failed(what: string, most: number, wait: (count: number) => number): void {
-    const count = (this.tried.get(what)?.count ?? 0) + 1;
-    this.tried.set(what, { count, next: count < most ? this.clock() + wait(count) : null });
+  /** Done once and for all when `what` says so; else, and also when it throws, tried again later, and no more than `most` times: each may have cost a question. */
+  private async attempt(key: string, most: number, wait: (count: number) => number, what: () => Promise<boolean>): Promise<void> {
+    let done = false;
+    try { done = await what(); }
+    finally {
+      const count = (this.tried.get(key)?.count ?? 0) + 1;
+      if (done) this.settle(key); else this.tried.set(key, { count, next: count < most ? this.clock() + wait(count) : null });
+    }
   }
 
   private async see(record: OwnSessionRecord): Promise<void> {
     const { projectId, id } = record, since = new Date(Date.parse(this.deps.now()) - WORDS_MS).toISOString();
     const naming = await this.deps.uow.read(projectId, reader => storeOf(reader).naming(id, since));
     if (!naming) return;
-    // The newest words count: whatever they say, what was said before them no longer does.
-    const words = naming.said.findLast(said => mayRename(said.text)), about = words && `${id}/${words.messageId}`;
-    if (about && this.due(about)) {
-      const said = await this.ask(record, renameAsked(words.text, record.title, naming.first ?? "", await this.answer(record, naming)));
-      if (said === null) return this.failed(about, WORDS_TRIES, () => WORDS_AGAIN_MS);
-      const name = nameIn(said, true);
-      if (name) await this.write(record, naming, name, fixedId("own-name-asked", projectId, id, words.messageId));
-      return this.settle(about);
+    // One after another, as they were said: the last to give it a name is the one that stays.
+    const words = naming.said.find(said => mayRename(said.text) && this.tried.get(`${id}/${said.messageId}`)?.next !== null);
+    if (words) {
+      const about = `${id}/${words.messageId}`;
+      if (this.due(about)) await this.attempt(about, WORDS_TRIES, () => WORDS_AGAIN_MS, async () => {
+        const said = await this.ask(record, renameAsked(words.text, record.title, naming.first ?? "", await this.answer(record, naming)));
+        if (said === null) return false;
+        const name = nameIn(said, words.text);
+        if (name) await this.write(record, naming, name, fixedId("own-name-asked", projectId, id, words.messageId), words.at);
+        return true;
+      });
+      // Not named of itself while words may still give it one: then the owner's stands, and there is nothing left to do here.
+      return;
     }
-    const own = `${id}/first`;
-    // Not while words may still give it one: then the owner's stands, and there is nothing left to do here.
-    if (!naming.turn || naming.renamedAt || about && this.tried.get(about)?.next || !this.due(own)) return;
+    const own = `${id}/first`, { first, firstAt } = naming;
+    if (!naming.turn || naming.renamedAt || !this.due(own)) return;
     // Said under another name than its first words, it was carried over from the Session it goes on from.
-    if (naming.first === null || record.title !== titleOf(naming.first)) return this.settle(own);
-    const said = await this.ask(record, nameAsked(naming.first, await this.answer(record, naming))), name = said && nameIn(said);
-    if (!name) return this.failed(own, TRIES, count => AGAIN_MS * 10 ** (count - 1));
-    await this.write(record, naming, name, fixedId("own-name", projectId, id));
-    this.settle(own);
+    if (first === null || firstAt === null || record.title !== titleOf(first)) return this.settle(own);
+    await this.attempt(own, TRIES, count => AGAIN_MS * 10 ** (count - 1), async () => {
+      const said = await this.ask(record, nameAsked(first, await this.answer(record, naming))), name = said && nameIn(said);
+      if (name) await this.write(record, naming, name, fixedId("own-name", projectId, id), firstAt);
+      return !!name;
+    });
   }
-  private ask(record: OwnSessionRecord, prompt: string): Promise<string | null> {
-    return this.deps.ask(record, NAMING_INSTRUCTIONS, prompt, AbortSignal.any([this.halt.signal, AbortSignal.timeout(ANSWER_MS)]));
+  private async ask(record: OwnSessionRecord, prompt: string): Promise<string | null> {
+    if (this.busy < AT_ONCE) this.busy += 1; else await new Promise<void>(go => { this.waiting.push(go); });
+    try { return this.halt.signal.aborted ? null : await this.deps.ask(record, NAMING_INSTRUCTIONS, prompt, AbortSignal.any([this.halt.signal, AbortSignal.timeout(ANSWER_MS)])); }
+    finally { const next = this.waiting.shift(); if (next) next(); else this.busy -= 1; }
   }
   /** Without what was answered it is named by the first words alone. */
   private answer(record: OwnSessionRecord, naming: OwnSessionNaming): Promise<string> {
     return naming.turn ? this.deps.answer(record, naming.turn).catch(() => "") : Promise.resolve("");
   }
-  /** Written as a renaming is, with nothing said to have happened in the Session: it keeps its place in the list. One the owner gave meanwhile stays. */
-  private async write(record: OwnSessionRecord, seen: OwnSessionNaming, title: string, operationId: string): Promise<void> {
+  /**
+   * Written as a renaming is, with nothing said to have happened in the Session: it keeps its place in the list. One the owner gave meanwhile stays.
+   * `at`: when the words it is named after were said, not when it was written: what the owner said while the model was thinking comes after it.
+   */
+  private async write(record: OwnSessionRecord, seen: OwnSessionNaming, title: string, operationId: string, at: string): Promise<void> {
     await this.deps.uow.transaction(record.projectId, async tx => {
       const records = storeOf(tx), now = await records.get(record.id), again = await records.naming(record.id, seen.since);
       if (!now || now.state === "ended" || !again || again.renamedAt !== seen.renamedAt || await records.operation(operationId)) return;
-      const at = this.deps.now();
       if (now.title !== title && !await records.update({ ...now, title, version: now.version + 1 })) throw new Error("the Session changed meanwhile");
       await records.addOperation({ operationId, ownSessionId: record.id, action: "rename", requestHash: createHash("sha256").update(title).digest("hex"), createdAt: at });
     });

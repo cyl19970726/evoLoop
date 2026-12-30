@@ -52,3 +52,10 @@ test("a Turn that was stopped is not one to be named after; the next one that is
   const view = await ok(`/own-sessions/${id}`); assert.deepEqual([asked().length, view.title], [count, "听开关的"]);
   await say(view.seatId, "接着做"); await titled(id, "看开关");
 });
+
+test("a name asked for while the model still thinks of the first one is the one it gets", async () => {
+  answers("自动起的"); writeFileSync(at("switch/name-later"), ""); const count = asked().length, id = await open("把导出再改快一点");
+  await until("it is asked", async () => asked().length, n => n > count); await over(id);
+  await say((await ok(`/own-sessions/${id}`)).seatId, "改名叫乙"); await wait(500);
+  answers("乙"); rmSync(at("switch/name-later")); await titled(id, "乙");
+});

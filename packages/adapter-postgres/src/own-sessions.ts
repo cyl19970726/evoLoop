@@ -192,16 +192,16 @@ export class PgOwnSessions implements OwnSessionStore {
   settleQuestion(v: OwnSessionQuestionNow) { this.scope(v.projectId); return settleQuestion(this.client, v); }
 
   async naming(id: string, since: string): Promise<OwnSessionNaming | null> {
-    const r = (await this.client.query(`SELECT f.content AS first,n.at AS renamed_at,
+    const r = (await this.client.query(`SELECT f.content AS first,to_json(f.created_at) AS first_at,n.at AS renamed_at,
         (SELECT p.native_turn_id FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state='completed'
           AND p.native_turn_id IS NOT NULL AND p.interrupt_operation_id IS NULL ORDER BY p.started_at,p.processing_id LIMIT 1) AS turn,
-        (SELECT json_agg(json_build_object('messageId',m.message_id,'text',m.content) ORDER BY m.created_at,m.position) FROM agent_seat_message m
+        (SELECT json_agg(json_build_object('messageId',m.message_id,'text',m.content,'at',m.created_at) ORDER BY m.created_at,m.position) FROM agent_seat_message m
           WHERE m.project_id=s.project_id AND m.seat_id=s.seat_id AND m.sender_actor_id=s.owner_actor_id AND m.state='sent' AND m.updated_at>=$3
             AND (n.at IS NULL OR m.created_at>n.at)) AS said
       FROM own_session s LEFT JOIN agent_seat_message f ON f.project_id=s.project_id AND f.message_id=s.first_message_id
         CROSS JOIN LATERAL (SELECT max(o.created_at) AS at FROM own_session_operation o WHERE o.project_id=s.project_id AND o.own_session_id=s.own_session_id AND o.action='rename') n
       WHERE s.project_id=$1 AND s.own_session_id=$2`, [this.projectId, id, since])).rows[0];
-    return r ? { since, renamedAt: r.renamed_at ? iso(r.renamed_at) : null, first: r.first, turn: r.turn, said: r.said ?? [] } : null;
+    return r ? { since, renamedAt: r.renamed_at ? iso(r.renamed_at) : null, first: r.first, firstAt: r.first_at, turn: r.turn, said: r.said ?? [] } : null;
   }
   async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {
     const r = await this.client.query(`SELECT * FROM (

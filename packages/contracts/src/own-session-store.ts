@@ -110,11 +110,12 @@ export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
 /** An answer on its way to the agent of the own Session. */
 export interface OwnSessionAnswer { askedAt: string; text: string; answeredAt: string; by: string; outcome: "answered" | "too_long"; answer: string | null; mixed: boolean }
 /**
- * What its name goes by. `renamedAt`: when it last got one, from its owner or from the service; null: it still has the one it began with. `first`: its first
- * words; null when nothing was said to begin with. `turn`: the first Turn that was done and that nobody stopped. `said`: the owner's words since `since` and
+ * What its name goes by. `renamedAt`: when it last got one from its owner, or when the words were said that it got one from (the service writes that time, not
+ * its own: what was said since is still to be looked at); null: it still has the one it began with. `first`: its first words, and when they were said; null when
+ * nothing was said to begin with. `turn`: the first Turn that was done and that nobody stopped. `said`: the owner's words since `since` and
  * since `renamedAt`, oldest first.
  */
-export interface OwnSessionNaming { since: string; renamedAt: string | null; first: string | null; turn: string | null; said: Array<{ messageId: string; text: string }> }
+export interface OwnSessionNaming { since: string; renamedAt: string | null; first: string | null; firstAt: string | null; turn: string | null; said: Array<{ messageId: string; text: string; at: string }> }
 export interface OwnSessionReader {
   get(id: string): Promise<OwnSessionRecord | null>;
   list(): Promise<OwnSessionRecord[]>;

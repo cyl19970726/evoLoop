@@ -20,7 +20,7 @@
  *   认不出型号  the engine says it does not know the model, before the Turn begins; the next Turn is without it. Goes with the others.
  *   原地打转    compacts again and again with the window 91% full after each, until it is stopped.
  * A question outside every Session (an ephemeral thread told in one line what it is for, as when a Session is to be named) is answered with what stands in
- * <stand>/switch/name, `无` without one, and leaves nothing but a line in <state>/questions.jsonl.
+ * <stand>/switch/name, `无` without one, once there is no <stand>/switch/name-later, and leaves nothing but a line in <state>/questions.jsonl.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -239,10 +239,12 @@ const passing = new Map();
 const passingTurn = (threadId, input) => {
   const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "name");
   appendFileSync(join(state, "questions.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text })}\n`);
-  setImmediate(() => {
-    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: `say-${id}`, phase: "final_answer", text: existsSync(file) ? readFileSync(file, "utf8").trim() : "无" } } });
+  const said = existsSync(file) ? readFileSync(file, "utf8").trim() : "无", answer = () => {
+    if (existsSync(`${file}-later`)) return void setTimeout(answer, 50).unref();
+    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: `say-${id}`, phase: "final_answer", text: said } } });
     send({ method: "turn/completed", params: { threadId, turn: { id, status: "completed" } } });
-  });
+  };
+  setImmediate(answer);
   return { turn: { id, status: "inProgress" } };
 };
 const methods = {
