@@ -109,7 +109,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
           return (
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
               <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
-                <Face id={member.id} name={member.name} />
+                <Face name={member.name} />
                 <span className="min-w-0 leading-[1.3]">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
                   {vendor && <span className="block truncate text-caption text-muted-foreground">{vendor}</span>}

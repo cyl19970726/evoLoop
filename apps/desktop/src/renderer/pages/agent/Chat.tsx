@@ -407,7 +407,7 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
       below={<>{carriedBy(message, "end")}
       {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
-        {inQueue && <WayIcon way="queue" size={14} className="text-warning" />}
+        {inQueue && <WayIcon way="queue" size={14} className="text-text-secondary" />}
         <span title={hover}>{status}{hover && <span className="sr-only">：{hover}</span>}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
           const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;

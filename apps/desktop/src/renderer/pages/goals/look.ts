@@ -6,16 +6,18 @@ import { undoneWords } from "../../../shared/steps";
 export const mark: Record<Pile, string> = {
   stale: "border-foreground",
   used: "bg-(--role-green) border-(--role-green)", handed_over: "goal-handed border-(--role-green)", doing: "bg-running border-running", waiting_you: "bg-warning border-warning",
-  waiting_other: "bg-warning border-warning", rework: "bg-destructive border-destructive", not_started: "border-muted-foreground", cancelled: "bg-line-strong border-line-strong",
+  waiting_other: "bg-muted-foreground border-muted-foreground", rework: "bg-destructive border-destructive", not_started: "border-muted-foreground", cancelled: "bg-line-strong border-line-strong",
 };
 export const ink: Record<Pile, string> = {
   stale: "text-foreground",
-  used: "text-(--role-green)", handed_over: "text-(--role-green)", doing: "text-running", waiting_you: "text-warning", waiting_other: "text-warning", rework: "text-destructive", not_started: "text-text-secondary", cancelled: "text-text-secondary",
+  used: "text-(--role-green)", handed_over: "text-(--role-green)", doing: "text-running", waiting_you: "text-warning", waiting_other: "text-text-secondary", rework: "text-destructive", not_started: "text-text-secondary", cancelled: "text-text-secondary",
 };
+/** The round mark, where one thing is meant: somebody else's turn is a ring, not yellow, which is the person's alone. */
+export const roundMark: Record<Pile, string> = { ...mark, waiting_other: "border-muted-foreground" };
 /** What is done with is grey: the lines to look at are the others. */
 export const stroke: Record<Pile, string> = {
   stale: "var(--text)",
-  used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--warning)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
+  used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--text-muted)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
 };
 export const legend: ReadonlyArray<readonly [Pile, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["stale", "放着没动"], ["not_started", "没开始"], ["cancelled", "取消"]];
 /**

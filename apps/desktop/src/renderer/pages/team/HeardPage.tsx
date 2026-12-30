@@ -59,7 +59,7 @@ function Recent({ all, members, titleOf, onPerson, onOpenAgent, onToday }: { all
   const zone = useZone(), words = useResources("messageWords", all.flatMap(one => one.asked || one.inserted ? [] : [one.id]));
   const who = (id: string, face: boolean) => {
     const member = members.find(each => each.id === id)!;
-    return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face id={id} name={member.name} size="small" />}<span className={`truncate ${!face && member.lead ? "text-(--running)" : ""}`}>{member.name}</span></button>;
+    return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face name={member.name} size="small" />}<span className="truncate">{member.name}</span></button>;
   };
   // Nobody's face: it is no one of them that can be opened. A long name goes on in a second line, for cut short it would read as the squad itself.
   const oneOf = (squad: string) => <span title="这几个人签同一个身份，分不出是哪一个" className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className="flex size-[22px] flex-none items-center justify-center rounded-md border border-line-strong bg-selected text-text-secondary"><Users size={13} /></span><span className="min-w-0 break-words leading-[1.35]">{titleOf(squad)}里的一个</span></span>;

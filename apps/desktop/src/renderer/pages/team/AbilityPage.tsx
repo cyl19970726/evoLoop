@@ -122,7 +122,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
               <tr key={row.id} aria-label={member.name} className={`h-[45px] border-t border-border ${row.id === one ? "[&>*]:bg-selected" : ""}`}>
                 <th scope="row" className={`${pinned} bg-card font-normal`}>
                   <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
-                    <Face id={member.id} name={member.name} />
+                    <Face name={member.name} />
                     <span className="min-w-0 leading-[1.3]">
                       <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
                       {vendorFor(member) && <span className="block truncate text-caption text-muted-foreground">{vendorFor(member)}</span>}

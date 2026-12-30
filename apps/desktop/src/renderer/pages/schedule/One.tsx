@@ -61,7 +61,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
   return (
     <>
       <header className="flex flex-none items-center gap-3 px-5 pb-1 pt-4">
-        {who && <Face id={who.id} name={who.name} size="head" />}
+        {who && <Face name={who.name} size="head" />}
         <div className="flex min-w-0 flex-1 flex-col">
           <h2 className="select-text text-[16px] font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
           {who && <span className="text-label text-text-secondary">{who.name}在做</span>}

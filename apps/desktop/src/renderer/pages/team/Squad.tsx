@@ -40,7 +40,7 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
   const outsideOf = (who: Outside, words: string): Node => {
     if (who.kind === "one") { const led = ledBy(who.name); return { body: faceOf(who.name).body, under: led ? `${led.title}组长，${words}` : words }; }
     if (who.kind === "lead") return { body: leadFace?.body, under: words };
-    const { name, title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face id={name} name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
+    const { title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
   };
   const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (

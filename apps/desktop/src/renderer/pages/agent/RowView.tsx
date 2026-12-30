@@ -138,14 +138,14 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {media}
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
-      {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
+      {!halting && <WayIcon way="queue" size={14} className="text-text-secondary" />}
       <span title={halting ? undefined : line.unsaid || undefined}>{halting ?? line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
     {broke && !stopped && <p role="alert" className="text-label text-destructive">{entry.turnId ? "送到了，这一轮没做成" : "没有送到"}{wrong ? `：${wrong}` : ""}</p>}
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
-    {went && <p className="flex items-center gap-1.5 text-label text-running"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
+    {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={14} aria-hidden="true" />插进这一轮了</p>}
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;

@@ -1,4 +1,5 @@
 /** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
+import { ChevronRight } from "lucide-react";
 import { memo, useState, type KeyboardEvent } from "react";
 import { goalTitle, pileNames, placeNames, watched, watchedLine, type GoalMap, type GoalMapTask, type Pile } from "../../../shared/goal-map";
 import { since } from "../today/order";
@@ -103,7 +104,7 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
             <span className="min-w-0 flex-1 truncate">{task.title}</span><span className="max-w-[45%] flex-none truncate text-caption tabular-nums text-muted-foreground">{beside(task, now)}</span>
           </button>
         ))}
-        {left > 0 && <button type="button" aria-label={`在列表里看全部${pileNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label text-primary hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}</button>}
+        {left > 0 && <button type="button" aria-label={`在列表里看全部${pileNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>}
       </section>
     ))}
   </>;

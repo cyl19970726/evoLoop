@@ -53,7 +53,7 @@ export function ReachMap({ reach, leader, people, nodeOf, outsideOf, nameOf }: {
       <div aria-hidden="true" className={`absolute inset-0 ${frame}`} />
       {outer.length > 0 && <div aria-hidden="true" style={{ width: map.edge - 6 }} className="absolute inset-y-1.5 left-1.5 rounded-md border border-dashed border-line-strong" />}
       <svg aria-hidden="true" width={width} height={map.high} className="absolute inset-0">
-        {map.nets.map(({ says, parts, tips, always, above }) => <g key={says} className={above ? "text-(--running)" : "text-text-secondary"} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+        {map.nets.map(({ says, parts, tips, always, above }) => <g key={says} className={above ? "text-foreground" : "text-text-secondary"} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d={parts.map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join("")} strokeDasharray={always ? undefined : "4 4"} />{tips.length > 0 && <path d={tips.map(({ x, y, to }) => tip(x, y, to)).join("")} />}</g>)}
       </svg>
       <ul>

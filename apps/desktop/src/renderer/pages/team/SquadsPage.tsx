@@ -93,7 +93,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const memberOf = (id: string | null) => members.find(member => member.id === id), nowOf = (member: TeamMember) => memberNow(member, waiting, held, offline);
 
   const mate = ({ id, name }: Named, named: boolean) => {
-    const member = memberOf(id), words = <>{<span className="relative flex-none"><Face id={id ?? name} name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
+    const member = memberOf(id), words = <>{<span className="relative flex-none"><Face name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
     if (!member) return <span key={name} title={name} className="flex min-w-0 items-center gap-2 text-text-secondary">{words}{!named && <span className="sr-only">{name}</span>}</span>;
     const { asks, coming, word } = nowOf(member), stop = stops.find(each => each.member.id === member.id);
     const told = [name, stop ? stopWords(stop.cause) : asks ? "在等你" : word, coming && !stop && !asks && triesAt(member.retryAt, zone, new Date(clock))].filter(Boolean).join("，");

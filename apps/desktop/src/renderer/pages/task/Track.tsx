@@ -3,9 +3,9 @@ import { Check } from "lucide-react";
 import { since } from "../today/order";
 import type { Step } from "./model";
 
-/** The step it is at. Grey: nobody is at it. */
-const going = { fill: "bg-(--accent)", text: "text-(--accent)" }, now: Record<Step["tone"], typeof going> = {
-  yours: { fill: "bg-warning", text: "text-warning" }, working: going, idle: going, still: { fill: "bg-muted-foreground", text: "text-text-secondary" },
+/** The step it is at. Grey: somebody else is waited for, or nobody is at it. */
+const going = { fill: "bg-(--accent)", text: "text-(--accent)" }, nobody = { fill: "bg-muted-foreground", text: "text-text-secondary" }, now: Record<Step["tone"], typeof going> = {
+  yours: { fill: "bg-warning", text: "text-warning" }, working: going, idle: nobody, still: nobody,
 };
 const bar = (step: Step) => step.state === "done" ? "bg-(--role-green)" : step.state === "ahead" ? "bg-selected" : now[step.tone].fill;
 const word = (step: Step) => step.state !== "now" ? "text-muted-foreground" : now[step.tone].text;

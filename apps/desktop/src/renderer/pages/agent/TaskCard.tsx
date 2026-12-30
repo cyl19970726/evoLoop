@@ -4,7 +4,7 @@ import { Check, ChevronRight, X } from "lucide-react";
 import { useResource, useZone } from "../../data/hooks";
 import { readTime } from "../../../shared/day";
 import type { TaskPlace } from "../../../shared/goal-map";
-import { mark } from "../goals/look";
+import { roundMark } from "../goals/look";
 import { useStands } from "../goals/useStands";
 import "../goals/goals.css";
 import { taskFacts, type TaskStep } from "../task";
@@ -14,7 +14,7 @@ import type { Row } from "./rows";
 import { nameOf } from "../../../shared/team";
 
 /** The mark 目标与任务 gives the place; grey while the map has not said. */
-export const placeDot = (place: TaskPlace | null): string => place ? `border ${mark[place]}` : "bg-idle";
+export const placeDot = (place: TaskPlace | null): string => place ? `border ${roundMark[place]}` : "bg-idle";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
 
 function Fact({ name, children }: { name: string; children: ReactNode }) {

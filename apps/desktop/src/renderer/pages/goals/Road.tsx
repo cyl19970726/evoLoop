@@ -1,6 +1,6 @@
 /** 走到哪 as it is drawn (canvas board GoalDone): each goal's line with its stations, its own card, and under all of it those at their end. */
 import { memo } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { figure, goalTitle, watched, type GoalMap, type GoalMeasure } from "../../../shared/goal-map";
 import { ask } from "../../data/hooks";
 import { lineAt, roadSummary, type RoadDrawing, type RoadRow, type StationState } from "./stations";
@@ -14,7 +14,7 @@ export const namedStates = [["achieved", "达成", "border-(--role-green) bg-(--
 /** Where a number was read: a sentence, or an address that opens. */
 export function Source({ words }: { words: string }) {
   return /^https?:\/\/\S+$/.test(words)
-    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="block max-w-full truncate rounded-sm text-left text-primary hover:underline">{words}</button>
+    ? <button type="button" title={words} onClick={() => void ask("external.open", { url: words })} className="flex max-w-full items-center gap-1 rounded-sm text-left hover:underline"><span className="truncate">{words}</span><ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>
     : <span title={words} className="block truncate">{words}</span>;
 }
 

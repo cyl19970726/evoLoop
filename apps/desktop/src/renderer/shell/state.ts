@@ -6,7 +6,7 @@ import { circling } from "../../shared/troubles";
 
 /** A Session's state in the words and colours of the canvas. */
 export const sessionStates: Record<ProjectSessionState, { word: string; dot: string }> = {
-  working: { word: "运行中", dot: "bg-running" },
+  working: { word: "在做", dot: "bg-running" },
   idle: { word: "空闲", dot: "bg-idle" },
   starting: { word: "启动中", dot: "bg-idle" },
   blocked: { word: "停住了", dot: "bg-destructive" },

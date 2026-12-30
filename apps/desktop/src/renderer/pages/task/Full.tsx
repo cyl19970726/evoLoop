@@ -8,7 +8,7 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
-import { colourOf, ink, mark, placeOf } from "../goals/look";
+import { colourOf, ink, mark, placeOf, roundMark } from "../goals/look";
 import type { Neighbours, Turn } from "./side";
 import { readOf, referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
@@ -73,7 +73,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
             {standing && <span className={`flex items-center gap-1.5 text-label ${ink[colourOf(standing)]}`}>
-              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
+              <span aria-hidden="true" className={`size-2 rounded-full border ${roundMark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
           </div>
           {complaint}
           <Story detail={detail} big />

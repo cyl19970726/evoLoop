@@ -19,7 +19,7 @@ export function Outside({ item, who, lead, zone, now, onShut, onOpenAgent }: { i
   return (
     <>
       <header className="flex flex-none items-center gap-3 px-5 pb-1 pt-4">
-        <Face id={who.id} name={who.name} size="head" />
+        <Face name={who.name} size="head" />
         <div className="flex min-w-0 flex-1 flex-col">
           <h2 className="select-text text-[16px] font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
           <span className="text-label text-text-secondary">{who.name}在管</span>

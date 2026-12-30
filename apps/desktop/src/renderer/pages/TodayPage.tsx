@@ -202,7 +202,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     const stuck = said.side === maybeStuck.word;
     return stuck || said.side === stateNow("working", offline).word ? [{ item, id: item.id, title: item.title, word: said.side, dot: said.dot, stuck, rests: false, saidAt: item.lastAt }] : [];
   });
-  // The number is that of the ones the side writes 运行中. One whose Task is listed stands in the list as that Task, and not a second time.
+  // The number is that of the ones the side writes 在做. One whose Task is listed stands in the list as that Task, and not a second time.
   const runningSessions = atWork.filter(one => one.word === sessionStates.working.word).length;
   const listed = new Set(underWay.map(task => task.id)), hadBy = new Set(underWay.map(task => task.at?.has ?? (task.at?.step === "做" ? task.at.by : task.at?.step === "试" ? task.at.from : null)));
   // One that rests stands there whatever its Task says: the line of a Task has no words for a stop by the person.
@@ -309,7 +309,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || sessions.length > 0 || work?.more === true || workMissed || workOld || ownMissed || ownOld;
   // 在做 counts Tasks alone, and Sessions are counted beside it: 0 is not written while one of them runs, or may.
-  const numbers = [...doingWhole && (doing > 0 || sessionsKnown && atWork.every(one => one.rests)) ? [["在做", doing]] : [], ...sessionsKnown && runningSessions ? [["会话运行中", runningSessions]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
+  const numbers = [...doingWhole && (doing > 0 || sessionsKnown && atWork.every(one => one.rests)) ? [["在做", doing]] : [], ...sessionsKnown && runningSessions ? [["会话在做", runningSessions]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
   const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
