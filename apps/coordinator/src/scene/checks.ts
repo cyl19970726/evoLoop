@@ -2,6 +2,8 @@ import { posix } from "node:path";
 
 /** Names a check has, as part of the program or script it runs. */
 const named = /test|check|lint|typecheck|build/i;
+/** What may have printed a run of node --test's tally: node --test itself, or a script with test in its name. Lint, typecheck, build and check are no test runs. */
+const testing = /test/i;
 /** Checks that do not have it in their name, and the options with which they check nothing: they only tell something, clean up, or watch and do not end. */
 const checkers: Record<string, RegExp> = { tsc: /^(?:-[hvw]|--(?:all|showConfig|listFilesOnly|clean|watch))$/, "vue-tsc": /^(?:-[hvw]|--(?:all|showConfig|listFilesOnly|clean|watch))$/, jest: /^(?:-[hv]|--(?:listTests|clearCache|showConfig|watch|watchAll))$/, mocha: /^(?:-[hVw]|--(?:list-\w+|watch))$/,
   ava: /^(?:-w|--watch|reset-cache)$/, mypy: /^-[hV]$/, pyright: /^(?:-[hw]|--watch)$/, flake8: /^(?:-h|--bug-report)$/, rubocop: /^(?:-[hvVL]|--(?:verbose-version|show-cops|list-target-files))$/, rspec: /^(?:-[hv]|--dry-run)$/ };
@@ -22,6 +24,14 @@ const ending = new Set(["!", "return", "eval", "trap", "function"]);
 const passing = new Set(["tail", "tee", "cat", "sort"]);
 /** Longer or deeper than anybody writes: such a line is not read. */
 const LIMITS = { chars: 200_000, commands: 1_000, depth: 50 };
+/** Node's own test runner sums up at the very end of its output: "ℹ pass 3" on one line, "ℹ fail 0" on the next. */
+const tallyLine = /^\s*ℹ (pass|fail) (\d+)\s*$/;
+/** The cancelled count of the same sum: a test that timed out fails with "ℹ fail 0" and "ℹ cancelled 1". */
+const cancelLine = /^\s*ℹ cancelled (\d+)\s*$/;
+/** What a runner prints after the tally when the run failed though the counts do not say so. */
+const runFailed = /^\s*(?:npm (?:error\b|ERR!)|FAILED[ \t])|\bELIFECYCLE\b|ERR_PNPM|\b[Ff]ailures:(?!\s*(?:0\b|none\b))/;
+/** Only a tally in the last lines of the output is read, and only its tail: what came after it is another command's say. */
+const TALLY_LINES = 12, TALLY_CHARS = 65_536;
 const quiet = new Set(["cd", "export", "set", "source", ".", "pushd", "unset", "ulimit"]);
 type Joint = "&&" | "||" | "|" | ";" | "&" | "";
 /** One command: its words as the program gets them and as they were written, without where its input and output go. */
@@ -177,29 +187,123 @@ function nameOf({ words, written }: Simple): string {
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
 export interface CheckIn { name: string; to: string; sure: boolean }
+/** A check of a line with what is known of how it came out: true or false where said, null where not. */
+export interface SettledIn extends CheckIn { passed: boolean | null }
 /**
- * Whether a command has a check in it, its name, and how it ended. `passed` is null when the exit code belongs to something else: `npm test | tail`
- * ends as `tail` does, and `|| true` always ends well. `ran`: the checks this is said of. `others`: those in the line of which nothing is known.
+ * Whether a command has a check in it, its name, and how it ended. `passed` is the last check's own verdict as the exit code tells it — null when the code
+ * belongs to something else (`npm test | tail` ends as `tail` does), or was not reported. `line` is the whole line's: false when any check in it is known
+ * to have failed, null when any is not known, true when all passed; where the code does not tell, the end of `output` is read for what a test run says of
+ * itself. `ran`: the checks the exit code spoke for. `others`: those it said nothing of, with what else is known of them (a tally settles one).
  * `errexit`: whether `set -e` holds where the line ran. `shell`: which one ran it, null when that is not known.
+ * `told`: whether `exitCode` was really reported. A caller that has no code passes 0 and `false`: what the code says is then ignored, only the output speaks.
  */
-export function checkOf(command: string, exitCode: number, errexit = true, shell: Shell = null): { name: string; passed: boolean | null; ran: CheckIn[]; others: CheckIn[] } | null {
+export function checkOf(command: string, exitCode: number, errexit = true, shell: Shell = null, output: string | null = null, told = true): { name: string; passed: boolean | null; line: boolean | null; ran: SettledIn[]; others: SettledIn[] } | null {
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
   const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell) });
-  if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, ran: [one(at)], others: [] };
-  const { names, passed } = cameOut(line, at, exitCode), sure = new Set(names);
-  // What had to pass for the last one to run has passed with it.
-  if (passed === true) {
-    let from = names[0]!; while (!grouped && all[from - 1]?.then === "&&" && !["|", "||"].includes(all[from - 2]?.then ?? "")) from--;
-    for (let i = 0; i < at; i++) if (i >= from && all[i]!.then !== "|" || errexit && stops(all, i)) sure.add(i);
-  }
+  if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, line: null, ran: [{ ...one(at), passed: null }], others: [] };
+  const { names, passed: came } = cameOut(line, at, exitCode), sure = new Set(names);
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
+  // What each check came to, as far as it is known. The code speaks for the last check and those that had to pass for it; a tally in the output speaks
+  // only for the checks that run tests, matched in the order they ran — the last tally is the last test run's, not the last check's.
+  const verdicts = new Map<number, boolean | null>(checks.map(i => [i, null]));
+  if (told) {
+    verdicts.set(at, came);
+    // What had to pass for the last one to run has passed with it: of those the code spoke, and of the ones before it where `set -e` holds.
+    if (came === true) {
+      let from = names[0]!; while (!grouped && all[from - 1]?.then === "&&" && !["|", "||"].includes(all[from - 2]?.then ?? "")) from--;
+      for (let i = 0; i < at; i++) if (i >= from && all[i]!.then !== "|" || errexit && stops(all, i)) { sure.add(i); if (checks.includes(i)) verdicts.set(i, true); }
+    }
+  }
+  if (output) {
+    const tallies = talliesIn(output);
+    if (tallies.length) {
+      // A pair is the test run's own say, and only when the counts agree — one pair for each test run in the line. A pair cut away by a pipe, or printed
+      // by something that is no test run (an old log), settles nothing: then none is read.
+      const runs = checks.filter(i => testing.test(nameOf(all[i]!)));
+      if (tallies.length === runs.length) {
+        // One that runs its test over and over — in a loop, through xargs or find -exec, or in every workspace — prints a tally for each run, and a pipe may
+        // have kept only the last: "passed" is not to be believed then. "failed" is. What the exit code said of such a line stands — it speaks for all runs.
+        const many = new Set(runsThroughOthers(all) ? runs : runs.filter(i => runsMoreThanOnce(all, i)));
+        for (const [n, i] of runs.entries()) if (verdicts.get(i) === null) verdicts.set(i, many.has(i) && tallies[n] === true ? null : tallies[n]!);
+      }
+    }
+  }
+  // The last check's own verdict is what the code said of it; the whole line passed only when every check in it did.
+  const passed: boolean | null = told ? came : null;
+  const settled = (i: number): SettledIn => ({ ...one(i), passed: verdicts.get(i) ?? null });
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
   if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
   // Of several it may be the one that is not there; nor is `timeout` on every machine.
   const missing = exitCode === 127 && passed === false && names.some(i => !starts(all[i]!.words) || all[i]!.words.slice(0, start(all[i]!.words)).some(word => /^g?timeout$/.test(word)));
-  return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed: missing ? null : passed, ran: checks.filter(i => sure.has(i)).map(one), others: checks.filter(i => !sure.has(i)).map(one) };
+  const whole = checks.some(i => verdicts.get(i) === false) ? false : checks.some(i => verdicts.get(i) === null) ? null : true;
+  return { name: names.map(i => nameOf(all[i]!)).join(" && "), passed: missing ? null : passed, line: missing ? null : whole, ran: checks.filter(i => sure.has(i)).map(settled), others: checks.filter(i => !sure.has(i)).map(settled) };
+}
+/** Whether the check at `at` may have run more than once: in a loop, through xargs or find -exec that run tests, in every workspace, or across packages
+ * with turbo or nx. Of such a run a tally says nothing — a pipe may have kept only the last one — except that it failed. */
+function runsMoreThanOnce(all: Simple[], at: number): boolean {
+  const own = all[at]!.words, program = own[start(own)];
+  // Every workspace of its own: `npm test --workspaces`, `pnpm -r test`.
+  if (runners.has(program!) && own.some(word => ["--workspaces", "-ws", "workspaces", "--recursive", "-r"].includes(word) || word.startsWith("--workspaces=") || word.startsWith("--recursive="))) return true;
+  // The task in every package: `turbo test`, `nx run app:test`.
+  if ((program === "turbo" || program === "nx") && own.slice(start(own) + 1).some(word => testing.test(word))) return true;
+  // Inside the body of a loop: between `do` and `done`.
+  let loops = 0;
+  for (let i = 0; i <= at; i++) {
+    const first = all[i]!.words[0]!;
+    if (first === "done") loops = Math.max(0, loops - 1);
+    else if (first === "do" || ["for", "while", "until"].includes(first) && all[i]!.words.includes("do")) loops++;
+    if (i === at) return loops > 0;
+  }
+  return false;
+}
+/** Whether the line passes tests on to xargs or find -exec, which run them once for each of several inputs. */
+function runsThroughOthers(all: Simple[]): boolean {
+  return all.some(({ words }) => {
+    if (words.includes("xargs")) {
+      const rest = words.slice(words.indexOf("xargs") + 1), given = rest.filter(word => !word.startsWith("-"));
+      return rest.includes("--test") || runners.has(given[0]!) && named.test(given[1] ?? "");
+    }
+    if (words[start(words)] === "find") {
+      const at = words.findIndex(word => word === "-exec" || word === "-execdir" || word === "-ok");
+      return at >= 0 && words.slice(at + 1).includes("node") && words.slice(at + 1).includes("--test");
+    }
+    return false;
+  });
+}
+/** Every "ℹ pass N" with the "ℹ fail N" and the "ℹ cancelled N" that follow it in the output, in the order the runs went, true for a run that passed.
+ * The last pair counts only near the end: what stood after it is another command's text, and an echo of such lines is not a tally. */
+function talliesIn(output: string): (boolean | null)[] {
+  if (!output) return [];
+  const from = output.length - TALLY_CHARS, tail = from > 0 ? output.slice(output.indexOf("\n", from) + 1) : output;
+  const lines = tail.split("\n"), tallies: { endAt: number; passed: boolean | null }[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const pass = tallyLine.exec(lines[at]!);
+    if (!pass || pass[1] !== "pass") continue;
+    let failAt = -1;
+    for (let next = at + 1; next < Math.min(lines.length, at + 4); next++) { const fail = tallyLine.exec(lines[next]!); if (fail?.[1] === "fail") { failAt = next; break; } if (fail) break; }
+    if (failAt < 0) continue;
+    // The run is told whole only with its cancelled count: one that timed out fails with "ℹ fail 0" and "ℹ cancelled 1"; without that count nothing is said.
+    let endAt = failAt, cancelled: number | null = null;
+    for (let next = failAt + 1; next < Math.min(lines.length, failAt + 4); next++) { const said = cancelLine.exec(lines[next]!); if (said) { cancelled = Number(said[1]); endAt = next; break; } if (tallyLine.exec(lines[next]!)) break; }
+    const failed = Number(tallyLine.exec(lines[failAt]!)![2]!), passed = Number(pass[2]!);
+    tallies.push({ endAt, passed: cancelled === null ? null : failed > 0 || cancelled > 0 ? false : passed > 0 ? true : null });
+    at = endAt;
+  }
+  if (tallies.length && tallies.at(-1)!.endAt < lines.length - TALLY_LINES) tallies.pop();
+  // What the runner printed after the tally says the run failed though the counts do not: "npm error …", "npm ERR! …", a FAILED line, ELIFECYCLE, ERR_PNPM, "failures: …".
+  const last = tallies.at(-1);
+  if (last && lines.slice(last.endAt + 1).some(line => runFailed.test(line))) last.passed = false;
+  return tallies.map(one => one.passed);
+}
+/**
+ * How the checks in a command came out, for a line on a page: false when any check in it failed, null when any is not known, true when all passed. The exit
+ * code decides when it is told; with no code, only what the output says of the test runs is read — a code that was not reported is never guessed as 0, which
+ * would say "passed" of a run that failed. Null: no check in the line, or how it came out is not known.
+ */
+export function readOf(command: string, exitCode: number | null, output: string | null, errexit = true, shell: Shell = null): boolean | null {
+  return checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null)?.line ?? null;
 }
 /** Whether it runs programs that it looks for itself, or stands under a path: a script, where a line in it may not have been found. */
 function starts(words: string[]): boolean {
