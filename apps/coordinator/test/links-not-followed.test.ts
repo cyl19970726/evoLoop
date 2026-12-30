@@ -158,6 +158,13 @@ test("what is in no remote is packed at every depth where a submodule keeps its 
   await keepNested(w.wt, "one", now.inner); assert.equal(readdirSync(join(w.common, "evoloop-discarded", "one")).filter(name => name.endsWith(".bundle")).length, 2);
 });
 
+test("a submodule whose name is not its path is packed under its path, and is not said to go unsaved", async t => {
+  const w = world(t), other = theirs(w), as = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "protocol.file.allow=always"];
+  const git = (at: string, ...args: string[]) => execFileSync("git", ["-C", at, ...as, ...args], { encoding: "utf8", stdio: "pipe" });
+  git(w.wt, "submodule", "add", "-q", "--name", "called", other.at, "stands"); git(join(w.wt, "stands"), "commit", "-q", "--allow-empty", "-m", "only here"); writeFileSync(join(w.wt, "stands", "new"), "new\n");
+  const now = await standing(w.wt); assert.deepEqual([now.inner.map(one => one.name), now.submoduleCommits, now.ignored.names], [["stands"], ["stands"], []]);
+});
+
 test("a further worktree of a submodule is packed with its directory and is not said to go unsaved", async t => {
   const w = world(t), other = theirs(w), at = join(w.own, "modules", "sub"), run = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
   mkdirSync(join(w.own, "modules")); run("clone", "-q", "--bare", other.at, at); run("-C", at, "worktree", "add", "-q", "-b", "more", join(w.wt, "further"));
