@@ -27,7 +27,7 @@ type Row =
   | { type: "say"; key: string; path: string }
   /** A file, or a folder, that could not be read: it stands with the rest, marked. */
   | { type: "unread"; key: string; path: string };
-const heights: Record<Row["type"], number> = { file: 40, line: 24, note: 32, say: 62, unread: 40 };
+const heights: Record<Row["type"], number> = { file: 32, line: 24, note: 32, say: 62, unread: 32 };
 const heightOf = (row: Row) => row.type === "line" && row.line.kind === "hunk" ? 12 : heights[row.type];
 const keyOf = (row: Row) => row.key;
 const pathOf = (row: Row): string => row.type === "file" ? row.file.path : row.path;
