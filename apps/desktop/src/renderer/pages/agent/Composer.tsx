@@ -15,7 +15,7 @@ import { takesNone, useHanging } from "../../data/tray";
 import { NotDone } from "../../shell/NotDone";
 import { takingBack } from "../task/send";
 import { Tray } from "./Tray";
-import type { Hold } from "./Release";
+import { unheard, type Hold } from "./Release";
 import { GoButton, type Go } from "./StopCard";
 import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
@@ -178,10 +178,10 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {notice}
-      {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
+      {unsent && <p role="alert" className="pb-1.5 text-label text-destructive">离线，这句还没发，留在框里。接上以后再按回车。</p>}
       {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
-      {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
-      {go?.trouble && <NotDone className="pb-1.5 text-label">{go.trouble}</NotDone>}
+      {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-destructive">{stop.trouble}</p>}
+      {go?.trouble && <NotDone unknown={go.trouble === unheard} className="pb-1.5 text-label">{go.trouble}</NotDone>}
       <div className={`@container flex flex-col gap-2.5 rounded-[10px] border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
         {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}

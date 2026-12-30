@@ -69,7 +69,7 @@ export function TaskPage({ taskId, back, onOpenAgent, onOpenTask, spread: full, 
   return (
     <div className="appear @container flex min-h-0 flex-1 flex-col">
       {read.data ? <Loaded detail={read.data} back={back} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} age={<Age read={read} />} full={full} onFull={onSpread} />
-        : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" /></>}
+        : <><PageHead back={back} title="任务" /><NothingYet read={read} thing="任务" again={[{ name: "task", id: taskId }]} /></>}
     </div>
   );
 }
@@ -274,7 +274,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     still.take(); toTop.current = true; setTurned(count => count + 1); readAnew(`${spaceId}:${taskId}`);
     if (holding && still.redelivered) { setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false); }
   };
-  const changed = voided ? { words: "要看的换了，点的没交", dot: "bg-warning" } : replaced && lead === "review" ? { words: "换成新一版了", dot: "bg-running" } : null;
+  const changed = voided ? { words: "要看的换了，点的没交", dot: "bg-destructive" } : replaced && lead === "review" ? { words: "换成新一版了", dot: "bg-running" } : null;
   const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
@@ -297,6 +297,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const trier = triedOf(naming, work?.phase ? work : null, standing), tried = trier && (trier.name ?? trier.it);
   const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members, teamFile) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of), of === live ? tried : undefined);
   const steps = stepsFor(live);
+  const myTry = steps.some(step => step.name === "试" && step.state === "now" && step.tone === "yours");
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const results = resultsOf(detail, conditions), { failed, unseen } = results, worst = against(results);
   // That real use did not serve is why it is sent back, where it is: said before 退回了.
@@ -447,7 +448,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
                   {spread}
                 </>} />
                 <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
-                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} pulls={pulls} name={name} onRecords={toRecords} /></TabsContent>
+                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} pulls={pulls} name={name} myTry={myTry} onRecords={toRecords} /></TabsContent>
               </Tabs>
             </>
           )}
@@ -463,7 +464,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-body font-semibold">怎样算完成</h2><Acceptance detail={detail} pulls={pulls} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-body font-semibold">怎样算完成</h2><Acceptance detail={detail} pulls={pulls} name={name} myTry={myTry} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{handed && <Handed listed={lead !== "spec"} onShow={showPiece} delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} read={pulls?.items ?? []} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"}

@@ -9,7 +9,7 @@ import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
 import { Buddy } from "./Buddy";
 import { anotherWayWords, goOnWords } from "./goOn";
-import type { Hold } from "./Release";
+import { unheard, type Hold } from "./Release";
 import { stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card, type Facts } from "./stop";
 import type { StopLine } from "./stopLines";
@@ -149,7 +149,7 @@ export function CardHead({ card, go, watch, now, still = false, told = false }: 
       </div>
       {here && <GoButton go={here} />}
     </div>
-    {here?.trouble && <NotDone className="text-label">{here.trouble}</NotDone>}
+    {here?.trouble && <NotDone unknown={here.trouble === unheard} className="text-label">{here.trouble}</NotDone>}
   </>;
 }
 

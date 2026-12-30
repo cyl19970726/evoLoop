@@ -410,7 +410,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
-          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
+          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重试</Button>}
           {stopped && <StartButton props={props} words={seen.has(failed) ? restartWords(failed) : startWords} />}
         </div>
       )}

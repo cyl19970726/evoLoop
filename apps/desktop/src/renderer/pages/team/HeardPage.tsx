@@ -59,7 +59,7 @@ function Recent({ all, members, titleOf, onPerson, onOpenAgent, onToday }: { all
   const zone = useZone(), words = useResources("messageWords", all.flatMap(one => one.asked || one.inserted ? [] : [one.id]));
   const who = (id: string, face: boolean) => {
     const member = members.find(each => each.id === id)!;
-    return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face id={id} name={member.name} size="small" />}<span className={`truncate ${!face && member.lead ? "text-(--running)" : ""}`}>{member.name}</span></button>;
+    return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face name={member.name} size="small" />}<span className="truncate">{member.name}</span></button>;
   };
   // Nobody's face: it is no one of them that can be opened. A long name goes on in a second line, for cut short it would read as the squad itself.
   const oneOf = (squad: string) => <span title="这几个人签同一个身份，分不出是哪一个" className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className="flex size-[22px] flex-none items-center justify-center rounded-md border border-line-strong bg-selected text-text-secondary"><Users size={13} /></span><span className="min-w-0 break-words leading-[1.35]">{titleOf(squad)}里的一个</span></span>;
@@ -104,7 +104,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
       {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
   const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
-  if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" /></>;
+  if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" again={[{ name: "team" }, { name: "teamDay" }, { name: "teamFile" }, { name: "me" }]} /></>;
 
   const file = fileRead.data!, heard = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString(), mine }), { rows, all } = heard, leftOut = leftOutWords(heard);
   const nameOf = ({ id, squad }: HeardRow) => squad ?? members.find(member => member.id === id)?.name;
@@ -120,7 +120,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
               {/* With only the lead speaking there is no line to draw: what it says goes down, and stands among the latest. */}
               {rows.length > 0 && (all.length > 0 || leftOut) ? <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} leftOut={leftOut} asked={!!askedRead.data} nameOf={nameOf} /></div>
                 : leftOut ? <p>今天没算进来的：{leftOut}</p> : !all.length && day.whole && <p>今天还没有谁跟谁说过话。</p>}
-              {!askedRead.data && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+              {!askedRead.data && askedRead.freshness !== "checking" && <p role="status" className="text-text-secondary">到你的有哪些没读到</p>}
               {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} titleOf={name => file.squads.find(squad => squad.name === name)?.title ?? name} onPerson={onPerson} onOpenAgent={onOpenAgent} onToday={onToday} />}
               </>}
             </div>

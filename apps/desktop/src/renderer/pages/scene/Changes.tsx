@@ -31,8 +31,6 @@ const keyOf = (row: Row) => row.key;
 const placeOf = (row: Row): Placed => row.type === "line" ? { group: row.path, kind: row.line.kind, text: row.line.text, number: row.line.now ?? row.line.old }
   : { group: row.type === "file" ? row.file.path : row.path, kind: row.type, text: "", number: null };
 const tags = { add: "新", delete: "删", rename: "改名", update: null } as const;
-/** As they are among the files. */
-const tagInk = { add: "text-[var(--role-green)]", delete: "text-destructive", rename: "text-text-secondary", update: "" } as const;
 /** As the scene service says it; not in the shared contract here yet. A folder ends with "/". */
 const unreadOf = (data: SceneChanges | null): readonly string[] => (data as (SceneChanges & { unread?: string[] }) | null)?.unread ?? [];
 const missed = (unread: readonly string[], path: string) => unread.some(entry => entry === path || entry.endsWith("/") && path.startsWith(entry));
@@ -133,7 +131,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     if (row.type === "unread") return (
       <Why words="没读到">
         <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
-          <CircleHelp size={14} aria-hidden="true" className="flex-none text-warning" />
+          <CircleHelp size={14} aria-hidden="true" className="flex-none text-text-secondary" />
           <span className="min-w-0 truncate font-mono text-small">{row.path}</span>
         </div>
       </Why>
@@ -147,8 +145,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           className="sticky left-0 flex h-full w-full items-center gap-2 border-y border-border bg-raised px-3 text-left">
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span className="min-w-0 truncate font-mono text-small" title={file.path}>{file.path}</span>
-          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-warning" /></span>}
-          {tags[file.change] && <span className={`flex-none text-label ${tagInk[file.change]}`}>{tags[file.change]}</span>}
+          {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-text-secondary" /></span>}
+          {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
           <span className="ml-auto flex-none font-mono text-label"><span className="text-[var(--role-green)]">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
         </button>
       );
@@ -339,7 +337,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
   const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
   if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
-  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-warning" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
+  const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={14} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
       {!asked && waiting && <div className="px-4">{waiting}</div>}

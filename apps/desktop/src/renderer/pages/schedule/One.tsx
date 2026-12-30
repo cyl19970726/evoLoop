@@ -41,7 +41,7 @@ function Records({ item, zone, now, onOpenTask }: { item: RoutineHealthItem; zon
         {overdue && <Unrecorded line={overdue} />}
         {last.map(record => {
           const words = outcomeWords(record.state, record.taskId ? states.get(record.taskId) : undefined), why = record.state === "skipped" ? skipWords(record.reason) : null;
-          const inside = <><span className="w-28 flex-none text-label text-muted-foreground">{readTime(record.plannedAtUtc, zone, now)}</span><span className={`flex min-w-0 flex-1 flex-col ${record.state === "skipped" ? "text-warning" : ""}`}>{words}{why && <span className="text-label text-text-secondary">{why}</span>}</span></>;
+          const inside = <><span className="w-28 flex-none text-label text-muted-foreground">{readTime(record.plannedAtUtc, zone, now)}</span><span className={`flex min-w-0 flex-1 flex-col ${record.state === "skipped" ? "text-destructive" : ""}`}>{words}{why && <span className="text-label text-text-secondary">{why}</span>}</span></>;
           return <li key={record.plannedAtUtc} className="flex">{record.taskId
             ? <button type="button" onClick={() => onOpenTask(record.taskId!)} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left hover:bg-selected">{inside}<span aria-hidden="true" className="text-muted-foreground">›</span></button>
             : <span className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">{inside}</span>}</li>;
@@ -61,7 +61,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
   return (
     <>
       <header className="flex flex-none items-center gap-3 px-5 pb-1 pt-4">
-        {who && <Face id={who.id} name={who.name} size="head" />}
+        {who && <Face name={who.name} size="head" />}
         <div className="flex min-w-0 flex-1 flex-col">
           <h2 className="select-text text-[16px] font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
           {who && <span className="text-label text-text-secondary">{who.name}在做</span>}

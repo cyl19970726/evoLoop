@@ -27,9 +27,9 @@ export function skillRef(view: TeamSkillsView | null, name: string): SkillRef | 
 /** Of somebody in the column: `cell` null is one whose reading did not come, or has yet to. */
 export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
 const order: Mark[] = ["can", "missing", "cannot", "untried", "unsure", "off"];
-const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" }, unsure: { word: markWords.unsure, ink: "text-text-secondary" }, off: { word: markWords.off, ink: "text-text-secondary" } };
+const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-text-secondary" }, unsure: { word: markWords.unsure, ink: "text-text-secondary" }, off: { word: markWords.off, ink: "text-text-secondary" } };
 
-function Card({ icon: Icon, name, ink = "text-(--running)", children }: { icon: LucideIcon; name: string; ink?: string; children: ReactNode }) {
+function Card({ icon: Icon, name, ink = "text-text-secondary", children }: { icon: LucideIcon; name: string; ink?: string; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex min-w-0 flex-col gap-2 rounded-lg border border-line-strong bg-card px-4 py-3.5">
       <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Icon size={15} aria-hidden="true" className={`flex-none ${ink}`} />{name}</h3>
@@ -84,7 +84,7 @@ export function Ability({ column, all, skill, tells, opened, zone, now, onBack, 
               const day = cell?.at && zone ? shortDay(cell.at, zone, now) : null, lapsed = day !== null && cell?.mark === "untried", why = lapsed ? lapsedWords(day) : cell?.why;
               return <li key={member.id} className="border-t border-border">
                 <button type="button" data-opens={member.id} aria-expanded={member.id === opened} onClick={() => onPerson(member.id)} className={`-mx-2 flex min-h-[46px] w-[calc(100%+16px)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-selected ${member.id === opened ? "bg-selected" : ""}`}>
-                  <Face id={member.id} name={member.name} />
+                  <Face name={member.name} />
                   <span className="min-w-0 flex-1"><span className="block truncate font-medium">{member.name}</span>{why && <span className="block text-label text-text-secondary [overflow-wrap:anywhere]">{why}</span>}</span>
                   {day && !lapsed && <span className="flex-none text-label tabular-nums text-text-secondary">{day} 试的</span>}
                   <span className={`w-[88px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : reading ? "正在读" : "没读到"}</span>
