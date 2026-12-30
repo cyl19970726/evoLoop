@@ -406,6 +406,7 @@ export function take(news) {
     for (const path of kept) if (S.index.boards[path]) { next.boards[path] = copy(S.index.boards[path]); dirtyIndex.add(`boards:${path}`); }
     S.indexBase = copy(news.index); S.indexHash = news.indexHash ?? S.indexHash;
     if (!same(next, S.index)) {
+      emit("theirs");
       S.index = next; moved = true; turned = setRight();
       select({ boards: [...S.sel.boards].filter(path => S.index.boards[path]), notes: [...S.sel.notes].filter(id => S.index.notes[id]), board: S.sel.board, els: S.sel.board && S.index.boards[S.sel.board] ? S.sel.els : [] }, true);
     }
@@ -418,6 +419,7 @@ export function take(news) {
   for (const path of changed) if (S.files.has(path)) { if (!S.fresh.has(path)) { const had = was.get(path); if (had === undefined) S.before.delete(path); else S.before.set(path, had); } S.fresh.add(path); } else S.fresh.delete(path);
   if (moved) emit("index");
   if (turned) emit("page");
+  if (moved) emit("theirs-in");
   if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });
   if (lost) emit("select");
   if (!running && (dirtyFiles.size || dirtyIndex.size || S.saving)) soon();
