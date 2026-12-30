@@ -6,6 +6,9 @@ import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf,
 import { itsPlans, plan } from "./desktop-team-plans";
 import { chat, options, session, sessions, own, enter, remembered, offered, starting, making } from "./desktop-session-fixtures";
 
+const pointed = { kind: "file", label: "LoginPage.tsx，第 18–20 行", where: ["src/LoginPage.tsx", "第 18–20 行"], quote: "setError('登录失败')" };
+const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
+
 test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -147,7 +150,6 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByRole("button", { name: /^新会话/ }).count(), 1);
   });
 
-  const pointed = { kind: "file", label: "LoginPage.tsx，第 18–20 行", where: ["src/LoginPage.tsx", "第 18–20 行"], quote: "setError('登录失败')" };
   const block = "【指着·文件】LoginPage.tsx，第 18–20 行\n位置：src/LoginPage.tsx\n位置：第 18–20 行\n> setError('登录失败')\n【指着的到此】\n";
 
   await t.test("the conversation is on the left, said to from its box, and the right half is left as it was", async t => {
@@ -362,7 +364,6 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(box.x >= 0 && box.x + box.width <= width, `${said}: from ${box.x} to ${box.x + box.width} in a window ${width} wide`);
   };
 
-  const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
 
   await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
     // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440. At 880 the two sides are one row of tabs, so
@@ -420,6 +421,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await side.getByRole("button", { name: "缩回右半边" }).click();
     await box.waitFor({ timeout: 5_000 });
   });
+
+});
+
+// In two, each with its own limit: in one they took most of it, and a file a pull request changes is run several at once, where one did not finish.
+test("the desktop pages: sessions of one's own, the box and a new one", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
 
   // The box of a session of one's own while it works: 核对口径 is run by Claude Code, whose model the recovery reading gives. The readings are of
   // the Session the conversation reaches.
