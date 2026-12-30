@@ -2,6 +2,7 @@
 // never calls any model API. FAKE_CLAUDE_MODE selects the scripted behaviour; FAKE_CLAUDE_LOG records argv and
 // the environment variable names (never values) this process received; FAKE_CLAUDE_HEARD records every user message as it came in.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -50,6 +51,7 @@ if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSO
   pid: process.pid, argv: args, cwd: realpathSync(process.cwd()), envKeys: Object.keys(process.env).sort(), configDir,
   disableMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null, evoloopSessionId: process.env.EVOLOOP_SESSION_ID ?? null, clientApp: process.env.CLAUDE_AGENT_SDK_CLIENT_APP ?? null,
   claudeAiConnectors: process.env.ENABLE_CLAUDEAI_MCP_SERVERS ?? null,
+  ...(mode === "project-time" ? { dateOffset: execFileSync("date", ["+%z"], { encoding: "utf8" }).trim() } : {}),
 }) + "\n");
 
 const out = value => process.stdout.write(JSON.stringify(value) + "\n");

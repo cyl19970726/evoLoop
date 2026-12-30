@@ -8,7 +8,7 @@ const fixture=resolve(import.meta.dirname,'direct-input-fixture.mjs');
 const spec:RuntimeSessionSpec={actorId:'actor',sessionId:'session-1',roleId:'role-1',projectId:'project-1',
   cwd:'/tmp/evoloop-fixture',authorizationScope:'task:109',model:'gpt-6-sol',
   sandbox:'danger-full-access',approvalPolicy:'never'};
-async function open(mode:string,timeout=250,expectedVersion='codex-cli 0.166.0-alpha.6',beforeTurn?:(binding:RuntimeBinding)=>string|null){
+async function open(mode:string,timeout=250,expectedVersion='codex-cli 0.166.0-alpha.6',beforeTurn?:ConstructorParameters<typeof CodexAppServerAdapter>[0]['beforeTurn']){
   const adapter=new CodexAppServerAdapter({executable:process.execPath,spawnArgs:[fixture,mode],
     expectedVersion,requestTimeoutMs:timeout,initializationTimeoutMs:5000,...(beforeTurn?{beforeTurn}:{})});
   await adapter.open();
@@ -41,6 +41,19 @@ test('what the model has to know ahead of a Turn goes into the Thread before it,
     assert.equal((await one.adapter.startOwnedIdleTurn(one.binding,'new input','start-id')).id,'turn-1',mode);
     assert.equal((await status(one.adapter)).startCount,1);
   }
+});
+
+test('business Turns can tell the model the project date before sending the original input',async t=>{
+  const text='Project date: 2026-12-31';
+  const {adapter,binding}=await open('start',500,'codex-cli 0.166.0-alpha.6',async(of,kind)=>{
+    assert.equal(of.projectId,spec.projectId);
+    assert.equal(kind,'run');
+    return text;
+  });
+  t.after(()=>adapter.close());
+  assert.equal((await adapter.startTurn(binding,'new input','start-id')).id,'turn-1');
+  const seen=await (adapter as unknown as {request(method:string,params:object):Promise<{told:unknown[]}>}).request('fixture/status',{});
+  assert.deepEqual(seen.told,[{threadId:binding.nativeThreadId,starts:0,items:[{type:'message',role:'developer',content:[{type:'input_text',text}]}]}]);
 });
 
 test('steer sends the exact alpha.6 shape and accepts only the expected Turn acknowledgement',async t=>{
