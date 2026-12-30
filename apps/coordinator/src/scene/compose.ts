@@ -6,6 +6,7 @@ import type { RuntimeEvent } from "@evoloop/contracts/runtime";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SessionTimelinePage, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { TurnDiffRead } from "@evoloop/contracts/turn-diffs";
+import { checkOf, innerCommand, readOf } from "./checks.js";
 import { SceneService, type SceneDeps } from "./service.js";
 
 type Timeline = { page(principal: Principal, projectId: string, key: string, query: { limit: number; source: "native" }): Promise<SessionTimelinePage> };
@@ -22,6 +23,9 @@ export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCom
     entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart?.replaceAll("\n", "\t") ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
     endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null,
+    // Of a check the exit code may be another command's (`npm test | tail`) or not reported: the run's own tally at the end of its output is read then.
+    ...(checkOf(innerCommand(entry.commandStart ?? entry.preview ?? entry.summary), 0) ? { check: readOf(entry.commandStart ?? entry.preview ?? entry.summary, entry.exitCode,
+      typeof entry.detail?.output === "string" ? entry.detail.output : typeof entry.outputTail === "string" ? entry.outputTail : null) } : {}),
     ...(entry.state === "unknown" || entry.state === "interrupted" ? { unsure: true } : {}) }]);
 }
 /** The service with what it reads from the rest of the coordinator. The timeline is made after the runtimes, so it is asked for late. */
@@ -81,7 +85,7 @@ export function followRuntimes(scene: SceneService, runner: {
         if (!done) scene.onCommandBegun(projectId, sessionId, typeof turnId === "string" ? turnId : "", item.id, item.command, ran);
         // One that was not allowed did not run.
         else if (item.status === "declined") scene.onCommandEnded(projectId, sessionId, item.id);
-        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id, ran);
+        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id, ran, typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : null);
       }
       // A patch with another command on its line: the engine tells the command only. When it changed the files is not known, only that it was before the
       // command ended: whose they are is told by the time of the step, or what the owner wrote while the command ran on would be taken for the agent's.

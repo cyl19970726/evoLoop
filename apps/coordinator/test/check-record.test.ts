@@ -14,8 +14,9 @@ async function said(steps: Array<[line: string, exit: number, wanted: [string, b
   let open: OpenCheck[] = [];
   for (const [line, exit, wanted, cwd = ""] of steps) {
     const found = checkOf(line, exit); assert.ok(found, line);
-    const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), found.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
-    const now = withCheck(open, { command: found.name, passed: found.passed, ran: await keys(found.ran), others: await keys(found.others) }); open = now.open;
+    const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), one.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
+    const ran = (await keys(found.ran)).map((key, i) => ({ ...key, passed: found.ran[i]!.passed })), others = (await keys(found.others)).map((key, i) => ({ ...key, passed: found.others[i]!.passed }));
+    const now = withCheck(open, { command: found.name, passed: found.line, ran, others }); open = now.open;
     assert.deepEqual([now.command, now.passed], wanted, `after ${line}`);
   }
 }
@@ -175,4 +176,16 @@ test("in the service: a check outside the working tree says nothing of it, nor d
   run("npm test", 1); run("/bin/zsh -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", false]); run("/bin/bash -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", true]);
   run("npm test", 1, { errexit: false }); run("set -e\nnpm test\nnpm run build", 0, { errexit: false }); assert.deepEqual(await check(), ["npm test", false]);
   run("set -e\nnpm test\nnpm run build", 0); assert.deepEqual(await check(), ["npm run build", true]); assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a check's verdict stays with its own check when another of the line ran outside the working tree", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  const base = join(w.root, "base"); mkdirSync(base, { recursive: true });
+  // The lint ran outside and says nothing of this tree; the test's tally and the build's own code settle their own checks, not the ones beside them.
+  const pass = ["✔ b", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
+  run(`cd ${base} && npm run lint; cd ${w.wt} && npm test | tail; npm run build`, 0, { aggregatedOutput: pass });
+  assert.deepEqual(await check(), ["npm run build", true]);
+  assert.deepEqual(w.notes, []);
 });
