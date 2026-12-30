@@ -94,7 +94,7 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
     {drawn.places.map(({ place, box, count, rows, left }) => (
       <section key={place} aria-label={`${pileNames[place]} ${counted(count, truncated)}`} className={`${card} flex flex-col px-3.5 py-2 ${place === "waiting_you" && count ? "border-warning" : ""}`} style={at(box)}>
         <h2 className="flex h-6 flex-none items-center gap-2 text-[14.5px] font-semibold">
-          <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1">{pileNames[place]}</span>
+          <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1 whitespace-nowrap">{pileNames[place]}</span>
           {place === "stale" && rows[0]?.since && <span className="text-label font-normal tabular-nums text-text-secondary">最久 {since(rows[0].since, now)}</span>}<span className="text-label font-normal tabular-nums text-text-secondary">{counted(count, truncated)}</span>
         </h2>
         {place === "used" && !truncated && <span aria-hidden="true" className="mt-1.5 flex h-1.5 overflow-hidden rounded-[3px] bg-line-strong"><span className="bg-(--role-green)" style={{ width: `${all ? 100 * count / all : 0}%` }} /></span>}

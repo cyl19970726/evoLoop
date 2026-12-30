@@ -44,13 +44,13 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stuck: circling, offline, now, memberOfRole, holderOf, stoppedRole, held, onOpenAgent, onOpenTask, onSeen, as, memberNamed }: {
+export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stuck: circling, offline, now, waitedTo, memberOfRole, holderOf, stoppedRole, held, onOpenAgent, onOpenTask, onSeen, as, memberNamed }: {
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   /** Rows of 等别人 or of 放着没动: they say whom each waits for, and for what. Those left alone have no steps drawn. */ as?: "waiting" | "stale";
   /** The one of the team who goes by that name. */ memberNamed: (name: string) => TeamMember | undefined;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null;
   /** One's own Sessions at work, but those whose Task is listed here. */ sessions: ReadonlyArray<OwnAtWork>; onOpenSession: (id: string) => void; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
-  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
+  now: number; /** What the wait of a Task is counted to. */ waitedTo: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
   /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | "nobody" | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
   const zone = useZone();
@@ -111,7 +111,7 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
             {as !== "stale" && <span role="img" aria-label={facts ? `走到第 ${reached} 步，共 ${facts.steps.length} 步` : "正在读"} className="flex w-[112px] flex-none gap-1">
               {facts?.steps.map(step => <span key={step.name} title={step.name} className={`h-[5px] min-w-0 flex-1 rounded-full ${bar[step.state]}`} />)}
             </span>}
-            <span className="w-[64px] flex-none text-right text-caption text-muted-foreground">{task.at?.since ? since(task.at.since, now) : ""}</span>
+            <span className="w-[64px] flex-none text-right text-caption text-muted-foreground">{task.at?.since ? since(task.at.since, waitedTo) : ""}</span>
           </li>
         );
       })}

@@ -157,18 +157,22 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
+        {/* A small window gives way on this row in turn: the repository down to its icon, then 怎么开 down to its least, and only then the model's name. */}
         <div className="flex min-w-0 items-center gap-2">
-          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
+          {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
+            // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
+            shown={<span className="flex h-[1lh] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden">
+              <span className="flex h-[1lh] flex-none items-center"><GitBranch size={13} aria-hidden="true" /></span><span className="min-w-[3em] max-w-max flex-[1_1_3em] truncate">{repository.name}</span>
+            </span>}>
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={pickMode} />}
-          <span className="flex-1" />
           {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" whole wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
             <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
-            className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
+            className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
             {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
           </button>
           {sending && <Spoken what="正在建" />}
@@ -180,11 +184,12 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
 
 const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
 
-function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it: what it says cannot be cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
+function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it, and what it says is never cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className={`flex h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "max-w-[min(280px,60%)] flex-none" : "min-w-0 max-w-[280px]"}`}>
+        {/* The model's is a grid so that the least it takes counts three letters of the name, not all of it and not none. */}
+        <button type="button" aria-label={label} className={`h-8 items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected ${whole ? "ml-auto grid max-w-[min(280px,60%)] grid-cols-[max-content_minmax(3em,auto)_max-content_max-content]" : "flex min-w-[47px] max-w-[280px] shrink-[10000]"}`}>
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
@@ -202,7 +207,8 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
   return (
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={`怎么开：${shown}`} className="flex h-8 min-w-0 max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">
+        {/* A branch name can be long, and gives way before anything else; the other words only after everything else. */}
+        <button type="button" aria-label={`怎么开：${shown}`} className={`flex h-8 min-w-[7.5em] max-w-[320px] items-center gap-1.5 rounded-md border border-line-strong px-2.5 text-label hover:bg-selected ${mode === "branch_existing" && branch ? "shrink-[1000000]" : "shrink-[100]"}`}>
           <span className="truncate">{shown}</span><ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>

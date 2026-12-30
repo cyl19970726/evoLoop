@@ -31,5 +31,5 @@ test("words the service opened a Session with are not passed off as the person's
 });
 
 test("what was asked for of a Session to go on is not the person's words: signing out does not count it", () => {
-  assert.equal(isWordsKept(carriedKey("session")), false);
+  assert.equal(isWordsKept(carriedKey("session", "codex")), false);
 });
