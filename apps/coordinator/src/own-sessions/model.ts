@@ -151,11 +151,13 @@ export class OwnSessionModelWork {
   }
   /**
    * Has the Session's next Turn asked with it. Done already, it does nothing: what stands on the Session is what counts. `instead`: only as long as this one
-   * stands there; false when somebody has put another in its place, and then nothing is done.
+   * stands there, and `asked`: only as long as the record still waits for it; false when not, and then nothing is done.
    */
-  async revise(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }): Promise<boolean> {
+  async revise(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }, asked?: OwnSessionModelChange): Promise<boolean> {
     for (const until = Date.now() + AGAIN_FOR_MS; ;) {
-      const session = await this.read(record, reader => reader.getRuntimeSession(record.sessionId)), head = session?.executionProfile?.revision;
+      const { session, waits } = await this.read(record, async reader => ({ session: await reader.getRuntimeSession(record.sessionId), waits: asked && await store(reader).get(record.id) })), head = session?.executionProfile?.revision;
+      // Changed back to the one that stands there, nothing shows on the Session: only the record says it.
+      if (asked && !(waits && askedIn(waits) && waits.modelChange!.at === asked.at && same(waits.modelChange!.to, asked.to))) return false;
       if (!session || !head) return fail("SESSION_NOT_READY", "没换成：这个会话还没准备好，稍后再试。");
       const had = head.reasoningEffort ?? null;
       if (head.model === model && had === effort) return true;
@@ -175,9 +177,9 @@ export class OwnSessionModelWork {
     }
   }
   /** Has it on the Session, or says that the Session cannot take it yet: then it is kept (`keep`), and put there as soon as it can be (`follow`). */
-  async put(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }): Promise<boolean> {
+  async put(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }, asked?: OwnSessionModelChange): Promise<boolean> {
     if (record.state === "preparing") return false;
-    try { return await this.revise(principal, record, model, effort, reason, instead); }
+    try { return await this.revise(principal, record, model, effort, reason, instead, asked); }
     catch (error) { if (error instanceof DomainError && NOT_YET.includes(error.code)) return false; throw error; }
   }
   /** Kept also when it is what the record says: the Session may have been made with what was asked for before. */
@@ -237,7 +239,7 @@ export class OwnSessionModelWork {
       if (effort === undefined) return null;
       to = { ...to, effort };
       // Its owner chose another in the meantime: that is what counts, and the next look goes by it.
-      try { if (!await this.put(principal, record, to.model, to.effort, "使用者在第一轮做完以前换的", now)) return null; }
+      try { if (!await this.put(principal, record, to.model, to.effort, "使用者在第一轮做完以前换的", now, asked)) return null; }
       catch (error) {
         if (!(error instanceof DomainError)) throw error;
         if (LATER.includes(error.code)) return null;

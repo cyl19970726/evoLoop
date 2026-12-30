@@ -987,7 +987,9 @@ export class OwnSessionService {
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
     if (!session) {
-      const settled = this.models.settle(record, config.models);
+      // Read again: making the working copy may have taken minutes.
+      const offered = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)?.models ?? [];
+      const settled = this.models.settle(record, offered);
       if (settled) { record = await this.move(record, settled); await this.deps.refresh(); }
       const operationId = stepId("own-reserve", record.projectId, record.sessionId, String(record.attempts));
       const result = await this.deps.execute(principal, { type: "runtime.session.reserve", projectId: record.projectId, operationId,
