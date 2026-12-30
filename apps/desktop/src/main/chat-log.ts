@@ -80,11 +80,11 @@ export class ChatLog {
   }
   /** Puts in what the local copy had, without marking it as new. `above`: older than everything here. */
   restore(entries: WorkspaceEntry[], saved: WorkspaceEntry[], turns: WorkspaceTurn[]): void {
-    const unknown = entries.filter(entry => !this.byKey.has(entryKey(entry)));
+    for (const turn of turns) if (!this.turns.has(turn.id)) this.turns.set(turn.id, turn);
+    const unknown = entries.filter(entry => !this.byKey.has(entryKey(entry)) && !this.givenUp(entry));
     for (const entry of unknown) this.byKey.set(entryKey(entry), entry);
     this.native = [...unknown, ...this.native];
     for (const entry of saved) if (entry.kind === "message" && !this.saved.has(entry.id)) this.saved.set(entry.id, entry);
-    for (const turn of turns) if (!this.turns.has(turn.id)) this.turns.set(turn.id, turn);
     this.version += 1;
   }
 
@@ -94,14 +94,16 @@ export class ChatLog {
     const turn = entry.kind === "tool" && entry.state === "running" && entry.turnId ? this.turns.get(entry.turnId) : undefined;
     return turn && ended(turn.state) ? { ...entry, state: "unknown" } as WorkspaceEntry : entry;
   }
+  /** A change the model wrote at and gave up: nothing of it was done. */
+  private givenUp(entry: WorkspaceEntry): boolean { return entry.kind === "tool" && !!entry.onlyWritten && this.honest(entry).state !== "running"; }
   private replace(at: number, entry: WorkspaceEntry): void {
     const key = entryKey(entry);
     if (this.native[at] === entry) return;
     this.native[at] = entry; this.byKey.set(key, entry); this.dirty.add(key); this.version += 1;
   }
   private insert(at: number, entries: WorkspaceEntry[]): void {
+    entries = entries.filter(entry => !this.givenUp(entry)).map(entry => this.honest(entry));
     if (!entries.length) return;
-    entries = entries.map(entry => this.honest(entry));
     this.native.splice(at, 0, ...entries);
     for (const entry of entries) { const key = entryKey(entry); this.byKey.set(key, entry); this.dirty.add(key); this.removed.delete(key); }
     this.version += 1;
@@ -113,7 +115,7 @@ export class ChatLog {
   }
 
   /**
-   * After the end of the record was read: text the model began and gave up is not in it, and goes. A connection that breaks makes the model write the
+   * After the end of the record was read: text, or a change to files, the model began and gave up is not in it, and goes. A connection that breaks makes the model write the
    * answer anew under another name; the half from before is only shown until then. What the person stopped stays in the record, and so here.
    * `asked`: what was being written, or cut off, when the reading was asked for; anything newer may be missing in it. `whole`: it reaches the beginning.
    */
@@ -123,7 +125,7 @@ export class ChatLog {
     const first = whole ? 0 : at[0] ?? this.native.length, last = at.at(-1) ?? -1, gone = new Set<WorkspaceEntry>();
     for (let index = first; index < this.native.length; index += 1) {
       const entry = this.native[index]!, key = entryKey(entry);
-      if (!asked.has(key) || read.has(key) || !this.unfinished(entry)) continue;
+      if (!asked.has(key) || read.has(key) || !this.half(entry)) continue;
       const over = index < last || entry.turnId !== null && ended(this.turns.get(entry.turnId)?.state ?? "unknown");
       if (entry.state === "interrupted" ? over : !known.has(key) && (over || live.freshness === "live")) gone.add(entry);
     }
@@ -132,8 +134,9 @@ export class ChatLog {
   private unfinished(entry: WorkspaceEntry): entry is Extract<WorkspaceEntry, { kind: "message" | "reasoning" }> {
     return (entry.kind === "message" && entry.role === "assistant" || entry.kind === "reasoning") && (entry.state === "running" || entry.state === "interrupted");
   }
-  /** Text that is being written or was cut off. */
-  halves(): Set<string> { return new Set(this.native.filter(entry => this.unfinished(entry)).map(entryKey)); }
+  private half(entry: WorkspaceEntry): entry is Extract<WorkspaceEntry, { kind: "message" | "reasoning" | "tool" }> { return this.unfinished(entry) || entry.kind === "tool" && !!entry.onlyWritten; }
+  /** Text that is being written or was cut off, and changes to files that are only being written. */
+  halves(): Set<string> { return new Set(this.native.filter(entry => this.half(entry)).map(entryKey)); }
   /** Lets go of all but the newest `keep` native entries, in memory only: the local copy has them. Returns the keys that went. */
   letGo(keep: number): string[] {
     const left = this.native.slice(0, -keep).map(entryKey);
@@ -186,6 +189,7 @@ export class ChatLog {
       const known = this.turns.get(turn.id), next = known ? newerTurn(known, turn) : turn;
       if (next !== known) { this.turns.set(turn.id, next); this.dirtyTurns.add(turn.id); this.version += 1; }
       if (!ended(next.state) || known && ended(known.state)) continue;
+      this.drop(entry => entry.turnId === turn.id && this.givenUp(entry));
       for (let index = this.native.length - 1; index >= 0; index -= 1) {
         const entry = this.native[index]!;
         if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, this.honest(entry));
@@ -218,6 +222,8 @@ export class ChatLog {
   /** One entry as it is now. */
   take(entry: WorkspaceEntry): void {
     const known = this.byKey.get(entryKey(entry));
+    // One that was begun with meanwhile is not given up any more.
+    if (this.givenUp(entry)) return this.drop(other => other === known && other.kind === "tool" && !!other.onlyWritten);
     if (known) this.replace(this.indexOf(known), newer(known, this.honest(entry))); else this.insert(this.native.length, [entry]);
   }
   /** False: a piece is missing, the timeline has to be read. Of what is partly here already only the rest is added. */

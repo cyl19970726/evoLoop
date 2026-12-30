@@ -40,6 +40,30 @@ test("an API, a missing page and a database are not", async t => {
   assert.equal(await probe(await listening(t, createRaw(() => undefined)), "/", 200), false);
 });
 
+test("a list of files a server makes up is not one; a page that only sounds like it is", async t => {
+  const html = (body: string): RequestListener => (_, answer) => { answer.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body); };
+  for (const made of [
+    '<!DOCTYPE HTML>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Directory listing for /</title>\n</head>',
+    "<html>\n<head><title>Index of /</title></head>\n<body>",
+    '<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset="utf-8">\n    <title>listing directory /</title>',
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Files within shop&#47;</title><style></style>',
+    '<!doctype html>\n<meta name="viewport" content="width=device-width">\n<pre>\n<a href="index.js">index.js</a>\n</pre>\n',
+    '<!doctype html>\n<meta name="viewport" content="width=device-width">\n<pre>\n</pre>\n',
+  ]) assert.equal(await probe(await web(t, html(made))), false, made);
+  for (const own of [
+    "<title>Index of products</title>",
+    "<title>Files within reach</title>",
+    '<title>Log</title><pre><a href="/">up</a></pre>',
+    '<h1>Shop</h1><pre><a href="/">up</a></pre>',
+    "",
+  ]) assert.equal(await probe(await web(t, html(own))), true, own);
+  // One that sends some of itself, or none yet, and then takes its time is a page all the same: not waited for.
+  for (const sent of ["<head><title>Shop</title></head>", "<!DOCTYPE html><body><p>loading", ""]) {
+    const slow = await web(t, (_, answer) => { answer.writeHead(200, { "content-type": "text/html" }).flushHeaders(); answer.write(sent); });
+    assert.equal(await probe(slow), true, sent);
+  }
+});
+
 test("its own redirects are followed, one elsewhere is not", async t => {
   const port = await web(t, (request, answer) => {
     if (request.url === "/") answer.writeHead(302, { location: "/home" }).end();

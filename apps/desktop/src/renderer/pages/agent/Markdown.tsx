@@ -104,7 +104,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
           <CopiedIcon done={copied} size={13} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
-      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
+      <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-caption leading-[1.6]" tabIndex={0}><code>{code}</code></pre>
     </figure>
   );
 }
