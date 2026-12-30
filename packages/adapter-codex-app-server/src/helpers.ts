@@ -29,15 +29,18 @@ export class Helpers {
   /** Threads whose helpers are to rest, until they begin another Turn. */
   private readonly stopped = new Set<string>();
   private readonly commands: Command[] = [];
-  /** `session`: whether a Thread is a Session's own, and so nobody's helper. */
-  constructor(private readonly interrupt: (threadId: string, turnId: string) => Promise<unknown>, private readonly session: (threadId: string) => boolean) {}
+  /** The Threads of Sessions that have helpers at work, as was told last. */
+  private told: string[] = [];
+  /** `session`: whether a Thread is a Session's own, and so nobody's helper. `changed`: its first helper is at work now, or none is any more. */
+  constructor(private readonly interrupt: (threadId: string, turnId: string) => Promise<unknown>, private readonly session: (threadId: string) => boolean,
+    private readonly changed: (threadId: string) => void = () => undefined) {}
 
   notice(method: string, params: Record<string, unknown>): void {
     const threadId = params.threadId, item = record(params.item), turnId = record(params.turn)?.id;
     if (!text(threadId)) return;
     if (item) for (const helper of namedIn(item)) this.named(helper, threadId);
     if (item?.type === "commandExecution" && text(item.id) && !this.session(threadId)) this.command(threadId, item.id, method === "item/completed", item.durationMs);
-    if (method === "turn/started" && text(turnId)) { this.stopped.delete(threadId); this.running.set(threadId, turnId); this.rest(threadId); }
+    if (method === "turn/started" && text(turnId)) { this.stopped.delete(threadId); this.running.set(threadId, turnId); this.look(); this.rest(threadId); }
     if (method === "turn/completed" && text(turnId)) this.over(threadId, turnId);
   }
 
@@ -45,6 +48,18 @@ export class Helpers {
   stop(threadId: string): void { this.stopped.add(threadId); for (const helper of this.atWork(threadId)) this.ask(helper); }
   /** The same after its Turn: were another at work by now, the helpers would be that one's. */
   stopAfter(threadId: string): void { if (!this.running.has(threadId)) this.stop(threadId); }
+  /**
+   * The same whenever somebody asks for it. A Turn the Thread runs meanwhile goes on, and may open others: beside one only those at work now are asked.
+   * The answer says whether they have all stopped.
+   */
+  stopNow(threadId: string): () => boolean {
+    if (!this.running.has(threadId)) { this.stop(threadId); return () => !this.working(threadId); }
+    const asked = this.atWork(threadId).map(helper => [helper, this.running.get(helper)] as const);
+    for (const [helper] of asked) this.ask(helper);
+    return () => asked.every(([helper, turnId]) => this.running.get(helper) !== turnId);
+  }
+  /** The Threads of the Sessions that have helpers at work. */
+  busy(): string[] { return this.told; }
   /** Whether a helper of the Thread, or one of theirs, runs a Turn. */
   working(threadId: string): boolean { return this.atWork(threadId).length > 0; }
   /** When each command of the Thread's helpers ran, `null` for one that still does. An end still to come: its helper was stopped, and it may not show yet. */
@@ -57,8 +72,13 @@ export class Helpers {
   private named(helper: string, by: string): void {
     // A helper also speaks to others of its Session, and to the one that opened it: what is known stays, unless the Session itself says so.
     if (helper === by || this.session(helper) || this.openedBy.get(helper) === by || !this.session(by) && this.openedBy.has(helper)) return;
-    this.openedBy.set(helper, by); this.rest(helper);
+    this.openedBy.set(helper, by); this.look(); this.rest(helper);
     if (this.openedBy.size > KEPT) this.openedBy.delete(this.openedBy.keys().next().value!);
+  }
+  private look(): void {
+    const before = this.told, now = new Set([...this.running.keys()].flatMap(helper => this.openers(helper).slice(-1)).filter(this.session));
+    this.told = [...now];
+    for (const threadId of new Set([...before, ...now])) if (before.includes(threadId) !== now.has(threadId)) this.changed(threadId);
   }
   private atWork(threadId: string): string[] { return [...this.running.keys()].filter(helper => this.openers(helper).includes(threadId)); }
   /** Up to its Session, which nobody opened: it may have been named by another before it was known for one. */
@@ -81,6 +101,7 @@ export class Helpers {
     if (this.running.get(threadId) !== turnId) return;
     this.running.delete(threadId);
     for (const one of this.commands) if (one.helper === threadId) one.to ??= Date.now() + SHOWS_MS;
+    this.look();
   }
   private command(helper: string, id: string, over: boolean, durationMs: unknown): void {
     const now = Date.now(), from = over && typeof durationMs === "number" ? now - durationMs : now;
