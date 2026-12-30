@@ -85,11 +85,11 @@ function chooseFor(/** @type {ReturnType<typeof under>} */ at, /** @type {MouseE
 /** The turn of the wheel or the slide of the fingers that is going on: it stays what it began as. */
 let roll = { at: -Infinity, notched: false };
 /** A mouse's wheel goes by notches and never sideways; a trackpad gives three of the old measure (`wheelDeltaY`) for each point. A notch is 120 of it at 100%: a browser
- *  that shows the page larger or smaller divides both, so it is the pixel ratio that makes 120s of it again. @param {WheelEvent} event */
+ *  that shows the page larger or smaller divides both, and the pixel ratio makes 120s of it again; a screen scaled by the system leaves it at 120. @param {WheelEvent} event */
 function notched(event) {
   if (event.timeStamp - roll.at > 250) {
     const old = /** @type {any} */ (event).wheelDeltaY, whole = old * devicePixelRatio / 120;
-    roll.notched = !event.deltaX && (event.deltaMode !== 0 || !!Math.round(whole) && Math.abs(whole - Math.round(whole)) * 120 <= devicePixelRatio && Math.abs(old + 3 * event.deltaY) >= 3);
+    roll.notched = !event.deltaX && (event.deltaMode !== 0 || !!Math.round(whole) && (old % 120 === 0 || Math.abs(whole - Math.round(whole)) * 120 <= devicePixelRatio) && Math.abs(old + 3 * event.deltaY) >= 3);
   }
   roll.at = event.timeStamp;
   return roll.notched;

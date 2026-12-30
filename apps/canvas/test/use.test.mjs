@@ -263,8 +263,11 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     // The page shown at 110%: a notch is 109 of the old measure.
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 800, deviceScaleFactor: 1.1, mobile: false }); await rest();
     const small = await board(); await roll([0, -3.64, 109]); const grown = await board(); assert.ok(grown[2] > small[2] * 1.1, `a notch on a page shown larger: ${small} ${grown}`);
+    // A screen scaled to 150% by the system: a notch stays 120.
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 800, deviceScaleFactor: 1.5, mobile: false }); await rest();
+    const before = await board(); await roll([0, -100, 120]); const scaled = await board(); assert.ok(scaled[2] > before[2] * 1.1, `a notch on a screen scaled by the system: ${before} ${scaled}`);
     // While the wall is held by the middle button, the wheel does not change its size.
     const middle = type => page.send("Input.dispatchMouseEvent", { type, x: 600, y: 400, button: "middle", buttons: type === "mousePressed" ? 4 : 0, clickCount: 1 });
-    await middle("mousePressed"); await roll([0, -3.64, 109]); const held = await board(); await middle("mouseReleased"); assert.ok(Math.abs(held[2] - grown[2]) < 0.5, `held, it keeps its size: ${grown} ${held}`);
+    await middle("mousePressed"); await roll([0, -3.64, 109]); const held = await board(); await middle("mouseReleased"); assert.ok(Math.abs(held[2] - scaled[2]) < 0.5, `held, it keeps its size: ${scaled} ${held}`);
   })),
 ]));
