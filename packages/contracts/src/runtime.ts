@@ -338,6 +338,8 @@ export interface CapabilityTrialTurn {
   /** What the engine's own question is answered with, at once and by the system. Null: a question gets no answer. */
   questionReply: string | null;
   skills: { codexConfig?: Record<string, unknown>; claudePlan?: RuntimeSkillPlan };
+  /** A question and no trial of the engine: the model is told only this, in place of all the engine tells it, and has no right to change anything. */
+  plain?: { instructions: string };
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */
   signal?: AbortSignal;
 }
