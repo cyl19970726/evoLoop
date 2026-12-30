@@ -199,7 +199,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
         className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
         {/* Not red: mostly it only looked for something that is not there. Red is for a Turn that did not get done. */}
-        {failures > 0 && <span className="-ml-1.5 flex-none">，{failures} 步没成</span>}
+        {failures > 0 && <span className="-ml-1.5 flex-none">，<span className="text-destructive">{failures} 步没成</span></span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>

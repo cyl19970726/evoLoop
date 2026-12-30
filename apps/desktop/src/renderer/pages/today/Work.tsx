@@ -31,7 +31,7 @@ const box = "overflow-hidden rounded-lg border border-border bg-card";
 const line = "flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 text-left first:border-t-0 enabled:transition-colors enabled:duration-150 enabled:hover:bg-selected disabled:cursor-default";
 /** A line with two things to press: the Task, anywhere on it, and a name. */
 const opened = "relative flex min-h-[45px] w-full items-center gap-3 border-t border-border px-3.5 transition-colors duration-150 first:border-t-0 hover:bg-selected";
-const bar: Record<TaskStep["state"], string> = { done: "bg-(--role-green)", now: "bg-running", bad: "bg-destructive", ahead: "bg-line-strong" };
+const bar: Record<Exclude<TaskStep["state"], "now">, string> = { done: "bg-(--role-green)", bad: "bg-destructive", ahead: "bg-line-strong" };
 
 /** A Session of one's own at work: what the side says of it, and when it was last spoken to. */
 export interface OwnAtWork { id: string; title: string; word: string; dot: string; stuck: boolean; saidAt: string }
@@ -92,6 +92,8 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
         const whom = waits?.name ? memberNamed(waits.name) : undefined;
         const press = "relative z-10 inline-block truncate align-bottom underline-offset-4 hover:text-foreground hover:underline";
         const dot = waits ? placeDot(standing ? colourOf(standing) : "waiting_other") : status?.dot;
+        // The step it is at has the colour of the row's own dot: grey where somebody else is waited for, or nobody is at it.
+        const at = ["bg-running", "bg-warning", "bg-destructive"].find(fill => dot?.split(" ").includes(fill)) ?? "bg-muted-foreground";
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className={opened}>
             {/* The whole line opens the Task; a name on it opens who goes by it. */}
@@ -109,7 +111,7 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
               </span>}
             </span>
             {as !== "stale" && <span role="img" aria-label={facts ? `走到第 ${reached} 步，共 ${facts.steps.length} 步` : "正在读"} className="flex w-[112px] flex-none gap-1">
-              {facts?.steps.map(step => <span key={step.name} title={step.name} className={`h-[5px] min-w-0 flex-1 rounded-full ${bar[step.state]}`} />)}
+              {facts?.steps.map(step => <span key={step.name} title={step.name} className={`h-[5px] min-w-0 flex-1 rounded-full ${step.state === "now" ? at : bar[step.state]}`} />)}
             </span>}
             <span className="w-[64px] flex-none text-right text-caption text-muted-foreground">{task.at?.since ? since(task.at.since, waitedTo) : ""}</span>
           </li>

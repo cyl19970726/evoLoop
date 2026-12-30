@@ -48,20 +48,21 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
       </div>
       {facts.steps.length > 0 && <div className="min-w-0 border-t border-border p-4 min-[1100px]:border-l min-[1100px]:border-t-0">
         <h4 className="mb-2 font-semibold">进度</h4>
-        <ol className="flex flex-col">{facts.steps.map(step => <StepLine key={step.name} step={step} />)}</ol>
+        <ol className="flex flex-col">{facts.steps.map(step => <StepLine key={step.name} step={step} at={placeDot(facts.status.place)} />)}</ol>
       </div>}
     </section>
   );
 }
 
 const stepWords: Record<TaskStep["state"], string> = { done: "完成", now: "进行中", bad: "没过", ahead: "还没到" };
-function StepLine({ step }: { step: TaskStep }) {
+/** `at`: the dot of where the Task stands, which the step it is at is drawn with. */
+function StepLine({ step, at }: { step: TaskStep; at: string }) {
   const zone = useZone();
   return (
     <li className="flex h-[30px] items-center gap-2.5 text-small">
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
         {step.state === "done" ? <Check size={13} className="text-(--role-green)" /> : step.state === "bad" ? <X size={13} className="text-destructive" />
-          : <span className={`size-[7px] rounded-full ${step.state === "now" ? "bg-running" : "bg-idle"}`} />}
+          : <span className={`size-[7px] rounded-full ${step.state === "now" ? at : "bg-idle"}`} />}
       </span>
       <span className="sr-only">{stepWords[step.state]}：</span>
       <span className={`min-w-0 flex-1 truncate ${step.state === "ahead" ? "text-text-secondary" : ""}`}>{step.name}</span>
