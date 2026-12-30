@@ -1619,6 +1619,9 @@ test("today: one that has a card under 等你 says 等你 in 正在做, in yello
   const [asked, dot] = await said(page, "发货单地址换行");
   assert.match(asked, /开发甲 · 等你/);
   assert.match(dot, /bg-warning/);
+  // The step under way takes the colour of the row's dot, and the card that asks is ringed in it.
+  assert.equal(await rowOf(page, "发货单地址换行").getByRole("img").locator(".bg-warning").count(), 1);
+  assert.equal(await page.getByRole("region", { name: "等你" }).locator(".border-warning").count(), 1);
   assert.match((await said(page, "结算页金额靠右"))[0], /开发甲 · 返工/);
   // Only one of the two lines is being worked on: the heading over both has no number.
   const heading = page.getByRole("region", { name: "正在做" }).getByRole("heading");
@@ -1635,6 +1638,7 @@ test("today: one that has a card under 等你 says 等你 in 正在做, in yello
   assert.match(still, /开发乙 · 停住了/);
   assert.doesNotMatch(still, /等你/);
   assert.match(red, /bg-destructive/);
+  assert.equal(await rowOf(halt.page, "发货单地址换行").getByRole("img").locator(".bg-destructive").count(), 1);
   // So too where it is the goal map that says somebody stands stopped in it.
   const held = await open(t, dist, made([dev], { stopped: "停住了" }));
   await toToday(held.page);
