@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, at, read, step, words, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { enter, options, session } from "./desktop-session-fixtures";
 
 const listed = (states: string[], more: Record<string, unknown> = {}, names = ["看现在的样子", "改结算页", "补测试并跑通"]) => ({ id: "plan:t1", turnId: "t1", nativeItemId: null, nativeKind: "turnPlanUpdated", kind: "plan", label: "Plan",
   body: states.map((state, n) => `${n + 1}. [${state}] ${names[n] ?? `第 ${n + 1} 步`}`).join("\n"), state: "running", occurredAt: null, observedAt: at(1), origin: null, truncated: false, ...more });
@@ -93,7 +94,28 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     const [whole, mine] = [await page.locator("[data-dock]").evaluate((dock: Element) => dock.parentElement!.clientHeight), (await strip.boundingBox())!.height];
     assert.ok(mine <= whole / 2 + 1, `${mine} of ${whole}`);
     assert.ok(await list.evaluate((element: Element) => element.scrollHeight > element.clientHeight), "the rest is scrolled to");
-    await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    // A small window and a long draft: the list gives way, and the box and its button stay on the page.
+    await page.setViewportSize({ width: 800, height: 480 });
+    await box.fill(Array(8).fill("一行").join("\n"));
+    const send = page.getByRole("button", { name: "发送" });
+    await page.waitForFunction(() => document.getAnimations().every(item => !(item instanceof CSSTransition) || item.playState === "finished"));
+    const bottom = (await send.boundingBox())!;
+    assert.ok(bottom.y + bottom.height <= 480, `the button under the box ends at ${bottom.y + bottom.height}`);
+    assert.ok((await strip.locator("[data-doing]").boundingBox())!.y + 56 <= (await box.boundingBox())!.y, "the row stays above the box");
+  });
+
+  await t.test("its Turn is over and helpers go on: no step is under way", async t => {
+    const mine = session(8, "整理花名册", { repliedAt: at(2), helpersAtWork: true }) as any;
+    const { page } = await open(t, dist, { chat: done(listed(["completed", "inProgress", "pending"])), clock: "2026-01-01T09:00:00Z",
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([mine]), [`resource:recovery:${mine.sessionId}`]: read({ gate: null, hold: null, halted: false }) } });
+    await enter(page, "整理花名册");
+    const { strip, status, squares, list } = parts(page);
+    await status.filter({ hasText: "帮手还在干" }).waitFor({ timeout: 5_000 });
+    assert.equal((await status.innerText()).trim(), "帮手还在干");
+    assert.deepEqual((await squares()).slice(1), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
+    await strip.getByRole("button", { name: "展开计划" }).click();
+    assert.match(await list.getByRole("listitem").nth(1).innerText(), /没做完/);
   });
 
   await t.test("an older list unfolds where it stands", async t => {

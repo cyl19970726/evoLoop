@@ -314,8 +314,8 @@ const recordNames: Record<string, string> = { "Context compacted": "它整理了
  * A list of steps, among the words: one line, with what was written beside the steps under it. The list of the Turn the strip on the box shows is
  * unfolded there; an older one unfolds here. Words with no steps among them stay as they were.
  */
-function Plan({ id, body }: { id: string; body: string }) {
-  const { steps, rest } = planOf(body), { barPlan, showPlan } = useChatActions(), [open, setOpen] = useState(false);
+function Plan({ id, body, open }: { id: string; body: string; open: boolean }) {
+  const { steps, rest } = planOf(body), { barPlan, showPlan, toggle } = useChatActions();
   const onBar = id === barPlan, Chevron = open && !onBar ? ChevronDown : ChevronRight;
   if (!steps.length) return (
     <section aria-label="计划" className="my-2.5 rounded-lg border border-border px-4 py-3">
@@ -325,7 +325,7 @@ function Plan({ id, body }: { id: string; body: string }) {
   );
   return (
     <section aria-label="计划" className="py-1">
-      <button type="button" aria-expanded={onBar ? undefined : open} onClick={() => onBar ? showPlan() : setOpen(!open)} className="flex h-8 items-center gap-1.5 rounded-md text-label text-text-secondary hover:text-foreground">
+      <button type="button" aria-expanded={onBar ? undefined : open} onClick={() => onBar ? showPlan() : toggle(id)} className="flex h-8 items-center gap-1.5 rounded-md text-label text-text-secondary hover:text-foreground">
         列了计划，{steps.length} 步<Chevron size={16} aria-hidden="true" />
       </button>
       {rest && <div className="text-small leading-6"><Markdown source={rest} /></div>}
@@ -342,9 +342,9 @@ function Plan({ id, body }: { id: string; body: string }) {
   );
 }
 
-function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { kind: "record" }> }) {
+function RecordRow({ row: { sessionKey, entry, turn, open } }: { row: Extract<Row, { kind: "record" }> }) {
   const zone = useZone(), { offline } = useChatActions();
-  if (entry.kind === "plan") return <Plan id={entry.id} body={entry.body} />;
+  if (entry.kind === "plan") return <Plan id={entry.id} body={entry.body} open={!!open} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-6"><Markdown source={entry.body} />{media}</div>

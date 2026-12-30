@@ -234,7 +234,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const turnAt = running ?? last?.turns.find(turn => turn.id === last.entries.at(-1)?.turnId) ?? null;
   const plan = atWork && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
   const steps = plan ? planOf(plan.body).steps : null;
-  if (running && !plan) memo.bare.add(running.id);
+  // Seen under way with nothing listed yet: the first list of it was then seen being written. Offline nothing is seen.
+  if (running && !offline && !last?.entries.some(item => item.kind === "plan" && item.turnId === running.id)) memo.bare.add(running.id);
   if (plan && steps) memo.times.set(plan.id, timeSteps(memo.times.get(plan.id) ?? (memo.bare.has(plan.turnId!) ? { words: [], state: [], from: [], ms: [] } : undefined), steps, Date.parse(plan.observedAt)));
   const barPlan = plan?.id ?? null;
   const actions = useMemo<ChatActions>(() => ({
@@ -341,7 +342,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Offline is told at the head. */}
       {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       {atWork && <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""}
-        began={running?.startedAt ?? null} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
+        began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
       {footer ?? (maySpeak
         // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
         // covered the card is not seen though its head still reads as in sight.

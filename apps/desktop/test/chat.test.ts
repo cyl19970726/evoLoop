@@ -62,6 +62,15 @@ test("a finished answer that comes back shorter does not shrink, and a finished 
   assert.equal((log.native[0] as { state: string }).state, "unknown", "a step of a Turn that was cut off is not running");
 });
 
+test("a list of steps is written whole each time: it may run again with a step more, or lose one", () => {
+  const plan = (second: number, body: string, state: string) => ({ ...step("p", "t"), kind: "plan", body, state, observedAt: minute(second) }) as unknown as WorkspaceEntry;
+  const done = plan(1, "1. [completed] 读", "completed"), more = plan(2, "1. [completed] 读\n2. [inProgress] 改", "running"), fewer = plan(3, "1. [completed] 读", "completed");
+  assert.equal((newer(done, more) as { body: string }).body, (more as { body: string }).body);
+  assert.equal((newer(more, fewer) as { body: string }).body, (fewer as { body: string }).body);
+  // An earlier writing read after a later one changes nothing.
+  assert.equal(newer(more, done), more);
+});
+
 test("opened again: the conversation is there before any answer, also without a network", async t => {
   const { dir, from, app, spaceId, chat } = await open(t, 30);
   app.stop(); chat.leave();

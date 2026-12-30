@@ -18,7 +18,7 @@ export interface Listed { steps: PlanStep[]; times: StepTimes }
 const mostSquares = 8;
 
 /** `asked`: what waits for the person, in its words. `began`: when the Turn under way began. */
-export function PlanBar({ at, plan, asked, began, open, toggle }: { at: AtWork; plan: Listed | null; asked: string; began: string | null; open: boolean; toggle: () => void }) {
+export function PlanBar({ at, plan, asked, began, over, open, toggle }: { at: AtWork; plan: Listed | null; asked: string; began: string | null; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void }) {
   const steps = plan?.steps ?? [], count = steps.length;
   const all = count > 0 && steps.every(step => step.state === "completed"), finished = steps.filter(step => step.state === "completed").length;
   const under = steps.findIndex(step => step.state === "inProgress");
@@ -26,22 +26,23 @@ export function PlanBar({ at, plan, asked, began, open, toggle }: { at: AtWork; 
   const on = under >= 0 ? under : steps.findIndex(step => step.state !== "completed");
   const waiting = at.state === "waiting", done = at.state === "done", unfolded = open && count > 0;
   const activity = at.target ? `${at.doing} ${at.target}` : at.doing;
-  const step = done || on < 0 ? undefined : steps[on];
+  const step = done || over || on < 0 ? undefined : steps[on];
   const first = done ? all ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
   const second = done ? "" : waiting ? asked ? `等你答：${asked}` : step ? at.doing : "" : step ? activity : "";
   // Unfolded, the step is in the list: the row says the rest alone.
   const [title, below] = unfolded && second ? [second, ""] : [first, second];
   const ran = useElapsed(at.since), sinceBegan = useElapsed(!count && (at.state === "thinking" || at.state === "writing") ? began : null);
-  const from = unfolded && under >= 0 ? plan!.times.from[under] ?? null : null;
+  const from = unfolded && !over && under >= 0 ? plan!.times.from[under] ?? null : null;
   const spent = useElapsed(from === null ? null : new Date(from).toISOString());
   // Done while this was looked at: 环环 settles down. Done before: it is found at rest.
   const worked = useRef(false);
   if (!done) worked.current = true;
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green)"
-    : !done && index === on && waiting ? "bg-warning" : !done && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
+    : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const Chevron = unfolded ? ChevronDown : ChevronUp;
+  // Unfolded it gives way in a small window, down to its row: the box and its buttons stay on the page.
   return (
-    <div data-dock="" className="mx-auto flex max-h-[50%] min-h-0 w-full max-w-[1192px] flex-none flex-col px-7 pb-1">
+    <div data-dock="" className={`mx-auto flex max-h-[50%] w-full max-w-[1192px] flex-col px-7 pb-1 ${unfolded ? "min-h-14" : "flex-none"}`}>
       <div className="flex min-h-0 flex-col rounded-lg border border-border bg-raised">
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
           <ol aria-label="计划的步子" tabIndex={0} className="min-h-0 overflow-y-auto py-2">
@@ -50,9 +51,9 @@ export function PlanBar({ at, plan, asked, began, open, toggle }: { at: AtWork; 
               return (
                 <li key={index} className="flex min-h-8 items-center gap-3 px-4 text-label">
                   <i aria-hidden="true" className={`size-3 flex-none rounded-[2px] ${square(each, index)}`} />
-                  <span className="sr-only">{each.state === "completed" ? "完成" : each.state === "inProgress" ? "进行中" : "未开始"}：</span>
+                  <span className="sr-only">{each.state === "completed" ? "完成" : each.state === "inProgress" ? done || over ? "没做完" : "进行中" : "未开始"}：</span>
                   <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${index === on && !done ? "font-semibold text-foreground" : "text-text-secondary"}`}>{each.words}</span>
-                  <span className="flex-none text-caption tabular-nums text-muted-foreground">{took !== null ? duration(took) : index === under && !done ? spent : ""}</span>
+                  <span className="flex-none text-caption tabular-nums text-muted-foreground">{took !== null ? duration(took) : index === under && !done && !over ? spent : ""}</span>
                 </li>
               );
             })}
