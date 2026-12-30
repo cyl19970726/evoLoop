@@ -430,11 +430,12 @@ async function stored(own: string): Promise<Inner> {
  * that is a further worktree of a submodule here has its history in that one, and its files are packed with its directory.
  */
 async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<Inner> {
-  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"])), kept = await stored(own), modules = await submodules(cwd);
+  const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"])), kept = await stored(own), modules = await submodules(cwd), tree = await realpath(cwd);
   const found = new Map<string, InnerGit>(), beyond = new Set(kept.beyond);
   const add = async (name: string, checkout: string) => {
     const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"]));
-    const goes = directory.startsWith(`${own}${sep}`) || directory === join(await realpath(checkout), ".git");
+    // In the worktree itself: a `.git` that is a directory, and in it those of the submodules of that one.
+    const goes = [own, tree].some(at => directory.startsWith(`${at}${sep}`));
     if (!goes || found.has(directory)) return;
     if (!await leadsAway(directory)) found.set(directory, { name, directory, checkout }); else if (modules.includes(name)) beyond.add(name);
   };
