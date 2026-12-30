@@ -149,8 +149,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-7 py-4">
               {here ? <>
                 <Squad key={here.name} squad={here} file={file} members={members} lead={lead} said={spoke} asked={!!decisions} faceOf={name => faceOf(name)} leadFace={lead && faceOf(lead.name, lead)} seatOf={name => seats.get(name)} onBack={() => onSquad(null)} />
-                {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
-                {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+                {unheard && <p role="status" className="text-text-secondary">今天谁跟谁说过话没读到</p>}
+                {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status" className="text-text-secondary">到你的有哪些没读到</p>}
                 {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </> : <>
               <div className="flex"><Parts at="squads" onGo={onPart} /></div>
@@ -186,8 +186,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
                 <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={14} aria-hidden="true" /></button>
               </section>}
               {squads.length > 0 && <>
-                {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
-                {(missing || !work && workOld) && <p role="status">哪个组手上有几件没读全</p>}
+                {unheard && <p role="status" className="text-text-secondary">今天谁跟谁说过话没读到</p>}
+                {(missing || !work && workOld) && <p role="status" className="text-text-secondary">哪个组手上有几件没读全</p>}
                 {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </>}
               </>}

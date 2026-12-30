@@ -52,8 +52,8 @@ export function RunsOn({ now, zone, members, used }: { now: number; zone: string
         {asOf && <AsOf words={zone ? `截至 ${readTime(asOf, zone)}` : "没读到最新的"} />}
       </div>
       <div className="flex flex-col gap-2.5">
-        {plans ? <Plans plans={plans} members={members} zone={zone} now={now} /> : missed && <p role="status">几家用了多少没读到</p>}
-        {lost && <p role="status">磁盘和备份没读到</p>}
+        {plans ? <Plans plans={plans} members={members} zone={zone} now={now} /> : missed && <p role="status" className="text-text-secondary">几家用了多少没读到</p>}
+        {lost && <p role="status" className="text-text-secondary">磁盘和备份没读到</p>}
         {cards && (
           <ul className="flex flex-wrap gap-3">
             {data.disk && <Card icon={Server} {...diskCard(data.disk)} />}

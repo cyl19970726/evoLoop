@@ -146,7 +146,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await goesOn.waitFor({ state: "detached", timeout: 3_000 });
     // Not read at all: the lines stay, and it is said that the day is missing.
     await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
-    await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(page.getByText("今天各段没读到")), await token(page, "--text"));
+    await page.getByText("今天各段没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(page.getByText("今天各段没读到")), await token(page, "--text-secondary"));
     assert.equal(await page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem").count(), 20);
     // Tried again: still not here. Then it is.
     await push(page, "resource:teamDay", { data: null, readAt: null, freshness: "checking", error: null });
@@ -232,7 +232,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await tell(null, { state: "ok", lastGoodAt: at("5:30") }); await part.getByText("磁盘").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await part.getByRole("listitem").count(), 1);
     await tell(null, null); await part.waitFor({ state: "detached", timeout: 3_000 });
     await push(page, "resource:health", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
-    await part.getByText("磁盘和备份没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(part.getByText("磁盘和备份没读到")), await token(page, "--text"));
+    await part.getByText("磁盘和备份没读到").waitFor({ timeout: 3_000 }); assert.equal(await ink(part.getByText("磁盘和备份没读到")), await token(page, "--text-secondary"));
     await tell({ freeBytes: 9 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -20) });
     await part.getByText("21 天没有好的备份了").waitFor({ timeout: 3_000 });
     for (const width of [760, 800, 900, 960, 1100]) {
