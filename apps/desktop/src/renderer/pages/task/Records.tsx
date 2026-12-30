@@ -57,7 +57,7 @@ export function Records({ detail, revisions, unread, name, day }: { detail: Fact
         <li key={line.id} className="flex flex-col gap-1 border-t border-border py-3 first:border-t-0">
           <span className="flex items-baseline gap-2"><b className="font-semibold">{line.who}</b><span>{line.what}</span><span className="ml-auto flex-none text-label text-muted-foreground">{day(line.at)}</span></span>
           {line.why && <p className="select-text whitespace-pre-wrap text-text-secondary">{line.why}</p>}
-          {!!line.failed?.length && <p className="flex items-start gap-1.5"><X size={14} role="img" aria-label="没过" className="mt-[3px] flex-none text-destructive" />
+          {!!line.failed?.length && <p className="flex items-start gap-1.5"><X size={16} role="img" aria-label="没过" className="mt-[3px] flex-none text-destructive" />
             <span className="min-w-0 select-text break-words">{line.failed.slice(0, 3).join("、")}{line.failed.length > 3 && ` 等 ${line.failed.length} 条`}</span></p>}
         </li>
       ))}

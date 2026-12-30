@@ -108,8 +108,8 @@ function Page({ first, onOpenTask, onOpenAgent }: { first: Where } & Ways) {
   const openHere = useCallback((task: GoalMapTask) => { byKeys.current = keyed(); change({ view: "canvas", goal: goalOf(map, task), task: task.id, one: null, station: null }); }, [map, change]);
   const toStation = useCallback((goalId: string, station: string | null) => { arriving.current = keyed(); change({ view: "canvas", goal: goalId, task: null, one: null, station }); }, [change]);
   const toGoal = useCallback((goalId: string) => toStation(goalId, null), [toStation]);
-  const toggle = "selected-mark flex h-7 items-center rounded-[5px] px-2 min-[1100px]:px-3 text-label text-text-secondary transition-colors duration-150 hover:text-foreground";
-  const chip = "selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label transition-colors duration-150 hover:bg-selected";
+  const toggle = "selected-mark flex items-center rounded-sm px-2 min-[1100px]:px-3 text-label text-text-secondary transition-colors duration-150 hover:text-foreground";
+  const chip = "selected-mark flex h-8 items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label transition-colors duration-150 hover:bg-selected";
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="目标与任务" wraps actions={map && <>
@@ -121,7 +121,7 @@ function Page({ first, onOpenTask, onOpenAgent }: { first: Where } & Ways) {
         </>}
         <span className="ml-1.5"><Search value={find} onValue={setFind} found={view === "list" ? null : found ?? []} onTask={task => { setFind(null); openHere(task); }} /></span>
       </>}>
-        {map && <div role="group" aria-label="看法" className="window-still flex flex-none items-center rounded-[7px] border border-line-strong p-[3px]">
+        {map && <div role="group" aria-label="看法" className="window-still flex h-8 flex-none items-stretch rounded-md border border-line-strong p-0.5">
           <button type="button" aria-pressed={view === "road"} onClick={() => change({ view: "road" })} className={toggle}>走到哪</button>
           <button type="button" aria-pressed={view === "canvas"} onClick={() => change({ view: "canvas" })} className={toggle}>画布</button>
           <button type="button" aria-pressed={view === "list"} onClick={() => change({ view: "list", only: null })} className={toggle}>列表</button>
@@ -273,7 +273,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
       {hover && <span className="pointer-events-none absolute z-10 max-w-[300px] -translate-x-1/2 -translate-y-full truncate rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-label shadow-md" style={{ left: hover.x, top: hover.y - 6 }}>{hover.task.title}</span>}
       {task && <Pop key={task.id} focus={byKeys.current} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
       {goal === undefined && all && (wide || open) && <StuckList items={items} lit={lit} onLight={light} onTask={id => { const found = map.tasks.find(item => item.id === id); if (found) onTask(found); }} onGoal={toGoal} />}
-      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${items.some(item => item.place === "waiting_you") || map.tasks.some(task => task.place === "handed_over" && task.forYou) ? "bg-warning" : "bg-muted-foreground"}`} /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
+      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-8 items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${items.some(item => item.place === "waiting_you") || map.tasks.some(task => task.place === "handed_over" && task.forYou) ? "bg-warning" : "bg-muted-foreground"}`} /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
     </div>
   );
 }

@@ -320,7 +320,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
-          <ArrowDown size={13} aria-hidden="true" />回到最新
+          <ArrowDown size={16} aria-hidden="true" />回到最新
         </button>}
         <Picked />
       </div>
@@ -356,7 +356,7 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
   if (chat.freshness === "failed") return <Empty words="这段对话读不到" />;
   return (
     <div role="status" aria-label="正在读对话" className={`${column} flex flex-1 flex-col justify-end gap-4 pb-5`}>
-      {[["ml-auto w-[320px]", "h-10"], ["w-3/4", "h-4"], ["w-2/3", "h-4"], ["ml-auto w-[240px]", "h-10"], ["w-4/5", "h-4"]].map(([width, height], index) =>
+      {[["ml-auto w-[320px]", "h-12"], ["w-3/4", "h-4"], ["w-2/3", "h-4"], ["ml-auto w-[240px]", "h-12"], ["w-4/5", "h-4"]].map(([width, height], index) =>
         <div key={index} className={`${width} ${height} rounded-md bg-selected`} />)}
     </div>
   );
@@ -397,8 +397,8 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
-      <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
-      <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
+      <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={16} aria-hidden="true" />别人发来</header>
+      <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-6">{message.content}</p>
       {carriedBy(message)}
       <p role="status" title={hover} className={`px-3 pb-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>{status}{hover && <span className="sr-only">：{hover}</span>}</p>
     </section>
@@ -407,7 +407,7 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
       below={<>{carriedBy(message, "end")}
       {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>
-        {inQueue && <WayIcon way="queue" size={14} className="text-text-secondary" />}
+        {inQueue && <WayIcon way="queue" size={16} className="text-text-secondary" />}
         <span title={hover}>{status}{hover && <span className="sr-only">：{hover}</span>}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
           const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;

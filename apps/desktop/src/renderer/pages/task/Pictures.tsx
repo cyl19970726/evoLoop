@@ -22,7 +22,7 @@ const frame = "block h-60 w-full max-w-full overflow-hidden rounded-lg border bo
 const note = "flex size-full items-center justify-center gap-2 px-3 text-center text-label text-muted-foreground";
 
 function Waiting({ children, lost = false }: { children: ReactNode; lost?: boolean }) {
-  return <span role="status" className={note}>{lost && <ImageOff size={14} aria-hidden="true" className="shrink-0" />}{children}</span>;
+  return <span role="status" className={note}>{lost && <ImageOff size={16} aria-hidden="true" className="shrink-0" />}{children}</span>;
 }
 
 /** One picture's place, with what it is called under it. */
@@ -43,7 +43,7 @@ function Frame({ picture, alt, label, missing }: { picture: Shown | null | undef
 function Placed({ src, alt }: { src: string; alt: string }) {
   const { read, fixed } = useContext(Pictures), local = !external(src);
   const found = local && read ? pictureFor(src, read.pictures) : null;
-  if (!local) return <Link href={src}><span className="inline-flex items-center gap-1">图：{alt || "图片"}<ExternalLink size={12} aria-label="网址" /></span></Link>;
+  if (!local) return <Link href={src}><span className="inline-flex items-center gap-1">图：{alt || "图片"}<ExternalLink size={16} aria-label="网址" /></span></Link>;
   // Known before anything is read: there is nothing this could be.
   if (!fixed) return <span>图：{alt || "图片"}（没有附上）</span>;
   return <Frame label="" alt={alt} picture={!read ? undefined : found} missing={read?.unlisted ? "图还没读过" : "附件里没有这张图"} />;
@@ -96,14 +96,14 @@ function Viewer({ picture, called, onClose }: { picture: Shown; called: string; 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
-  const round = "flex size-9 items-center justify-center rounded-full bg-raised hover:bg-selected", turn = () => setWhole(value => !value);
+  const round = "flex size-8 items-center justify-center rounded-full bg-raised hover:bg-selected", turn = () => setWhole(value => !value);
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={called || "图片"} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
       <div ref={head} className="flex items-center gap-3 px-5 py-3">
         <p className="min-w-0 flex-1 truncate text-label text-text-secondary">{called}</p>
         <button type="button" aria-label={whole ? "缩回适应窗口" : "看原大"} onClick={turn} className={round}>
-          {whole ? <ZoomOut size={18} aria-hidden="true" /> : <ZoomIn size={18} aria-hidden="true" />}</button>
-        <button ref={close} type="button" aria-label="关闭" onClick={onClose} className={round}><X size={18} aria-hidden="true" /></button>
+          {whole ? <ZoomOut size={16} aria-hidden="true" /> : <ZoomIn size={16} aria-hidden="true" />}</button>
+        <button ref={close} type="button" aria-label="关闭" onClick={onClose} className={round}><X size={16} aria-hidden="true" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-5 pb-5">
         {/* The picture takes a click too; from the keyboard it is the button above. */}

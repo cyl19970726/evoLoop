@@ -86,7 +86,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
   };
   const one = boxed ? list.data?.find(item => item.id === asked) : undefined;
   return (
-    <section aria-label="开满了" className="rounded-[10px] border border-border">
+    <section aria-label="开满了" className="rounded-lg border border-border">
       <p role="alert" className={`px-3.5 py-3 text-label ${items.length ? "border-b border-border" : ""}`}>{said}</p>
       {trouble && <NotDone unknown={trouble === noAnswer} className="border-b border-border px-3.5 py-2 text-label">{trouble}</NotDone>}
       {/* Five and a half of them are seen at once: that there are more shows. */}
@@ -95,7 +95,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
           const state = ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
           const going = item.state === "ending" || leaving.has(item.id);
           return (
-            <li key={item.id} className="flex h-[52px] items-center gap-3 border-b border-border pr-3.5 last:border-b-0">
+            <li key={item.id} className="flex h-12 items-center gap-3 border-b border-border pr-3.5 last:border-b-0">
               <button type="button" onClick={() => onOpen(item.id)} className="flex h-full min-w-0 flex-1 items-center gap-3 pl-3.5 text-left hover:bg-selected">
                 <span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${state.dot}`} />
                 <span className="min-w-[6em] flex-1 truncate">{item.title}</span>

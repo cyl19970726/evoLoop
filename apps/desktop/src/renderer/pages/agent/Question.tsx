@@ -190,7 +190,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
       {pending.kind === "decision" && pending.item.options.length > 0 && pending.item.sessionId &&
         <Instead ask={pendingId(pending)} title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
       {/* Beside the button and no higher than its row: what is said of a press makes the card no taller. */}
-      {foot && <div className="flex min-h-[47px] items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
+      {foot && <div className="flex min-h-12 items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
     </section>
   );
 }
@@ -234,14 +234,14 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
   };
   return (
     <div className="border-t border-border px-3 py-[3px]">
-      {kept ? <p role="status" className="flex min-h-[28px] min-w-0 items-center gap-1 text-label text-text-secondary">
+      {kept ? <p role="status" className="flex min-h-8 min-w-0 items-center gap-1 text-label text-text-secondary">
         <span className="flex-none">{online && !doubt ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground">{kept.said[0]}</span>
       </p> : open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
         <input autoFocus={open === true} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
-          className="h-[28px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
+          className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
-      </form> : <div className="flex min-h-[28px] items-center gap-3">
+      </form> : <div className="flex min-h-8 items-center gap-3">
         <button type="button" onClick={() => { setOpen(true); setOutcome(null); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
         {outcome && <p role="status" className="text-label text-text-secondary">{outcome}</p>}
       </div>}
@@ -262,7 +262,7 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
       </h3>
       {part.facts?.length ? <ul className="list-disc select-text px-3 pb-2.5 pl-[45px] text-text-secondary">{part.facts.map(fact => <li key={fact}>{fact}</li>)}</ul> : null}
       {part.detail && (part.facts ? <details className="group/full px-3 pb-2.5 pl-[29px]">
-        <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">看详情<ChevronRight size={12} aria-hidden="true" className="transition-transform duration-150 group-open/full:rotate-90" /></summary>
+        <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">看详情<ChevronRight size={16} aria-hidden="true" className="transition-transform duration-150 group-open/full:rotate-90" /></summary>
         <p className="mt-1.5 select-text whitespace-pre-wrap text-text-secondary">{part.detail}</p>
       </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>)}
       <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
@@ -270,7 +270,7 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
           const picked = chosen === option.label, chosenByKey = marked === option.label;
           return (
             <button key={option.label} type="button" disabled={disabled} aria-pressed={picked || chosenByKey} onClick={() => onChoose(option.label)}
-              className={`flex min-h-[38px] items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:aria-[pressed=false]:opacity-50 ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
+              className={`flex min-h-8 items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:aria-[pressed=false]:opacity-50 ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
               <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
               <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
               {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}
@@ -283,7 +283,7 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
         <form onSubmit={send} className="flex items-center gap-3 border-t border-border px-3 py-1">
           <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{part.options.length ? "✎" : ""}</span>
           <input aria-label={`${part.title}：自己写回答`} value={own} onChange={event => setOwn(event.target.value)} placeholder="自己写" disabled={disabled}
-            className="h-[30px] min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
+            className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
           {own.trim() && <button type="submit" disabled={disabled} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">回答</button>}
         </form>
       )}

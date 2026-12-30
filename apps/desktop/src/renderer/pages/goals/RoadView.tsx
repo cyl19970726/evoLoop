@@ -41,9 +41,9 @@ export function RoadView(props: Props) {
 function NoGoal({ lead, onOpenAgent }: { lead: TeamMember | undefined; onOpenAgent: (memberId: string) => void }) {
   return (
     <div className="goal-ground flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 overflow-y-auto px-7">
-      <b className="text-[18px] font-semibold">还没有目标</b>
+      <b className="text-heading font-semibold">还没有目标</b>
       {lead && <>
-        <p className="text-[14.5px] text-text-secondary">跟{lead.name}说你想要什么结果</p>
+        <p className="text-label text-text-secondary">跟{lead.name}说你想要什么结果</p>
         <div className="w-full max-w-[440px]">
           <Tell about={{ key: "goal:new", name: "目标", label: "想要什么结果", asks: "比如：客人问一句，10 分钟内有人回" }} lead={lead} onOpenAgent={onOpenAgent}
             compose={words => words} onSent={() => onOpenAgent(lead.id)} />
@@ -115,7 +115,7 @@ function Side({ label, title, onClose, children }: { label: string; title: strin
   return (
     <section data-pop="" aria-label={label} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3 overflow-y-auto rounded-lg border border-line-strong bg-card py-4 shadow-lg">
       <div className="flex items-start gap-2 px-4">
-        <h2 className="min-w-0 flex-1 select-text text-[16px] font-semibold leading-[1.45]">{title}</h2>
+        <h2 className="min-w-0 flex-1 select-text text-body font-semibold">{title}</h2>
         <button type="button" autoFocus aria-label="关闭" onClick={onClose} className="-mr-1.5 -mt-1 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>
       </div>
       {children}

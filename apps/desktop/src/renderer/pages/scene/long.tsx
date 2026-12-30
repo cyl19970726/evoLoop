@@ -11,7 +11,7 @@ export function useWhole<K>() {
 /** Stays at the right edge of what is in sight, not at the far end of the line. */
 export function Rest({ length, show }: { length: number; show(): void }) {
   return (
-    <button type="button" onClick={show} className="sticky right-2 ml-2 flex-none select-none rounded border border-border bg-raised px-2 font-sans text-label leading-5">
+    <button type="button" onClick={show} className="sticky right-2 ml-2 flex-none select-none rounded-md border border-border bg-raised px-2 font-sans text-label leading-5">
       …看全行（{length.toLocaleString("zh-CN")} 字）
     </button>
   );

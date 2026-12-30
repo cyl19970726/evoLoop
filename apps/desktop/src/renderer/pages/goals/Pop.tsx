@@ -26,19 +26,19 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
   return (
     <section ref={settles} data-pop="" aria-label={`任务：${task.title}`} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3.5 overflow-y-auto rounded-lg border border-line-strong bg-card p-4 shadow-lg">
       <div className="flex items-start gap-2">
-        <h2 ref={top} tabIndex={-1} className="outline-none min-w-0 flex-1 select-text text-[16px] font-semibold leading-[1.45]">{task.title}</h2>
+        <h2 ref={top} tabIndex={-1} className="outline-none min-w-0 flex-1 select-text text-body font-semibold">{task.title}</h2>
         <button type="button" aria-label="关闭" onClick={onClose} className="-mr-1.5 -mt-1 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>
       </div>
-      <dl className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-2 text-[13.5px] leading-[1.5]">
+      <dl className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-2 text-label">
         <Fact name="属于">{goal ? goalTitle(goal) : noGoal}{stage && <span className="block text-text-secondary">{stage.name}</span>}</Fact>
         <Fact name="现在"><span className={ink[pileColourOf(task)]}>{placeOf(task)}{task.since && `，${waited(task, since(task.since, now))}`}</span></Fact>
-        {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="flex items-center gap-1 text-left hover:underline">{before.title}<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>}</Fact>}
+        {task.place === "waiting_other" && (task.waitingOn || before) && <Fact name="等谁">{task.waitingOn}{before && <button type="button" onClick={() => onTask(before)} className="flex items-center gap-1 text-left hover:underline">{before.title}<ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>}</Fact>}
         {task.place === "handed_over" && !task.closed && task.waitingOn && <Fact name="谁来用">{task.waitingOn}{task.useDueAt && zone && `，${readTime(task.useDueAt, zone)}前`}</Fact>}
         {doer && <Fact name="谁做的">{doer}</Fact>}
       </dl>
       <div className="flex flex-none flex-wrap gap-2">
-        <button type="button" data-open="" onClick={onOpen} className="flex h-[30px] items-center rounded-md bg-ink px-3 text-label font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">打开任务</button>
-        {task.pullRequest && <button type="button" onClick={() => void ask("external.open", { url: task.pullRequest! })} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">看改动{change && ` #${change}`}</button>}
+        <button type="button" data-open="" onClick={onOpen} className="flex h-8 items-center rounded-md bg-ink px-3 text-label font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">打开任务</button>
+        {task.pullRequest && <button type="button" onClick={() => void ask("external.open", { url: task.pullRequest! })} className="flex h-8 items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">看改动{change && ` #${change}`}</button>}
       </div>
     </section>
   );

@@ -28,7 +28,7 @@ function Bar({ row, of, rows }: { row: HeardRow; of: Count; rows: readonly Heard
   const count = row[of], ink = of === "you" && !row.waits ? "bg-muted-foreground/60" : inks[of], most = Math.max(...rows.flatMap(each => of === "lead" ? [each.lead] : [each.own, each.others]));
   return (
     <span className="flex items-center gap-2.5 tabular-nums">
-      {count > 0 && <span aria-hidden="true" style={of === "you" ? undefined : { width: `calc((100% - 52px) * ${count / most})` }} className={`hidden h-3.5 min-w-1 flex-none rounded-[3px] @[560px]:block ${of === "you" ? "w-3.5" : ""} ${ink}`} />}
+      {count > 0 && <span aria-hidden="true" style={of === "you" ? undefined : { width: `calc((100% - 52px) * ${count / most})` }} className={`hidden h-3.5 min-w-1 flex-none rounded-[2px] @[560px]:block ${of === "you" ? "w-3.5" : ""} ${ink}`} />}
       <span className={!count ? "text-muted-foreground" : of === "you" && row.waits ? "text-warning @[560px]:text-foreground" : ""}>{count}</span>
     </span>
   );
@@ -40,15 +40,15 @@ function Levels({ rows, squads, leftOut, asked, nameOf }: { rows: HeardRow[]; sq
   return (
     <section aria-label="今天的消息停在哪一层" className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
       <table className="w-full table-fixed border-collapse">
-        <thead><tr className="h-9 text-label text-text-secondary"><td className="w-[92px] @[560px]:w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-1.5 text-left font-normal leading-[1.3] @[560px]:px-3 ${of === "you" ? "@[560px]:w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
+        <thead><tr className="h-8 text-label text-text-secondary"><td className="w-[92px] @[560px]:w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-1.5 text-left font-normal @[560px]:px-3 ${of === "you" ? "@[560px]:w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
         <tbody>
           {rows.map(row => (
-            <tr key={row.id} className="h-[43px] border-t border-border">
+            <tr key={row.id} className="h-12 border-t border-border">
               <th scope="row" className="truncate pl-4 pr-2 text-left font-semibold">{nameOf(row)}</th>
               {columns.map(([of]) => <td key={of} className="px-1.5 @[560px]:px-3">{of === "own" && row.squad === null ? null : <Bar row={row} of={of} rows={rows} />}</td>)}
             </tr>
           ))}
-          {leftOut && <tr className="h-[43px] border-t border-line-strong bg-background text-text-secondary"><th scope="row" className="py-1.5 pl-4 pr-2 text-left font-normal">没算进来的</th><td colSpan={columns.length} className="px-1.5 py-1.5 tabular-nums @[560px]:px-3">{leftOut}</td></tr>}
+          {leftOut && <tr className="h-12 border-t border-line-strong bg-background text-text-secondary"><th scope="row" className="py-1.5 pl-4 pr-2 text-left font-normal">没算进来的</th><td colSpan={columns.length} className="px-1.5 py-1.5 tabular-nums @[560px]:px-3">{leftOut}</td></tr>}
         </tbody>
       </table>
     </section>
@@ -62,24 +62,24 @@ function Recent({ all, members, titleOf, onPerson, onOpenAgent, onToday }: { all
     return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face name={member.name} size="small" />}<span className="truncate">{member.name}</span></button>;
   };
   // Nobody's face: it is no one of them that can be opened. A long name goes on in a second line, for cut short it would read as the squad itself.
-  const oneOf = (squad: string) => <span title="这几个人签同一个身份，分不出是哪一个" className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className="flex size-[22px] flex-none items-center justify-center rounded-md border border-line-strong bg-selected text-text-secondary"><Users size={13} /></span><span className="min-w-0 break-words leading-[1.35]">{titleOf(squad)}里的一个</span></span>;
+  const oneOf = (squad: string) => <span title="这几个人签同一个身份，分不出是哪一个" className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className="flex size-6 flex-none items-center justify-center rounded-md border border-line-strong bg-selected text-text-secondary"><Users size={16} /></span><span className="min-w-0 break-words">{titleOf(squad)}里的一个</span></span>;
   return (
     <section aria-labelledby="heard-latest" className="flex flex-col">
-      <h2 id="heard-latest" className="flex h-8 items-center text-[15px] font-semibold">最近的</h2>
+      <h2 id="heard-latest" className="flex h-8 items-center text-label font-semibold">最近的</h2>
       <ul className="@container rounded-lg border border-line-strong bg-card px-4">
         {all.map(({ id, at, from, squad, to, asked, inserted }) => {
           const read = words.get(id), said = asked?.words ?? read?.data?.words;
           return (
-            <li key={id} className="grid min-h-[46px] grid-cols-[44px_minmax(0,1fr)_14px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 border-t border-border py-2 first:border-t-0 @[640px]:grid-cols-[44px_132px_14px_104px_minmax(0,1fr)_auto]">
+            <li key={id} className="grid min-h-12 grid-cols-[44px_minmax(0,1fr)_14px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 border-t border-border py-2 first:border-t-0 @[640px]:grid-cols-[44px_132px_14px_104px_minmax(0,1fr)_auto]">
               <time dateTime={at} className="text-label tabular-nums text-text-secondary">{clockTime(at, zone)}</time>
               {from === null ? oneOf(squad) : who(from, true)}
-              <ChevronRight size={14} role="img" aria-label="发给" className="text-muted-foreground" />
+              <ChevronRight size={16} role="img" aria-label="发给" className="text-muted-foreground" />
               {to === null ? <span className={asked?.state === "open" ? "text-warning" : ""}>你</span> : who(to, false)}
               {inserted && to !== null
-                ? <button type="button" onClick={() => onOpenAgent(to)} className="col-span-full flex w-fit min-w-0 items-center gap-1 rounded-sm text-text-secondary hover:underline @[640px]:col-span-1"><span className="truncate">插进它正在做的，原话在对话里</span><ChevronRight size={13} aria-hidden="true" className="flex-none" /></button>
+                ? <button type="button" onClick={() => onOpenAgent(to)} className="col-span-full flex w-fit min-w-0 items-center gap-1 rounded-sm text-text-secondary hover:underline @[640px]:col-span-1"><span className="truncate">插进它正在做的，原话在对话里</span><ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>
                 : <span title={said} className={`col-span-full min-w-0 truncate @[640px]:col-span-1 ${said ? "" : "text-text-secondary"}`}>{said ?? (read ? "说了什么没读到" : "正在读")}</span>}
               {asked && (asked.state === "open"
-                ? <button type="button" onClick={onToday} className="col-span-full flex w-fit items-center gap-1 rounded-sm text-label text-warning hover:underline @[640px]:col-span-1">在今天等你<ChevronRight size={13} aria-hidden="true" /></button>
+                ? <button type="button" onClick={onToday} className="col-span-full flex w-fit items-center gap-1 rounded-sm text-label text-warning hover:underline @[640px]:col-span-1">在今天等你<ChevronRight size={16} aria-hidden="true" /></button>
                 : <span className="col-span-full text-label text-text-secondary @[640px]:col-span-1">{asked.state === "answered" ? "你答过了" : "过了时间"}</span>)}
             </li>
           );
@@ -101,7 +101,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
   const day = today?.said as unknown ? today : null;
   const head = (
     <PageHead title="团队"><Tabs at="work" onGo={onSide} /><span className="[&>*+*]:hidden">{([["day", dayRead], ["team", teamRead], ["file", fileRead], ["asked", askedRead]] as const).map(([key, read]) => <Age key={key} read={read} />)}</span>
-      {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+      {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
   const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
   if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" again={[{ name: "team" }, { name: "teamDay" }, { name: "teamFile" }, { name: "me" }]} /></>;
@@ -118,7 +118,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
               <div className="flex"><WorkParts at="heard" onGo={onPart} /></div>
               {!hasTeamFile(file) ? <p>这个项目还没有队伍文件，认不出话是谁说的。装了就能看。</p> : <>
               {/* With only the lead speaking there is no line to draw: what it says goes down, and stands among the latest. */}
-              {rows.length > 0 && (all.length > 0 || leftOut) ? <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} leftOut={leftOut} asked={!!askedRead.data} nameOf={nameOf} /></div>
+              {rows.length > 0 && (all.length > 0 || leftOut) ? <div><h2 className="flex h-8 items-center text-label font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} leftOut={leftOut} asked={!!askedRead.data} nameOf={nameOf} /></div>
                 : leftOut ? <p>今天没算进来的：{leftOut}</p> : !all.length && day.whole && <p>今天还没有谁跟谁说过话。</p>}
               {!askedRead.data && askedRead.freshness !== "checking" && <p role="status" className="text-text-secondary">到你的有哪些没读到</p>}
               {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} titleOf={name => file.squads.find(squad => squad.name === name)?.title ?? name} onPerson={onPerson} onOpenAgent={onOpenAgent} onToday={onToday} />}

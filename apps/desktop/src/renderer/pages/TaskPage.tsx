@@ -397,10 +397,10 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
           {/* Spread, the page goes along with what is written, except while it waits for the person: at other times there is nothing to offer. */}
           {waitingToShow && (holding || !full) && <span role="status" className="flex items-center gap-2 px-1 text-label">
             {another ?? `这件任务往下走了${phase === "review" ? "，等你看" : phase === "done" && mayRecordUse(live, me) && standing?.forYou ? "，等你去用" : ""}`}
-            <button type="button" onClick={takeNew} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
+            <button type="button" onClick={takeNew} className="h-8 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
           {full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button>
             : headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
-              <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
+              <ExternalLink size={16} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
         {changed && <span role="status" className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${changed.dot}`} />{changed.words}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
@@ -483,7 +483,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
 /** `end`: what stands at the right of the row and is not one of its tabs. */
 function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, ReactNode]>; end?: ReactNode }) {
   return (
-    <div className="flex h-11 flex-none items-center border-b border-border pr-2">
+    <div className="flex h-12 flex-none items-center border-b border-border pr-2">
       <TabsList className="flex h-full flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
         {tabs.map(([id, words]) => <TabsTrigger key={id} value={id}
           className="h-full rounded-none border-b-2 border-solid border-transparent data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none">{words}</TabsTrigger>)}

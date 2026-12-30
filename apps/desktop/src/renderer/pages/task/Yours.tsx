@@ -6,8 +6,8 @@ import { returns, wordsOf } from "./model";
 /** How it came out, as the service counts it: not every answer that is not a pass sends the delivery back. */
 function Outcome({ item, flowName }: { item: ConsumerObservation; flowName: string | null | undefined }) {
   const word = "flex flex-none items-center gap-1 font-semibold";
-  if (item.result === "used") return <span className={word}><Check size={15} aria-hidden="true" className="text-(--role-green)" />通过</span>;
-  if (returns(item, flowName)) return <span className={word}><X size={15} aria-hidden="true" className="text-destructive" />没通过</span>;
+  if (item.result === "used") return <span className={word}><Check size={16} aria-hidden="true" className="text-(--role-green)" />通过</span>;
+  if (returns(item, flowName)) return <span className={word}><X size={16} aria-hidden="true" className="text-destructive" />没通过</span>;
   return <span className={word}>{item.reviewVerdict === "owner" ? "等使用者定" : "没核完"}</span>;
 }
 

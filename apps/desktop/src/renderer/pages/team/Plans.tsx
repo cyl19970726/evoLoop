@@ -40,7 +40,7 @@ export function Plans({ plans, members, zone, now }: { plans: SubscriptionsToday
     <div className="@container">
       <ul aria-label="几家用了多少" className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_minmax(0,auto)_auto] gap-x-3.5 rounded-lg border border-line-strong bg-card px-4 py-1.5">
         {planRows(plans, members, zone, now).map(({ key, name, parts, amount, most, elsewhere, look, words, hover }) => (
-          <li key={key} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
+          <li key={key} aria-label={name} className="col-span-full grid min-h-8 grid-cols-subgrid items-center">
             <span className="whitespace-nowrap">{name}</span>
             <Bar parts={parts} elsewhere={elsewhere} />
             <span className="whitespace-nowrap text-right tabular-nums">{amount}</span>
@@ -49,7 +49,7 @@ export function Plans({ plans, members, zone, now }: { plans: SubscriptionsToday
           </li>
         ))}
         {apartRows(plans, zone, now).map(({ key, name, amount, since }) => (
-          <li key={`apart:${key}`} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
+          <li key={`apart:${key}`} aria-label={name} className="col-span-full grid min-h-8 grid-cols-subgrid items-center">
             <span className="col-span-2 min-w-0"><Broken words={name} /></span><span className="whitespace-nowrap text-right tabular-nums">{amount}</span><span className="col-span-2 justify-self-end whitespace-nowrap tabular-nums text-text-secondary">{since}</span>
           </li>
         ))}

@@ -26,7 +26,7 @@ export function Models({ models, chosen, onSelect }: { models: readonly OwnSessi
 export function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {
   return (
     <DropdownMenuItem onSelect={onSelect}>
-      <span className="flex w-4 flex-none justify-center">{chosen && <Check size={13} aria-label="已选" />}</span>
+      <span className="flex w-4 flex-none justify-center">{chosen && <Check size={16} aria-label="已选" />}</span>
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {side && <span className="flex-none text-caption text-muted-foreground">{side}</span>}
     </DropdownMenuItem>

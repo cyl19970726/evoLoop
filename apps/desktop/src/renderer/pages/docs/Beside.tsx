@@ -15,7 +15,7 @@ function Row({ row, current, onOpen }: { row: DocRow; current: boolean; onOpen: 
     <button ref={place} type="button" aria-current={current ? "page" : undefined} onClick={onOpen} title={row.title}
       className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 ${current ? "bg-selected" : "hover:bg-selected"}`}>
       <b className="line-clamp-2 font-semibold [overflow-wrap:anywhere]">{row.reportDay ? dayWords(row.reportDay) : row.title}</b>
-      <span className="flex min-h-5 min-w-0 items-center gap-2 text-label text-text-secondary"><span className="min-w-0 flex-1 truncate">{under}</span><Mark of={row} /></span>
+      <span className="flex min-h-6 min-w-0 items-center gap-2 text-label text-text-secondary"><span className="min-w-0 flex-1 truncate">{under}</span><Mark of={row} /></span>
     </button>
   );
 }

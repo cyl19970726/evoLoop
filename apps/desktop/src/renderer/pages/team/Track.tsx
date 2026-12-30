@@ -43,7 +43,7 @@ export function Bars({ bars, axis, width, fits, zone, offline, now, onOpenTask }
     const said = `${name ?? "回一句话"}，${readTime(began, zone, now)} 到 ${look !== "done" && to >= now ? "现在" : clockTime(to, zone)}`;
     // The thinnest is still seen, also at the very end.
     const bar = { style: { left: `min(${left}%, 100% - 3px)`, width: `max(3px, ${wide}%)` }, title: said, "aria-label": said,
-      className: `absolute top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded text-left text-caption leading-6 ${looks[offline && look === "now" ? "done" : look]}` };
+      className: `absolute top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-md text-left text-caption leading-6 ${looks[offline && look === "now" ? "done" : look]}` };
     const words = short && fits(short) <= room ? <span aria-hidden="true" className="block truncate px-[7px]">{name}</span> : null;
     return taskId ? <button key={from} type="button" {...bar} onClick={() => onOpenTask(taskId)}>{words}</button> : <span key={from} role="img" {...bar}>{words}</span>;
   });

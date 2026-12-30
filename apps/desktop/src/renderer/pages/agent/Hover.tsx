@@ -101,7 +101,7 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
       {shown && (
         <div data-bar="" role="group" aria-label="这句话" style={place} className={`${barFrame} absolute right-0`}>
           {boxed && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { askAbout(saidPointed(who, when || null, read().text)); putAway(); }} className={barButton}>
-            <Quote size={13} aria-hidden="true" />问这句
+            <Quote size={16} aria-hidden="true" />问这句
           </button>}
           <CopyButton read={read} />
           {when && <time className="flex-none px-1.5 text-caption text-muted-foreground" dateTime={at!}>{when}</time>}
