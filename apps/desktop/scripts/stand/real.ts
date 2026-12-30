@@ -44,8 +44,8 @@ type Entry = Record<string, unknown>;
 /**
  * What the program is told of one model behind the gateway. One it carries itself ("codex/gpt-6.2-sol" is its `gpt-6.2-sol`) keeps its own entry: its own
  * instructions, tools and way of asking. Only the name changes, and what the gateway gives less of; a size of 0 or an empty list of its says nothing. With another model's entry it behaves like that one:
- * an old one's words made it refuse to run the command it was given. Any other model gets an entry made from a plain one the program carries. That offers
- * no `apply_patch` tool: offering it was tried with Kimi, which went on editing through the shell.
+ * an old one's words made it refuse to run the command it was given. Any other model gets an entry made from a plain one the program carries, with
+ * the `apply_patch` tool: only of a file written through it does the program say how far the writing has come.
  */
 export function entryOf(bundled: Entry[], { id, context_window, max_context_window, reasoning_levels, modalities }: Listed): Entry {
   const own = bundled.find(entry => entry.slug === id.slice(id.lastIndexOf("/") + 1));
