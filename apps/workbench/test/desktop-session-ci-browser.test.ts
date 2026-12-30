@@ -1045,6 +1045,31 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
 
+  await t.test("in a small window a row under 接着做 keeps its name, the branch gives way first, and nothing stands out of the frame", async t => {
+    const name = "把退款记录按天导出成表格", long = "fix/export-the-refund-records-day-by-day";
+    // The third has no repository: its column of the branch stays, so that what comes after it is where it is in the others.
+    const all = read([session(1, name, { branch: long, waitingYou: true, changes: { files: 12, added: 340, removed: 25 } }), session(2, name, { branch: long, activity: "working" }),
+      session(3, "聊聊", { mode: "talk", repository: null, branch: null })]);
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...starting, "resource:ownSessions": all } });
+    await page.keyboard.press("Meta+n");
+    const list = page.getByRole("region", { name: "接着做" }), rows = list.getByRole("button");
+    await rows.first().waitFor({ timeout: 5_000 });
+    for (const width of [760, 800, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.waitForTimeout(200);
+      const frame = (await list.boundingBox())!, columns = new Set<string>();
+      for (const row of await rows.all()) {
+        // The dot, the name, the branch, what changed, where it stands.
+        const [, title, branch, changed, state] = await Promise.all((await row.locator(":scope > span").all()).map(async one => (await one.boundingBox())!));
+        columns.add([branch!.x, changed!.x, state!.x].join());
+        assert.ok(title!.width >= 90, `at ${width} the name has ${title!.width}`);
+        assert.ok(state!.x + state!.width <= frame.x + frame.width, `at ${width} what stands at the right is out of the frame`);
+        assert.ok(width < 1280 || branch!.width >= 199, `at ${width} the branch has ${branch!.width} of its column though there is room`);
+      }
+      assert.equal(columns.size, 1, `at ${width} the columns of the rows do not line up`);
+    }
+  });
+
   await t.test("a new one is made with what was chosen, and its page is gone into", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
     await making(page);
