@@ -1385,10 +1385,10 @@ test("an agent's page opens its right half: what it changed and what it serves",
     for (const name of ["index.js", "nothing.js"]) assert.equal(await named(name).count(), 0, name);
 
     const list = side(page).getByRole("region", { name: "改了哪些行" });
-    const head = (path: string) => side(page).locator("button[aria-expanded]").filter({ hasText: path });
+    const head = (path: string) => side(page).locator("button[aria-expanded]").filter({ has: page.getByTitle(path, { exact: true }) });
     const atTop = async (path: string) => {
       await page.waitForFunction((wanted: string) => {
-        const region = document.querySelector('[aria-label="改了哪些行"]'), header = [...document.querySelectorAll('[aria-label="现场"] button[aria-expanded]')].find(item => item.textContent!.includes(wanted));
+        const region = document.querySelector('[aria-label="改了哪些行"]'), header = [...document.querySelectorAll('[aria-label="现场"] button[aria-expanded]')].find(item => item.querySelector("[title]")?.getAttribute("title") === wanted);
         return !!region && !!header && Math.abs(header.getBoundingClientRect().top - region.getBoundingClientRect().top) < 2;
       }, path, { timeout: 5_000 });
     };

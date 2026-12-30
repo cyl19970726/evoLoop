@@ -96,6 +96,8 @@ async function open(t: TestContext, given: Record<string, unknown>) {
   return page;
 }
 const calls = (page: any, name: string): Promise<any[][]> => page.evaluate((wanted: string) => (window as any).h.calls.filter((call: unknown[]) => call[0] === wanted).map((call: unknown[]) => call.slice(1)), name);
+/** The head of one file in 改动: its name and folder are written, the whole path is said on the way over. */
+const head = (page: any, path: string) => page.locator("button[aria-expanded]").filter({ has: page.getByTitle(path, { exact: true }) });
 const until = async (what: () => Promise<boolean>, said: string) => { for (let tries = 0; tries < 100; tries += 1) { if (await what()) return; await new Promise(done => setTimeout(done, 50)); } assert.fail(said); };
 const box = (page: any) => page.getByRole("group", { name: "对选中的说一句" });
 /** A reason that is not written out: the keyboard stands on the thing, and it is shown and read there. */
@@ -172,7 +174,7 @@ test("a dimmed button says why when pressed, and keeps saying it until the point
 
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
-  for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
+  for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await head(page, name).waitFor();
   for (const note of ["二进制文件，不显示内容", "只改了名字", "这个文件的改动太大，没带内容"]) await page.getByText(note).waitFor();
   // The word for a new file carries no colour, here as among the files.
   assert.equal(await page.getByText("新", { exact: true }).first().evaluate((element: Element) => getComputedStyle(element).color),
@@ -223,9 +225,9 @@ test("each of the four picks says while its box stands on the tab, and draws non
   await number(page, "src/login/login.css", "min-height: 100dvh").click();
   await goes("changes");
   // Folded, the file takes its box with it: there is none on the tab.
-  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await head(page, "src/login/login.css").click();
   await left("folded");
-  await page.getByRole("button", { name: /src\/login\/login\.css/ }).click();
+  await head(page, "src/login/login.css").click();
   await box(page).waitFor();
 
   await tab("终端");
@@ -263,7 +265,7 @@ test("a file asked for by name: a span that cannot be read or was cut short is s
   await pick("还没提交的", "本轮改动");
   await asks("src/login/LoginPage.tsx");
   await span("还没提交的").waitFor();
-  await page.getByRole("button", { name: /src\/login\/LoginPage\.tsx/ }).waitFor();
+  await head(page, "src/login/LoginPage.tsx").waitFor();
   assert.equal(await none.count(), 0);
 
   // In neither: said, on the span the person was on; gone once the file is there, with nothing jumping to it.
@@ -273,7 +275,7 @@ test("a file asked for by name: a span that cannot be read or was cut short is s
   const list = page.getByRole("region", { name: "改了哪些行" });
   await list.evaluate((element: Element) => { element.scrollTop = 0; });
   await set("changes:uncommitted", changes([css, tsx, file("docs/nowhere.md", patchOf(1, ["+here"]))]));
-  await page.getByRole("button", { name: /docs\/nowhere\.md/ }).waitFor();
+  await head(page, "docs/nowhere.md").waitFor();
   await none.waitFor({ state: "detached" });
   assert.equal(await list.evaluate((element: Element) => element.scrollTop), 0);
 
@@ -638,7 +640,7 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
   assert.equal(((await calls(page, "point")).at(-1)![0] as any).label, "LoginPage.tsx，第 2–3 行");
   await view.getByRole("button", { name: "看改动" }).click();
   await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor();
-  await page.getByRole("button", { name: /src\/login\/LoginPage\.tsx/ }).waitFor();
+  await head(page, "src/login/LoginPage.tsx").waitFor();
   // A deleted file has no words to read, only its change.
   await page.getByRole("tab", { name: "文件" }).click();
   await page.getByRole("button", { name: "改过的 4" }).click().catch(() => undefined);
@@ -1669,7 +1671,7 @@ test("in the application: the scene is read through the bridge, and the writes g
     sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
     resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session]) } });
   await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
-  await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
+  await head(page, "src/login/login.css").waitFor();
   await page.getByText("检查通过").waitFor();
   const wanted = (await sent("scene.read")).map(input => input.read);
   assert.deepEqual([wanted.some(read => read.name === "changes" && read.range === "uncommitted"), wanted.some(read => read.name === "processes")], [true, true]);
@@ -1692,7 +1694,7 @@ test("changes: the tab counts what is listed; what is not committed, and once th
   await page.getByRole("tab", { name: /改动\s*4$/ }).waitFor();
   await page.evaluate((next: unknown) => (window as any).h.set("changes:uncommitted", next), changes([]));
   await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
-  await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
+  await head(page, "src/login/login.css").waitFor();
   await page.getByRole("tab", { name: /改动\s*1$/ }).waitFor();
   assert.equal(await page.getByText("没有改动", { exact: true }).count(), 0);
   // What the person chooses is what the number is of.
