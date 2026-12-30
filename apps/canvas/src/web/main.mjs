@@ -17,7 +17,7 @@ import { compare, keep } from "./side/compare.mjs";
 import { crop, cropping, endCrop } from "./edit/crop.mjs";
 import { net } from "./base/net.mjs";
 import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, unlessPressed, watchPresses, writing } from "./base/ui.mjs";
-import { bounds } from "../board/format.mjs";
+import { bounds, noteBox } from "../board/format.mjs";
 import { kindOf } from "./wall/notes.mjs";
 
 const app = /** @type {HTMLElement} */ (document.getElementById("app"));
@@ -42,14 +42,12 @@ app.append(bars.left, bars.right, bars.tools, bars.corner);
 watchPresses(); const drawBars = unlessPressed(() => Object.values(bars), barsAnew);
 startPanel(app, () => drawBars());
 // The name keeps clear of the bar on the right, whatever that holds.
-new ResizeObserver(() => app.style.setProperty("--bar", `${bars.right.offsetWidth}px`)).observe(bars.right);
+new ResizeObserver(() => { app.style.setProperty("--bar", `${bars.right.offsetWidth}px`); drawBars(); }).observe(bars.right);
+addEventListener("resize", () => drawBars());
 
 const SHAPES = /** @type {Array<[string, string, string]>} */ ([["rect", "square", "方框"], ["oval", "circle", "圆"], ["line", "line", "线"], ["arrow", "arrow", "箭头"], ["table", "table", "表格"], ["section", "section", "一片"]]);
 export function setTool(/** @type {string} */ tool, shape = S.shape) { S.tool = tool; S.shape = shape; if (tool !== "select") setHover(null); emit("tool"); drawBars(); emit("select-moved"); }
 function barsAnew() {
-  bars.left.replaceChildren(h("button.tb", { type: "button", title: "哪一页", onclick: (/** @type {Event} */ event) => pagesMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, pageName, icon("down", 14)));
-  const page = S.index.pages.find(item => item.id === pageId())?.name;
-  pageName.replaceChildren(S.name, ...page ? [h("span.page", null, page)] : []);
   bars.right.replaceChildren(
     iconButton("play", `演示 ${keysSaid("⌘⏎")}`, present),
     iconButton("sliders", "样子、图层、代码", () => togglePanel("look"), { class: isOpen() && !["said", "versions"].includes(openTab()) ? "on" : "" }),
@@ -63,9 +61,31 @@ function barsAnew() {
   bars.corner.replaceChildren(iconButton("talks", "说过的话", () => togglePanel("said"), { class: openTab() === "said" ? "on" : "" }));
   if (open) bars.corner.firstElementChild?.append(h("span.count", null, String(open)));
   zoomSaid(); stood();
+  // Last: how much room is left of the bar on the right is known once that holds what it holds.
+  app.style.setProperty("--bar", `${bars.right.offsetWidth}px`);
+  pagesBar();
+}
+/** The pages in a row, where there are several and room for all of them; else the one that is shown is named beside the canvas, and the rest are in its list. */
+function pagesBar() {
+  const name = h("button.tb", { type: "button", title: "哪一页", onclick: (/** @type {Event} */ event) => pagesMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, pageName, icon("down", 14));
+  const now = pageId(), pages = S.index.pages, row = pages.length > 1 ? pages.map(page => h("button.tb.leaf", { type: "button", class: page.id === now ? "on" : "", "aria-current": page.id === now ? "page" : null, onclick: () => { if (page.id !== pageId()) goPage(page.id); stage.focus({ preventScroll: true }); } }, page.name)) : [];
+  pageName.replaceChildren(S.name);
+  bars.left.classList.toggle("rowed", row.length > 0);
+  bars.left.replaceChildren(name, ...row.length ? [h("span.sep"), ...row] : []);
+  const last = row.at(-1);
+  if (last && last.getBoundingClientRect().right <= bars.left.getBoundingClientRect().right) return;
+  bars.left.classList.remove("rowed"); bars.left.replaceChildren(name);
+  const page = pages.find(item => item.id === now)?.name;
+  pageName.replaceChildren(S.name, ...page ? [h("span.page", null, page)] : []);
 }
 const zoomSaid = () => { zoomNum.textContent = `${Math.round(S.cam.z * 100)}%`; };
 const stood = () => { document.title = `${S.saving ? "… " : ""}${S.name || "画布"}`; };
+/** Something of this page is on the screen. The frame of an area is not: inside it the wall may be bare. */
+const sights = () => { const at = seen(); return [...shownBoards().map(file => S.index.boards[file]), ...shownNotes().filter(id => kindOf(S.index.notes[id]) !== "section").map(id => noteBox(S.index.notes[id]))].some(one => one.x < at.x + at.w && one.x + one.w > at.x && one.y < at.y + at.h && one.y + one.h > at.y); };
+/** Laid out anew from outside, or its pages changed: where one looked there may be nothing now, and then all of it is shown. Not moved from under
+ * what one is at. Where the page was left empty, what had been in sight counts till something is put on it: laying out anew may take two writes. */
+let saw = false;
+on("theirs", () => { saw = sights() || saw && !everything(); }); on("theirs-in", () => { if (saw && !busy() && !sights()) fitAll(0); });
 /** What is shown one after another: the boards of the areas that are chosen, or the chosen ones; else the whole page, from the one that is chosen or from the first. */
 function present() {
   const all = reading(S.index, S.page), areas = [...S.sel.notes].filter(id => kindOf(S.index.notes[id]) === "section").map(id => S.index.notes[id]), inside = (/** @type {string} */ file) => { const at = S.index.boards[file], x = at.x + at.w / 2, y = at.y + at.h / 2; return areas.some(area => x > area.x && y > area.y && x < area.x + (area.w ?? 0) && y < area.y + (area.h ?? 0)); };
@@ -273,20 +293,22 @@ addEventListener("hashchange", () => goTo(location.hash));
 
 /** The service was started again, maybe by a newer program: this page is of the one before. */
 let old = false;
-/** Something is being written, shown or held: whatever a new start of the page would take away. */
-const inHand = () => S.saving || !!S.writing || unsent() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active");
+/** Something is being written, shown or held. Words left in a closed box move nothing: only an open one counts. */
+function busy() { return !!S.writing || saying() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active"); }
+/** Whatever a new start of the page would take away. */
+const inHand = () => S.saving || unsent() || busy();
 /** Takes the page anew once nothing is in hand; till then it goes on as it is. It comes back to where it stood. */
 function anew() {
   if (inHand()) return void setTimeout(anew, 400);
-  try { sessionStorage.setItem("canvas-stood", JSON.stringify({ page: S.page, cam: S.cam })); } catch { /* shown where nothing may be kept */ }
+  try { sessionStorage.setItem("canvas-stood", JSON.stringify({ page: S.page, cam: S.cam, saw: sights() })); } catch { /* shown where nothing may be kept */ }
   location.reload();
 }
 function asItStood() {
   try {
-    const { page, cam } = JSON.parse(sessionStorage.getItem("canvas-stood") ?? "{}"); sessionStorage.removeItem("canvas-stood");
+    const { page, cam, saw: had } = JSON.parse(sessionStorage.getItem("canvas-stood") ?? "{}"); sessionStorage.removeItem("canvas-stood");
     if (!cam) return false;
     if (page && S.index.pages.some(one => one.id === page)) goPage(page);
-    moveTo(cam); return true;
+    moveTo(cam); if (had && !sights()) fitAll(0); return true;
   } catch { return false; }
 }
 addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); keepHere(); event.preventDefault(); } });
