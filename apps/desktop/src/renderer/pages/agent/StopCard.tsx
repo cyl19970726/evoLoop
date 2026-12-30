@@ -107,8 +107,8 @@ export function GoButton({ go }: { go: Go }) {
   // Not `disabled`: the keyboard still reaches it, and a reader of the screen hears why it takes no press.
   return <>
     <button type="button" aria-disabled={dim || undefined} aria-describedby={go.off ? why : undefined} title={go.off ?? go.hint} onClick={() => { if (!dim) go.press(); }}
-      className="flex h-[30px] flex-none items-center gap-1.5 rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-brand">
-      {go.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
+      className="flex h-8 flex-none items-center gap-1.5 rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-brand">
+      {go.turns && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
     </button>
     {go.off && <span id={why} className="sr-only">{go.off}</span>}
   </>;
@@ -117,7 +117,7 @@ export function GoButton({ go }: { go: Go }) {
 /** Their own stop: nothing went wrong, it rests. Any other is a stop. */
 function Mark({ mark, title, now, still }: { mark: Card["mark"]; title: string; now: boolean; still: boolean }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
-    <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
+    <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
   </span>;
   if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={52} still={still} />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
@@ -141,11 +141,11 @@ export function CardHead({ card, go, watch, now, still = false, told = false }: 
   }, [watch, report]);
   const here = go && !(watch && away) ? go : null, large = now && card.mark !== "spin";
   return <>
-    <div ref={head} className={`flex items-center ${large ? "gap-3.5" : "min-h-[30px] gap-2.5"}`}>
+    <div ref={head} className={`flex items-center ${large ? "gap-3.5" : "min-h-8 gap-2.5"}`}>
       <Mark mark={card.mark} title={card.title} now={now} still={still} />
       <div className="min-w-0 flex-1">
-        <h3 className={`truncate font-semibold ${large ? "text-[17px] leading-[26px]" : ""}`} title={card.title || undefined}>{card.title}</h3>
-        {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-[22px]">{card.line}</p>}
+        <h3 className={`truncate font-semibold ${large ? "text-body leading-6" : ""}`} title={card.title || undefined}>{card.title}</h3>
+        {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-6">{card.line}</p>}
       </div>
       {here && <GoButton go={here} />}
     </div>
@@ -160,14 +160,14 @@ export function StopList({ lines }: { lines: readonly StopLine[] }) {
   if (!lines.length) return null;
   return <ol aria-label="做到哪了" className="overflow-hidden rounded-md border border-border bg-card">
     {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-2.5 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
-      <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-[22px]"}`}>
+      <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-6"}`}>
         {state === "done" ? <Check size={16} className="text-(--role-green)" />
           : state === "here" ? <span className="flex size-3.5 items-center justify-center rounded-full border-2 border-warning"><span className="size-1.5 rounded-[2px] bg-warning" /></span>
           : <span className="size-3 rounded-full border-[1.5px] border-muted-foreground" />}
       </span>
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        {words && <p title={words} className={`line-clamp-2 text-[15px] leading-6 ${state === "here" ? "font-semibold" : state === "done" ? "text-text-secondary" : ""}`}>{words}</p>}
-        {at && <p className="text-small leading-[22px] text-warning">{at.before}{at.file && <> <span className="font-mono text-label">{at.file}</span></>}{at.after}</p>}
+        {words && <p title={words} className={`line-clamp-2 text-label leading-6 ${state === "here" ? "font-semibold" : state === "done" ? "text-text-secondary" : ""}`}>{words}</p>}
+        {at && <p className="text-small leading-6 text-warning">{at.before}{at.file && <> <span className="font-mono text-label">{at.file}</span></>}{at.after}</p>}
       </div>
     </li>)}
   </ol>;

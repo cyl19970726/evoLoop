@@ -145,7 +145,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           {/* The numbers are GitHub's, as the service last heard them. What can be read here of the branch holds what was never pushed and does not
               stand in for them: not known, nothing is said. */}
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-3 text-small">
-            <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={12} aria-hidden="true" /></button>
+            <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={16} aria-hidden="true" /></button>
             {work.size && <>
               <span className="flex-none text-text-secondary">{work.size.files} 个文件</span>
               <span className="ml-auto flex-none font-mono text-label"><span className="text-(--role-green)">+{work.size.added}</span> <span className="text-destructive">−{work.size.removed}</span></span>

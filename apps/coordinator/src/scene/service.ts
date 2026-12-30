@@ -9,7 +9,7 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
 import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
-import { checkOf, innerCommand, shellOf, type CheckIn } from "./checks.js";
+import { checkOf, innerCommand, shellOf } from "./checks.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
 import { TOLD_LATE_MS, Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
@@ -204,23 +204,24 @@ export class SceneService implements TurnStarts {
    * A command of any Session ended. One whose end nobody saw, or that a signal stopped, says nothing over a check that began later and has ended; one that
    * ran to its end is the latest check, also where its code does not tell how it came out.
    */
-  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = "", ran: RanIn = NOT_TOLD): void {
-    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode)?.passed == null;
-    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran))
+  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = "", ran: RanIn = NOT_TOLD, output: string | null = null): void {
+    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode, true, null, output)?.line == null;
+    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
-  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn): boolean {
-    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shellOf(command)), told = exitCode === null ? null : check?.passed ?? null;
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null): boolean {
+    const place = this.ownPlace(projectId, sessionId), shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
       const { tree } = await place.shadow.look(view => view.snapshot()), last = await this.checkRecord(place);
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
-      const keys = async (all: CheckIn[], passed = false) => (await Promise.all(all.map(one => placed({ ...one, name: redact(one.name) }, cwd, passed, real)))).filter(here);
-      const ran = await keys(check.ran, told === true), others = await keys(check.others);
+      // The verdict is tied to its own check before any are dropped: filtering by place must not shift them onto their neighbours.
+      const keys = async (all: typeof check.ran) => (await Promise.all(all.map(async one => ({ ...(await placed({ ...one, name: redact(one.name) }, cwd, one.passed === true, real)), passed: one.passed })))).filter(here);
+      const ran = await keys(check.ran), others = await keys(check.others);
       if (!ran.length && !others.length) return;
       // It may be the one elsewhere that did not pass.
       const passed = told === false && ran.length < check.ran.length ? null : told;

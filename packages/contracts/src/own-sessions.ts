@@ -57,8 +57,10 @@ export interface OwnSessionWork {
 
 export interface OwnSession {
   projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
-  /** The first words, cut short, or the name of the one it goes on from as that was then; until renamed. */
+  /** The first words, cut short, or the name of the one it goes on from as that was then; until renamed, by the owner or by the service after its first Turn. */
   title: string;
+  /** What was said to it first, line breaks and all, at most 2000 characters (then it ends in `…`). Left out where nothing was, and by a service that does not say. */
+  firstWords?: string;
   mode: OwnSessionMode; repository: { id: string; name: string } | null; branch: string | null;
   /** What answers now, as confirmed for the Session and not as asked for. */
   model: OwnSessionModel;

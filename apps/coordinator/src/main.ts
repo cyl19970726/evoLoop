@@ -148,7 +148,7 @@ import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
-import { projectTimeZoneReader } from "./project-time-zone.js";
+import { projectTimeZoneReader, projectTurnTime } from "./project-time-zone.js";
 import { besideConfiguration as bookBesideConfiguration, seesRest, Subscriptions } from "./subscriptions/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
@@ -597,6 +597,10 @@ const roleCodexSkillConfig = async (spec: RuntimeSessionSpec,
   const discovered = listed ? [] : (await discoverSkills({ businessRoot: skillSourceRoot, businessPaths, cwd: spec.cwd, home: homedir() })).skills;
   return codexSkillConfig({ selection, listed, discovered, businessDirs: await businessSkillDirs(skillSourceRoot, businessPaths) });
 };
+const timeForProjectTurn = async (projectId: string) => {
+  const timeZone = await projectTimeZone(projectId);
+  return timeZone ? projectTurnTime(clock.now(), timeZone) : null;
+};
 const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runtime>) => {
     // The configuration schema requires runtime.claude when claude is driven; no credential is read from it.
     const claude = runtimeConfig.claude!;
@@ -611,6 +615,7 @@ const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runt
       ...(claude.skillBundle ? { skillPlan: (binding: RuntimeBinding) => roleSkillPlan(binding, pluginRoot, claude.contextMode) } : {}),
       // An own Session's rule (look only) goes with every Turn's request as system prompt, never into what the owner said.
       sessionInstructions: (binding: RuntimeBinding) => [ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId), scene.told(binding.sessionId)].filter(Boolean).join("\n\n") || null,
+      projectTime: timeForProjectTurn,
       commandText: { preview: commandPreview, redact: redactSecrets },
       verifyBinding: verifyRuntimeBinding,
     });
@@ -628,7 +633,10 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   onChildDetail: createChildDetailSink(),
   workspaceExperimental: runtimeConfig.protocolVersion === "0.166.0-alpha.6",
   verifyBinding: verifyRuntimeBinding,
-  beforeTurn: binding => scene.told(binding.sessionId),
+  beforeTurn: async (binding, kind) => {
+    const time = await timeForProjectTurn(binding.projectId);
+    return [kind === "conversation" ? scene.told(binding.sessionId) : null, time?.instructions].filter(Boolean).join("\n\n") || null;
+  },
   authorizeExecutionProfileActivation: async (current,target,revisionId,operationId) => {
     const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return !!configured.runtime?.enabled&&!await isBoundDynamicSession(pool,current.projectId,current.sessionId)&&
@@ -648,7 +656,10 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
     const own=ownSessionSnapshot.instructionsOf(spec.projectId,spec.sessionId);
     // The engine keeps its list of steps from the model unless this is asked for; one that does not know it leaves it out.
     const told=own?{developer_instructions:own,"tools.update_plan":{enabled:true}}:undefined;
-    return grant||skills||told?{...grant,...skills,...told}:undefined;
+    // Codex shares its process across projects. The shell policy takes effect when the Thread loads.
+    const timeZone = await projectTimeZone(spec.projectId);
+    const shellTime = timeZone ? {"shell_environment_policy.set.TZ": timeZone} : undefined;
+    return grant||skills||told||shellTime?{...grant,...skills,...told,...shellTime}:undefined;
   },
   ...(browserRead ? {dynamicTools:(spec:import("@evoloop/contracts/runtime").RuntimeSessionSpec)=>
     spec.authorizationScope.startsWith("connector-receiver:") ? Promise.resolve(undefined) : browserRead.tools(spec),

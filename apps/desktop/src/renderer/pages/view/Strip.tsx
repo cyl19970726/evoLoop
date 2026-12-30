@@ -35,7 +35,7 @@ export default function Strip({ sessionId, paths, chosen, choose }: { sessionId:
           return (
             <button key={path} ref={path === chosen ? current : undefined} type="button" aria-label={nameOf(path)} title={nameOf(path)} aria-current={path === chosen ? "true" : undefined}
               onClick={() => choose(path)} className={`flex h-12 flex-none flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border-2 bg-field ${known ? "w-12" : "w-20 px-1"} ${path === chosen ? "border-foreground" : "border-transparent hover:border-line-strong"}`}>
-              {known ? picture(path, known) : <><ImageMark size={14} aria-hidden="true" className="flex-none text-text-secondary" /><span className="w-full truncate text-center text-caption text-text-secondary">{nameOf(path)}</span></>}
+              {known ? picture(path, known) : <><ImageMark size={16} aria-hidden="true" className="flex-none text-text-secondary" /><span className="w-full truncate text-center text-caption text-text-secondary">{nameOf(path)}</span></>}
             </button>
           );
         })}

@@ -29,13 +29,13 @@ function Told({ tell, id, words, when, situation, why, children }: { tell: Tell;
       {say.trouble && <NotDone className="text-label" unknown={say.unknown}>{say.trouble}</NotDone>}
       {holding && <Reading what="正在核对最新的" />}
       {note && <span role="status" className="text-label">{note}</span>}
-      {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={14} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>
-        {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "repeat", words })} className="h-7 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground">再说一次</button>}</>
+      {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={16} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>
+        {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "repeat", words })} className="h-8 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground">再说一次</button>}</>
         : say.state === "waiting" ? say.resend ? <><span role="status" className="text-label">没收到回话</span>
-          {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</> : <Reading what="正在发" />
+          {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</> : <Reading what="正在发" />
           // Not to be pressed now: it stays where it is, and says why to who rests on it.
-          : why ? <Why words={why}><button type="button" aria-disabled="true" className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold opacity-50">{children}</button></Why>
-          : !gone && <button type="button" disabled={say.state === "reading" || holding} onClick={() => press({ how: "send", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
+          : why ? <Why words={why}><button type="button" aria-disabled="true" className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold opacity-50">{children}</button></Why>
+          : !gone && <button type="button" disabled={say.state === "reading" || holding} onClick={() => press({ how: "send", words })} className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
     </span>
   );
 }
@@ -46,7 +46,7 @@ function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; word
       <h2 className="text-body font-semibold">{title}</h2>
       <ul className="rounded-lg border border-border bg-card">
         {rows.map((row, index) => (
-          <li key={index} className="flex min-h-[46px] items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">
+          <li key={index} className="flex min-h-12 items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">
             {row.ok ? <Check size={16} aria-label="有了" className="flex-none text-(--role-green)" /> : <X size={16} aria-label="还缺" className="flex-none text-text-secondary" />}
             <span className="min-w-0 flex-1">{row.words}</span>
             {row.end}

@@ -42,9 +42,9 @@ function Can({ member, reads, zone, now }: { member: TeamMember; reads: RoleRead
     <Part name="会什么">
       {all.length > 0 && <ul className="rounded-lg border border-line-strong bg-card px-3.5">
         {all.map(({ key, name, cell }) => (
-          <li key={key} className="flex min-h-[37px] items-center gap-3 border-t border-border py-1.5 first:border-t-0">
+          <li key={key} className="flex min-h-8 items-center gap-3 border-t border-border py-1.5 first:border-t-0">
             <span className="-ml-1.5 flex w-[30px] flex-none justify-center"><Sign mark={cell.mark} /></span>
-            <span className="min-w-0 flex-1 leading-[1.35] [overflow-wrap:anywhere]">{name}{under(cell) && <span className="block text-label text-text-secondary">{under(cell)}</span>}</span>
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}{under(cell) && <span className="block text-label text-text-secondary">{under(cell)}</span>}</span>
             <span className={`flex-none whitespace-nowrap text-label ${cell.mark === "missing" ? "text-destructive" : "text-text-secondary"}`}>{said(cell)}</span>
           </li>
         ))}
@@ -61,7 +61,7 @@ function Checked({ id, me }: { id: string; me: string | undefined }) {
   const name = last && (last.id === me ? "你" : last.name);
   if (!name) return null;
   return (
-    <p className="flex h-10 items-center gap-2.5 rounded-lg border border-line-strong bg-card px-3.5">
+    <p className="flex h-12 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5">
       <span className="flex-none text-text-secondary">最近谁验它</span>
       {last.id !== me && <Face name={name} size="small" />}
       <b className="min-w-0 flex-1 truncate font-semibold">{name}</b>
@@ -88,12 +88,12 @@ export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /**
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
         <header className="flex items-center gap-3">
           <Face name={member.name} size="head" />
-          <div className="min-w-0 flex-1 leading-[1.4]">
-            <h2 className="truncate text-[15px] font-semibold">{member.name}</h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-label font-semibold">{member.name}</h2>
             {beside && <p className="truncate text-label text-text-secondary">{beside}</p>}
           </div>
-          <button type="button" onClick={() => onOpenAgent(member.id)} className="h-[30px] flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
-          <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={15} aria-hidden="true" /></button>
+          <button type="button" onClick={() => onOpenAgent(member.id)} className="h-8 flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
+          <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={16} aria-hidden="true" /></button>
         </header>
         <Checked id={member.id} me={me?.actorId} />
         {role ? duty && <Part name="管什么"><Words key={duty}>{duty}</Words></Part> : missed && <Part name="管什么"><Missed words="没读到" /></Part>}

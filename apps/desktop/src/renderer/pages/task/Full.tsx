@@ -71,7 +71,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
       <div {...words} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 @max-[860px]:flex-none @max-[860px]:overflow-visible @max-[860px]:px-5">
         <article className="mx-auto flex max-w-[860px] flex-col gap-5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
+            <h2 className="select-text text-heading font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
             {standing && <span className={`flex items-center gap-1.5 text-label ${ink[colourOf(standing)]}`}>
               <span aria-hidden="true" className={`size-2 rounded-full border ${roundMark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
           </div>
@@ -89,14 +89,14 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           {turn.mine || turn.taskId
             ? <button type="button" onClick={() => turn.taskId ? onOpenTask(turn.taskId) : onTwo(turn.side)} className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-selected">
               <span className="min-w-0 flex-1"><b className="font-semibold">{turn.who}</b>{turn.what && `，${turn.what}`}</span>
-              <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+              <ChevronRight size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
             </button>
             : <span><b className="font-semibold">{turn.who}</b></span>}
         </Part>}
         {around && <Around key={detail.task.id} around={around} here={standing} title={detail.task.title} age={mapAge} onOpenTask={onOpenTask} />}
         {people.length > 0 && <Part name="谁">
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-            {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate font-medium">{who}</dd></div>)}
+            {people.map(([label, who]) => <div key={label} className="contents"><dt className="text-muted-foreground">{label}</dt><dd className="truncate">{who}</dd></div>)}
           </dl>
         </Part>}
         {(handed || linked.length > 0) && <Part name={pieces ? `成果 ${pieces.length} 样` : "成果"}>
@@ -107,8 +107,8 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           {linked.map(each => <PullRow key={each.number} pull={each} pulls={pulls} />)}
         </Part>}
         <Part name="更多">
-          <button type="button" onClick={() => onTwo("records")} className={row}><History size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">全部记录</span><ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" /></button>
+          <button type="button" onClick={() => onTwo("records")} className={row}><History size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">全部记录</span><ChevronRight size={16} aria-hidden="true" className="flex-none text-muted-foreground" /></button>
         </Part>
       </aside>
     </section>
@@ -175,7 +175,7 @@ function PullRow({ pull, pulls, onNoAddress }: { pull: Pull; pulls: PullRequests
   const url = pull.url?.startsWith("https://") ? pull.url : null, state = readOf(pulls?.items ?? [], pull)?.state;
   const open = url ? () => void ask("external.open", { url }) : onNoAddress;
   const words = <>
-    <GitBranch size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">PR {pull.number}</span>
+    <GitBranch size={16} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-semibold">PR {pull.number}</span>
     {state && <span className={`flex-none text-label ${states[state][1]}`}>{states[state][0]}</span>}
   </>;
   return open ? <button type="button" onClick={open} className={row}>{words}</button> : <div className={plain}>{words}</div>;
@@ -186,10 +186,10 @@ function HandedRow({ handed, onPress }: { handed: Delivery; onPress: () => void 
   const ref = referenceOf(handed);
   return (
     <button type="button" onClick={onPress} className={row}>
-      <FileText size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+      <FileText size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
       {/* An address made of identifiers says nothing to a person. */}
       <span className="min-w-0 flex-1 truncate">{ref?.kind === "document" ? <DocumentName documentId={ref.documentId} /> : /[0-9a-f]{8}-[0-9a-f]{4}-/i.test(handed.artifactRef) ? "交来的东西" : handed.artifactRef}</span>
-      <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" />
+      <ChevronRight size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
     </button>
   );
 }

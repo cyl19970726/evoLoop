@@ -166,7 +166,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
 
 /** Whether the go on arrived is not known yet: nothing failed. */
 export const unheard = "还没确认它收到，正在核对。";
-const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
+const button = "flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
 
 /** Inside 今天's card of a stopped agent. */
 export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended: Promise<Released>) => void }) {

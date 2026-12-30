@@ -716,7 +716,7 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
         });
         assert.deepEqual(wrong, [], `${said} at ${wanted}`);
         // With room, what is pressed is one line.
-        if (wanted >= 900 && models === both) assert.equal(Math.round((await opener(page).boundingBox())!.height), 30, `${said} at ${wanted} folded`);
+        if (wanted >= 900 && models === both) assert.equal(Math.round((await opener(page).boundingBox())!.height), 32, `${said} at ${wanted} folded`);
       }
     }
   });
@@ -910,7 +910,7 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
         assert.equal((await radio.innerText()).replace(/\s+/g, ""), wanted >= 470 ? `${name}${key}` : short, `at ${wanted}`);
         assert.equal(await radio.locator("svg").isVisible(), wanted >= 470, `at ${wanted} the sign of ${name}`);
         assert.equal(await radio.getAttribute("title"), `${name} ${key}`);
-        assert.equal((await radio.boundingBox())!.height, 28, `at ${wanted} ${name} folded`);
+        assert.equal((await radio.boundingBox())!.height, 32, `at ${wanted} ${name} folded`);
       }
       const who = page.getByRole("group", { name: "谁在答" });
       assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
@@ -1212,7 +1212,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
         const [left, before, own, after] = [(await repository.boundingBox())!, (await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
         const stuck = await repository.evaluate((button: HTMLElement) => {
           const edge = button.getBoundingClientRect();
-          return [...button.querySelectorAll<SVGElement>("svg")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).length;
+          // Cut by the box that holds it, which hides what spills, counts as out: its own rectangle stays inside the button.
+          return [...button.querySelectorAll<SVGElement>("svg")].filter(part => { const at = part.getBoundingClientRect(), held = part.closest(".overflow-hidden")?.getBoundingClientRect() ?? edge; return at.left < Math.max(edge.left, held.left) - 0.5 || at.right > Math.min(edge.right, held.right) + 0.5; }).length;
         });
         assert.equal(stuck, 0, `${said} at ${width} out of the button of the repository`);
         assert.ok(left.x + left.width <= before.x + 0.5, `${said} at ${width} the repository lies over 怎么开`);

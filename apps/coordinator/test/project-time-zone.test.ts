@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import type { WorkflowService } from "@evoloop/core";
 import { loadIntegrations } from "../src/configuration.js";
-import { projectTimeZoneReader } from "../src/project-time-zone.js";
+import { projectTimeZoneReader, projectTurnTime } from "../src/project-time-zone.js";
 import { buildServer } from "../src/server.js";
 
 const home = mkdtempSync(join(tmpdir(), "evoloop-time-zone-")), file = join(home, "integrations.json");
@@ -15,6 +15,15 @@ after(() => rmSync(home, { recursive: true, force: true }));
 const [one, two, three] = [randomUUID(), randomUUID(), randomUUID()] as const, owners = [{ projectId: one, actorId: "owner" }];
 const write = (projectTimeZones?: unknown) => writeFileSync(file, JSON.stringify({ projectOwners: owners, ...(projectTimeZones === undefined ? {} : { projectTimeZones }) }));
 const load = () => loadIntegrations(file, { allowedRoots: null });
+
+test("the Turn tells the model the project's date when the host and project are on different days", () => {
+  const instant = "2026-12-30T17:00:00.000Z";
+  assert.deepEqual(projectTurnTime(instant, "Asia/Shanghai"), {
+    timeZone: "Asia/Shanghai",
+    instructions: "For this turn, use the project time zone Asia/Shanghai. At the start of this turn, today's date in the project is 2026-12-31. Run date for the current project date and time.",
+  });
+  assert.match(projectTurnTime(instant, "America/Los_Angeles").instructions, /today's date in the project is 2026-12-30/);
+});
 
 test("a mistake in projectTimeZones counts as not written, says where it is, and leaves the rest of the file alone", async () => {
   const read = async (value?: unknown) => { write(value); const { projectOwners, projectTimeZones, projectTimeZonesError } = await load(); assert.deepEqual(projectOwners, owners); return [projectTimeZones, projectTimeZonesError]; };

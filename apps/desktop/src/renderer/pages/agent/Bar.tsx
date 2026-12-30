@@ -5,9 +5,9 @@ import { Check, Copy, X } from "lucide-react";
 import { copyTwo } from "./copy";
 
 /** The height `barFrame` draws, for placing it. */
-export const barHeight = 26;
-export const barButton = "flex h-[22px] flex-none items-center gap-1.5 rounded-md px-2 text-label text-foreground hover:bg-selected";
-export const barFrame = "appear z-20 flex h-[26px] items-center gap-0.5 rounded-lg border border-line-strong bg-raised px-0.5 shadow-[var(--shadow-popover)]";
+export const barHeight = 24;
+export const barButton = "flex flex-none self-stretch items-center gap-1.5 rounded-md px-2 text-label text-foreground hover:bg-selected";
+export const barFrame = "appear z-20 flex h-6 items-center gap-0.5 rounded-md border border-line-strong bg-raised px-0.5 shadow-[var(--shadow-popover)]";
 
 /** What a button says of its last copy, for a moment: null nothing, true the system took it, false it did not. */
 export function useCopied(): [boolean | null, (html: string | null, text: string) => void] {
@@ -30,7 +30,7 @@ export function CopyButton({ read }: { read: () => { html: string | null; text: 
   const press = () => { const { html, text } = read(); copy(html, text); };
   return (
     <button type="button" onMouseDown={event => event.preventDefault()} onClick={press} className={barButton}>
-      <CopiedIcon done={done} size={13} />
+      <CopiedIcon done={done} size={16} />
       <span aria-live="polite">{done === null ? "复制" : done ? "复制好了" : "没复制成"}</span>
     </button>
   );

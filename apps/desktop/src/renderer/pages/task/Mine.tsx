@@ -42,8 +42,8 @@ function Held({ why, disabled, onClick, className, children }: { why: string | n
     className={`${className} ${dimmed}`}>{children}</button></Why>;
 }
 
-const main = "h-[34px] flex-none rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50";
-const other = "h-[34px] flex-none rounded-md border border-line-strong px-3.5 text-label font-semibold hover:bg-selected disabled:opacity-50";
+const main = "h-8 flex-none rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50";
+const other = "h-8 flex-none rounded-md border border-line-strong px-3.5 text-label font-semibold hover:bg-selected disabled:opacity-50";
 
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return <section aria-label={label} className="flex max-h-[40%] flex-none flex-col gap-2 overflow-y-auto border-b border-warning bg-card px-5 py-3">{children}</section>;

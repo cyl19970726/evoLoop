@@ -58,7 +58,7 @@ export function DocCard({ row, rule = false, onOpen }: { row: DocRow; /** On 手
         <h3 className="min-w-0 text-body font-semibold">
           <button type="button" onClick={onOpen} title={row.title} className="block w-full truncate text-left outline-none after:absolute after:inset-0">{row.title}</button>
         </h3>
-        <p className="flex min-h-5 items-center gap-2 text-label text-muted-foreground">
+        <p className="flex min-h-6 items-center gap-2 text-label text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">{[who, when].filter(Boolean).join("，")}</span>
           <Mark of={row} />
         </p>

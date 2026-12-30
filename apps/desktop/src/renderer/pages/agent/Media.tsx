@@ -21,7 +21,7 @@ export function Media({ sessionKey, media: kept, words = "", align = "start" }: 
       {media.map(item => item.kind === "image" && item.state === "stored"
         ? <li key={item.mediaId}><Thumb sessionKey={sessionKey} item={item} onOpen={pressed => { from.current = pressed; setShown(pictures.indexOf(item)); }} /></li>
         : <li key={item.mediaId} className="flex h-12 items-center gap-2.5 rounded-lg border border-border px-3">
-          {item.kind === "image" ? <ImageOff size={14} aria-hidden="true" className="text-muted-foreground" /> : <FileText size={14} aria-hidden="true" className="text-muted-foreground" />}
+          {item.kind === "image" ? <ImageOff size={16} aria-hidden="true" className="text-muted-foreground" /> : <FileText size={16} aria-hidden="true" className="text-muted-foreground" />}
           {item.kind === "image" ? <span className="max-w-[260px] truncate text-label">{item.caption || "图片"}</span> : <span className="max-w-[260px] truncate font-mono text-label">{item.name}</span>}
           {item.state === "skipped" && <span role="status" className="max-w-[280px] truncate text-label text-text-secondary">{item.reason ?? "没有保存"}</span>}
         </li>)}
@@ -52,9 +52,9 @@ function Thumb({ sessionKey, item, onOpen }: { sessionKey: SessionKey; item: Nam
 function Lost({ why, retry, style, className = "" }: { why: string | null; retry: () => void; style?: CSSProperties; className?: string }) {
   return (
     <div role="status" style={style} className={`flex flex-col items-center justify-center gap-2.5 text-label text-muted-foreground ${className}`}>
-      <span className="flex items-center gap-2"><ImageOff size={14} aria-hidden="true" />图片没读到</span>
+      <span className="flex items-center gap-2"><ImageOff size={16} aria-hidden="true" />图片没读到</span>
       {why ? <span className="px-2 text-center">{why}</span>
-        : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">重试</button>}
+        : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-8 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">重试</button>}
     </div>
   );
 }

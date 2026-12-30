@@ -12,7 +12,7 @@ export const card = "absolute rounded-lg border border-line-strong bg-card";
 /** Used, handed over, and what is left, as parts of one line. Not all read: of what they are parts is not known. */
 export function Bar({ numbers: { used, handedOver, all }, truncated }: { numbers: Numbers; truncated: boolean }) {
   return truncated ? null : (
-    <span role="img" aria-label={`${all} 件，真用过 ${used} 件，交了 ${handedOver} 件`} className="flex h-[7px] flex-none overflow-hidden rounded-[3px] bg-line-strong">
+    <span role="img" aria-label={`${all} 件，真用过 ${used} 件，交了 ${handedOver} 件`} className="flex h-[7px] flex-none overflow-hidden rounded-[2px] bg-line-strong">
       {all > 0 && <><span className="bg-(--role-green)" style={{ width: `${100 * used / all}%` }} /><span className="goal-stripes" style={{ width: `${100 * handedOver / all}%` }} /></>}
     </span>
   );
@@ -58,7 +58,7 @@ function Squares({ squares, on, onTask, onHover }: { squares: Placed; on: Readon
   return <>{squares.map(({ task, x, y }, n) => (
     <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`} tabIndex={task.id === stop ? 0 : -1}
       onFocus={() => setLast(task.id)} onKeyDown={event => keyDown(event, n)} onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
-      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[pileColourOf(task)]}`} style={{ left: x, top: y, width: square, height: square }} />
+      className={`goal-square absolute rounded-[2px] border-[1.5px] ${mark[pileColourOf(task)]}`} style={{ left: x, top: y, width: square, height: square }} />
   ))}</>;
 }
 
@@ -75,13 +75,13 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
     <span className={head} style={at(drawn.heads.goals)}>目标</span>
     <span className={head} style={at(drawn.heads.tasks)}>任务{truncated ? "" : `，${all} 件`}</span>
     <span className={head} style={at(drawn.heads.places)}>停在哪</span>
-    <div className="absolute rounded-[10px] border border-line-strong bg-background/60" style={at(drawn.frame)} />
+    <div className="absolute rounded-lg border border-line-strong bg-background/60" style={at(drawn.frame)} />
     {drawn.rows.map(({ goal, card: box, tasksBox, squares, shown, numbers }) => {
       const words = said(numbers, truncated, !!goal), name = goal ? goalTitle(goal) : noGoal, number = goal ? watched(map, goal) : null;
       return (
         <section key={goal?.id ?? ""} aria-label={name}>
           <button type="button" data-goal={goal?.id ?? ""} aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
-            <span className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{name}</span>
+            <span className="line-clamp-2 flex-none text-label font-semibold">{name}</span>
             <Bar numbers={numbers} truncated={truncated} />
             <span className={`truncate text-label ${words.behind ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
             {number && <span title={watchedLine(number)} className="truncate text-label text-muted-foreground">{watchedLine(number)}</span>}
@@ -94,17 +94,17 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
     })}
     {drawn.places.map(({ place, box, count, rows, left }) => (
       <section key={place} aria-label={`${pileNames[place]} ${counted(count, truncated)}`} className={`${card} flex flex-col px-3.5 py-2`} style={at(box)}>
-        <h2 className="flex h-6 flex-none items-center gap-2 text-[14.5px] font-semibold">
+        <h2 className="flex h-6 flex-none items-center gap-2 text-label font-semibold">
           <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1 whitespace-nowrap">{pileNames[place]}</span>
           {place === "stale" && rows[0]?.since && <span className="text-label font-normal tabular-nums text-text-secondary">最久 {since(rows[0].since, now)}</span>}<span className="text-label font-normal tabular-nums text-text-secondary">{counted(count, truncated)}</span>
         </h2>
-        {place === "used" && !truncated && <span aria-hidden="true" className="mt-1.5 flex h-1.5 overflow-hidden rounded-[3px] bg-line-strong"><span className="bg-(--role-green)" style={{ width: `${all ? 100 * count / all : 0}%` }} /></span>}
+        {place === "used" && !truncated && <span aria-hidden="true" className="mt-1.5 flex h-1.5 overflow-hidden rounded-[2px] bg-line-strong"><span className="bg-(--role-green)" style={{ width: `${all ? 100 * count / all : 0}%` }} /></span>}
         {rows.map(task => (
-          <button key={task.id} type="button" onClick={() => onTask(task)} className="group -mx-1.5 flex h-6 flex-none items-center gap-2.5 rounded-sm px-1.5 text-left text-[13.5px] text-text-secondary hover:bg-selected hover:text-foreground">
+          <button key={task.id} type="button" onClick={() => onTask(task)} className="group -mx-1.5 flex h-6 flex-none items-center gap-2.5 rounded-sm px-1.5 text-left text-label text-text-secondary hover:bg-selected hover:text-foreground">
             <span className="min-w-0 flex-1 truncate">{task.title}</span><span className="max-w-[45%] flex-none truncate text-caption tabular-nums text-muted-foreground">{beside(task, now)}</span>
           </button>
         ))}
-        {left > 0 && <button type="button" aria-label={`在列表里看全部${pileNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}<ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>}
+        {left > 0 && <button type="button" aria-label={`在列表里看全部${pileNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}<ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>}
       </section>
     ))}
   </>;

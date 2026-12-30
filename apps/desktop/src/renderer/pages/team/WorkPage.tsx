@@ -32,7 +32,7 @@ const minute = 60_000;
 const barMs = 180 * minute;
 
 function Step({ name, count, line, worst, used, at, dim, onPress }: { name: string; count: string | null; line: string; worst?: boolean; used?: boolean; at: boolean; dim: boolean; onPress: (() => void) | null }) {
-  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${at && !used && !worst ? "border-foreground" : "border-line-strong"} ${
+  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left @[860px]:px-3.5 ${at && !used && !worst ? "border-foreground" : "border-line-strong"} ${
     at ? worst ? "bg-destructive/15" : "bg-selected" : "bg-background"} ${dim ? "opacity-55" : ""}`;
   const words = <>
     <span className="flex flex-wrap items-baseline justify-between gap-x-2"><b className="font-semibold">{name}</b>{count && <b className={`whitespace-nowrap font-semibold tabular-nums ${used ? "text-(--role-green)" : ink}`}>{count}</b>}</span>
@@ -50,7 +50,7 @@ function Steps({ flow, came, used, more, now, at, red, onStep }: { flow: Flow; /
   return (
     <section aria-label="活停在哪一步" className="@container rounded-lg border border-line-strong bg-card px-4 py-5">
       <div className="grid grid-cols-[repeat(4,minmax(0,1fr)_12px)_minmax(0,1fr)] gap-x-1 @[860px]:grid-cols-[84px_repeat(5,30px_minmax(0,1fr))]">
-        <p className="col-span-full mb-3 flex items-baseline gap-2.5 @[860px]:col-span-1 @[860px]:mb-0 @[860px]:flex-col @[860px]:justify-center @[860px]:gap-0">{came !== null && <><span className="text-text-secondary">今天进来</span><b className="text-[17px] font-semibold tabular-nums">{came}</b></>}</p>
+        <p className="col-span-full mb-3 flex items-baseline gap-2.5 @[860px]:col-span-1 @[860px]:mb-0 @[860px]:flex-col @[860px]:justify-center @[860px]:gap-0">{came !== null && <><span className="text-text-secondary">今天进来</span><b className="text-body font-semibold tabular-nums">{came}</b></>}</p>
         {flow.steps.map(({ name, count, since, unasked: free, worst }, index) => (
           <Cell key={name} first={index === 0}>
             <Step name={name} count={counted(count, more)} worst={red && worst} at={at === name} dim={at !== null && at !== name} onPress={count ? press(name) : null}
@@ -79,8 +79,8 @@ function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
   const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, still = item.stop && !item.yours, late = long && !still, ink = still && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
   return (
     // The pointer goes through it to the line, which it would lie on top of; the mark keeps its words.
-    <span aria-hidden="true" className="pointer-events-none relative block h-[22px]">
-      <span className="absolute inset-x-0 top-[7px] h-2 overflow-hidden rounded-[3px] bg-border">
+    <span aria-hidden="true" className="pointer-events-none relative block h-6">
+      <span className="absolute inset-x-0 top-[7px] h-2 overflow-hidden rounded-[2px] bg-border">
         <span className={`absolute inset-y-0 left-0 ${late ? "bg-text-secondary/40" : ink}`} style={{ width: part(late ? longWait : ms) }} />
         {late && <span className={`absolute inset-y-0 ${ink}`} style={{ left: part(longWait), right: `calc(100% - ${part(ms)})` }} />}
       </span>
@@ -93,13 +93,13 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
   /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; /** Null: there is nothing about it with the lead. */ onStop: (() => void) | null; onToday: () => void }) {
   const ms = waitedMs(item, long, now), ink = !long ? "" : item.yours ? "text-warning" : "text-destructive";
   return (
-    <li className={`relative grid min-h-[50px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 first:border-t-0 has-[button:hover]:bg-selected ${opened ? "bg-selected" : ""} @[700px]:grid-cols-[226px_minmax(0,1fr)_44px_132px_96px] @[1000px]:grid-cols-[238px_minmax(0,1fr)_44px_132px_180px_96px_176px]`}>
+    <li className={`relative grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 first:border-t-0 has-[button:hover]:bg-selected ${opened ? "bg-selected" : ""} @[700px]:grid-cols-[226px_minmax(0,1fr)_44px_132px_96px] @[1000px]:grid-cols-[238px_minmax(0,1fr)_44px_132px_180px_96px_176px]`}>
       <span className="order-1 min-w-0 @[700px]:order-2">{onOpen
         ? <button type="button" data-opens={item.taskId} aria-expanded={opened} onClick={onOpen} title={title} className="block max-w-full truncate text-left after:absolute after:inset-0">{title}</button>
         : <span className="block truncate" title={title}>{title}</span>}</span>
       <span className="order-3 col-span-2 flex min-w-0 items-center gap-3 @[700px]:contents">
         <span className="flex min-w-0 items-center gap-2 @[700px]:order-1 @[700px]:grid @[700px]:grid-cols-[minmax(0,1fr)_14px_minmax(0,1fr)]">
-          {(from ?? to) && <Named who={(from ?? to)!} />}{from && to && <><ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" /><Named who={to} /></>}
+          {(from ?? to) && <Named who={(from ?? to)!} />}{from && to && <><ChevronRight size={16} aria-label="交给" className="flex-none text-muted-foreground" /><Named who={to} /></>}
           {still && <span className="min-w-0 text-destructive @[700px]:col-span-2">{still}</span>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
@@ -108,8 +108,8 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
       <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop && onStop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {onStop && !seen && !item.yours ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
-          : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={14} aria-hidden="true" /></button>
+        {onStop && !seen && !item.yours ? <button type="button" onClick={onStop} className="relative flex h-8 items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
+          : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={16} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>
     </li>
@@ -124,10 +124,10 @@ function List({ title, items, more, partial, action, whole, onWhole, children }:
   if (!items.length) return null;
   return (
     <section aria-label={title}>
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2>{count && <span className="text-label tabular-nums text-text-secondary">{count}</span>}{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-label font-semibold">{title}</h2>{count && <span className="text-label tabular-nums text-text-secondary">{count}</span>}{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
       <div className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
         <ul>{shown.map(children)}</ul>
-        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">{seeAll(items, more || partial)}</button>}
+        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-12 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">{seeAll(items, more || partial)}</button>}
       </div>
     </section>
   );
@@ -198,18 +198,18 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const usedToday = map && zone && mapOf === thisDay && (offline || rest[0]!.trust !== "old") ? map.tasks.filter(task => task.place === "used" && task.since && dayOf(task.since, zone) === thisDay).length : null;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="团队">{tabs}<Age read={workRead} />{!settled && <span role="status" aria-label="还在读谁接了" title="还在读谁接了" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+      <PageHead title="团队">{tabs}<Age read={workRead} />{!settled && <span role="status" aria-label="还在读谁接了" title="还在读谁接了" className="flex flex-none text-muted-foreground"><LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
       <div ref={body} className="flex min-h-0 flex-1">
         {task && !beside && settled ? opened() : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
               <div className="flex"><WorkParts at="stuck" onGo={onPart} /></div>
               <div>
-                <h2 className="flex h-8 items-center text-[15px] font-semibold">今天的活，停在哪一步</h2>
+                <h2 className="flex h-8 items-center text-label font-semibold">今天的活，停在哪一步</h2>
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />
               </div>
               {settled && (chosen
-                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} more={work.more} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">{seeAll(listed, work.more)}</button>}>{line}</List>
+                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} more={work.more} action={<button type="button" onClick={() => setStep(null)} className="flex h-8 items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">{seeAll(listed, work.more)}</button>}>{line}</List>
                 : <><List {...lists} title="耽搁了" items={flow.long} more={atLeast(work.more, missing)}>{line}</List><List {...lists} title="没耽搁" items={flow.fine} more={atLeast(work.more, missing)}>{line}</List></>)}
             </div>
           </div>

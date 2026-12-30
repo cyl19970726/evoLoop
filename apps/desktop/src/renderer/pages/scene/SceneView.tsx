@@ -113,14 +113,14 @@ function Side(props: Props) {
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col"
       // A click, which a key on a button makes too.
       onClickCapture={() => { if (view.widened) setView({ ...view, widened: false }); }}>
-      <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "pointer-events-auto h-[42px] bg-background px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
+      <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "pointer-events-auto h-12 bg-background px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
         <Tabstrip label="现场页签" chosen={chatting ? "chat" : tab}>
           {tabbed && <button type="button" role="tab" aria-selected={chatting} onClick={tabbed.toChat} className={tabClass(chatting)}>对话{tabbed.unseen && dot}</button>}
           {tabs.map(key => {
             const [name, Icon] = key === "pr" && work ? ["任务", WorkIcon] as const : names[key], on = !chatting && key === tab;
             return (
               <button key={key} type="button" role="tab" aria-selected={on} onClick={() => { if (key === "terminal") setCalled(count => count + 1); to(key); }} className={tabClass(on)}>
-                {!tabbed && <Icon size={14} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />}{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
+                {!tabbed && <Icon size={16} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />}{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
                 {key === "preview" && props.news && dot}
               </button>
             );
