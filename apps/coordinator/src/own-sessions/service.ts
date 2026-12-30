@@ -135,6 +135,8 @@ const HELPERS_ANSWER_MS = 1_500;
 const SERVICE_BACK_MS = 8_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** Of the first words a list carries this much for each Session: enough to know it by. */
+const FIRST_WORDS = 2000, cutShort = (text: string, most: number) => text.length > most ? `${text.slice(0, most - 1)}…` : text;
 /**
  * Following pull requests (docs/architecture/own-sessions.md §7): which ones may still change is read at most every 5 s; a lookup that
  * failed is tried again no sooner than 5 min later; across all projects at most 4 run at once and at most 10 begin in a minute.
@@ -305,7 +307,7 @@ export class OwnSessionService {
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
-      sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
+      sessionKey: `owned:${record.sessionId}`, title: record.title, ...facts.first ? { firstWords: cutShort(facts.first.content, FIRST_WORDS) } : {}, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
