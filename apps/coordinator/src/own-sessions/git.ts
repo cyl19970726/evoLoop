@@ -847,8 +847,24 @@ async function askPullRequest(repository: string, url: string, fields: string, t
 const gh = (cwd: string, args: readonly string[], timeoutMs: number, signal: AbortSignal | undefined) => new Promise<string>((resolve, reject) => {
   execFile("gh", [...args], { cwd, timeout: timeoutMs, signal, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
     env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
-  (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
+  (error, stdout, stderr) => error ? reject(Object.assign(new Error((stderr.trim() || error.message).slice(0, 300)), { code: error.code })) : resolve(stdout));
 });
+export const LOGIN_ENDED = "服务那台电脑的 GitHub 登录失效了，要重新登录才能提 PR。";
+/**
+ * Why no pull request can be opened from this machine, by what `gh` itself does when it is asked for one; null when it can. Throws when that
+ * cannot be told (no network, cut off). `gh` answers 4 where it is not logged in, before it asks GitHub anything.
+ */
+export async function gitHubLogin(repository: string, signal?: AbortSignal, timeoutMs = 5_000): Promise<string | null> {
+  try { await gh(repository, ["pr", "list", "--limit=1", "--json=number"], timeoutMs, signal); return null; }
+  catch (error) {
+    const { code, message } = error as { code?: unknown; message: string };
+    if (code === 4) return "服务那台电脑没登录 GitHub，提不了 PR。";
+    if (/\bHTTP 401\b/.test(message)) return LOGIN_ENDED;
+    // The directory being gone says the same as `gh` being gone.
+    if (code === "ENOENT" && await directoryExists(repository)) return "服务那台电脑没装 GitHub 的命令行 gh，提不了 PR。";
+    throw error;
+  }
+}
 function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;

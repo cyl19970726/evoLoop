@@ -56,7 +56,7 @@ const applied = async (principal: Principal, command: Record<string, unknown>) =
   return result;
 };
 const seats = new SeatService({ uow, execute: run, authority: async () => null, revision: async () => "1", identities: async () => identities,
-  grants: async () => ({ messagesEnabled: true, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
+  grants: async () => ({ messagesEnabled: true, ownSessionsMaxOpen: 50, fromTeam: false, hubGrant: () => false }), posted: () => {}, canWrite: () => true, now,
   signer: async () => "receiver" } as unknown as SeatServiceDeps);
 const nativeReady = (sessionId: string) => pool.query(`UPDATE runtime_session SET state='ready',version=version+1,native_thread_id=$3,native_session_id=$4
   WHERE project_id=$1 AND session_id=$2 AND state='reserved'`, [projectId, sessionId, `thread-${sessionId}`, `native-${sessionId}`]);
