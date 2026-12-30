@@ -1336,9 +1336,10 @@ export class CodexAppServerAdapter implements RuntimePort {
     let open = false;
     const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
     try {
-      const config = spec.skills.codexConfig;
-      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: "danger-full-access",
-        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(config ? { config } : {}) }));
+      // Plain: nor what the project tells whoever works in it.
+      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 } : spec.skills.codexConfig;
+      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : "danger-full-access",
+        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(config ? { config } : {}) }));
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
       threadId = id;
