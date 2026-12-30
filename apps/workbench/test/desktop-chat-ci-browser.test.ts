@@ -574,7 +574,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await push(page, "link", { state: "online", chat: true });
     await page.waitForTimeout(150);
     assert.equal(await stop.count(), 0);
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|运行中/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|在做/);
     // Read again, and it is still at it.
     await push(page, "chat", { kind: "snapshot", snapshot: read(running) });
     await stop.waitFor({ timeout: 3_000 });
@@ -609,7 +609,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.locator("main header").getByRole("button", { name: /正在运行/ }).waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await page.locator("main header").getByRole("button", { name: "离线" }).waitFor({ timeout: 3_000 });
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在|运行中/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在|在做/);
     const box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await box.fill("接上再说");
     await box.press("Enter");
@@ -914,14 +914,14 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:team": read({ members: [member] }),
       "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }) } });
     const team = page.getByRole("navigation", { name: "团队" });
-    await team.getByText("运行中").waitFor({ timeout: 3_000 });
+    await team.getByText("在做").waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await team.getByText("离线").waitFor({ timeout: 3_000 });
-    assert.equal(await team.getByText("运行中").count(), 0);
+    assert.equal(await team.getByText("在做").count(), 0);
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
     await page.getByRole("heading", { name: "今天" }).waitFor({ timeout: 3_000 });
     await stood(page);
-    assert.doesNotMatch(await page.locator("#root").innerText(), /运行中/);
+    assert.doesNotMatch(await page.locator("#root").innerText(), /在做/);
   });
 
   await t.test("an answer the system filled in is not told as somebody's choice", async t => {

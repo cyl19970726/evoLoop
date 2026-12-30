@@ -64,7 +64,7 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
   await t.test("a model the engine does not know is one line at the head, and nothing else is different", async t => {
     const { page } = await open(t, dist, { chat: running(), resources: { "resource:team": team([unknown]) } });
     await line(page, unknown).waitFor({ timeout: 5_000 });
-    assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 运行中");
+    assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 在做");
     assert.equal(await page.getByText("可能卡住").count(), 0);
     assert.equal(await page.getByRole("button", { name: "停下", exact: true }).count(), 1, "only the one of the box");
     assert.equal(await page.getByRole("meter").count(), 0);
@@ -81,7 +81,7 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
     // From an older service, and once all is well: as it always looked.
     await push(page, "resource:team", team());
     await line(page, unknown).waitFor({ state: "detached", timeout: 3_000 });
-    assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 运行中");
+    assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 在做");
   });
 
   await t.test("with no connection nothing is said to be wrong with what it does", async t => {
@@ -197,7 +197,7 @@ test("the desktop pages: today says who goes in circles with those that stand, a
       assert.equal(await stuck.count(), 0, "said of it a second time");
       // Heard as it is seen: in the side it works, and waits for you.
       const side = page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ });
-      assert.equal(await side.textContent(), "开发甲运行中，等你");
+      assert.equal(await side.textContent(), "开发甲在做，等你");
       // Answered, and it goes on in circles: it is back where it was.
       await push(page, "resource:decisions", decisions([]));
       await page.getByRole("list", { name: "停住的" }).getByText(circles.words).waitFor({ timeout: 3_000 });

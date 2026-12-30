@@ -34,7 +34,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手在忙，1 件在手上，B 群助手在等你");
     assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，1 件等着接，开发乙停住了：连不上模型");
     assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在办，1 件等着接 接待组 3 条", "to one that does not stand beside it, in its own words");
-    assert.deepEqual(await mates(page, "接待组"), ["A 群助手，运行中", "B 群助手，在等你", "C 群助手，空闲"]); assert.deepEqual(await mates(page, "开发组"), ["开发甲，运行中", "开发乙，停住了：连不上模型"]);
+    assert.deepEqual(await mates(page, "接待组"), ["A 群助手，在做", "B 群助手，在等你", "C 群助手，空闲"]); assert.deepEqual(await mates(page, "开发组"), ["开发甲，在做", "开发乙，停住了：连不上模型"]);
     assert.deepEqual(await page.locator("p:has(> span > .sr-only)").evaluateAll((all: HTMLElement[]) => all.map(one => one.textContent)), ["接待组发给开发组 6 条", "开发组发给接待组 1 条", "体验组发给开发组 1 条"]);
     assert.equal(await words(squad(page, "卡在两个组中间")), "1 件卡在两个组中间 开发组交的，体验组 2 小时 48 分没接：团队交接报错修复 看这一件");
     await page.getByText("今天说的话里没算进来的：2 条，发的或收的不在团队里").waitFor({ timeout: 1_000 }); assert.equal(await runsOver(page), false);

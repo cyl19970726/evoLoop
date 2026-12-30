@@ -32,7 +32,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
 
   await t.test("the side says it works, the foot of the chat that its helpers do; it is stopped from the box, and done is said after them", async t => {
     const { page, sent } = await open(t, dist, given(helped(), over()));
-    await row(page, /整理花名册 运行中/).waitFor({ timeout: 5_000 });
+    await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
     assert.equal(await row(page, /回完了/).count(), 0);
     await enter(page, title);
     await line(page).filter({ hasText: "帮手还在干" }).waitFor({ timeout: 5_000 });
@@ -97,7 +97,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await form.getByRole("button", { name: "正在停" }).waitFor({ timeout: 5_000 });
     await push(page, "resource:ownSessions", lists(helped()));
     await says(page, over());
-    await row(page, /整理花名册 运行中/).waitFor({ timeout: 5_000 });
+    await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
     assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1);
     assert.equal((await sent("own.stopHelpers")).length, 1);
     assert.equal((await sent("turn.stop")).length, 0, "that Turn is over");
@@ -158,7 +158,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await push(page, `resource:recovery:${working.sessionId}`, halted);
     await says(page, cut("blocked"));
     await page.getByRole("region", { name: "这一轮停了" }).waitFor({ timeout: 5_000 });
-    await row(page, /整理花名册 运行中/).waitFor({ timeout: 5_000 });
+    await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
     assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1);
     assert.equal(await page.locator(".buddy").count(), 1, "one 环环, on the card");
     assert.equal((await sent("own.stopHelpers")).length, 0, "stopping the Turn stops them too");
@@ -167,10 +167,10 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     assert.equal(await form.getByRole("button", { name: "停下", exact: true }).count(), 0, "nothing is left to stop");
   });
 
-  await t.test("not looked at: 运行中 while they work, 回完了 once they are done", async t => {
+  await t.test("not looked at: 在做 while they work, 回完了 once they are done", async t => {
     const seen = JSON.stringify({ keptOpen: false, seen: { [mine().id]: at(1), [other.id]: at(1) } });
     const { page } = await open(t, dist, given(helped(), over(), { places: { side: seen } }));
-    await row(page, /整理花名册 运行中/).waitFor({ timeout: 5_000 });
+    await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
     assert.equal(await row(page, /回完了/).count(), 0);
     await push(page, "resource:ownSessions", lists(mine()));
     await row(page, /整理花名册 回完了/).waitFor({ timeout: 5_000 });
@@ -181,7 +181,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await toToday(page);
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText(title).waitFor({ timeout: 5_000 });
-    assert.match((await doing.innerText()).replace(/\s+/g, " "), /整理花名册 你的会话 · 运行中/);
+    assert.match((await doing.innerText()).replace(/\s+/g, " "), /整理花名册 你的会话 · 在做/);
     await push(page, "resource:ownSessions", lists(mine()));
     await doing.getByText(title).waitFor({ state: "detached", timeout: 5_000 });
   });
@@ -191,10 +191,10 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await toToday(page);
     const doing = page.getByRole("region", { name: "正在做" }), text = async () => (await doing.innerText()).replace(/\s+/g, " ");
     await doing.getByText(title).waitFor({ timeout: 5_000 });
-    assert.match(await text(), /整理花名册 你的会话 · 运行中/);
+    assert.match(await text(), /整理花名册 你的会话 · 在做/);
     await push(page, "resource:ownSessions", lists(mine({ activity: "blocked" })));
     await doing.getByText(/你让它停下了/).waitFor({ timeout: 5_000 });
-    assert.doesNotMatch(await text(), /运行中/);
+    assert.doesNotMatch(await text(), /在做/);
   });
 
   await t.test("what it changed is not taken back while they write; asked for before, it opens once they are done", async t => {

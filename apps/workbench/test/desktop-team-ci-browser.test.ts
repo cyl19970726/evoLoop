@@ -139,7 +139,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.ok((await box(bars(page, "开发甲"))).right < track.left + track.width * 0.4);
     // The end of a word that is not read yet is not where the last of a Task was told; what they are at now is not known either; who stands still is.
     assert.equal(await bars(page, "A 群助手").getAttribute("title"), "回一句话，10:01 到 10:01");
-    assert.match(await row(page, "开发甲").innerText(), /运行中\s*1$/);
+    assert.match(await row(page, "开发甲").innerText(), /在做\s*1$/);
     assert.equal(await bars(page, "开发乙").last().getAttribute("aria-label"), "停住 2 小时，12:36 到 现在");
     // The rest came: the same page goes on.
     await push(page, "resource:teamDay", day);

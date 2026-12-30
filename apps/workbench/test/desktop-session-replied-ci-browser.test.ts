@@ -117,7 +117,7 @@ test("the desktop pages: a session that has replied since it was looked at says 
       { side: JSON.stringify({ keptOpen: true, seen: { [other.id]: at(1), [first.id]: at(1) } }) }));
     await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
     await lit(page, "用过的").waitFor({ timeout: 5_000 });
-    await row(page, /还在跑的 运行中/).waitFor({ timeout: 5_000 });
+    await row(page, /还在跑的 在做/).waitFor({ timeout: 5_000 });
     await row(page, /问着的 等你/).waitFor({ timeout: 5_000 });
     await row(page, /放下的 昨天/).waitFor({ timeout: 5_000 });
     assert.equal(await row(page, /回完了/).count(), 2);

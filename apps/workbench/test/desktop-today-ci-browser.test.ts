@@ -1706,16 +1706,16 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   const one = { ...quiet, "resource:openWork": openWork([tasks[2]!]), "resource:goalMap": read({ ...map, tasks: [map.tasks[2]] }), "resource:team": resources["resource:team"] };
   const numbers = async (page: any) => (await page.getByRole("status").filter({ hasText: "没有等你的事" }).innerText()).replace(/\s+/g, " ");
   const rows = async (region: any) => (await region.getByRole("listitem").allInnerTexts()).map((text: string) => text.replace(/\s+/g, " ").trim());
-  const running = (page: any) => page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /运行中/ }).count();
+  const running = (page: any) => page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /在做/ }).count();
   const see = async (given: Record<string, unknown>) => { const { page } = await open(t, dist, { clock: at(20), chat: chatOf([], []), resources: given }); await toToday(page); return page; };
 
   // Only Sessions at work: nothing says that nothing is being done.
   const only = await see({ ...quiet, ...sessions() });
   const doing = only.getByRole("region", { name: "正在做" });
   await doing.getByText("值日表改两处").waitFor({ timeout: 5_000 });
-  assert.deepEqual(await rows(doing), ["值日表改两处 你的会话 · 运行中 19 分钟"]);
+  assert.deepEqual(await rows(doing), ["值日表改两处 你的会话 · 在做 19 分钟"]);
   assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 个会话/);
-  assert.match(await numbers(only), /会话运行中\s*1/);
+  assert.match(await numbers(only), /会话在做\s*1/);
   assert.doesNotMatch(await numbers(only), /在做/);
   await doing.getByRole("button", { name: /值日表改两处/ }).click();
   await only.getByRole("heading", { name: "值日表改两处" }).waitFor({ timeout: 5_000 });
@@ -1726,8 +1726,8 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   const halted = await see({ ...quiet, ...sessions(own(5, "导出对账", { activity: "blocked" }), own(6, "批量改名", { activity: "blocked" })), ...mine });
   const under = halted.getByRole("region", { name: "正在做" });
   await under.getByText("你让它停下了").waitFor({ timeout: 5_000 });
-  assert.deepEqual(await rows(under), ["值日表改两处 你的会话 · 运行中 19 分钟", "导出对账 你的会话 · 你让它停下了 19 分钟"]);
-  assert.match(await numbers(halted), /没有等你的事.*会话运行中\s*1/);
+  assert.deepEqual(await rows(under), ["值日表改两处 你的会话 · 在做 19 分钟", "导出对账 你的会话 · 你让它停下了 19 分钟"]);
+  assert.match(await numbers(halted), /没有等你的事.*会话在做\s*1/);
   // The heading counts what is being done, not what rests.
   assert.match(await under.getByRole("heading").innerText(), /正在做\s*1 个会话/);
   await under.getByRole("button", { name: /导出对账/ }).click();
@@ -1745,11 +1745,11 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   const beside = both.getByRole("region", { name: "正在做" });
   await beside.getByText("值日表改两处").waitFor({ timeout: 5_000 });
   assert.equal(await running(both), 2);
-  assert.match(await numbers(both), /在做\s*1\s*会话运行中\s*2/);
+  assert.match(await numbers(both), /在做\s*1\s*会话在做\s*2/);
   assert.match(await beside.getByRole("heading").innerText(), /正在做\s*1 件任务，1 个会话/);
   // The Sessions come after the Tasks.
   const listed = await rows(beside);
-  assert.deepEqual([listed.length, listed[1]], [2, "值日表改两处 你的会话 · 运行中 19 分钟"]);
+  assert.deepEqual([listed.length, listed[1]], [2, "值日表改两处 你的会话 · 在做 19 分钟"]);
 
   // Somebody of the team at work on no Task is not listed: the heading writes both numbers all the same.
   const extra = { id: "m2", name: "整理", roleId: uuid(101), chat: { sessionKey: `owned:${uuid(202)}` }, sessionId: uuid(202), state: "working", sessionIds: [uuid(202)] };
@@ -1764,18 +1764,18 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   // The list of Sessions not read: how many run is not known, and nothing is said of it, nor that nothing is being done.
   const unread = await see({ ...quiet, "resource:ownOptions": allowed, "resource:ownSessions": { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } });
   await unread.getByRole("status").filter({ hasText: "没有等你的事" }).waitFor({ timeout: 5_000 });
-  assert.doesNotMatch(await numbers(unread), /在做|会话运行中/);
+  assert.doesNotMatch(await numbers(unread), /在做|会话在做/);
   await unread.getByRole("region", { name: "正在做" }).getByText("会话没读到").waitFor({ timeout: 5_000 });
 
   // Whether this identity has Sessions not read either: the same, and nothing is said of nothing being done.
   const unknown = await see({ ...quiet });
   await unknown.getByRole("status").filter({ hasText: "没有等你的事" }).waitFor({ timeout: 5_000 });
-  assert.doesNotMatch(await numbers(unknown), /在做|会话运行中/);
+  assert.doesNotMatch(await numbers(unknown), /在做|会话在做/);
 
-  // The only one at work goes in circles: it is not one of those the side writes 运行中, and still 0 is not said to be done.
+  // The only one at work goes in circles: it is not one of those the side writes 在做, and still 0 is not said to be done.
   const circles = await see({ ...quiet, "resource:ownOptions": allowed, "resource:ownSessions": read([own(1, "值日表改两处", { troubles: [{ kind: "compacting_in_circles", since: at(1), times: 6, percent: 91, words: "在原地打转。" }] })]) });
   await circles.getByRole("region", { name: "正在做" }).getByText(/可能卡住/).waitFor({ timeout: 5_000 });
-  assert.doesNotMatch(await numbers(circles), /在做|会话运行中/);
+  assert.doesNotMatch(await numbers(circles), /在做|会话在做/);
 
   // A list from before says that it is.
   const before = await see({ ...quiet, "resource:ownOptions": allowed, "resource:ownSessions": { ...read([own(1, "值日表改两处")]), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } });
