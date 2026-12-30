@@ -13,7 +13,7 @@ export const unsaid = "没说要不要用";
 export function Sign({ mark }: { mark: Mark | null }) {
   if (!mark || mark === "unsure" || mark === "off") return <span aria-hidden="true" className="size-1 rounded-full bg-line-strong" />;
   if (mark === "can") return <Check size={16} aria-hidden="true" className="text-(--role-green)" />;
-  if (mark === "untried") return <span aria-hidden="true" className="size-[11px] rounded-full border-[1.5px] border-(--running)" />;
+  if (mark === "untried") return <span aria-hidden="true" className="size-[11px] rounded-full border-[1.5px] border-muted-foreground" />;
   if (mark === "cannot") return <X size={14} aria-hidden="true" className="text-muted-foreground" />;
   return <span aria-hidden="true" className="flex h-[26px] w-[30px] items-center justify-center rounded-[5px] bg-destructive/20 text-destructive"><X size={14} /></span>;
 }

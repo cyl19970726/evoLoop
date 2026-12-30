@@ -65,7 +65,7 @@ export function Header({ name, state, offline, resuming = false, retryAt, stuck,
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
       {gone ? <Gone heard={gone.heard} steps={rows} />
         : resuming ? <Status dot="bg-idle" words="正在接上" title={triesAt(retryAt, zone)} steps={rows} />
-        : stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
+        : stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-text-secondary" steps={rows} />
         : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
         : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停住了：${stoppedWords(turn).title}`} steps={rows} />
@@ -135,7 +135,7 @@ function ProgressLine({ step }: { step: Row }) {
     <li className={`flex h-[30px] items-center gap-2.5 text-label ${running ? "text-foreground" : "text-text-secondary"}`}>
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
         {running ? <span className="size-[7px] rounded-full bg-running" /> : broke ? <X size={13} className="text-destructive" />
-          : step.state === "unknown" ? <CircleHelp size={13} className="text-warning" /> : <Check size={13} className="text-(--role-green)" />}
+          : step.state === "unknown" ? <CircleHelp size={13} className="text-text-secondary" /> : <Check size={13} className="text-(--role-green)" />}
       </span>
       <span className="sr-only">{running ? "进行中" : broke ? "失败" : "完成"}：</span>
       <span className="min-w-0 flex-1 truncate">{message ? step.body.split("\n")[0]!.replace(/[*#`]/g, "") : <>{stepVerbs[stepKind(step)]} <span className="font-mono">{stepTarget(step)}</span></>}</span>

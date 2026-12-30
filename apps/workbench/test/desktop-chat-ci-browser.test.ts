@@ -18,9 +18,9 @@ const yellowSignOnly = (page: any, line: string, said: string) => page.waitForFu
   const frame = [...document.querySelectorAll("div")].find(item => item.textContent === said && getComputedStyle(item).borderTopStyle === "dashed");
   if (!status?.querySelector("svg") || !frame) return false;
   const probe = document.body.appendChild(document.createElement("i"));
-  const [amber, grey, rule] = ["--warning", "--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
+  const [grey, rule] = ["--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
   probe.remove();
-  return getComputedStyle(status.querySelector("svg")!).color === amber && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
+  return getComputedStyle(status.querySelector("svg")!).color === grey && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
 }, [line, said], { timeout: 3_000 });
 
 test("the desktop pages: a stopped agent is released, and go on is said once", { skip, timeout: 120_000 }, async t => {
@@ -504,17 +504,18 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
-  await t.test("a step that did not come off is said in the folded line in the colour of the words beside it: the Turn went on and was done", async t => {
+  await t.test("a step that did not come off is counted in red in the folded line, and only the count", async t => {
     const looked = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), looked, step(2)], [turn()]) });
     const folded = page.getByRole("button", { name: /1 步没成/ });
     await folded.waitFor({ timeout: 5_000 });
-    const [quiet, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
-      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--text-muted)";
-      const wanted = getComputedStyle(probe).color; probe.remove();
-      return [wanted, ...spans.map(span => getComputedStyle(span).color)];
+    const [quiet, red, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      const wanted = ["var(--text-muted)", "var(--danger)"].map(token => { probe.style.color = token; return getComputedStyle(probe).color; });
+      probe.remove();
+      return [...wanted, ...spans.map(span => getComputedStyle(span).color)];
     });
-    assert.deepEqual(colors, [quiet, quiet]);
+    assert.deepEqual(colors, [quiet, quiet, red]);
     if (process.env.EVOLOOP_WORDS_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_WORDS_SHOTS}/steps.png` }); }
   });
 
@@ -574,7 +575,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await push(page, "link", { state: "online", chat: true });
     await page.waitForTimeout(150);
     assert.equal(await stop.count(), 0);
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|运行中/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|在做/);
     // Read again, and it is still at it.
     await push(page, "chat", { kind: "snapshot", snapshot: read(running) });
     await stop.waitFor({ timeout: 3_000 });
@@ -609,7 +610,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.locator("main header").getByRole("button", { name: /正在运行/ }).waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await page.locator("main header").getByRole("button", { name: "离线" }).waitFor({ timeout: 3_000 });
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在|运行中/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在|在做/);
     const box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await box.fill("接上再说");
     await box.press("Enter");
@@ -914,14 +915,14 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:team": read({ members: [member] }),
       "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }) } });
     const team = page.getByRole("navigation", { name: "团队" });
-    await team.getByText("运行中").waitFor({ timeout: 3_000 });
+    await team.getByText("在做").waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await team.getByText("离线").waitFor({ timeout: 3_000 });
-    assert.equal(await team.getByText("运行中").count(), 0);
+    assert.equal(await team.getByText("在做").count(), 0);
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
     await page.getByRole("heading", { name: "今天" }).waitFor({ timeout: 3_000 });
     await stood(page);
-    assert.doesNotMatch(await page.locator("#root").innerText(), /运行中/);
+    assert.doesNotMatch(await page.locator("#root").innerText(), /在做/);
   });
 
   await t.test("an answer the system filled in is not told as somebody's choice", async t => {
@@ -1442,8 +1443,12 @@ test("an agent's page opens its right half: what it changed and what it serves",
     const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下"), edit, answer], [turn()]), resources, sceneReads });
     const main = page.locator("main"), inAnswer = main.getByRole("button", { name: "src/money.js", exact: true });
     await inAnswer.waitFor({ timeout: 5_000 });
-    const color = (name: string) => main.locator("code").filter({ hasText: name }).evaluate((element: Element) => getComputedStyle(element).color);
-    assert.notEqual(await color("src/money.js"), await color("nothing.js"));
+    // Underlined, and not in blue: the name that opens nothing is not.
+    const underlined = (name: string) => main.locator("code").filter({ hasText: name }).evaluate((element: Element) => {
+      for (let at: Element | null = element; at && at.tagName !== "MAIN"; at = at.parentElement) if (getComputedStyle(at).textDecorationLine.includes("underline")) return true;
+      return false;
+    });
+    assert.deepEqual([await underlined("src/money.js"), await underlined("nothing.js")], [true, false]);
     assert.equal(await inAnswer.locator("svg").count(), 1);
 
     await page.getByRole("button", { name: /改了 1 个文件/ }).click();

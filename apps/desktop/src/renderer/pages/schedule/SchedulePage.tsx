@@ -56,7 +56,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
     className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-foreground hover:bg-selected"><MessageSquare size={14} aria-hidden="true" />加一件定时的事</button>}>
     {zone && <span>{headDate(now, zone)} {clockTime(now, zone)}</span>}<Age read={read} />
   </PageHead>;
-  if (!read.data) return <><PageHead title="日程" /><NothingYet read={read} thing="日程" /></>;
+  if (!read.data) return <><PageHead title="日程" /><NothingYet read={read} thing="日程" again={[{ name: "routines" }]} /></>;
 
   const rows = byPlace([...items.filter(repeats).map(item => ({ ...routineRow(item, zone, now), by: who(item) })), ...others.map(item => ({ ...outsideRow(item, zone, now), by: keeper(item.keeper) }))]);
   const found = [...troubles(items, zone, now), ...outsideTroubles(others, zone, now)], week = weekOf(items, stages ?? [], zone, now, work?.tasks ?? []);
@@ -68,11 +68,11 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
       <div ref={body} className="flex min-h-0 flex-1">
         {(beside || !open) && <div ref={list} className="min-w-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-4 px-7 py-5">
-            {found.length > 0 && <div className="rounded-lg border border-warning">
+            {found.length > 0 && <div className="rounded-lg border border-border">
               <ul className="divide-y divide-border">
                 {found.map(trouble => (
                   <li key={trouble.id} className="flex items-center gap-3 px-4 py-2.5">
-                    <span aria-hidden="true" className="size-2 flex-none rounded-full bg-warning" />
+                    <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
                     <p role="alert" className="min-w-0 flex-1">{trouble.words}</p>
                     <button type="button" onClick={() => onGo({ one: trouble.id })} className="flex-none rounded-md border border-line-strong px-3 py-1 text-label hover:bg-selected">看这件</button>
                   </li>
@@ -81,10 +81,10 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
             </div>}
             {rows.length > 0 ? <Table rows={rows} zone={zone} now={now} chosen={open} hoursShown={fits.hours} recentShown={fits.recent} step={fits.step} onOpen={id => onGo({ one: id })} />
               : saysNothing(read.data.complete, rows.length, outside) && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
-            {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
-            {listNotes(outside).map(note => <p key={note} role="status" className="text-label text-warning">{note}</p>)}
+            {!read.data.complete && <p role="status" className="text-label text-text-secondary">定时的任务太多，这里没列全。</p>}
+            {listNotes(outside).map(note => <p key={note} role="status" className="text-label text-text-secondary">{note}</p>)}
             {zone && (whole || week.count > 0) && <Week week={week} across={fits.across} onOpenTask={onOpenTask} />}
-            {work?.more && <p role="status" className="text-label text-warning">任务太多，七天里排的这里没列全。</p>}
+            {work?.more && <p role="status" className="text-label text-text-secondary">任务太多，七天里排的这里没列全。</p>}
           </div>
         </div>}
         {open && <aside aria-label={opened?.title ?? theirs?.title ?? "加一件定时的事"} className={`flex min-h-0 flex-col border-border ${beside ? "w-[420px] flex-none border-l" : "min-w-0 flex-1"}`}>

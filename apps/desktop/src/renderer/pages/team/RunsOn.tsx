@@ -15,11 +15,11 @@ import { Plans, usePlans } from "./Plans";
 
 /** `wrong`: it needs seeing to. `unsure`: not known whether it does; only the sign of it is coloured, its words are read as any other. */
 type Look = "good" | "wrong" | "unsure" | "none";
-const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure: "text-warning", none: "text-text-secondary" };
+const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure: "text-text-secondary", none: "text-text-secondary" };
 
 function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIcon | null; words: string; beside?: string | false }) {
   return (
-    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border bg-card px-4 ${look === "wrong" ? "border-destructive" : "border-line-strong"}`}>
+    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border border-line-strong bg-card px-4`}>
       {Icon && <Icon size={15} strokeWidth={1.5} aria-hidden="true" className={`flex-none ${inks[look] || "text-text-secondary"}`} />}<b className={`min-w-0 flex-1 truncate font-semibold ${look === "unsure" ? "" : inks[look]}`}>{words}</b>
       {beside && <span className="flex-none whitespace-nowrap text-label tabular-nums text-text-secondary">{beside}</span>}
     </li>
@@ -52,8 +52,8 @@ export function RunsOn({ now, zone, members, used }: { now: number; zone: string
         {asOf && <AsOf words={zone ? `截至 ${readTime(asOf, zone)}` : "没读到最新的"} />}
       </div>
       <div className="flex flex-col gap-2.5">
-        {plans ? <Plans plans={plans} members={members} zone={zone} now={now} /> : missed && <p role="status">几家用了多少没读到</p>}
-        {lost && <p role="status">磁盘和备份没读到</p>}
+        {plans ? <Plans plans={plans} members={members} zone={zone} now={now} /> : missed && <p role="status" className="text-text-secondary">几家用了多少没读到</p>}
+        {lost && <p role="status" className="text-text-secondary">磁盘和备份没读到</p>}
         {cards && (
           <ul className="flex flex-wrap gap-3">
             {data.disk && <Card icon={Server} {...diskCard(data.disk)} />}

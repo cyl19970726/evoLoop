@@ -43,8 +43,8 @@ export function Found({ search, reports, manual, onOpen }: { /** What to look fo
     <div className="flex flex-col gap-3">
       {rows.length > 0 ? <Rows rows={rows} onOpen={onOpen} kind={!reports} manual={manual} />
         : !state.problem && !state.next && <p role="status" className="py-6 text-center text-text-secondary">{search ? "没有叫这个的文档。" : reports ? "一份报告也没有。" : "还没有文档。"}</p>}
-      {state.problem && <p role="alert" className="flex items-center justify-center gap-3 py-2 text-warning">{state.problem}
-        <button type="button" onClick={() => void read(state.rows.length ? state.next : null)} className="rounded-md border border-line-strong px-2.5 py-1 text-label text-foreground hover:bg-selected">重读</button></p>}
+      {state.problem && <p role="alert" className="flex items-center justify-center gap-3 py-2 text-text-secondary">{state.problem}
+        <button type="button" onClick={() => void read(state.rows.length ? state.next : null)} className="rounded-md border border-line-strong px-2.5 py-1 text-label text-foreground hover:bg-selected">重试</button></p>}
       {!state.problem && state.next && <button type="button" disabled={state.reading} onClick={() => void read(state.next)} className="h-10 rounded-lg border border-border text-text-secondary hover:bg-selected disabled:opacity-60">{state.reading ? "正在读" : "更多 ›"}</button>}
     </div>
   );

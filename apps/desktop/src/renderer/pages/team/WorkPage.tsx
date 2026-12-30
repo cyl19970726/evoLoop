@@ -32,7 +32,7 @@ const minute = 60_000;
 const barMs = 180 * minute;
 
 function Step({ name, count, line, worst, used, at, dim, onPress }: { name: string; count: string | null; line: string; worst?: boolean; used?: boolean; at: boolean; dim: boolean; onPress: (() => void) | null }) {
-  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${used ? "border-(--role-green)" : worst ? "border-destructive" : at ? "border-foreground" : "border-line-strong"} ${
+  const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${at && !used && !worst ? "border-foreground" : "border-line-strong"} ${
     at ? worst ? "bg-destructive/15" : "bg-selected" : "bg-background"} ${dim ? "opacity-55" : ""}`;
   const words = <>
     <span className="flex flex-wrap items-baseline justify-between gap-x-2"><b className="font-semibold">{name}</b>{count && <b className={`whitespace-nowrap font-semibold tabular-nums ${used ? "text-(--role-green)" : ink}`}>{count}</b>}</span>
@@ -147,7 +147,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
-  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
+  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" again={[{ name: "openWork" }, { name: "team" }]} /></>;
 
   const lists = { partial: missing, whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;

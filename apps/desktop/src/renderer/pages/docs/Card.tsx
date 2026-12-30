@@ -51,7 +51,7 @@ export function DocCard({ row, rule = false, onOpen }: { row: DocRow; /** On 手
     <article ref={place} className="relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-border transition-colors duration-150 hover:border-line-strong has-[button:focus-visible]:shadow-[var(--focus-ring)]">
       {/* The words of the document itself: nothing on them takes a press, which opens the document. */}
       <div inert className="h-[118px] overflow-hidden border-b border-border px-[18px] py-3.5 text-text-secondary">
-        {unread ? <p className="text-warning">没读到</p> : current?.format === "html" ? <p className="flex items-center gap-2"><Frame size={16} aria-hidden="true" />画稿</p>
+        {unread ? <p className="text-text-secondary">没读到</p> : current?.format === "html" ? <p className="flex items-center gap-2"><Frame size={16} aria-hidden="true" />画稿</p>
           : cover && <Top cover={cover} documentId={row.id} revisionId={current!.id} />}
       </div>
       <div className="flex flex-col gap-1 bg-card px-[18px] py-3">

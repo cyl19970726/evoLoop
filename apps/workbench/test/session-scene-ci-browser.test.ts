@@ -174,9 +174,9 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
   for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
   for (const note of ["二进制文件，不显示内容", "只改了名字", "这个文件的改动太大，没带内容"]) await page.getByText(note).waitFor();
-  // New is green here as it is among the files.
+  // The word for a new file carries no colour, here as among the files.
   assert.equal(await page.getByText("新", { exact: true }).first().evaluate((element: Element) => getComputedStyle(element).color),
-    await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--role-green)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
+    await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--text-secondary)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
   await drag(page, number(page, "src/login/login.css", "min-height: 100dvh"), number(page, "src/login/login.css", "padding: 24px 24px 32px"));
   await box(page).waitFor();
   const [[pointed]] = (await calls(page, "point")).slice(-1) as any;
@@ -1530,9 +1530,9 @@ test("preview: where the view is, what it would not follow, and a dialog that op
   await bar.getByRole("button", { name: "在浏览器里打开" }).waitFor({ state: "detached" });
   await say({ message: "页面没有响应，点刷新。" });
   await page.getByRole("alert").filter({ hasText: "页面没有响应，点刷新。" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "重读" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "重试" }).count(), 0);
   await say({ state: "failed", message: "这个端口没有东西在听。" });
-  await page.getByRole("button", { name: "重读" }).click();
+  await page.getByRole("button", { name: "重试" }).click();
   await until(async () => (await calls(page, "reload")).length === 1, "not tried again");
   // A dialog anywhere on the page: the view is put away for it, and comes back after.
   await say({});
@@ -2092,13 +2092,13 @@ test("files: a picture that cannot be looked at says why in a sentence of ours",
     assert.doesNotMatch(await view(`shots/${name}.png`).innerText(), /字节|附件已达|没有显示/, name);
   }
   await choose("shots/off.png");
-  await view("shots/off.png").getByRole("button", { name: "重读" }).click();
+  await view("shots/off.png").getByRole("button", { name: "重试" }).click();
   assert.deepEqual((await calls(page, "again")).at(-1), ["file:shots/off.png"]);
   // The bytes did not come: said, and asked for again when the person says so.
   await choose("shots/cut.png");
   await view("shots/cut.png").getByText("现在连不上服务。").waitFor();
   await page.evaluate((bytes: unknown) => { (window as any).h.media = { "m-cut": bytes }; }, bytesOf(24, 24));
-  await view("shots/cut.png").getByRole("button", { name: "重读" }).click();
+  await view("shots/cut.png").getByRole("button", { name: "重试" }).click();
   await view("shots/cut.png").locator("[data-picture-stage] img").waitFor();
 });
 
