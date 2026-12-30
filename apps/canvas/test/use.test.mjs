@@ -247,17 +247,24 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await press(".toasts button"); await till(async () => await many(".pair .edge") === 1, "the one that went, alone"); await press(".pair .edge");
     await till(async () => /我自己写的话/.test(await now()), "the board to be back"); await till(async () => (await list()).boards["2.dc.html"]?.x === boards["2.dc.html"].x, "it to stand where it stood");
   }, wall)),
-  t.test("a mouse's wheel brings the wall closer and farther where it points; two fingers on a trackpad move it", () => onPage(async ({ page }) => {
+  t.test("a mouse's wheel brings the wall closer and farther where it points; two fingers on a trackpad move it", () => onPage(async ({ page, rest }) => {
     const board = () => page.run(`(() => { const b = document.querySelector(".board iframe").getBoundingClientRect(); return [b.x, b.y, b.width]; })()`);
-    const notch = async deltaY => { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY }); await pause(80); };
-    // As a trackpad sends them: three of the old units for a point. Several in one go are one slide.
-    const slide = (...points) => page.run(`for (const [dx, dy] of ${JSON.stringify(points)}) document.querySelector(".stage").dispatchEvent(new WheelEvent("wheel", { deltaX: dx, deltaY: dy, wheelDeltaY: -3 * dy, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`);
-    await pause(300); const first = await board();
+    const notch = async deltaY => { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY }); await rest(); };
+    // As the browser gives them to the page, each with its old measure. Those sent in one go are one turn or one slide.
+    const roll = async (...events) => { await page.run(`for (const [deltaX, deltaY, wheelDeltaY] of ${JSON.stringify(events)}) document.querySelector(".stage").dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, wheelDeltaY, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))`); await rest(); };
+    const slide = (...points) => roll(...points.map(([dx, dy]) => [dx, dy, -3 * dy]));
+    await rest(); const first = await board();
     await notch(-4.000244140625); const near = await board(); assert.ok(near[2] > first[2] * 1.1 && near[2] < first[2] * 1.2, `one notch closer: ${first} ${near}`);
     const under = (600 - first[0]) / first[2]; assert.ok(Math.abs((600 - near[0]) / near[2] - under) < 0.01, "what was under the mouse stays there");
     await notch(4.000244140625); const back = await board(); assert.ok(Math.abs(back[2] - first[2]) < 1, `one notch back: ${first} ${back}`);
-    await pause(300); await slide([0, 30], [0, 40], [0, 25]); await pause(80); const moved = await board();
-    assert.ok(Math.abs(moved[2] - back[2]) < 0.5 && Math.abs(back[1] - moved[1] - 95) < 1, `slid up, the same size, also by a step that could be a notch's: ${back} ${moved}`);
-    await pause(300); await slide([20, 0]); await pause(80); const aside = await board(); assert.ok(Math.abs(moved[0] - aside[0] - 20) < 1 && Math.abs(aside[2] - moved[2]) < 0.5, `slid aside: ${moved} ${aside}`);
+    await slide([0, 10], [0, 40], [0, 25]); const moved = await board(); assert.ok(Math.abs(moved[2] - back[2]) < 0.5 && Math.abs(back[1] - moved[1] - 75) < 1, `slid up, the same size: ${back} ${moved}`);
+    await slide([20, 0]); const aside = await board(); assert.ok(Math.abs(moved[0] - aside[0] - 20) < 1 && Math.abs(aside[2] - moved[2]) < 0.5, `slid aside: ${moved} ${aside}`);
+    await roll([0, 2, -6], [0, 4, -120]); const kept = await board(); assert.ok(Math.abs(kept[2] - aside[2]) < 0.5, `a slide stays a slide, also where one of it looks like a notch: ${aside} ${kept}`);
+    // The page shown at 110%: a notch is 109 of the old measure.
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 800, deviceScaleFactor: 1.1, mobile: false }); await rest();
+    const small = await board(); await roll([0, -3.64, 109]); const grown = await board(); assert.ok(grown[2] > small[2] * 1.1, `a notch on a page shown larger: ${small} ${grown}`);
+    // While the wall is held by the middle button, the wheel does not change its size.
+    const middle = type => page.send("Input.dispatchMouseEvent", { type, x: 600, y: 400, button: "middle", buttons: type === "mousePressed" ? 4 : 0, clickCount: 1 });
+    await middle("mousePressed"); await roll([0, -3.64, 109]); const held = await board(); await middle("mouseReleased"); assert.ok(Math.abs(held[2] - grown[2]) < 0.5, `held, it keeps its size: ${grown} ${held}`);
   })),
 ]));
