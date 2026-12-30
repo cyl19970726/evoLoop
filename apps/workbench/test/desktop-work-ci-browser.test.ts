@@ -261,9 +261,12 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
   });
 
   await t.test("where the right half's tabs do not all fit, it says on which side there are more", async t => {
-    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] })));
+    // Tabs in words alone all fit, unless a number on one is long: the service's own count, of a list that was cut short.
+    const made = scene(session({ work: work("to_merge"), changes: { files: 12345 } }), task({ deliveries: [delivery(1)] })), reads: Record<string, any> = made.sceneReads;
+    reads["changes:uncommitted"] = { ...reads["changes:branch"], range: "uncommitted", truncated: true };
+    const { page } = await open(t, dist, made);
     // The narrowest at which there are still two sides: under it the tabs have the whole width.
-    await page.setViewportSize({ width: 980, height: 700 });
+    await page.setViewportSize({ width: 888, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
@@ -295,7 +298,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
     reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
     const { page } = await open(t, dist, made);
-    await page.setViewportSize({ width: 980, height: 700 });
+    await page.setViewportSize({ width: 888, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
