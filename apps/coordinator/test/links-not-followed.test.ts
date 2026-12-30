@@ -2,10 +2,10 @@
 // there, is not read or written through a link the Session put in its place. Real git, no database.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { dropOldDiscarded, keepRepositories, newIgnored, notCarried, rememberIgnored, workingState } from "../src/own-sessions/git.js";
+import { clearWithin, dropOldDiscarded, keepNested, keepRepositories, leftBehind, newIgnored, notCarried, rememberIgnored, standing, unbranched, workingState } from "../src/own-sessions/git.js";
 import { makePlain, readPlain, writePlain } from "../src/scene/plain-files.js";
 import { Shadow } from "../src/scene/shadow.js";
 import { sceneWorld } from "./scene-fixture.js";
@@ -27,10 +27,18 @@ test("a copy of the working tree takes in nothing a link leads to, and writes no
   // The Session's own git runs commands the repository names, and may reach what is kept of it.
   w.link(join(state, "altered")); w.link(join(state, "git", "info", "exclude"));
   rmSync(join(w.common, "info", "exclude")); writeFileSync(join(w.common, "info", "exclude"), "seen.txt\n");
-  writeFileSync(join(w.common, "info", "attributes"), "*.txt ident\n"); w.put("a.txt", "changed\n");
+  w.put(".gitattributes", "*.txt ident\n"); w.put("a.txt", "$Id: 1 $\n");
   const { tree } = await new Shadow(w.wt, state).snapshot();
   assert.ok(lstatSync(join(state, "git", "info", "exclude")).isFile()); assert.equal(readFileSync(join(state, "git", "info", "exclude"), "utf8"), "seen.txt\n");
+  assert.ok(lstatSync(join(state, "altered")).isFile()); assert.match(readFileSync(join(state, "altered"), "utf8"), /a\.txt/);
   assert.ok(tree); w.untouched();
+});
+
+test("one list of ignored names kept for many repositories counts through its link, and is not copied", async t => {
+  const w = world(t), list = join(w.root, "my-excludes"); writeFileSync(list, ".env\n");
+  w.link(join(w.common, "info", "exclude"), list); w.put(".env", SECRET); w.put("b.txt", "b\n");
+  const { tree } = await w.shadow.snapshot(), names = execFileSync("git", ["--git-dir", join(w.root, "state", "s", "git"), "ls-tree", "-r", "--name-only", tree], { encoding: "utf8" }).split("\n");
+  assert.deepEqual([names.includes("b.txt"), names.includes(".env")], [true, false]); assert.equal(readFileSync(list, "utf8"), ".env\n");
 });
 
 test("an index that is a link is not copied: the tree is read anew, and is the same", async t => {
@@ -72,4 +80,65 @@ test("a pipe is refused without waiting for its other end; a write that fails le
   await assert.rejects(readPlain(pipe), { code: "ENOTPLAIN" }); await assert.rejects(readPlain(w.out), { code: "ENOTPLAIN" });
   await assert.rejects(writePlain(w.out, "x")); w.untouched(); assert.deepEqual(readdirSync(w.root).filter(name => name.startsWith("outside.")), []);
   assert.ok(existsSync(await makePlain(w.root, "a", "b"))); assert.ok(existsSync(await makePlain(w.root, "a", "b")));
+});
+
+/** A repository of somebody else's beside the worktree, with a commit no remote has and a file git ignores. */
+function theirs(w: ReturnType<typeof world>) {
+  const at = join(w.root, "theirs"), sh = (...args: string[]) => execFileSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" });
+  mkdirSync(at); sh("init", "-q"); writeFileSync(join(at, "private"), SECRET); writeFileSync(join(at, ".gitignore"), ".env\n"); sh("add", "."); sh("commit", "-qm", "theirs"); writeFileSync(join(at, ".env"), SECRET);
+  const refs = sh("for-each-ref"), files = readdirSync(join(at, ".git"));
+  return { at, head: sh("rev-parse", "HEAD").trim(), same: () => { assert.equal(sh("for-each-ref"), refs); assert.deepEqual(readdirSync(join(at, ".git")), files); } };
+}
+const inWorktree = (w: ReturnType<typeof world>, ...args: string[]) => execFileSync("git", ["-C", w.wt, ...args], { encoding: "utf8" });
+
+test("a repository behind a link on the way is not one of the worktree's: it is neither packed nor looked into", async t => {
+  const w = world(t), other = theirs(w);
+  inWorktree(w, "update-index", "--add", "--cacheinfo", `160000,${other.head},up/theirs`);
+  w.link(join(w.wt, "up"), w.root);
+  const now = await standing(w.wt);
+  assert.deepEqual([now.repositories, now.inner, now.ignored.names], [[], [], []]); other.same();
+});
+
+test("history kept for submodules is not taken from where a link or a .git file leads", async t => {
+  const w = world(t), other = theirs(w);
+  for (const [at, to] of [["modules", w.root], ["modules/sub", join(other.at, ".git")]] as const) {
+    rmSync(join(w.own, "modules"), { recursive: true, force: true }); if (at !== "modules") mkdirSync(join(w.own, "modules"));
+    w.link(join(w.own, at), to);
+    assert.deepEqual((await standing(w.wt)).inner, [], at);
+    assert.deepEqual((await leftBehind(w.main, w.wt))?.inner, [], at);
+  }
+  rmSync(join(w.own, "modules"), { recursive: true });
+  // A submodule whose .git file says that its history is over there.
+  mkdirSync(join(w.wt, "sub")); writeFileSync(join(w.wt, "sub", ".git"), `gitdir: ${join(other.at, ".git")}\n`); w.put("sub/private", SECRET); w.put("sub/mine", "mine\n");
+  w.put(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n'); inWorktree(w, "update-index", "--add", "--cacheinfo", `160000,${other.head},sub`);
+  const now = await standing(w.wt);
+  assert.deepEqual(now.inner, []); assert.ok(now.ignored.names.some(name => name.startsWith("sub/")), "said to go unsaved");
+  await keepNested(w.wt, "one", now.inner); other.same();
+});
+
+test("what git put aside is named by a commit and nothing else, and a pipe there holds nobody up", async t => {
+  const w = world(t), dir = join(w.own, "rebase-merge"), note = join(dir, "autostash"); mkdirSync(dir);
+  w.put("a.txt", "put aside\n"); const commit = inWorktree(w, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "stash", "create").trim();
+  const none = (rmSync(dir, { recursive: true }), await unbranched(w.wt)); mkdirSync(dir);
+  writeFileSync(note, `${commit}\n`); assert.equal(await unbranched(w.wt), none + 1);
+  writeFileSync(note, "HEAD\n"); assert.equal(await unbranched(w.wt), none);
+  const elsewhere = join(w.root, "commit"); writeFileSync(elsewhere, `${commit}\n`); w.link(note, elsewhere); assert.equal(await unbranched(w.wt), none);
+  rmSync(note); execFileSync("mkfifo", [note]); assert.equal(await unbranched(w.wt), none);
+});
+
+test("a link put there while a pack is made or old ones are cleared leads nowhere either", async t => {
+  const w = world(t), beside = join(w.common, "evoloop-discarded"), one = join(beside, "one");
+  // The second pack's name is known beforehand; it becomes a link while the first is made.
+  mkdirSync(join(w.wt, "first")); writeFileSync(join(w.wt, "first", "f"), Buffer.alloc(30_000_000, "x")); mkdirSync(join(w.wt, "second")); writeFileSync(join(w.wt, "second", "f"), "f");
+  await keepRepositories(w.wt, "one", ["first", "second"]); const second = readdirSync(one).find(name => name.startsWith("2-"))!;
+  const packing = keepRepositories(w.wt, "one", ["first", "second"]); w.link(join(one, second)); await packing;
+  assert.ok(lstatSync(join(one, second)).isFile()); w.untouched(); assert.deepEqual(readdirSync(one).filter(name => !/^(\d-\w{12}\.tar\.gz|repositories\.json)$/.test(name)), []);
+  // Old ones are cleared, new ones stay, and what stands in a directory of the same name elsewhere is left alone however the names change.
+  const long = new Date(Date.now() - 30 * 86_400_000), old = (at: string) => utimesSync(at, long, long);
+  for (const name of ["a", "b"]) { mkdirSync(join(beside, name)); writeFileSync(join(beside, name, "f"), "f"); old(join(beside, name)); }
+  await dropOldDiscarded(w.main, new Date()); assert.deepEqual(readdirSync(beside), ["one"]);
+  const away = join(w.root, "away"); mkdirSync(join(away, "big"), { recursive: true }); writeFileSync(join(away, "big", "keep"), "keep");
+  const here = realpathSync(w.common); w.link(join(here, "swapped"), away); await clearWithin(join(here, "swapped"), ["big"]); assert.deepEqual(readdirSync(join(away, "big")), ["keep"]);
+  rmSync(join(here, "swapped")); mkdirSync(join(here, "swapped", "big"), { recursive: true }); mkdirSync(join(here, "swapped", "-rf new")); w.link(join(here, "swapped", "big", "out"), away);
+  await clearWithin(join(here, "swapped"), ["big", "gone"]); assert.deepEqual(readdirSync(join(here, "swapped")), ["-rf new"]); assert.deepEqual(readdirSync(join(away, "big")), ["keep"]);
 });

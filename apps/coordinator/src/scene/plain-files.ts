@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 // Files the service keeps where a Session can write as well: the git directory of its repository, and what is copied out of there. An engine may be kept
 // from the rest of the computer when the service is not, so the service must not read or write somewhere else on its behalf: a link put at one of these
-// names is not followed. Only the name itself is looked at; the directories above it are git's, or the service's own.
+// names is not followed. Only the name itself is looked at, not the directories above it.
 
 const notPlain = (path: string) => Object.assign(new Error(`${path} is not a file of its own`), { code: "ENOTPLAIN" });
 /** The file at this name with its times, all of one moment. A link, a pipe or a directory there is refused; ENOENT when nothing is. */

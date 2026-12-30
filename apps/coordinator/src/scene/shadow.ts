@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { commandOf, fields, git, NO_INDEX, type GitOptions } from "./git.js";
 import { readPlain, writePlain } from "./plain-files.js";
@@ -140,7 +141,11 @@ export class Shadow {
   }
   private get alteredFile() { return join(this.looking?.dir ?? this.root, "altered"); }
   private alteredNow: string[] | null = null;
-  private async altered(): Promise<string[]> { return this.alteredNow ??= fields(await readFile(this.looking && !await exists(this.alteredFile) ? this.looking.parent.alteredFile : this.alteredFile, "utf8")); }
+  private async altered(): Promise<string[]> {
+    return this.alteredNow ??= await readPlain(this.looking && !await exists(this.alteredFile) ? this.looking.parent.alteredFile : this.alteredFile)
+      // Not the list that was written here: it is made anew, as at the start.
+      .then(({ bytes }) => fields(bytes.toString("utf8")), (error: NodeJS.ErrnoException) => { if (error.code !== "ENOTPLAIN") throw error; return this.alteredAtFirst(); });
+  }
   private async saveAltered(paths: string[]): Promise<void> { this.alteredNow = [...paths].sort(); await writePlain(this.alteredFile, this.alteredNow.map(path => `${path}\0`).join("")); }
   /** Among the files that came with the owner's index, which was not read again: the working tree may have them in another form. */
   private async alteredAtFirst(): Promise<string[]> {
@@ -158,11 +163,18 @@ export class Shadow {
     const [head, branch] = await Promise.all([this.theirs(["rev-parse", "-q", "--verify", "HEAD"], { answers: [0, 1] }), this.theirs(["symbolic-ref", "-q", "--short", "HEAD"], { answers: [0, 1] })]);
     return { head: head.text.trim() || null, branch: branch.text.trim() || null };
   }
+  /** Somebody may keep one list for many repositories and link to it. That is not copied: git is led there and reads it by itself, as in the repository. */
+  private async sameExclude(theirs: string, ours: string): Promise<void> {
+    if (!(await lstat(theirs)).isSymbolicLink()) return writePlain(ours, (await readPlain(theirs)).bytes);
+    const list = await realpath(theirs), fresh = `${ours}.${randomUUID()}`;
+    if (!(await stat(list)).isFile()) return;
+    await symlink(list, fresh); await rename(fresh, ours);
+  }
   /** The working tree as it is now, ignored files left out. `room`: how many bytes there still are for new copies. */
   async snapshot(room = Infinity): Promise<Snapshot> {
     const { common } = await this.open();
     await utimes(this.root, new Date(), new Date()).catch(() => undefined);
-    await readPlain(join(common, "info", "exclude")).then(({ bytes }) => writePlain(join(this.dir, "info", "exclude"), bytes)).catch(() => undefined);
+    await this.sameExclude(join(common, "info", "exclude"), join(this.dir, "info", "exclude")).catch(() => undefined);
     const where = await this.place();
     for (let attempt = 1; ; attempt++) {
       try { return { ...await this.record(room), ...where }; }

@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, constants } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, access } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
@@ -10,6 +10,7 @@ import type { PullRequestCheck } from "@evoloop/contracts/pull-requests";
 import { checkOf } from "../chat-media/pull-requests.js";
 import { NO_INDEX } from "../scene/git.js";
 import { makePlain, plainDirectory, readPlain, writePlain } from "../scene/plain-files.js";
+import { linkAbove } from "../scene/shadow.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -217,8 +218,10 @@ const WHOLE_INDEX = 512 * 1024 * 1024;
 /** What the index holds only as a pointer to another repository's commit. */
 const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0")
   .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
-/** Whether a repository stands where a pointer is. A link in its place leads to one that is not this worktree's: nothing is written there. */
-const standsIn = async (root: string, path: string) => !!(await lstat(join(root, path)).catch(() => null))?.isDirectory() && existsSync(join(root, path, ".git"));
+/** A directory of this worktree. One that is reached through a link, there or on the way, is not: nothing of it is read or written. */
+const isWithin = async (root: string, path: string) => !await linkAbove(root, path) && !!(await lstat(join(root, path)).catch(() => null))?.isDirectory();
+/** Whether a repository stands where a pointer is. */
+const standsIn = async (root: string, path: string) => await isWithin(root, path) && existsSync(join(root, path, ".git"));
 /**
  * Submodules checked out in this worktree, nested ones too: a pointer of the index that .gitmodules names. Read one level at a time,
  * since `git submodule status` fails as a whole on an entry of either that the other does not have.
@@ -254,7 +257,7 @@ async function unseen(root: string): Promise<string[]> {
   for (const path of await pointers(root)) {
     const at = join(root, path);
     // A link in its place is an ordinary change, and what it leads to stays.
-    if (!(await lstat(at).catch(() => null))?.isDirectory() || existsSync(join(at, ".git")) || !await holdsFile(at)) continue;
+    if (!await isWithin(root, path) || existsSync(join(at, ".git")) || !await holdsFile(at)) continue;
     found.push(`${path}/`);
   }
   return found;
@@ -346,10 +349,11 @@ const onNoBranch = async (cwd: string) => Number(await line(cwd, ["rev-list", "-
  */
 async function putAside(directory: string): Promise<string[]> {
   const found: string[] = [];
-  const names = await Promise.all(["rebase-merge", "rebase-apply"].map(name => readFile(join(directory, name, "autostash"), "utf8").catch(() => "")));
+  const names = await Promise.all(["rebase-merge", "rebase-apply"].map(name => readPlain(join(directory, name, "autostash")).then(({ bytes }) => bytes.toString("utf8").trim(), () => "")));
+  const commits = names.filter(name => /^[0-9a-f]{40,64}$/.test(name));
   // A merge's is a ref to git, which need not be a file.
-  for (const name of [...names.map(text => text.trim()), "MERGE_AUTOSTASH"]) {
-    const commit = name && await inGit({ directory }, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).then(text => text.trim(), () => "");
+  for (const name of [...commits, "MERGE_AUTOSTASH"]) {
+    const commit = await inGit({ directory }, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).then(text => text.trim(), () => "");
     if (commit) found.push(commit);
   }
   return found;
@@ -388,10 +392,11 @@ export async function aheadOfRemote(cwd: string, branch: string): Promise<number
 
 /** One of them. `checkout` is its working directory where one is left. */
 export interface InnerGit { name: string; directory: string; checkout: string | null }
-/** Those kept inside a worktree's git directory, whatever is checked out. */
+/** Those kept inside a worktree's git directory, whatever is checked out. A link in there leads to a repository that does not go with the worktree. */
 async function stored(own: string): Promise<InnerGit[]> {
   const found: InnerGit[] = [];
   const store = async (folder: string, under: string) => {
+    if (!await plainDirectory(folder).catch(() => false)) return;
     for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
       if (!entry.isDirectory()) continue;
       const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
@@ -404,22 +409,24 @@ async function stored(own: string): Promise<InnerGit[]> {
   await store(join(own, "modules"), "");
   return found;
 }
-/** Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. */
+/**
+ * Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. What a `.git`
+ * file points to elsewhere stays when the worktree goes: it is another's, and nothing is taken from it or written to it.
+ */
 async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<InnerGit[]> {
   const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"]));
   const found = new Map<string, InnerGit>();
   const add = async (name: string, checkout: string) => {
     const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"]));
-    if (!found.has(directory)) found.set(directory, { name, directory, checkout });
-    return directory;
+    const goes = directory.startsWith(`${own}${sep}`) || directory === join(await realpath(checkout), ".git");
+    if (goes && !found.has(directory)) found.set(directory, { name, directory, checkout });
   };
   for (const path of await submodules(cwd)) await add(path, join(cwd, path));
   for (const one of await stored(own)) if (!found.has(one.directory)) found.set(one.directory, one);
   for (const path of repositories) {
     const checkout = join(cwd, path);
     if (!(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
-    const directory = await realpath(await line(checkout, ["rev-parse", "--absolute-git-dir"])).catch(() => null);
-    if (directory?.startsWith(`${own}${sep}`)) await add(path, checkout);
+    await add(path, checkout).catch(() => undefined);
   }
   return [...found.values()];
 }
@@ -451,7 +458,7 @@ async function withLocal(all: readonly InnerGit[], pointed: ReadonlyMap<string, 
 export async function leftBehind(repository: string, cwd: string): Promise<{ directory: string; inner: InnerGit[]; submoduleCommits: string[] } | null> {
   const root = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "worktrees");
   for (const name of await readdir(root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })) {
-    const directory = join(root, name), at = (await readFile(join(directory, "gitdir"), "utf8").catch(() => "")).trim();
+    const directory = join(root, name), at = await readPlain(join(directory, "gitdir")).then(({ bytes }) => bytes.toString("utf8").trim(), () => "");
     if (at && resolvePath(directory, at) === join(cwd, ".git")) return { directory, ...await withLocal(await stored(directory), new Map(), []) };
   }
   return null;
@@ -571,8 +578,10 @@ export async function standing(cwd: string): Promise<Standing> {
     const info = await lstat(join(cwd, name)).catch(() => null);
     stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
   }
-  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
   const { inner, submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
+  // A submodule whose history is kept elsewhere is not packed, so what is not committed in it goes.
+  for (const path of state.nested) if (!inner.some(one => one.name === path)) unsaved.push(`${path}/（${ownSessionUnsaved}）`);
+  const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
   const { nested: _dirty, ignored: _all, ...rest } = state;
   return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
     mark: markOf(state.mark, { ...gone, repositories: [...repositories, "", ...submoduleCommits] }) };
@@ -602,9 +611,12 @@ export async function keepCommits(cwd: string, id: string): Promise<void> {
 async function listed(directory: string, list: string, kind: string, paths: readonly string[]): Promise<Array<[string, string]>> {
   const names = paths.map((path, n): [string, string] => [`${n + 1}-${createHash("sha1").update(path).digest("hex").slice(0, 12)}.${kind}`, path]);
   await writePlain(join(directory, `${list}.json`), JSON.stringify(Object.fromEntries(names), null, 2));
-  // tar writes through a link that has one of these names already.
-  for (const [file] of names) if (await lstat(join(directory, file)).then(info => info.isSymbolicLink(), () => false)) await rm(join(directory, file));
   return names;
+}
+/** git and tar write through a link that has the name they are given: they are given one nobody can know before, and what they made then takes its place. */
+async function packed(at: string, make: (fresh: string) => Promise<unknown>): Promise<void> {
+  const fresh = `${at}.${randomUUID()}`;
+  try { await make(fresh); await rename(fresh, at); } catch (error) { await rm(fresh, { force: true }); throw error; }
 }
 /**
  * A submodule's history lives in the worktree and goes with it, so what is only there is written, history and all, to a
@@ -627,14 +639,23 @@ export async function keepNested(cwd: string, id: string, inner: readonly InnerG
     const parents = new Set(rows.flatMap(row => row.slice(1)));
     for (const [tip, at] of rows.map(row => row[0]!).filter(sha => !parents.has(sha)).map((sha, at) => [sha, at] as const))
       await inGit(module, ["update-ref", `refs/evoloop/kept/${at}`, tip]);
-    await inGit(module, ["bundle", "create", join(directory, file), "--all"], { timeoutMs: 600_000 });
+    await packed(join(directory, file), fresh => inGit(module, ["bundle", "create", fresh, "--all"], { timeoutMs: 600_000 }));
   }
 }
 /** A repository of its own is packed whole, history, uncommitted and ignored files alike, beside the other discarded work. */
 export async function keepRepositories(cwd: string, id: string, paths: readonly string[]): Promise<void> {
   const directory = await makePlain(await line(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE, id);
   for (const [file, path] of await listed(directory, "repositories", "tar.gz", paths))
-    await run("tar", ["-czf", join(directory, file), "-C", cwd, "--", path], { cwd, env: environment(), timeoutMs: 600_000 });
+    await packed(join(directory, file), fresh => run("tar", ["-czf", fresh, "-C", cwd, "--", path], { cwd, env: environment(), timeoutMs: 600_000 }));
+}
+/**
+ * Clears these out of a directory, given by its real path. A link that takes its place leads to what is not the service's to clear, and clearing takes
+ * a while. So it is entered once, seen to be the one that was meant, and cleared from within, where its name is of no matter any more.
+ */
+export async function clearWithin(directory: string, names: readonly string[]): Promise<void> {
+  const script = 'here=$1; shift; [ "$(pwd -P)" = "$here" ] || exit 0; exec /bin/rm -rf -- "$@"';
+  for (let from = 0; from < names.length; from += 200)
+    await run("/bin/sh", ["-c", script, "sh", directory, ...names.slice(from, from + 200).map(name => `./${name}`)], { cwd: directory, env: environment(), timeoutMs: 600_000 });
 }
 export async function dropOldDiscarded(repository: string, now: Date): Promise<void> {
   const old = now.getTime() - KEPT_DAYS * 86_400_000;
@@ -644,9 +665,10 @@ export async function dropOldDiscarded(repository: string, now: Date): Promise<v
     if (ref && at && Number(at) * 1000 < old) await git(repository, ["update-ref", "-d", ref]);
   }
   const beside = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), BESIDE);
-  // A link there leads to what is not the service's to clear.
-  if (await plainDirectory(beside)) for (const name of await readdir(beside).catch(() => [] as string[]))
-    if ((await lstat(join(beside, name))).mtimeMs < old) await rm(join(beside, name), { recursive: true, force: true });
+  if (!await plainDirectory(beside)) return;
+  const names: string[] = [];
+  for (const name of await readdir(beside)) if (((await lstat(join(beside, name)).catch(() => null))?.mtimeMs ?? Infinity) < old) names.push(name);
+  await clearWithin(join(await realpath(dirname(beside)), BESIDE), names);
 }
 
 /**
