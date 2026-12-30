@@ -950,6 +950,17 @@ test("a trial Turn is one process of its own with a Session's tools and rights, 
   }
 });
 
+test("a plain question is told one thing only, has no tools, and may change nothing", async () => {
+  const h = await setup("ok");
+  try {
+    const result = await h.adapter.trialTurn({ model: "claude-fake-1", cwd: h.cwd, prompt: "A question", questionReply: null, skills: {}, plain: { instructions: "Only the name." } });
+    assert.equal(result.outcome, "answered", JSON.stringify(result));
+    const [launch] = await h.launches(), argv = launch!.argv;
+    for (const arg of ["--tools=", "--max-turns=1", "--permission-mode=dontAsk", "--no-session-persistence"]) assert.ok(argv.includes(arg), `${arg} in ${argv.join(" ")}`);
+    assert.ok(!/bypassPermissions|dangerously/.test(argv.join(" ")), argv.join(" "));
+  } finally { await h.cleanup(); }
+});
+
 test("what is handed to Claude is what was written", async () => {
   const h = await setup("ok", { envPassthrough: ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_HEARD"] }), heard = join(h.root, "heard.log");
   const adapter = new ClaudeAgentSdkAdapter({ ...h.options, environment: { ...h.options.environment, FAKE_CLAUDE_HEARD: heard } });

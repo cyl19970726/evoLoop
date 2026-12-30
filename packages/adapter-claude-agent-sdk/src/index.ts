@@ -1131,10 +1131,12 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
         settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
         ...(plan?.plugins.length ? { plugins: plan.plugins.map(plugin => ({ type: "local" as const, path: plugin.root, skipMcpDiscovery: true })) } : {}),
-        permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true,
+        // Plain: no tool at all, so there is nothing to permit.
+        ...(spec.plain ? { permissionMode: "dontAsk" as const, tools: [], systemPrompt: spec.plain.instructions }
+          : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
         disallowedTools: [...(this.options.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS)],
         ...(spec.model ? { model: spec.model } : {}),
-        ...(this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
+        ...(spec.plain ? { maxTurns: 1 } : this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
         ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
         ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
         spawnClaudeCodeProcess: spawnOptions => {

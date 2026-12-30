@@ -10,6 +10,7 @@ import { SeatService } from "../seats/service.js";
 import { leaderHas, onceToLeader } from "../leader-word.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "../own-sessions/service.js";
+import { OwnSessionNames } from "../own-sessions/naming.js";
 import type { OwnSessionSnapshot } from "../own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "../own-sessions/acceptor.js";
 import { onlyMainAdded } from "../own-sessions/git.js";
@@ -102,8 +103,17 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     tellLeader: onceToLeader({ ...leaderNoticeSession, post: (projectId, target, words, messageId, operationId) => postReminder(projectId, target.sessionId, words, messageId, operationId),
       id: ownPullRequestWordId, note: words => console.error(`Own session pull requests: ${words}`) }),
     leaderHas: leaderHas({ target: leaderNoticeSession.target, id: ownPullRequestWordId, message: (projectId, messageId) => uow.read(projectId, reader => reader.sessionMessages!.getSessionMessage(messageId)) }) });
+  const names = runner && new OwnSessionNames({ uow, now: () => clock.now(),
+    ask: async (record, instructions, prompt, signal) => {
+      const result = await runner.trialTurnFor(record.runtime, { model: record.model, cwd: record.cwd, prompt, questionReply: null, skills: {}, plain: { instructions }, signal });
+      return result?.outcome === "answered" ? result.text : null;
+    },
+    answer: async (record, nativeTurnId) => {
+      const session = await uow.read(record.projectId, reader => reader.getRuntimeSession(record.sessionId));
+      return session ? runner.lastSaidIn(session, nativeTurnId) : "";
+    } });
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
