@@ -86,6 +86,13 @@ type Judged = Pick<ConsumerObservation, "result" | "reviewVerdict" | "conditionR
 export const sendsBack = (observation: Judged, flowName?: string | null): boolean => observation.result === "failed" ||
   observation.result === "notUsed" && observation.reviewVerdict !== "owner" && !sendsNothingBack(observation, flowName);
 
+/** What one answer to a Delivery says of it, by somebody who tried it or, with `use`, by one who used it for real. A review that passed is a step on the way there and says neither. */
+export const answerSays = (said: { use: "good" | "bad" } | (Pick<Judged, "result"> & { reviewVerdict?: Judged["reviewVerdict"] | null; conditionReview?: unknown }), flowName: string | null): "back" | "used" | null => {
+  if ("use" in said) return said.use === "bad" ? "back" : "used";
+  if (sendsBack({ result: said.result, ...(said.reviewVerdict && { reviewVerdict: said.reviewVerdict }), ...(said.conditionReview ? { conditionReview: said.conditionReview as NonNullable<Judged["conditionReview"]> } : {}) }, flowName)) return "back";
+  return said.result === "used" && said.reviewVerdict !== "pass" ? "used" : null;
+};
+
 /** The observation a handed-over Delivery is judged by: the latest one that says something, in the order they were recorded. */
 export const judgingObservation = <T extends Judged>(observations: readonly T[], flowName?: string | null): T | undefined =>
   observations.filter(observation => observation.result === "used" || sendsBack(observation, flowName)).at(-1);

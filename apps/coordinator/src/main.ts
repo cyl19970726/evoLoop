@@ -36,6 +36,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession 
 import { buildServer } from "./server.js";
 import { boardWithSquads } from "./work-board/squads.js";
 import { squadDayFacts } from "@evoloop/adapter-postgres/squad-day";
+import { kindsOfWorkFacts } from "@evoloop/adapter-postgres/kinds-of-work";
 import { taskPlaces } from "@evoloop/adapter-postgres/squad-notices";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
@@ -1438,6 +1439,8 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
   squadDay: { read: (projectId, work) => uow.read(projectId, work), facts: (projectId, input) => squadDayFacts(pool, projectId, input), places: (projectId, taskIds) => taskPlaces(pool, projectId, taskIds),
     owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null },
+  kindsOfWork: { read: (projectId, work) => uow.read(projectId, work), facts: (projectId, each) => kindsOfWorkFacts(pool, projectId, each), places: (projectId, taskIds) => taskPlaces(pool, projectId, taskIds),
+    pages: projectId => methodSource.listChanged(projectId) },
   projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity, writer: lease,
     openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,
