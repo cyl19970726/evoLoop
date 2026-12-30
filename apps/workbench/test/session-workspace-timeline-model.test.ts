@@ -32,6 +32,12 @@ test("image views group only when adjacent and bound to the same Turn", () => {
     [["one", "two"], "tools", ["three"], ["four"], ["five"], ["six"]]);
 });
 
+test("a change that was only written and then given up is not shown", () => {
+  const writing = tool("patch", "turn", { state: "running", onlyWritten: true }), over = { ...writing, state: "interrupted" as const };
+  assert.deepEqual(mergeWorkspaceEntries([], [writing]).map(entry => entry.id), ["patch"]);
+  assert.deepEqual(mergeWorkspaceEntries([writing], [over]), []);
+});
+
 test("native entry reading order follows the supplied sequence, not observed or occurrence time", () => {
   const lateObserved = message("first", "assistant", { occurredAt: "2026-11-02T00:00:00.000Z", observedAt: "2026-11-02T00:00:00.000Z" });
   const earlyObserved = message("second", "assistant", { occurredAt: "2026-10-01T00:00:00.000Z", observedAt: "2026-10-01T00:00:00.000Z" });

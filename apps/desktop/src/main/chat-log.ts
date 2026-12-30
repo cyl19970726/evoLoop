@@ -94,14 +94,16 @@ export class ChatLog {
     const turn = entry.kind === "tool" && entry.state === "running" && entry.turnId ? this.turns.get(entry.turnId) : undefined;
     return turn && ended(turn.state) ? { ...entry, state: "unknown" } as WorkspaceEntry : entry;
   }
+  /** A change the model wrote at and gave up: nothing of it was done. */
+  private givenUp(entry: WorkspaceEntry): boolean { return entry.kind === "tool" && !!entry.onlyWritten && this.honest(entry).state !== "running"; }
   private replace(at: number, entry: WorkspaceEntry): void {
     const key = entryKey(entry);
     if (this.native[at] === entry) return;
     this.native[at] = entry; this.byKey.set(key, entry); this.dirty.add(key); this.version += 1;
   }
   private insert(at: number, entries: WorkspaceEntry[]): void {
+    entries = entries.filter(entry => !this.givenUp(entry)).map(entry => this.honest(entry));
     if (!entries.length) return;
-    entries = entries.map(entry => this.honest(entry));
     this.native.splice(at, 0, ...entries);
     for (const entry of entries) { const key = entryKey(entry); this.byKey.set(key, entry); this.dirty.add(key); this.removed.delete(key); }
     this.version += 1;
@@ -186,6 +188,7 @@ export class ChatLog {
       const known = this.turns.get(turn.id), next = known ? newerTurn(known, turn) : turn;
       if (next !== known) { this.turns.set(turn.id, next); this.dirtyTurns.add(turn.id); this.version += 1; }
       if (!ended(next.state) || known && ended(known.state)) continue;
+      this.drop(entry => entry.turnId === turn.id && this.givenUp(entry));
       for (let index = this.native.length - 1; index >= 0; index -= 1) {
         const entry = this.native[index]!;
         if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, this.honest(entry));
@@ -218,6 +221,8 @@ export class ChatLog {
   /** One entry as it is now. */
   take(entry: WorkspaceEntry): void {
     const known = this.byKey.get(entryKey(entry));
+    // One that was begun with meanwhile is not given up any more.
+    if (this.givenUp(entry)) return this.drop(other => other === known && other.kind === "tool" && !!other.onlyWritten);
     if (known) this.replace(this.indexOf(known), newer(known, this.honest(entry))); else this.insert(this.native.length, [entry]);
   }
   /** False: a piece is missing, the timeline has to be read. Of what is partly here already only the rest is added. */

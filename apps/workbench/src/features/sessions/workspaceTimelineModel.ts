@@ -62,7 +62,9 @@ export function mergeWorkspaceEntries(previous: WorkspaceEntry[], incoming: Work
   }
   const originalResponses = new Set(result.filter(entry => entry.kind === "message" && entry.role === "assistant"
     && entry.nativeItemId !== null && entry.origin?.kind === "message").map(entry => entry.origin!.id));
-  return result.filter(entry => !entry.id.startsWith("message-response:") || entry.origin?.kind !== "message" || !originalResponses.has(entry.origin.id));
+  // A change the model wrote at and gave up: nothing of it was done.
+  const givenUp = (entry: WorkspaceEntry) => entry.kind === "tool" && !!entry.onlyWritten && entry.state !== "running";
+  return result.filter(entry => !givenUp(entry) && (!entry.id.startsWith("message-response:") || entry.origin?.kind !== "message" || !originalResponses.has(entry.origin.id)));
 }
 
 /**

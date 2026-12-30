@@ -202,6 +202,18 @@ test("a finished step does not go back to being written because the service stil
   assert.deepEqual([kept.freshness, kept.sentAt, kept.outputTail], ["persisted", minute(1), "最后几行"]);
 });
 
+test("a change that was only written and then given up leaves nothing; one that is made goes on as the same step", () => {
+  const log = new ChatLog(), writing = (id: string, state = "running") => step(id, "t", { nativeKind: "fileChange", name: "File change", state, onlyWritten: true }), made = (state: string) => step("a", "t", { nativeKind: "fileChange", name: "File change", state });
+  const states = () => log.native.map(entry => `${entry.nativeItemId} ${entry.state}`);
+  log.mergeTurns([turn("t", "running", minute(1))]);
+  log.take(writing("a")); assert.deepEqual(states(), ["a running"]);
+  log.take(writing("a", "interrupted")); assert.deepEqual(states(), []);
+  log.take(made("running")); log.take(writing("a", "interrupted")); log.take(made("completed")); assert.deepEqual(states(), ["a completed"], "begun with after all");
+  log.take(writing("b", "interrupted")); assert.deepEqual(states(), ["a completed"], "never seen being written");
+  log.take(writing("c")); log.mergeTurns([turn("t", "interrupted", minute(1))]); log.take(writing("d")); assert.deepEqual(states(), ["a completed"], "the word of its end was missed");
+  log.mergeLive({ entries: [made("completed"), writing("e")], turns: [], activeTurnId: "t" } as never); assert.deepEqual(states(), ["a completed"], "the service had not heard of it yet");
+});
+
 test("a sending that waits for the service says when the service would not take it", async t => {
   const { from, request, spaceId } = await open(t, 5);
   from.refuse = { status: 409, code: "SESSION_CLOSED" };
