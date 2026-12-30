@@ -70,7 +70,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       // Read when it comes to them: a seat is shown, and keeps what is said to it, while one of the sections is wrong.
       return { get sessionMessages() { return current.sessionMessages; }, get directInputs() { return current.directInputs; }, get leaderResultNotices() { return current.leaderResultNotices; },
-        fromTeam: current.teamGrants.has(projectId), messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
+        fromTeam: current.teamGrants.has(projectId), ownSessionsMaxOpen: current.ownSessions?.projects.find(value => value.projectId === projectId)?.maxOpen ?? null, messagesEnabled: orWithout(() => !!current.sessionMessages?.enabled, false),
         hubGrant: (actorId, sessionId) => !!current.sessionMessages?.grants.some(grant => grant.enabled && grant.senderKind === "hub" &&
           grant.projectId === projectId && grant.sessionId === sessionId && grant.senderActorId === actorId) };
     } });
@@ -139,7 +139,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
   scene.holdStarts({ mine: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) !== null, tree: (projectId, sessionId) => ownSessionSnapshot.hasTree(projectId, sessionId), held: (projectId, sessionId) => ownSessions.heldByCommands(projectId, sessionId),
     told: sessionId => ownSessions.toldOfStopped(sessionId) });
   const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
-    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record),
+    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record), maxOpen: projectId => ownSessions.maxOpen(projectId),
     now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
   return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, messageSendAuthority } satisfies Partial<ServerOptions> };
 }

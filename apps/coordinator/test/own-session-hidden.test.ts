@@ -5,9 +5,9 @@ import "../../../scripts/test-database-guard.mjs";
 // count or live stream may carry one. Needs `npm run build:packages`.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { as, at, ok, origin, over, owner, projectId, restart, rows, routes, serviceLog, tokens, until, wait } from "./own-session-harness.js";
+import { as, at, colleague, ok, origin, over, owner, projectId, rows, routes, serviceLog, tokens, until, wait } from "./own-session-harness.js";
 
 /** Words nobody else in this service says. */
 const SECRET = "暗号蓝鲸";
@@ -152,28 +152,6 @@ async function walk(real: Real, state: string): Promise<void> {
     }
   }).map((asked, index) => asked.catch(error => { failures.unshift(`${state}: ${OTHERS[index]} stopped asking at ${error.message}`); })));
   assert.equal(failures.length, 0, failures.join("\n"));
-}
-
-/** Somebody of the team with a Session of their own to answer in, who answers a chat group; `requirements` is who they are. */
-async function colleague(): Promise<{ seat: string; session: string; role: string }> {
-  const seat = randomUUID(), session = randomUUID(), cwd = at("work/colleague"), scope = "team";
-  const [lead] = await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1", [projectId]);
-  const role = lead!.role_id, config = JSON.parse(readFileSync(at("integrations.json"), "utf8"));
-  mkdirSync(cwd);
-  config.runtime.grants = ["requirements", owner].map(actorId => ({ projectId, actorId, roleId: role, authorizationScope: scope, cwd, model: "gpt-6-sol" }));
-  config.sessionMessages.grants = [{ projectId, sessionId: session, senderActorId: owner, receiverActorId: "requirements", receiverRoleId: role, cwd, enabled: true }];
-  config.residentQueue = { enabled: true, roleActors: [{ projectId, roleId: role, actorId: "requirements" }], actionGrants: [] };
-  writeFileSync(at("integrations.json"), JSON.stringify(config), { mode: 0o600 });
-  await restart();
-  const reserved = await ask(tokens.requirements, "POST", "/api/commands", { type: "runtime.session.reserve", projectId, operationId: randomUUID(), sessionId: session, roleId: role,
-    cwd, authorizationScope: scope, model: "gpt-6-sol" });
-  assert.match(reserved.text, /"applied"/, reserved.text);
-  await until("the colleague's Session", () => rows<{ state: string }>("SELECT state FROM runtime_session WHERE session_id=$1", [session]), found => found[0]?.state === "ready");
-  await ok("/seats", { operationId: randomUUID(), seatId: seat, roleId: role, name: "同事", sessionId: session, reason: "试验" });
-  await rows(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,
-      reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
-    VALUES($1,$2,'test','c','g','示例群','group','customer',$4,$3,'connector',30,'active',$4,$4,1,now(),now())`, [projectId, randomUUID(), session, owner]);
-  return { seat, session, role };
 }
 
 test("nobody else finds an own Session: not by any address, not in any list, not on any stream", async t => {

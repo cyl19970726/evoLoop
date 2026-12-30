@@ -15,6 +15,7 @@ import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
 import { realPathInsideRoots } from "../hub/roots.js";
+import { assertRoom } from "./room.js";
 import { Untold } from "../runtime/untold.js";
 import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
@@ -223,6 +224,10 @@ export class OwnSessionService {
     const found = await this.entry(principal, projectId);
     return found.project ?? fail("FORBIDDEN", found.reason!);
   }
+  /** Null without an entry for the project. */
+  async maxOpen(projectId: string): Promise<number | null> {
+    return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === projectId)?.maxOpen ?? null;
+  }
   private requireWrite() { if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。"); }
   private usable(project: OwnSessionsProject) {
     const usable = project.models.filter(value => this.deps.providers.includes(value.runtime));
@@ -235,7 +240,7 @@ export class OwnSessionService {
     const models = found.project ? this.usable(found.project) : [];
     if (!found.project || !models.length) return { allowed: false, reason: found.reason ?? "没有可用的模型：配置里的运行时都没启用。",
       repositories: [], models: [], terminal: false };
-    return { allowed: true, reason: null, models: await this.models.offered(models), terminal: found.project.terminal,
+    return { allowed: true, reason: null, models: await this.models.offered(models), terminal: found.project.terminal, maxOpen: found.project.maxOpen,
       repositories: found.project.repositories.map(({ id, name, defaultBranch }) => ({ id, name, defaultBranch })) };
   }
 
@@ -454,8 +459,7 @@ export class OwnSessionService {
       if (again) { if (again.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。"); return; }
       const existing = await records.list();
       if (existing.some(value => value.id === request.id)) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      if (existing.filter(value => value.state !== "ended").length >= project.maxOpen)
-        fail("TOO_MANY_SESSIONS", `最多同时开 ${project.maxOpen} 个，先结束一个。`);
+      assertRoom(existing, project.maxOpen);
       if (await tx.seats?.message(request.messageId) || await tx.sessionMessages?.getSessionMessage(request.messageId))
         fail("ALREADY_EXISTS", "这个消息编号已经用过了。");
       let roleId = await records.roleFor(model.runtime);
@@ -556,8 +560,10 @@ export class OwnSessionService {
   async resume(principal: Principal, projectId: string, id: string, operationId: string): Promise<OwnSession> {
     this.requireWrite();
     await this.own(principal, projectId, id);
+    const maxOpen = await this.maxOpen(projectId);
     await this.apply(projectId, id, operationId, "resume", null, async (record, tx) => {
       if (record.state !== "kept") fail("INVALID_STATE", "只有先留着的会话能接着做。");
+      assertRoom(await store(tx).list(), maxOpen, true);
       // Pressing it is the owner's own act here and now: a stop they made is released with it, by the rule their words go by.
       await releaseOwnStop(tx, principal, projectId, record.sessionId, this.deps.now(), () => this.deps.newId());
       return { ...record, state: "open", problem: null };
@@ -843,9 +849,12 @@ export class OwnSessionService {
     const record = await this.own(principal, projectId, id);
     const messageId = stepId("own-pull-request", projectId, id, operationId);
     await this.mayAsk(record);
-    await this.apply(projectId, id, operationId, "pull_request", null, async current => {
+    const maxOpen = await this.maxOpen(projectId);
+    await this.apply(projectId, id, operationId, "pull_request", null, async (current, tx) => {
       if (!current.branch) fail("INVALID_STATE", "这个会话没有分支，建不了 PR。");
       if (current.state !== "open" && current.state !== "kept") fail("INVALID_STATE", "这个会话现在建不了 PR。");
+      // It is open again afterwards, unlike one that is ended by way of a pull request.
+      if (current.state === "kept") assertRoom(await store(tx).list(), maxOpen, true);
       return { ...current, state: "open", problem: null, pullRequestMessageId: messageId };
     });
     await this.ask(principal, record, messageId);

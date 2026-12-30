@@ -102,6 +102,9 @@ export interface OwnSessionOptions {
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
   models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
   terminal: boolean;
+  /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too.
+   * `pull-request` takes up one that was put aside as well; ending one is never refused for it. */
+  maxOpen?: number;
 }
 /** Most recent first. One with `checkedOutAt` cannot be chosen. */
 export interface OwnSessionBranch { name: string; lastAt: string; checkedOutAt: string | null }
