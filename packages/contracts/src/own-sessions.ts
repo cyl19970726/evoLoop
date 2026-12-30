@@ -18,6 +18,10 @@ const effort = z.string().trim().min(1).max(40);
 export const ownSessionMode = z.enum(["branch_new", "branch_existing", "look", "talk"]);
 export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
+/** Whether one in this state counts towards `OwnSessionOptions.maxOpen`: one put aside does not, until it is taken up again. */
+export const holdsSlot = (state: OwnSessionState): boolean => state !== "ended" && state !== "kept";
+/** Refused because `maxOpen` are open: making one, and everything that takes up one that was put aside (`resume`, words said in it, a question to the team). */
+export const ownSessionsFull = "TOO_MANY_SESSIONS";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
 /** `effort`: how deep it thinks; null is the engine's own default. */
