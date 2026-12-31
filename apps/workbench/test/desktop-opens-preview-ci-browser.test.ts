@@ -53,13 +53,25 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length > n, before, { timeout: 5_000 });
     await settle(page);
   }
+  /** The Turn that ran is over. */
+  async function over(page: any, ...said: unknown[]) {
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, ...said], [turn({ completedAt: at(3) })])) });
+    await settle(page);
+  }
+  /** What runs has changed, and the Turn is over with it still running: when a server that no reply gives is turned to. */
+  async function left(page: any, processes: unknown, ...said: unknown[]) {
+    await serve(page, processes);
+    await over(page, ...said);
+  }
   const tab = (page: any, name: string | RegExp, selected?: boolean) => page.getByRole("tab", { name, ...selected === undefined ? {} : { selected } });
   const goneTo = (page: any, port: number) => page.waitForFunction((wanted: number) => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === wanted), port, { timeout: 5_000 });
   const marked = (page: any) => tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
 
-  await t.test("a server started in this Turn opens the right half on its page", async t => {
+  await t.test("a server started in this Turn opens the right half on its page when the Turn is over", async t => {
     const { page, sent } = await entered(t, { open: false });
     await serve(page, listening([3000, 1]));
+    assert.deepEqual(await sent("preview.probe"), [], "not while the Turn runs: a test's server is gone by its end");
+    await over(page);
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
     await goneTo(page, 3000);
     assert.deepEqual(await sent("preview.probe"), [{ spaceId: "a".repeat(32), sessionId: uuid(801), port: 3000, path: "/" }]);
@@ -82,27 +94,12 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("what was there when the session was opened turns nothing, and a port that is no web page does not either", async t => {
     const { page, sent } = await entered(t, {}, listening([3000, 1]), [reply("开着：http://localhost:3000/")]);
     await page.evaluate(() => { (window as any).notPages = [3306]; });
-    await serve(page, listening([3000, 1], [3306, 2]));
+    await left(page, listening([3000, 1], [3306, 2]));
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe"), undefined, { timeout: 5_000 });
     await settle(page);
     assert.deepEqual((await sent("preview.probe")).map(input => input.port), [3306]);
     await tab(page, "改动", true).waitFor({ timeout: 5_000 });
     assert.equal(await tab(page, /有新的/).count(), 0);
-  });
-
-  await t.test("a server with no page yet turns nothing; its page written later is turned to when the Turn is over", async t => {
-    const { page, sent } = await entered(t, { open: false });
-    // Only a list of files, as the application's probe says of it: asked again twice, and given up.
-    await page.evaluate(() => { (window as any).notPages = [3000]; });
-    await serve(page, listening([3000, 1]));
-    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length === 3, undefined, { timeout: 15_000 });
-    await settle(page);
-    assert.deepEqual(await sent("preview.go"), []);
-    const wrote = { id: "w", kind: "tool", turnId: running.id, sequence: 2, occurredAt: at(2), state: "completed", name: "Write", title: "index.html", files: [{ kind: "add", path: "index.html" }] };
-    await page.evaluate(() => { (window as any).notPages = []; });
-    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, wrote, reply("做好了")], [turn({ state: "completed", completedAt: at(3) })])) });
-    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
-    await goneTo(page, 3000);
   });
 
   /** A second Turn after the one that runs, over with a web file written in it, or still running. */
@@ -112,6 +109,20 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   [turn({ completedAt: at(3) }), turn({ id: "t2", state: running ? "running" : "completed", startedAt: at(4), completedAt: running ? null : at(6) })], running ? { session: "working" } : {});
   const probes = (page: any, count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length >= n, count, { timeout: 15_000 });
 
+  await t.test("a server with no page yet turns nothing; its page written later is turned to when the Turn is over", async t => {
+    const { page, sent } = await entered(t, { open: false });
+    // Only a list of files, as the application's probe says of it: asked again twice, and given up.
+    await page.evaluate(() => { (window as any).notPages = [3000]; });
+    await left(page, listening([3000, 1]));
+    await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.probe").length === 3, undefined, { timeout: 15_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    await page.evaluate(() => { (window as any).notPages = []; });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await goneTo(page, 3000);
+  });
+
   await t.test("a port its reply has opened on another path is not turned to again when a later Turn writes a page", async t => {
     const { page, sent } = await entered(t, {});
     await page.evaluate(() => { (window as any).notPages = ["3000/"]; });
@@ -120,6 +131,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(said)) });
     await goneTo(page, 3000);
     // The port's first page has been asked about to the last.
+    await over(page, said);
     await probes(page, 4);
     await tab(page, "改动").click();
     await page.evaluate(() => { (window as any).notPages = []; });
@@ -133,7 +145,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("the next Turn begun while a server with no page yet is being asked: its page is still turned to", async t => {
     const { page } = await entered(t, { open: false });
     await page.evaluate(() => { (window as any).holdProbes = true; });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
     await push(page, "chat", { kind: "snapshot", snapshot: read(second(true)) });
     await settle(page);
@@ -146,7 +158,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("an older server with a page does not keep a new one, with none yet, from being asked again", async t => {
     const { page } = await entered(t, { open: false }, listening([3001, -30]));
     await page.evaluate(() => { (window as any).notPages = [3000]; });
-    await serve(page, listening([3001, -30], [3000, 1]));
+    await left(page, listening([3001, -30], [3000, 1]));
     await probes(page, 1);
     await page.evaluate(() => { (window as any).notPages = []; });
     await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
@@ -160,7 +172,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await box.evaluate((element: HTMLElement) => { const seen = window as any; seen.ended = 0; seen.left = 0; element.addEventListener("compositionend", () => seen.ended++); element.addEventListener("blur", () => seen.left++); });
     const input = await page.context().newCDPSession(page);
     await input.send("Input.imeSetComposition", { text: "kai", selectionStart: 3, selectionEnd: 3 });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
     await goneTo(page, 3000);
     await settle(page);
@@ -182,7 +194,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     // Typed before the Turn that runs was looked at.
     await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000));
     await settle(page);
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await waiting(page).waitFor({ timeout: 5_000 });
     // Said on the button that turns there; its own tab, which would turn nothing, says nothing.
     assert.equal(await tab(page, /有新的/).count(), 0);
@@ -207,13 +219,13 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     const only = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await push(only.page, "preview", inUse(Date.now(), null));
     await settle(only.page);
-    await serve(only.page, listening([3000, -30], [3001, 1]));
+    await left(only.page, listening([3000, -30], [3001, 1]));
     await goneTo(only.page, 3001);
 
     const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await push(page, "preview", inUse(Date.now(), null, "/cart", true));
     await settle(page);
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await marked(page);
     assert.deepEqual(await sent("preview.go"), []);
   });
@@ -284,7 +296,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     });
     await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000));
     await settle(page);
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await waiting(page).waitFor({ timeout: 5_000 });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
     await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
@@ -303,7 +315,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     const { page, sent } = await entered(t, {});
     // As xterm makes it: the cursor is in a box inside the terminal's own element.
     await page.evaluate(() => { const terminal = document.body.appendChild(document.createElement("div")); terminal.className = "xterm"; terminal.appendChild(document.createElement("textarea")).focus(); });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await marked(page);
     await tab(page, "改动", true).waitFor({ timeout: 5_000 });
     assert.deepEqual(await sent("preview.go"), []);
@@ -316,7 +328,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("on the preview already, a new address only changes it, though they turned there themselves", async t => {
     const { page, sent } = await entered(t, {});
     await tab(page, "预览").click();
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await goneTo(page, 3000);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了：http://localhost:3000/shop"))) });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].path === "/shop"), undefined, { timeout: 5_000 });
@@ -326,7 +338,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("a picked element is not taken from under them: the address waits till it is let go", async t => {
     const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
     const { page, sent } = await entered(t, { pointed: picked });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await marked(page);
     await tab(page, /预览/).click();
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
@@ -351,7 +363,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("an answer that comes after they have pressed an address does not take its place", async t => {
     const { page, sent } = await entered(t, {}, listening(), [reply("开着：http://localhost:3000/shop")]);
     await page.evaluate(() => { (window as any).holdProbes = true; });
-    await serve(page, listening([3001, 1]));
+    await left(page, listening([3001, 1]), reply("开着：http://localhost:3000/shop"));
     await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
     await page.getByRole("link", { name: "http://localhost:3000/shop" }).click();
     await goneTo(page, 3000);
@@ -363,7 +375,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("asked about a server, gone and back before the answer: the page that is up is marked", async t => {
     const { page } = await entered(t, {});
     await page.evaluate(() => { (window as any).holdProbes = true; });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await page.waitForFunction(() => (window as any).probing?.length === 1, undefined, { timeout: 5_000 });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
     await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
@@ -376,7 +388,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("someone writing in a box on the right half is not turned away from it", async t => {
     const { page, sent } = await entered(t, {});
     await page.getByRole("tabpanel").evaluate((panel: HTMLElement) => panel.appendChild(document.createElement("textarea")).focus());
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await marked(page);
     await tab(page, "改动", true).waitFor({ timeout: 5_000 });
     assert.deepEqual(await sent("preview.go"), []);
@@ -385,7 +397,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("after they turned to another tab themselves in this Turn, a mark", async t => {
     const { page } = await entered(t, {});
     await tab(page, "文件").click();
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await marked(page);
     await tab(page, "文件", true).waitFor({ timeout: 5_000 });
   });
@@ -393,7 +405,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("after they put the right half away, the button that opens it is marked, and opens it on the preview", async t => {
     const { page } = await entered(t, {});
     await page.getByRole("button", { name: "收起右半边" }).click();
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await page.getByRole("button", { name: "打开右边，预览有新的" }).click();
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
   });
@@ -404,6 +416,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
     await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, listening([3000, 1]));
     await enter(page, "做个小店页面");
+    await over(page);
     await marked(page);
     await tab(page, "改动", true).waitFor({ timeout: 5_000 });
   });
@@ -415,7 +428,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("a page they have pressed a key in is not turned to a new address, only marked, by a server or a reply", async t => {
     const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await push(page, "preview", shows(3000, true));
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await probed(page, 3001);
     await settle(page);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("改好了：http://localhost:3000/shop"))) });
@@ -428,7 +441,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   await t.test("one only clicked and scrolled in is turned as before", async t => {
     const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await push(page, "preview", shows(3000, false));
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await goneTo(page, 3001);
   });
 
@@ -436,14 +449,14 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await push(page, "preview", shows(3000, true));
     await page.evaluate(() => { (window as any).notPages = [3000]; });
-    await serve(page, listening([3001, 1]));
+    await left(page, listening([3001, 1]));
     await goneTo(page, 3001);
   });
 
   await t.test("a mark made before they typed is not acted on", async t => {
     const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
     const { page, sent } = await entered(t, { pointed: picked }, listening([3000, -30]));
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     await marked(page);
     // Looked at while something is picked: the address waits. A key is pressed in the page meanwhile.
     await tab(page, /预览/).click();
@@ -499,6 +512,22 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await settle(page);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了，在 `http://localhost:3000/page/`"))) });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].path === "/page/"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("a server a test put up, gone by the time the Turn is over, turns nothing", async t => {
+    const { page, sent } = await entered(t, { open: false });
+    await serve(page, listening([3000, 1]));
+    await left(page, listening());
+    assert.deepEqual([await sent("preview.probe"), await sent("preview.go")], [[], []]);
+  });
+
+  await t.test("a mark goes when its server stops: it would lead to a page that says so", async t => {
+    const { page } = await entered(t, {});
+    await tab(page, "文件").click();
+    await left(page, listening([3000, 1]));
+    await marked(page);
+    await serve(page, listening());
+    await tab(page, /有新的/).waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("gone back by its button, it stays on the page they went back to", async t => {

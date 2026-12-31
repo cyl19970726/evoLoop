@@ -3,9 +3,14 @@
  * up again after the seat changed its main Session, and what came back.
  */
 import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import type { SessionKey } from "@evoloop/contracts/session-work";
 
 /** One that has gone up. Words name it by `mediaId`, and only in the Session it went to. */
 export interface Attached { mediaId: string; sessionId: string; kind: "image" | "file"; name: string; byteSize: number | null; width: number | null; height: number | null }
+/** What goes with the first words of a new session is in no Session yet: its `sessionId` is empty, and it is read under this. */
+export const firstUploads = "first-words";
+export const mediaFrom = (sessionId: string | null): SessionKey => sessionId ? `owned:${sessionId}` : firstUploads;
+
 /** One hanging on a box. Its bytes are not here: the page holds them in memory until it is sent or taken off. */
 export interface Hanging extends Attached { uploadedAt: string }
 
@@ -89,8 +94,9 @@ export function goUpAgain(hanging: ReadonlyArray<{ sessionId: string; bytes: boo
   });
   return { again, lost };
 }
-/** The service clears an upload nothing was said with after seven days (docs/architecture/chat-media-diff-preview.md). */
-export const cleared = (uploadedAt: string, now: number): boolean => now - Date.parse(uploadedAt) >= 7 * 24 * 3_600_000;
+/** The service clears an upload nothing was said with after seven days (docs/architecture/chat-media-diff-preview.md), and one for the first words
+ * of a session that was not made after one. */
+export const cleared = (uploadedAt: string, now: number, days = 7): boolean => now - Date.parse(uploadedAt) >= days * 24 * 3_600_000;
 
 /** What a service from before pictures says of words that carry some. Its answer closes the sentence with a full stop, and may say more. */
 const unknownToService = "请求里带了这个接口不认识的内容";
@@ -100,7 +106,8 @@ export function turnedBack(error: { code: string; message: string }, carried: re
   const all = carried.map(item => item.mediaId);
   if (error.message.includes(unknownToService)) return { said: "这个服务收不了图", bad: all };
   if (error.code === "IMAGE_INPUT_UNSUPPORTED") return { said: "它看不了图", bad: carried.filter(item => item.kind === "image").map(item => item.mediaId) };
-  if (error.code !== "MEDIA_NOT_STORED") return null;
+  // Of one uploaded for first words, which is kept for a day, the service says it is not there.
+  if (error.code !== "MEDIA_NOT_STORED" && !(error.code === "NOT_FOUND" && /图|文件|附件/.test(error.message))) return null;
   // The service names the missing one where it knows which.
   const named = new Set([...error.message.matchAll(/「([^」]*)」/g)].map(found => found[1]));
   const bad = carried.filter(item => named.has(item.name)).map(item => item.mediaId);

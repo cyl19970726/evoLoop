@@ -378,12 +378,12 @@ function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" 
   const { turn } = row, { byYou } = useChatActions(), settles = useSettles();
   const box = "my-2.5 flex flex-col gap-3.5 rounded-lg border border-line-strong p-4";
   if (docked) return docked.title ? <p ref={settles} className="flex min-h-8 items-center text-label text-muted-foreground">{docked.title}</p> : null;
-  // An older one is history: what it was about in one line, and nothing to do or to wait for. What it had listed stands in the conversation again.
-  if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} now={false} /></section>;
+  // An older one is history: what it was about in one grey line, and nothing to do or to wait for.
+  if (!latest) return <section aria-label="这一轮停了" className="flex min-h-8 items-center text-label text-muted-foreground">{cardOf(null, row, byYou.has(turn.id))!.title}</section>;
   const { card, hold } = latest;
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
-      <CardHead card={card} go={latest.go} now still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
+      <CardHead card={card} go={latest.go} still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
       <StopBody row={row} latest={latest} />
     </section>
   );
@@ -398,7 +398,7 @@ export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" 
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <>
-      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at, byYou.has(turn.id)))} />}
+      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, stoppedAt(row.at, byYou.has(turn.id)))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -432,10 +432,10 @@ function Held({ latest }: { latest: Latest }) {
   // Found held, it does not move; when it stopped may be read a moment after that it did.
   const [seen] = useState(() => Date.now()), still = !hold?.since || seen - Date.parse(hold.since) > 10_000;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
-  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} now /></div>;
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 rounded-lg border border-line-strong p-4">
-      <CardHead card={card} go={go} now still={still} told={hold?.state === "released"} />
+      <CardHead card={card} go={go} still={still} told={hold?.state === "released"} />
     </section>
   );
 }

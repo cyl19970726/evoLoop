@@ -28,6 +28,7 @@ export function RequestLine({ request, own }: { request: Request; own: OwnSessio
   const [sign, words, under] = request.at === "opening" ? [<Dot tone="bg-running" />, own.waitingYou ? "在等你回答" : own.activity === "working" ? "正在推代码" : own.pullRequest?.state === "open" ? "在核对更新没有" : "在核对开好没有", null]
     : request.at === "in" ? bad ? [<Ring mark="red" size={16} />, all ? "都在 PR 里了" : bad, all ? bad : null]
       : all ? [green ? <Ring mark="done" size={16} /> : <Dot tone="bg-idle" />, "都在 PR 里了", count] : [<Dot tone="bg-idle" />, count, null]
+    : request.at === "unpushed" ? [<Dot tone="bg-idle" />, "新改的还没推上去", null]
     : request.at === "changed" ? [<Dot tone="bg-idle" />, request.left ? `还有 ${request.files} 个文件没进 PR` : `又改了 ${request.files} 个文件`, request.left ? null : "还没进 PR"]
     // GitHub not answering is not a failure: nobody knows yet.
     : [request.unknown ? <Dot tone="border-[1.5px] border-idle" /> : <CircleX size={16} aria-hidden="true" className="flex-none text-destructive" />,
