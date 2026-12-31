@@ -23,7 +23,7 @@ import { claudeEngine, makeClaudeEngine, rounds } from "./claude.ts";
 import { directoryOf, end, inside, marker, survey } from "./sweep.ts";
 
 const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where, ...options] = process.argv;
-const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--closed <port,port>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number>]";
+const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--closed <port,port>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number> | checks <number> none|running|failed|passed|conflict|unknown]";
 if (!action || !where || resolve(where).startsWith(resolve(repository) + sep)) throw new Error(usage);
 /** The nearest part that exists, resolved, and the rest. */
 function resolved(path: string): string {
@@ -137,7 +137,8 @@ async function up(asked: boolean, options: string[]): Promise<void> {
   const program = engine?.executable ?? at("codex/codex");
   const codexHome = real ? makeRealEngine(root, program, real).codexHome : at("codex");
   if (!real && !claude) writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\n${own ? `export PATH='${at("bin")}':"$PATH"\n` : ""}exec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
-  // The stand-in can only pass the surface check; the real program passes the exact one, which asking a question with options needs.
+  // The stand-in does no harm where a real one would need a cage to look at a Session's copy in (`review`).
+  // It can only pass the surface check; the real program passes the exact one, which asking a question with options needs.
   /** Who signs for this seat: with `--claude` the seat itself, else the one identity of all seats. */
   const signs = (agent: { name: string; projectId: string }) => claude && agent.projectId === big ? agent.name : leader;
   const seat = (name: string | undefined) => agents.find(agent => agent.projectId === big && agent.name === name);
@@ -152,7 +153,7 @@ async function up(asked: boolean, options: string[]): Promise<void> {
   const integrations = (roles: Map<string, string>) => secret("integrations.json", {
     ...teamwork(roles),
     runtime: { enabled: true, ...(claude ? { provider: "claude", claude: { executable: program, configRoot: claude.config, maxTurns: rounds.steps, maxConcurrentTurns: rounds.atOnce } }
-        : { executable: program, protocolVersion: "0.170.0", ...(real ? { protocolCheck: "exact" } : { protocolCheck: "surface", minimumVersion: "0.170.0" }), codexHome }),
+        : { executable: program, protocolVersion: "0.170.0", ...(real ? { protocolCheck: "exact" } : { protocolCheck: "surface", minimumVersion: "0.170.0", review: { codex: program } }), codexHome }),
       // The second is for the owner, without which stopping a Turn that is under way is refused.
       grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [leader, owner].map(actorId => ({ projectId: agent.projectId, actorId, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model: used })) : []),
       // So the stand-in can ask a question with options (Codex only). This file is the stand's own; whether a real instance turns it on is its owner's call.
@@ -278,4 +279,6 @@ else if (action === "set" && read<Stand>("stand.json").own) for (const option of
   writeFileSync(at(`switch/${name}`), value);
 } else if (action === "pr" && read<Stand>("stand.json").own && ["merged", "closed"].includes(options[0]!)) {
   execFileSync(at("bin/gh"), ["pr", options[0] === "merged" ? "merge" : "close", options[1]!], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });
+} else if (action === "pr" && read<Stand>("stand.json").own && options[0] === "checks") {
+  execFileSync(at("bin/gh"), ["stand", "checks", options[1] ?? "", options[2] ?? ""], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });
 } else throw new Error(usage);

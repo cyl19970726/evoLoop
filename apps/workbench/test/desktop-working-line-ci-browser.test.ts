@@ -23,7 +23,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
       await line.filter({ hasText: pattern }).waitFor({ timeout: 3_000 });
       assert.equal(await dot.count(), 1, `${pattern}: one line that moves`);
     };
-    await says(/正在处理/);
+    await says(/正在想/);
     await dot.evaluate((element: any) => { element.kept = true; });
     const next = async (pattern: RegExp, chat: unknown) => {
       await push(page, "chat", { kind: "snapshot", snapshot: read(chat) });
@@ -34,22 +34,26 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     // A thought that begins while the command runs does not hide it.
     await next(/正在运行\s*npm test/, busy(tool("c", "npm test"), thought("r2")));
     await next(/正在回答/, busy(tool("c", "npm test", done), answer("测试过了", "running")));
-    await next(/正在想\s*先看日志/, busy(tool("c", "npm test", done), thought("r3", { readable: true, body: "先看日志" })));
+    // The words it thinks in are not written on the strip (board 145).
+    await next(/正在想/, busy(tool("c", "npm test", done), thought("r3", { readable: true, body: "先看日志" })));
+    assert.equal(await strip.getByText("先看日志").count(), 0);
     await next(/正在改\s*cat\.css/, busy(tool("p", "apply_patch <<'EOF' *** Begin Patch *** Update File: web/cat.css @@ -a +b *** End Patch EOF")));
     // The fold above it says the same kind of thing, and draws no line of its own.
     await talk.getByRole("button", { name: /改了 1 个文件/ }).waitFor({ timeout: 3_000 });
-    await next(/正在处理/, busy(tool("c", "npm test", done)));
+    await next(/正在想/, busy(tool("c", "npm test", done)));
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, tool("c", "npm test", done), answer("好了", "completed")], [turn()])) });
     await says(/做完了/);
     assert.equal(await dot.evaluate((element: any) => element.kept), true);
   });
 
-  await t.test("with no connection: no line", async t => {
+  await t.test("with no connection: nothing is said to be going on", async t => {
     const { page } = await open(t, dist, { chat: busy(tool("c", "npm test")) });
     const dot = page.locator("[data-dock] .buddy");
     await dot.waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
-    await dot.waitFor({ state: "detached", timeout: 3_000 });
+    await page.locator("[data-dock]").getByText("连不上服务", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.locator("[data-dock]").getByText(/正在/).count(), 0);
+    assert.equal(await dot.getAttribute("data-mood"), "rest");
   });
 
   await t.test("one of one's own still being made has the same line", async t => {

@@ -12,11 +12,10 @@ import { standIn } from "../../../shared/subscriptions";
 import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { draftText, writeDraft } from "../../data/draft";
 import { takesNone, useHanging } from "../../data/tray";
-import { NotDone } from "../../shell/NotDone";
 import { takingBack } from "../task/send";
 import { Tray } from "./Tray";
-import { unheard, type Hold } from "./Release";
-import { GoButton, type Go } from "./StopCard";
+import type { Hold } from "./Release";
+import type { Line } from "./line";
 import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
 import { Answering } from "./Answering";
@@ -51,12 +50,10 @@ export interface ComposerExtras {
   /** A place pointed at goes with the next words, and is shown above them until then; not while the small box by it can be seen, which takes what
    * is said about it. `leave`: the person pressed into this box. */
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
-  /** Over the box: what happened to this conversation's work outside it. */
-  notice?: ReactNode;
 }
 
-export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, notice, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
-  /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
+export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+  /** What did not go through, for the strip on the box to say: nothing is written over the box. */ onSaid: (said: Line | null) => void;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
   // `cut`: turned back for want of a connection. It is said until there is one; what was turned back for another reason stays.
@@ -127,6 +124,12 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
     setTrouble(said => said?.cut ? null : said);
     if (hanging.shown().cut) hanging.say(null);
   }, [online, hanging]);
+  const bad = unsent ? "离线，这句还没发，留在框里。接上以后再按回车。" : wrong || stop?.trouble || null;
+  const slow = stop?.phase === "slow" ? busy ? "还没停下来" : "帮手还没停下来" : null;
+  useEffect(() => { onSaid(bad ? { words: bad, tone: "bad" } : slow ? { words: slow, tone: "quiet" } : null); }, [bad, slow, onSaid]);
+  useEffect(() => () => onSaid(null), [onSaid]);
+  // While there is a choice of how to send, it stands where who answers does, and the box keeps its height.
+  const choosing = ways.length > 0 && !!text.trim();
   const carried = attach && !attach.small ? attach.pointed : null;
   // Kept with the box, which outlives this: words that wait for an upload take the place shown above it when they go.
   useEffect(() => { if (attach) hanging.above = { pointed: carried, point: attach.point }; });
@@ -177,11 +180,6 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
 
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
-      {notice}
-      {unsent && <p role="alert" className="pb-1.5 text-label text-destructive">离线，这句还没发，留在框里。接上以后再按回车。</p>}
-      {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
-      {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-destructive">{stop.trouble}</p>}
-      {go?.trouble && <NotDone unknown={go.trouble === unheard} className="pb-1.5 text-label">{go.trouble}</NotDone>}
       <div className={`@container flex flex-col gap-2.5 rounded-lg border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
         {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
@@ -204,17 +202,15 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
               <Paperclip size={16} aria-hidden="true" />
             </button>
           </>}
-          {who ? who(answering, byNow) : answering}
+          {!choosing && (who ? who(answering, byNow) : answering)}
           <div className="flex flex-none items-center gap-2">
-            {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">{busy ? "还没停下来" : "帮手还没停下来"}</span>}
             {/* Only while it is working, and with something written, is there a choice to make; not while a stop holds it: then everything waits. */}
-            {ways.length > 0 && !!text.trim() && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
-            {/* Where "停下" stands: nothing is running to stop. */}
-            {!stop && go && <GoButton go={go} />}
-            {/* Grey-edged until it is pressed (canvas board 141): red is for what is being stopped. */}
-            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? {} : { "aria-label": "停下", title: "停下" }}
-              className={`flex h-8 flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-8 border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
-              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" && "正在停"}
+            {choosing && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
+            {/* Grey-edged until it is pressed (canvas board 141); being stopped, red words beside a red-edged square (board 105). */}
+            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">正在停</span>}
+            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": "正在停" } : { "aria-label": "停下", title: "停下" }}
+              className={`flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
+              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             </button>}
             {hung.armed
               ? <button type="submit" title="再按一次就不发了" className="flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>

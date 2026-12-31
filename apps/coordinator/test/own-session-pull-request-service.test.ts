@@ -14,8 +14,8 @@ const tester = "只管任务和文档的席位", sender = "requirements", addres
 const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "utf8"));
 const body = "导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n";
 /** What `gh pr view` answers of it from now on. */
-const says = (number: number, check: string) => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
-  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable: "MERGEABLE", files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
+const says = (number: number, check: string, mergeable = "MERGEABLE") => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
+  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable, files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
   statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check }] }));
 const calls = () => existsSync(at("gh/calls")) ? readFileSync(at("gh/calls"), "utf8").trim().split("\n") : [];
 const tasks = async () => Number((await rows("SELECT count(*) AS n FROM task WHERE project_id=$1", [projectId]))[0]!.n);
@@ -68,9 +68,16 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   await until("it was looked at", async () => calls(), value => value.some(line => line.startsWith("pr view")));
   await wait(2000);
   // The other one is whether it is logged in at all.
-  assert.deepEqual([...new Set(calls())].sort(), ["pr list --json=number", "pr view --json=state,headRefOid,mergedAt,isDraft"], "no more is asked of GitHub than before");
+  assert.deepEqual([...new Set(calls())].sort(), ["pr list --json=number", "pr view --json=state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup"], "one question, and nothing beside it");
   const view = await ok(`/own-sessions/${one.id}`);
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
+  const { at: when, ...checks } = view.checks;
+  assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: null }], more: 0, conflict: "none" }]);
+  // Asked for, it is asked at once, and what comes back says it.
+  says(11, "FAILURE", "CONFLICTING"); await wait(3000);
+  const now = (await ok(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).checks;
+  assert.deepEqual([now.items[0].status, now.conflict], ["failure", "conflict"]);
+  assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
   assert.deepEqual([await tasks(), await heard(one.sessionId)], [before, said]);
 });
 

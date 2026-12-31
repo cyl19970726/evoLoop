@@ -160,7 +160,8 @@ test("a scroll that starts on a page it drew is the reader's scroll", { skip: !m
     await at.page.getByRole("log").evaluate((log: Element) => { log.scrollTop = 260; });
     await at.page.waitForTimeout(400);
     assert.equal(older, 0, "nothing is read because the page itself moved");
-    await at.wheel(-70, 8);
+    // Once the earlier part is requested, further scrolling can move the figure out of view.
+    for (let n = 0; n < 8 && older === 0; n++) await at.wheel(-70, 1);
     for (let tries = 0; older === 0 && tries < 40; tries++) await at.page.waitForTimeout(100);
     assert.equal(older, 1);
     await at.context.close();

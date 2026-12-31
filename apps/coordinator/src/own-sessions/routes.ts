@@ -1,10 +1,12 @@
 import type { Principal } from "@evoloop/contracts";
 import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
+import { ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { OwnSessionQuestionService } from "./questions.js";
+import type { OwnSessionReviewService } from "./reviews.js";
 import type { OwnSessionService } from "./service.js";
 
 const project = z.object({ projectId: z.uuid() });
@@ -21,7 +23,7 @@ const who = (request: FastifyRequest): Principal => {
   return request.principal;
 };
 
-export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService, questions?: OwnSessionQuestionService) {
+export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService, questions?: OwnSessionQuestionService, reviews?: OwnSessionReviewService) {
   const base = "/api/projects/:projectId/own-sessions";
   const scope = (request: FastifyRequest) => ({ principal: who(request), ...parse(project, request.params) });
   const target = (request: FastifyRequest) => ({ principal: who(request), ...parse(one, request.params) });
@@ -52,6 +54,16 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
     const t = target(request); parse(ownSessionActionRequest, request.body);
     return service.stopHelpers(t.principal, t.projectId, t.id);
   });
+  app.post(`${base}/:id/checks`, async request => {
+    const t = target(request); parse(ownSessionActionRequest, request.body);
+    return service.askChecks(t.principal, t.projectId, t.id);
+  });
+  if (reviews) {
+    app.get(`${base}/:id/review`, async request => { const t = target(request); return reviews.list(t.principal, t.projectId, t.id); });
+    app.post(`${base}/:id/review`, async request => { const t = target(request); return reviews.start(t.principal, t.projectId, t.id, parse(ownSessionReviewRequest, request.body)); });
+    app.post(`${base}/:id/review/skip`, async request => { const t = target(request); return reviews.skip(t.principal, t.projectId, t.id, parse(ownSessionReviewSkipRequest, request.body)); });
+    app.post(`${base}/:id/review/stop`, async request => { const t = target(request); parse(ownSessionActionRequest, request.body); return reviews.stopReview(t.principal, t.projectId, t.id); });
+  }
   if (questions) {
     app.get(`${base}/:id/questions`, async request => { const t = target(request); return questions.list(t.principal, t.projectId, t.id); });
     app.post(`${base}/:id/questions`, async request => {

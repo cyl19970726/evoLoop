@@ -10,8 +10,9 @@ import { dropped, useHanging } from "../../data/tray";
 import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
+import { Buddy } from "../agent/Buddy";
 import { PageHead } from "../../shell/PageHead";
-import { Reading, Spoken } from "../../shell/Reading";
+import { Reading } from "../../shell/Reading";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
@@ -154,6 +155,11 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
+      {/* 环环 stands on the box from here on (board 145). */}
+      <div data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
+        <Buddy mood={sending ? "think" : "rest"} still={!sending} />
+        <p role="status" className="text-label font-semibold">{sending ? "正在建" : "等你开口"}</p>
+      </div>
       <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
@@ -182,7 +188,6 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
             {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
           </button>
-          {sending && <Spoken what="正在建" />}
         </div>
       </div>
     </form>

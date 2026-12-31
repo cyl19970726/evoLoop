@@ -46,6 +46,11 @@ test("a step that had ended is not said to be half done", () => {
   assert.equal(says(edit(["orders.html"], { state: "declined" })), "停在改 orders.html，没成");
 });
 
+test("stopped while the change was still being written, nothing of it went in, and that is said", () => {
+  assert.equal(says(edit(["shop/pages/index.html"], { onlyWritten: true })), "停在改 index.html，还没改上");
+  assert.equal(says(edit([null], { onlyWritten: true })), "停在改文件，还没改上");
+});
+
 test("between steps it was thinking, or writing; and nothing is said where nothing was done", () => {
   assert.equal(says({ kind: "reasoning", readable: false, body: "", state: "running" } as unknown as WorkspaceEntry), "停在想下一步");
   assert.equal(says({ kind: "message", role: "assistant", body: "好", state: "interrupted" } as unknown as WorkspaceEntry), "停在写回答");

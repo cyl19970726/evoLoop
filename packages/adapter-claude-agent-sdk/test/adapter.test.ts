@@ -984,6 +984,15 @@ test("a plain question is told one thing only, has no tools, and may change noth
   } finally { await h.cleanup(); }
 });
 
+test("what Claude read and ran while it looked at a copy is counted", async () => {
+  const h = await setup("ok");
+  try {
+    const spec = { model: "claude-fake-1", cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} };
+    const result = await h.adapter.trialTurn({ ...spec, review: { instructions: "Look at what the other one changed." } });
+    assert.ok(result.outcome === "answered" && result.looked, JSON.stringify(result)); assert.equal((await h.launches()).length, 1);
+  } finally { await h.cleanup(); }
+});
+
 test("what is handed to Claude is what was written", async () => {
   const h = await setup("ok", { envPassthrough: ["FAKE_CLAUDE_MODE", "FAKE_CLAUDE_LOG", "FAKE_CLAUDE_HEARD"] }), heard = join(h.root, "heard.log");
   const adapter = new ClaudeAgentSdkAdapter({ ...h.options, environment: { ...h.options.environment, FAKE_CLAUDE_HEARD: heard } });

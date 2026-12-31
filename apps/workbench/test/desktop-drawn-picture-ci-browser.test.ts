@@ -63,7 +63,8 @@ test("the desktop pages: a picture the agent drew, and one that did not come off
     await line(/^没画成：画图的服务没说原因$/).waitFor({ timeout: 3_000 });
     await line(/^没画成：还没画完，这一轮就停了$/).waitFor({ timeout: 3_000 });
     assert.equal(await line(/^没画成/).locator("svg.text-destructive").count(), 3);
-    await talk.getByRole("list", { name: "做到哪了" }).getByText("停在画图，没画完", { exact: true }).waitFor({ timeout: 3_000 });
+    // Where the Turn stopped is said on the strip on the box.
+    await page.getByRole("list", { name: "做到哪了" }).getByText("停在画图，没画完", { exact: true }).waitFor({ timeout: 3_000 });
     assert.equal(await talk.getByText(/画了一张图|正在画图/).count(), 0);
     if (shots) await page.screenshot({ path: `${shots}/not-drawn.png` });
   });

@@ -9,7 +9,7 @@ import { operationFor } from "./operation";
 
 export function PrAgain({ session }: { session: OwnSession }) {
   const { id: spaceId } = useSpace(), link = useLink();
-  const [sent, askedForPr, pressed] = useAskedForPr(session.sessionId, session.activity === "working");
+  const [sent, askedForPr, pressed] = useAskedForPr(session.sessionId, session);
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
   const button = prButton(session, sent, pressed);
   const press = async () => {
@@ -17,7 +17,7 @@ export function PrAgain({ session }: { session: OwnSession }) {
     setBusy(true); setTrouble(null);
     const reply = await ask("own.pullRequest", { spaceId, id: session.id, operationId });
     setBusy(false);
-    if (reply.ok) askedForPr(session.version);
+    if (reply.ok) askedForPr(session);
     else setTrouble(reply.error.code === "UNREACHABLE" ? noAnswer : reply.error.message);
   };
   return (
