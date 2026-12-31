@@ -45,11 +45,11 @@ textarea[data-reading] { caret-color: transparent; }
 [data-settling] :is(button, summary) { opacity: .5; }
 /* On the strip the buttons come as they are: dimmed and lit again they would flash as the stop stands (board 145). */
 [data-dock] [data-settling] :is(button, summary):not([aria-disabled="true"]) { opacity: 1; }
-/* 环环's strip and the box, one block of its blue (board 151). On it the lines are its own, a grey button has its edge, and the third grey is not
-   used. It is always this blue: what waits, is cut off or is done is said by the words, the squares and 环环. */
-.buddy-ground { background: var(--buddy-ground); --border: var(--buddy-line); --border-strong: var(--buddy-edge); --text-muted: var(--text-secondary); }
-/* Only edges take the block's colours: what is filled with that grey (who answers, how hard it thinks, the way chosen) stays grey. */
-.buddy-ground .bg-line-strong { background-color: var(--surface-chosen); }
+/* 环环's strip and the box, one block of its blue (board 151). It is always this blue: what waits, is cut off or is done is said by the words, the
+   squares and 环环. */
+.buddy-ground { background: var(--buddy-ground); }
+/* On the blue itself, not in the box: the lines are the block's own, a grey button has its edge, and the third grey is not used. */
+.buddy-on { --border: var(--buddy-line); --border-strong: var(--buddy-edge); --elevation-button: inset 0 0 0 1px var(--buddy-edge), var(--highlight-button); --text-muted: var(--text-secondary); }
 /* The box stands on it, of the page's own ground; its edge is the block's line until it is written in. */
 .buddy-box { background: var(--background); }
 .buddy-box:not(:focus-within) { border-color: var(--buddy-line); }

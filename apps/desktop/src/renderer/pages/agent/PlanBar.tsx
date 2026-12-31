@@ -47,7 +47,7 @@ export function Dock({ unfolded, children }: { unfolded: boolean; children: Reac
   return (
     // The upper half of the block; the lower is round the box (Composer.tsx). 6 beyond the box on every side.
     <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
-      <div className="buddy-ground -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5 pb-0.5 pt-1.5">{children}</div>
+      <div className="buddy-ground buddy-on -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5 pb-0.5 pt-1.5">{children}</div>
     </div>
   );
 }
