@@ -185,11 +185,31 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-/** What it was given that reads as a path; one the shell would have to fill in is not known. */
-const aimsOf = ({ words }: Simple): string[] => words.slice(start(words) + 1).filter(word => word.includes("/") && !/^[-~]|[$`=\0\n]/.test(word)).map(word => word.replace(/(?:^|\/)[^/]*[*?[{].*$/, "")).filter(Boolean);
-/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known.
- * `aims`: the paths it was given, up to the first part that is a pattern. */
-export interface CheckIn { name: string; to: string; sure: boolean; aims?: string[] }
+const givenTo = ({ words }: Simple): string[] => words.slice(start(words) + 1).filter((word, n, all) => !word.startsWith("-") && !/^(?:--?(?:o|out|report|coverage|cache|log)|(?:-r|--(?:import|require|loader))$)/i.test(all[n - 1] ?? ""));
+/**
+ * The directories a line put another state of the code into: `git archive HEAD | tar -x -C dir`, `git worktree add dir`, `git clone . dir`. As they are
+ * written; `to` and `sure` as for a check.
+ */
+export function copiesIn(command: string, shell: Shell = null): Array<{ path: string; to: string; sure: boolean }> {
+  if (command.length > LIMITS.chars || !/\bgit\b/.test(command)) return [];
+  const { all } = split(command); if (all.length > LIMITS.commands) return [];
+  let packed = false;
+  return all.flatMap((simple, i) => {
+    const [program, ...args] = simple.words.slice(start(simple.words)), after = (names: RegExp, from: string[]) => from.filter((word, n) => !word.startsWith("-") && !names.test(from[n - 1] ?? ""));
+    let path: string | undefined;
+    if (program?.split("/").at(-1) === "git") {
+      const said = after(/^(?:-[Cc]|--git-dir|--work-tree)$/, args), rest = args.slice(args.indexOf(said[0] ?? "") + 1);
+      if (said[0] === "archive") packed = true;
+      else if (said[0] === "worktree" && said[1] === "add") path = after(/^(?:-[bB]|--reason)$/, rest)[1];
+      else if (said[0] === "clone") path = after(/^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|template))$/, rest)[1];
+    } else if (packed && /^(?:g|bsd)?tar$/.test(program?.split("/").at(-1) ?? "")) {
+      const n = args.findIndex(word => /^(?:-[A-Za-z]*C|--directory)$/.test(word)); path = n >= 0 ? args[n + 1] : args.find(word => word.startsWith("--directory="))?.slice(12);
+    }
+    return path && path.length <= 4096 && !/^~|[$`*?[\]{}\0\n]/.test(path) ? [{ path, ...wentTo(all, i, shell) }] : [];
+  });
+}
+/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. `given`: its words that are no options, without where it writes to and what is only loaded before it. */
+export interface CheckIn { name: string; to: string; sure: boolean; given?: string[] }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
 export interface SettledIn extends CheckIn { passed: boolean | null }
 /**
@@ -204,7 +224,7 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => { const aims = aimsOf(all[i]!); return { name: nameOf(all[i]!), ...wentTo(all, i, shell), ...aims.length ? { aims } : {} }; };
+  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell), given: givenTo(all[i]!) });
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, line: null, ran: [{ ...one(at), passed: null }], others: [] };
   const { names, passed: came } = cameOut(line, at, exitCode), sure = new Set(names);
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);

@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { CheckIn } from "./checks.js";
 
 /** One check, and the directory it ran in; if not `whole`, only how that path ends is known. */
@@ -22,23 +22,22 @@ export async function placed({ name, to, sure }: CheckIn, cwd: string | null, pa
   if (!sure || cwd === null && !isAbsolute(to)) return { name, whole: false, dir: to.replace(/^(?:\.\.(?:\/|$))+/, "") };
   const path = resolve(cwd ?? "/", to), dir = await real(path) ?? (passed ? path : null); return { name, whole: dir !== null, dir: dir ?? "" };
 }
-/** The files a working tree is made of, without those Git is told to leave alone. */
-export interface Files { root: string; /** Which of these paths, from its root, are files or directories of it. */ has(paths: string[]): Promise<Set<string>>; /** What stands in a directory of the disk. */ names(dir: string): Promise<string[]>; /** A path without its second names, null where there is none. */ real(path: string): Promise<string | null> }
-const tails = (path: string) => { const parts = path.split("/").filter(Boolean); return parts.slice(1).map((_, n) => parts.slice(n + 1).join("/")); };
+const under = (path: string, dirs: readonly string[]) => dirs.some(dir => path === dir || path.startsWith(`${dir}/`));
 /**
- * Whether a check looked at a copy of the code and not at the code: `git archive HEAD | tar -x -C .local/before`, to see whether a test failed before as well.
- * What it was given is no file of the tree, but ends like one that is; or it was given nothing, and ran in a directory that is none of the tree and has in it
- * what the tree has. A script written beside the code to try it out is no such copy.
+ * Whether a check looked only at one of `copies`, where the Session put another state of the code to see how that does, and not at the code. Every file or
+ * directory it was given is in there, or it was given none and ran in there. Whenever that is not sure it did look at the code: a failure left out is worse
+ * than one too many.
  */
-export async function ofCopy({ dir, whole }: CheckKey, aims: readonly string[], { root, has, names, real }: Files): Promise<boolean> {
-  const below = (path: string) => { const way = relative(root, path); return way === ".." || way.startsWith("../") ? null : way; };
-  const given = await Promise.all(aims.slice(0, 50).map(async aim => { const at = resolve(whole ? dir : root, aim), path = await real(at) ?? at; return { path, own: below(path) }; }));
-  const known = await has([...new Set(given.flatMap(({ path, own }) => [...own ? [own] : [], ...tails(own ?? path)]))]);
-  if (given.some(({ own }) => own === "" || own !== null && known.has(own))) return false;
-  if (given.some(({ path, own }) => tails(own ?? path).some(tail => tail.includes("/") && known.has(tail)))) return true;
-  const here = whole ? below(dir) : null;
-  if (given.length || !here || (await has([here])).size) return false;
-  return (await has([...tails(here), ...(await names(dir)).slice(0, 500)])).size > 0;
+export async function onlyIn(copies: readonly string[], { dir, whole }: CheckKey, given: readonly string[], real: (path: string) => Promise<string | null>): Promise<boolean> {
+  if (!copies.length || !whole || given.length > 200) return false;
+  let found = false;
+  for (const word of given) {
+    if (word.length > 4096 || /^~|[$`\0]/.test(word)) return false;
+    // Up to where a pattern begins.
+    const odd = word.search(/[*?[{]/), path = resolve(dir, odd < 0 ? word : word.slice(0, word.lastIndexOf("/", odd) + 1)), there = await real(path);
+    if (under(there ?? path, copies)) found = true; else if (there !== null || word.includes("/")) return false;
+  }
+  return found || under(dir, copies);
 }
 const without = (open: OpenCheck[], gone: CheckKey[], from: (check: OpenCheck) => boolean = () => true): OpenCheck[] =>
   open.flatMap(check => { const ran = from(check) ? check.ran.filter(one => !gone.some(other => same(one, other))) : check.ran; return ran.length ? [{ ...check, ran }] : []; });
