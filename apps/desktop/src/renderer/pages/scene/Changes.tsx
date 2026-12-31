@@ -180,7 +180,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
 
   // The place last gone to by a press on how many were found, and the one that is lit for a moment.
   const [gone, setGone] = useState<{ review: string | undefined; id: string; nth: number; of: number } | null>(null), [shown, setShown] = useState<{ id: string } | null>(null);
-  useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), 600); return () => clearTimeout(later); }, [shown]);
+  // 600 ms from when it is there: the list takes 300 ms to glide to it, unless less motion is asked for.
+  useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 600 : 900); return () => clearTimeout(later); }, [shown]);
   const toPlace = () => {
     const next = nextPlace(rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine), gone?.id ?? null);
     if (!next) return;
