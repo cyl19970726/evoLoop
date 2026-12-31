@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OwnSessionPullRequestFix } from "./own-session-fix.js";
 import type { OwnSessionReviewBrief } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { PullRequestCheck } from "./pull-requests.js";
@@ -121,6 +122,8 @@ export interface OwnSession {
   checks?: OwnSessionChecks;
   /** The last time another AI was asked to look at what it changed; left out when none was. */
   review?: OwnSessionReviewBrief;
+  /** What its open pull request had wrong and the Session was last asked to put right. */
+  pullRequestFix?: OwnSessionPullRequestFix;
   /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
    * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
   pullRequestBlocked?: string;
