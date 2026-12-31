@@ -33,12 +33,12 @@ export interface OwnSessionReviewBrief {
   found: number; open: number;
   /** Files changed since what it looked at; null while that is not known. */
   changedSince: number | null;
-  /** Which one in a row it is, 1 to 3: more than 1 when it was begun by itself, after the Session had changed what the one before found. */
-  round: number;
+  /** Left out, as the two below and a finding's `sent`, by a service that cannot have it changed. Which one in a row it is, 1 to 3: more than 1 when it was begun by itself, after the Session had changed what the one before found. */
+  round?: number;
   /** All that was found has gone back to the Session; once that is done it is looked at again by itself. */
-  fixing: boolean;
+  fixing?: boolean;
   /** Why it went no further by itself; null: it was not to, or it still does. */
-  rest: OwnSessionReviewRest | null;
+  rest?: OwnSessionReviewRest | null;
 }
 export interface OwnSessionReviewFinding {
   id: string;
@@ -54,7 +54,7 @@ export interface OwnSessionReviewFinding {
   changed: boolean;
   skipped: boolean;
   /** It has gone back to the Session to be changed. */
-  sent: boolean;
+  sent?: boolean;
 }
 /** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {
