@@ -189,6 +189,19 @@ test("the worst checks are listed first and never among those only counted; no a
   assert.equal(checks.shown("one", 8).at, null); checks.keepOnly(new Set()); assert.equal(checks.shown("one", 7).at, null);
 });
 
+test("what one was merged with is kept when it is asked for no more, the last of many; not where it was not read then", () => {
+  const checks = new PullRequestChecks(), now = (latest: [] | null, headRefOid = "abc") => ({ headRefOid, mergeable: true, base: "main", latest }), at = "2026-01-01T00:00:00Z", gone = () => checks.keepOnly(new Set());
+  checks.heard("one", 7, now([]), at); assert.equal(checks.merged("one", 7), null, "it is open yet");
+  // It may be on record as open until what follows from it is done: what is said of the open one stays as it was, and so does what is decided by it.
+  const open = checks.shown("one", 7); checks.heardMerged("one", 7, { ...now([], "def"), mergeable: null, doneAt: at }, "2026-01-01T00:01:00Z");
+  assert.deepEqual([checks.shown("one", 7), checks.base("one", 7)], [open, "main"]); assert.deepEqual([checks.merged("one", 7)?.head, checks.merged("one", 7)?.conflict, checks.merged("one", 7)?.doneAt], ["def", "unknown", at]);
+  checks.unread("one", 7); assert.equal(checks.merged("one", 7)?.unread, undefined); gone(); assert.deepEqual([checks.merged("one", 7)?.head, checks.shown("one", 7).at], ["def", null]);
+  checks.heardMerged("two", 9, now(null), at); assert.equal(checks.merged("two", 9), null);
+  // Another pull request of that Session has nothing of it, and takes its place when it is merged as well.
+  assert.equal(checks.merged("one", 8), null); checks.heardMerged("one", 8, now([]), at); assert.deepEqual([checks.merged("one", 7), checks.merged("one", 8)?.head], [null, "abc"]);
+  for (let i = 0; i < 501; i++) checks.heardMerged(`many${i}`, 1, now([]), at);
+  assert.deepEqual([0, 1, 500].map(i => !!checks.merged(`many${i}`, 1)), [false, true, true]);
+});
 test("a login that may not see the checks still learns whether it was merged, and says that the checks were not read", async () => {
   const gh = join(bin, "gh"), before = readFileSync(gh);
   writeFileSync(gh, `#!/bin/sh\ncase "$*" in *statusCheckRollup*) echo 'GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)' >&2; exit 1;; esac\ncat '${answer}'\n`);
