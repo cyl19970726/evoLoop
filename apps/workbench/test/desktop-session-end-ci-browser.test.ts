@@ -597,7 +597,7 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     await push(page, "resource:ownSessions", stuck(2));
     await line.getByRole("button", { name: "接着结束" }).waitFor({ timeout: 5_000 });
     const panel = page.getByRole("region", { name: "现场" });
-    await panel.getByRole("button", { name: "再试" }).click();
+    await panel.getByRole("button", { name: "再开一次 PR" }).click();
     assert.equal((await sent("own.pullRequest")).length, 1);
     await push(page, "resource:ownSessions", stuck(3));
     await line.getByRole("button", { name: "再试" }).waitFor({ timeout: 5_000 });

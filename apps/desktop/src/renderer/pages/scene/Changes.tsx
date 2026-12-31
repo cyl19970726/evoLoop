@@ -1,7 +1,7 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, X, LoaderCircle } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -11,7 +11,8 @@ import { columns, diffLines, type DiffLine, type Placed } from "./diff";
 import { Counts, FileButton, FileColumn, type Listed } from "./FileList";
 import { lastOf } from "./names";
 import { refused, useIO, type Read } from "./io";
-import { offersPr, prButton, useAskedForPr } from "./asked";
+import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
+import { RequestLine } from "./RequestLine";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
@@ -284,10 +285,15 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // it was, the second of two quick ones, must not count as a yes to the new one.
   const [unseen, setUnseen] = useState<string | null>(null);
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
-  const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own?.activity === "working");
+  const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own);
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const pr = own ? prButton(own, sent, pressed) : null;
   const canCommit = !!own && offersPr(own, sent, pressed !== undefined, !!pr?.again);
+  // While the press is on its way the button turns already, and does not go grey.
+  const [sending, setSending] = useState(false);
+  const request = !own || own.state === "ending" || own.state === "ended" ? null : sending ? { at: "opening" as const } : requestAt(own, sent, !!pr?.again);
+  const openPr = own?.pullRequest?.state === "open" ? own.pullRequest : null;
+  const commit = () => { setSending(true); void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own!); setSending(false); }); };
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side and over Turns that change no file: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" && !own?.helpersAtWork ? { ...withheld.restore, tree: data.tree } : null;
@@ -388,7 +394,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // Not run since the files changed is a ring with nothing in it: a dash is for one that ran and does not tell.
   const sign = !ran ? <span aria-hidden="true" data-not-run="" className="size-4 flex-none rounded-full border-[1.5px] border-idle" />
     : <Sign size={16} aria-hidden="true" className={`flex-none ${ran.passed === true ? "text-[var(--role-green)]" : ran.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
+  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed && !request) return null;
   const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
@@ -431,17 +437,20 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
           </div>
         </div>
       )}
-      {said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
+      {!request && said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
       <div className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
-        {said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
+        {request ? <RequestLine request={request} own={own!} /> : said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
             {sign}{said}{shown === check.command ? <ChevronDown size={16} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={16} aria-hidden="true" className="text-text-secondary" />}
           </button>}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
-          {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
+            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
+          {request && request.at !== "opening" && openPr && <Button variant="secondary" size="compact" onClick={() => props.onTab("pr")}>看 PR #{openPr.number}<ChevronRight aria-hidden="true" /></Button>}
+          {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
+            : request.at !== "in" && <Button variant="primary" size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
+            : canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
         </span>
       </div>
     </div>
