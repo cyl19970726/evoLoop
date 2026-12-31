@@ -504,18 +504,17 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
-  await t.test("a step that did not come off is counted in red in the folded line, and only the count", async t => {
+  await t.test("a step that did not come off is said in the folded line in the colour of the words beside it: the Turn went on and was done", async t => {
     const looked = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), looked, step(2)], [turn()]) });
     const folded = page.getByRole("button", { name: /1 步没成/ });
     await folded.waitFor({ timeout: 5_000 });
-    const [quiet, red, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
-      const probe = document.body.appendChild(document.createElement("i"));
-      const wanted = ["var(--text-muted)", "var(--danger)"].map(token => { probe.style.color = token; return getComputedStyle(probe).color; });
-      probe.remove();
-      return [...wanted, ...spans.map(span => getComputedStyle(span).color)];
+    const [quiet, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
+      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--text-muted)";
+      const wanted = getComputedStyle(probe).color; probe.remove();
+      return [wanted, ...spans.map(span => getComputedStyle(span).color)];
     });
-    assert.deepEqual(colors, [quiet, quiet, red]);
+    assert.deepEqual(colors, [quiet, quiet]);
     if (process.env.EVOLOOP_WORDS_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_WORDS_SHOTS}/steps.png` }); }
   });
 
