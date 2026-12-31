@@ -6,6 +6,7 @@ import type { RuntimeEvent } from "@evoloop/contracts/runtime";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SessionTimelinePage, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import type { TurnDiffRead } from "@evoloop/contracts/turn-diffs";
+import { checkOf, innerCommand, readOf } from "./checks.js";
 import { SceneService, type SceneDeps } from "./service.js";
 
 type Timeline = { page(principal: Principal, projectId: string, key: string, query: { limit: number; source: "native" }): Promise<SessionTimelinePage> };
@@ -22,12 +23,25 @@ export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCom
     entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart?.replaceAll("\n", "\t") ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
     endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null,
+    // Of a check the exit code may be another command's (`npm test | tail`) or not reported: the run's own tally at the end of its output is read then.
+    // Which shell the entry ran on is not known here, so no `set -e` is assumed: what an earlier line of several came to is not said by the last line's code.
+    ...(checkOf(innerCommand(entry.commandStart ?? entry.preview ?? entry.summary), 0) ? { check: readOf(entry.commandStart ?? entry.preview ?? entry.summary, entry.exitCode,
+      typeof entry.detail?.output === "string" ? entry.detail.output : typeof entry.outputTail === "string" ? entry.outputTail : null, false) } : {}),
     ...(entry.state === "unknown" || entry.state === "interrupted" ? { unsure: true } : {}) }]);
 }
 /** The service with what it reads from the rest of the coordinator. The timeline is made after the runtimes, so it is asked for late. */
 export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline, diffs: () => Diffs, rest: Rest): SceneService {
   const page = (principal: Principal, projectId: string, sessionId: string, limit: number) => timeline().page(principal, projectId, `owned:${sessionId}`, { limit, source: "native" });
-  return new SceneService({ ...rest,
+  // The commands the page tells of are overlaid with what the end of the command said as it ran: a finished entry keeps no output, and the page's verdict
+  // is then nothing (`npm test | tail`). The service remembers the latest of them while it lives. The reference is set below, before the service is given
+  // to anybody; this runs only once it is.
+  let scene!: SceneService;
+  const commands = async (principal: Principal, projectId: string, sessionId: string) => {
+    const listed = commandsOf(await page(principal, projectId, sessionId, 50));
+    return listed.map(one => one.check === null ? { ...one, check: scene.lineDone(projectId, sessionId, one.nativeItemId) } : one);
+  };
+  scene = new SceneService({ ...rest,
+    commands,
     session: async (projectId, sessionId) => (await pool.query<{ cwd: string }>("SELECT cwd FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0] ?? null,
     // The rule of `project_session_state`, without `blocked`: after a Turn that failed the Session waits for a person, and that is when an undo is wanted.
     busy: async (projectId, sessionId) => (await pool.query<{ busy: "working" | "unknown" | null }>(`SELECT CASE WHEN s.state NOT IN ('ready','closed') OR 'unknown'=ANY(w.open) THEN 'unknown' WHEN cardinality(w.open)>0 THEN 'working' END AS busy
@@ -38,7 +52,6 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       WHERE (cwd=ANY($3::text[]) OR session_id::text=ANY($4::text[])) AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2)`, [projectId, sessionId, dirs, sessionIds])).rows,
     latestTurn: async (projectId, sessionId, before) => (await pool.query<{ started_at: Date; updated_at: Date; over: boolean }>(`SELECT started_at,updated_at,state IN ('completed','failed') AS over
       FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at<$3 ORDER BY started_at DESC,processing_id LIMIT 1`, [projectId, sessionId, new Date(before)])).rows.map(row => ({ from: row.started_at.getTime(), to: row.over ? row.updated_at.getTime() : null }))[0] ?? null,
-    commands: async (principal, projectId, sessionId) => commandsOf(await page(principal, projectId, sessionId, 50)),
     turnDiff: async (principal, projectId, sessionId) => {
       const { turns } = await page(principal, projectId, sessionId, 5), turn = turns.reduce<typeof turns[number] | null>((last, t) => !last || (t.startedAt ?? "") >= (last.startedAt ?? "") ? t : last, null);
       if (!turn) return { reason: "还没有跑过一轮，或者现在读不到它的记录" };
@@ -46,6 +59,7 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       return read.available ? { files: read.diff.files, truncated: read.diff.truncated } : { reason: read.reason };
     },
   });
+  return scene;
 }
 /** For the preview's gate: a seat's main Session with the directory it is at work in, the one its ports are listed from. */
 export const seatSessionIn = (pool: Parameters<typeof seatMainSession>[0], scene: SceneService) => async (projectId: string, sessionId: string): ReturnType<typeof seatMainSession> => {
@@ -81,7 +95,7 @@ export function followRuntimes(scene: SceneService, runner: {
         if (!done) scene.onCommandBegun(projectId, sessionId, typeof turnId === "string" ? turnId : "", item.id, item.command, ran);
         // One that was not allowed did not run.
         else if (item.status === "declined") scene.onCommandEnded(projectId, sessionId, item.id);
-        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id, ran);
+        else scene.onCommand(projectId, sessionId, item.command, typeof item.exitCode === "number" ? item.exitCode : null, item.id, ran, typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : null);
       }
       // A patch with another command on its line: the engine tells the command only. When it changed the files is not known, only that it was before the
       // command ended: whose they are is told by the time of the step, or what the owner wrote while the command ran on would be taken for the agent's.

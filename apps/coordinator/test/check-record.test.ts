@@ -4,8 +4,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import type { Principal } from "@evoloop/contracts";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
-import { own, projectId, world } from "./scene-world.js";
+import type { RuntimeEvent } from "@evoloop/contracts/runtime";
+import type { SessionTimelinePage, WorkspaceEntry } from "@evoloop/contracts/session-timeline";
+import { own, projectId, team, who, world } from "./scene-world.js";
+import { sceneWorld } from "./scene-fixture.js";
+import { createScene, followRuntimes } from "../src/scene/compose.js";
+import type { SceneService } from "../src/scene/service.js";
 import { checkOf, shellOf } from "../src/scene/checks.js";
 import { placed, withCheck, type OpenCheck } from "../src/scene/check-record.js";
 
@@ -14,8 +20,9 @@ async function said(steps: Array<[line: string, exit: number, wanted: [string, b
   let open: OpenCheck[] = [];
   for (const [line, exit, wanted, cwd = ""] of steps) {
     const found = checkOf(line, exit); assert.ok(found, line);
-    const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), found.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
-    const now = withCheck(open, { command: found.name, passed: found.passed, ran: await keys(found.ran), others: await keys(found.others) }); open = now.open;
+    const keys = (all: typeof found.ran) => Promise.all(all.map(one => placed(one, cwd === null ? null : join("/tree", cwd), one.passed === true, async path => path.startsWith("/tree/none") ? null : path === "/tree/second-name" ? "/tree/web" : path)));
+    const ran = (await keys(found.ran)).map((key, i) => ({ ...key, passed: found.ran[i]!.passed })), others = (await keys(found.others)).map((key, i) => ({ ...key, passed: found.others[i]!.passed }));
+    const now = withCheck(open, { command: found.name, passed: found.passed, ran, others }); open = now.open;
     assert.deepEqual([now.command, now.passed], wanted, `after ${line}`);
   }
 }
@@ -175,4 +182,78 @@ test("in the service: a check outside the working tree says nothing of it, nor d
   run("npm test", 1); run("/bin/zsh -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", false]); run("/bin/bash -lc 'cd web && npm run dev & npm test'", 0); assert.deepEqual(await check(), ["npm test", true]);
   run("npm test", 1, { errexit: false }); run("set -e\nnpm test\nnpm run build", 0, { errexit: false }); assert.deepEqual(await check(), ["npm test", false]);
   run("set -e\nnpm test\nnpm run build", 0); assert.deepEqual(await check(), ["npm run build", true]); assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a check's verdict stays with its own check when another of the line ran outside the working tree", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  const base = join(w.root, "base"); mkdirSync(base, { recursive: true });
+  // The lint ran outside and says nothing of this tree; the test's tally and the build's own code settle their own checks, not the ones beside them.
+  const pass = ["✔ b", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
+  run(`cd ${base} && npm run lint; cd ${w.wt} && npm test | tail; npm run build`, 0, { aggregatedOutput: pass });
+  assert.deepEqual(await check(), ["npm run build", true]);
+  assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a check that is not known keeps its own name, and a run the tally says passed is not read as stopped", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  const aFail = ["✔ a", "✖ a breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
+  const bPass = ["✔ b", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 6.3"].join("\n");
+  // The test's tally says it failed though the line ended well: the failure is kept under the test's own name.
+  run("npm test | tail", 0, { aggregatedOutput: aFail });
+  assert.deepEqual(await check(), ["npm test", false]);
+  // A signal ended the line after the run had told its tally: that is not "stopped", and the run that passed is the latest check.
+  run("npm test | tail", 143, { aggregatedOutput: bPass });
+  assert.deepEqual(await check(), ["npm test", true]);
+  // The test's tally says it failed; the lint after it is not known. The failure is the test's, not the lint's.
+  run("npm test; npm run lint | tail", 0, { aggregatedOutput: aFail });
+  assert.deepEqual(await check(), ["npm test", false]);
+  assert.deepEqual(w.notes, []);
+});
+
+test("in the service: a finished command's page entry keeps no output; how its line came out is told to the list from what the service remembers of its end", async t => {
+  const repo = sceneWorld(t), copies = join(repo.root, "copies"), notes: string[] = [];
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  const fail = ["✔ works", "✖ breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  // The timeline as it gives a command once it is done: the start of the command, and no detail and no output tail.
+  const at = (id: string, command: string): WorkspaceEntry => ({ id, turnId: "turn", nativeItemId: id, kind: "tool", nativeKind: "commandExecution", name: "Command", summary: "Command", preview: command, commandStart: command,
+    state: "completed", durationMs: 1, exitCode: 0, detailAvailable: false, detailReason: null, author: { kind: "session", id: "s", label: "Agent" }, origin: null, occurredAt: null, observedAt: "2026-12-24T00:00:00.000Z", freshness: "persisted", truncated: false });
+  const entries = [at("c1", "node --test demo/check/ | tail -12"), at("c2", "node --test demo/check/ | tail -12"), at("c3", "node --test demo/other/ | tail -12")];
+  const pool = { query: async (text: string) => ({ rows: text.startsWith("SELECT cwd") ? [{ cwd: repo.wt }] : [] }) } as never;
+  const make = () => createScene(pool,
+    () => ({ page: async (_principal: Principal, _projectId: string, key: string) => ({ entries: key.includes(team) ? [at("t1", "node --test demo/check/ | tail -12")] : entries, turns: [] }) as SessionTimelinePage }),
+    () => ({ read: async () => ({ available: false, reason: "没有记录" }) as never }),
+    { root: copies, own: (p: string, id: string) => p === projectId && id === own ? { worktree: repo.wt, base: "main" } : null,
+      ownDirectories: () => [], isOwner: async () => true, canWrite: () => true, lock: () => () => {}, redact: (text: string) => text, now: () => new Date().toISOString(), note: (words: string) => { notes.push(words); } });
+  let scene = make();
+  t.after(() => scene.close());
+  const on = { event: [] as Array<(event: RuntimeEvent) => void> };
+  // The runtime's words go to the service there is now, as the adapter sends them: the service is replaced when it is restarted.
+  t.after(followRuntimes(new Proxy({} as SceneService, { get: (_target, key) => (scene as unknown as Record<string | symbol, (...args: unknown[]) => unknown>)[key]!.bind(scene) }),
+    { onWorkspaceUpdate: () => () => {}, onRuntimeEvent: listener => { on.event.push(listener); return () => {}; }, onWorkspaceDisconnect: () => () => {} }));
+  const said = (method: string, sessionId: string, item: object) => { for (const listener of on.event) listener({ method, projectId, sessionId, turnId: "turn", params: { turnId: "turn", item } } as RuntimeEvent); };
+  // The command as the runtime reports it: begun with its directory, ended with the output as it ran. `| tail -12` is the code the page sees.
+  const ran = async (id: string, sessionId: string, output: string) => {
+    const item = { id, type: "commandExecution", command: "node --test demo/check/ | tail -12", cwd: repo.wt };
+    said("item/started", sessionId, item); said("item/completed", sessionId, { ...item, status: "completed", exitCode: 0, aggregatedOutput: output });
+    await scene.uncommitted(repo.wt);
+  };
+  const verdicts = async (sessionId = own) => (await scene.processes(who("owner"), projectId, sessionId)).commands.map(one => [one.nativeItemId, one.check]);
+  await ran("c1", own, fail);
+  await ran("c2", own, pass);
+  assert.deepEqual(await verdicts(), [["c1", false], ["c2", true], ["c3", null]], "each run keeps its own say though the page keeps no output: the failed one is failed, not taken back");
+  // The team's Session is told of the same way.
+  await ran("t1", team, fail);
+  assert.deepEqual(await verdicts(team), [["t1", false]]);
+  // Each Session keeps the latest 50: one more than that, and the earliest is gone.
+  for (let n = 3; n <= 51; n++) await ran(`c${n}`, own, pass);
+  assert.deepEqual((await verdicts()).slice(0, 2), [["c1", null], ["c2", true]]);
+  // The service is restarted: what it remembered is gone with it, and the list says what the page says.
+  scene.close(); scene = make();
+  assert.deepEqual(await verdicts(), [["c1", null], ["c2", null], ["c3", null]]);
+  assert.deepEqual(await verdicts(team), [["t1", null]]);
+  assert.deepEqual(notes, []);
 });

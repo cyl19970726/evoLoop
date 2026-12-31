@@ -112,6 +112,8 @@ export interface ClaudeAgentSdkAdapterOptions {
    * before it is sent.
    */
   sessionInstructions?: (binding: RuntimeBinding) => string | null | Promise<string | null>;
+  /** Project clock for model instructions and the shell of this Turn. */
+  projectTime?: (projectId: string) => Promise<{ timeZone: string; instructions: string } | null>;
   /** How commands are told, and credentials taken out of them. Without it no command is kept, not even in an own Session. */
   commandText?: CommandText;
   now?: () => Date;
@@ -421,10 +423,13 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       try { instructions = await readInstructions(binding.cwd); }
       catch { throw new RuntimeNotSentError("turn/start", "project instructions could not be read"); }
     }
-    let sessionInstructions: string | null = null;
-    try { sessionInstructions = (await this.options.sessionInstructions?.(binding))?.trim() || null; }
-    catch { throw new RuntimeNotSentError("turn/start", "Session instructions could not be read"); }
-    return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions, sessionInstructions };
+    try {
+      const sessionInstructions = (await this.options.sessionInstructions?.(binding))?.trim();
+      const time = await this.options.projectTime?.(binding.projectId);
+      return { mode, plan, allowedSkills: plan ? planSkillsOf(plan) : null, instructions,
+        sessionInstructions: [sessionInstructions, time?.instructions].filter(Boolean).join("\n\n") || null,
+        ...(time ? { timeZone: time.timeZone } : {}) };
+    } catch { throw new RuntimeNotSentError("turn/start", "Session instructions could not be read"); }
   }
 
   async inspect(binding: RuntimeBinding): Promise<unknown> {
@@ -708,7 +713,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       cwd: binding.cwd,
       // The evoLoop Session this Turn belongs to, for the commands it runs: Claude gives them no thread of its own (Codex sets CODEX_THREAD_ID),
       // and the evoLoop CLI tells the server which Session it runs in (a group assistant's messages and tasks, §5.7 of the harness design).
-      env: { ...this.childEnv, EVOLOOP_SESSION_ID: binding.sessionId },
+      env: { ...this.childEnv, EVOLOOP_SESSION_ID: binding.sessionId, ...(live.context.timeZone ? { TZ: live.context.timeZone } : {}) },
       ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),
       spawnClaudeCodeProcess: spawnOptions => {
         const child = spawnClaudeProcess(spawnOptions, {

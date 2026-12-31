@@ -4,6 +4,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import type { ChatSegment } from "../src/shared/bridge";
 import { brokeOn, duration, elapsed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
+import { timeSteps, type PlanStep } from "../src/renderer/pages/agent/plan";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping } from "../src/renderer/pages/agent/stoppedWork";
 
@@ -475,3 +476,25 @@ test("why it stands, where the service's record does not say: what its last Turn
   assert.equal(brokeOn([]), null);
 });
 
+test("a list of steps handed over ahead of the words that began its Turn stands after them", () => {
+  const plan = { id: "plan:t2", turnId: "t2", occurredAt: null, kind: "plan", label: "Plan", body: "1. [inProgress] 改页脚", state: "running" } as unknown as WorkspaceEntry;
+  const entries = [plan, said("q", 0, "input", "看一下"), said("r", 1, "assistant", "好了"), said("q2", 5, "input", "改页脚", "t2"), ran("a", 6, "Command", {}, "t2")];
+  assert.deepEqual(ids(rowBuilder()([segment(entries, [turn("t1"), turn("t2", { state: "running" })])], closed, [], false)), ["q", "r", "q2", "plan:t2", "steps:a"]);
+  // The words that began it are not among those read: words put in later do not take the list with them.
+  const cut = [ran("b", 1), plan, ran("a", 6, "Command", {}, "t2"), said("in", 7, "input", "顺便改页头", "t2")];
+  assert.deepEqual(ids(rowBuilder()([segment([cut[1]!, cut[2]!, cut[3]!], [turn("t2", { state: "running" })])], closed, [], false)), ["plan:t2", "steps:a", "in"]);
+});
+
+test("a step is timed only when it was seen to begin and to end: nothing is made up", () => {
+  const list = (...steps: string[]) => steps.map((step): PlanStep => ({ words: step.slice(1), state: step[0] === "+" ? "completed" : step[0] === ">" ? "inProgress" : "pending" }));
+  const empty = { words: [], state: [], from: [], ms: [] };
+  const first = timeSteps(empty, list(">读", " 改", " 查"), 1000);
+  assert.deepEqual([first.from, timeSteps(first, list("+读", ">改", " 查"), 5000).ms], [[1000, null, null], [4000, null, null]]);
+  // Two done since the last look: writes went by unseen.
+  const jumped = timeSteps(first, list("+读", "+改", ">查"), 9000);
+  assert.deepEqual([jumped.ms, jumped.from], [[null, null, null], [1000, null, null]]);
+  // A step put before the one under way takes nothing from it.
+  assert.deepEqual(timeSteps(first, list(" 先备份", ">读", " 改", " 查"), 3000).from, [null, 1000, null, null]);
+  // The one under way said in other words did not begin now.
+  assert.deepEqual(timeSteps(first, list(">细读", " 改", " 查"), 3000).from, [null, null, null]);
+});

@@ -63,7 +63,7 @@ export interface SceneUndoDone { undoId: string; turnId: string; at: string; fil
 export interface SceneTreeEntry { name: string; kind: "file" | "directory"; change: "modified" | "added" | "deleted" | null }
 /** One level of the working directory; ignored files are not listed, and a symbolic link is a `file` that is not followed.
  * `truncated`: the level holds more than was returned. */
-/** `root`: the directory the engine was given, with the top level of a Session of one's own only: a full path in a reply is told from one outside it by it. */
+/** `root`: the Session's working directory, with the top level only, so a client can resolve full paths in replies. */
 export interface SceneTree { items: SceneTreeEntry[]; truncated: boolean; root?: string }
 
 /** `include`: paths among the `mixed` ones that the owner names to be undone as well. `exclude`: paths among `undo.paths` that stay as they are; anything else in
@@ -83,14 +83,18 @@ export interface SceneCommand {
   entryId: string; turnId: string | null; nativeItemId: string | null;
   command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
   startedAt: string | null; endedAt: string | null;
+  /** A command with a check in it: how the check came out — from the exit code, or from the run's own tally at the end of its output when the code is
+   * another command's (`npm test | tail`) or not reported. Absent: no check in the command. */
+  check?: boolean | null;
   /** It is not known how it came out, or it was ended from outside. `state` then says `failed`, for a client that does not know this. */
   unsure?: true;
 }
 /** `terminal`: started from the owner's terminal, so not one of the agent's. */
 export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
 /**
- * The latest command that looks like a check and is over. Read from its exit code, never counted or guessed. One that did not pass, or of which it is not
- * known, stays the one told while the code is the same, until it has run again itself and passed: another that passes says nothing of it.
+ * The latest command that looks like a check and is over. Read from its exit code, or from what the run says of itself at the end of its output when the
+ * code is another command's or not reported; never counted or guessed otherwise. One that did not pass, or of which it is not known, stays the one told
+ * while the code is the same, until it has run again itself and passed: another that passes says nothing of it.
  */
 export interface SceneCheck {
   command: string;

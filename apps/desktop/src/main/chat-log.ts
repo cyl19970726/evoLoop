@@ -18,12 +18,14 @@ export const inputIdOf = (entry: WorkspaceEntry): string | null =>
 /** Which of two readings of one record to keep, and in which form. Returns `before` itself when nothing changed. */
 export function newer(before: WorkspaceEntry, after: WorkspaceEntry): WorkspaceEntry {
   if (before.kind === "message" && before.role === "input" && unresolved(after)) return before;
-  if ("state" in before && ended(before.state) && after.state === "running") return before;
+  // A list of steps is written whole each time: with a step added it runs again, and it may lose its last ones. The later written one stands.
+  if (before.kind === "plan" && after.kind === "plan" && after.observedAt < before.observedAt) return before;
+  if (before.kind !== "plan" && "state" in before && ended(before.state) && after.state === "running") return before;
   let next = after;
   // Read after the service was started again, a Turn of Claude that did not get done no longer says how any of its steps ended: what was seen of one stays.
   if (before.kind === "tool" && after.kind === "tool" && ended(before.state) && after.state === "unknown") next = { ...after, state: before.state };
   // The service cuts a finished answer shorter than what it had streamed: the same text must not shrink on screen.
-  if ("body" in before && "body" in after && before.kind === after.kind && before.body.length > after.body.length && (after.truncated || after.state === "running") && before.body.startsWith(after.body))
+  if ("body" in before && "body" in after && before.kind === after.kind && before.kind !== "plan" && before.body.length > after.body.length && (after.truncated || after.state === "running") && before.body.startsWith(after.body))
     next = { ...after, body: before.body, truncated: before.truncated } as WorkspaceEntry;
   if (next.origin === null && before.origin !== null) next = { ...next, origin: before.origin };
   // The service goes on sending finished work as live, without its sending time: what the record said of it stays.

@@ -1,11 +1,11 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
-import { useContext, useEffect, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -17,8 +17,7 @@ import { DayLine, useMinute } from "./Days";
 import { drawn, isDrawing } from "./drawn";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
-import { Elapsed, timed, useElapsed } from "./Running";
-import { WorkingLine } from "./WorkingLine";
+import { Elapsed, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
 import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
@@ -66,7 +65,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "held": return latest && <Held latest={latest} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
-    case "working": return <Working row={row} />;
+    case "working": return null;
   }
 }
 
@@ -311,14 +310,26 @@ const recordNames: Record<string, string> = { "Context compacted": "它整理了
   "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
 /** A plan as the native source writes it: "1. [inProgress] step". */
 
-function Plan({ body }: { body: string }) {
-  const { steps, rest } = planOf(body);
-  const done = steps.filter(step => step.state === "completed").length;
-  return (
+/**
+ * A list of steps, among the words: one line, with what was written beside the steps under it. The list of the Turn the strip on the box shows is
+ * unfolded there; an older one unfolds here. Words with no steps among them stay as they were.
+ */
+function Plan({ id, body, open }: { id: string; body: string; open: boolean }) {
+  const { steps, rest } = planOf(body), { barPlan, showPlan, toggle } = useChatActions();
+  const onBar = id === barPlan, Chevron = open && !onBar ? ChevronDown : ChevronRight;
+  if (!steps.length) return (
     <section aria-label="计划" className="my-2.5 rounded-lg border border-border px-4 py-3">
-      <h3 className="flex items-baseline gap-2 font-semibold">计划{steps.length > 0 && <span className="text-caption font-normal text-muted-foreground">{done} / {steps.length}</span>}</h3>
+      <h3 className="font-semibold">计划</h3>
       {rest && <div className="mt-2 text-small leading-6"><Markdown source={rest} /></div>}
-      {steps.length > 0 && <ol className="mt-2 flex flex-col gap-1.5">
+    </section>
+  );
+  return (
+    <section aria-label="计划" className="py-1">
+      <button type="button" aria-expanded={onBar ? undefined : open} onClick={() => onBar ? showPlan() : toggle(id)} className="flex h-8 items-center gap-1.5 rounded-md text-label text-text-secondary hover:text-foreground">
+        列了计划，{steps.length} 步<Chevron size={16} aria-hidden="true" />
+      </button>
+      {rest && <div className="text-small leading-6"><Markdown source={rest} /></div>}
+      {open && !onBar && <ol className="mt-1 flex flex-col gap-1.5">
         {steps.map((step, index) => <li key={index} className="flex items-center gap-2.5 text-label">
           <span aria-hidden="true" className="flex w-4 flex-none justify-center">
             {step.state === "completed" ? <Check size={16} className="text-(--role-green)" /> : <span className={`size-[7px] rounded-full ${step.state === "inProgress" ? "bg-running" : "bg-idle"}`} />}
@@ -331,9 +342,9 @@ function Plan({ body }: { body: string }) {
   );
 }
 
-function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { kind: "record" }> }) {
+function RecordRow({ row: { sessionKey, entry, turn, open } }: { row: Extract<Row, { kind: "record" }> }) {
   const zone = useZone(), { offline } = useChatActions();
-  if (entry.kind === "plan") return <Plan body={entry.body} />;
+  if (entry.kind === "plan") return <Plan id={entry.id} body={entry.body} open={!!open} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-6"><Markdown source={entry.body} />{media}</div>
@@ -454,11 +465,4 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
     </div>
   );
-}
-
-function Working({ row }: { row: Extract<Row, { kind: "working" }> }) {
-  const ran = useElapsed(row.since), worked = useRef(false);
-  // Done while this line was looked at: it settles down. Done before: it is found at rest.
-  if (row.state !== "done") worked.current = true;
-  return <WorkingLine state={row.state} doing={row.doing} target={row.target} ran={row.since ? ran : null} still={!worked.current} />;
 }
