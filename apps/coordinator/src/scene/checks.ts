@@ -205,9 +205,18 @@ function givenTo({ words }: Simple): Given[] | null {
   }
   return given;
 }
-function reportOf({ words }: Simple): { report?: string } {
-  const all = words.flatMap((word, n) => word === "--test-reporter-destination" ? words[n + 1] ?? [] : word.startsWith("--test-reporter-destination=") ? word.slice(28) : []).filter(to => to !== "stdout" && to !== "stderr");
-  return all.length === 1 && all[0] && !/^~|[$`\0]/.test(all[0]) ? { report: all[0] } : {};
+/** Programs that let all that they get through, but for its beginning. */
+const wholeEnd = new Set(["tail", "tee", "cat"]);
+/**
+ * Node's own test run that a line starts by itself, and to files it names: what it says of each test is known to be that run's. Not one behind a script, where
+ * something else may fail as well, nor one whose end another program may cut off.
+ */
+function testRunOf(all: Simple[], i: number, given: readonly Given[] | null): { tests?: TestRun } {
+  const { words } = all[i]!, from = start(words), args = words.slice(from + 1), first = args.findIndex(word => !word.startsWith("-") && word === given?.find(({ as }) => as === "aimed")?.path);
+  if (!given || !/^(?:node|tsx)$/.test(words[from]!.split("/").at(-1)!) || first < 0 || !args.slice(0, first).includes("--test")) return {};
+  for (let at = i; all[at]!.then === "|"; at++) if (!wholeEnd.has(all[at + 1]?.words[0] ?? "")) return {};
+  const to = words.flatMap((word, n) => word === "--test-reporter-destination" ? words[n + 1] ?? [] : word.startsWith("--test-reporter-destination=") ? word.slice(28) : []).filter(to => to !== "stdout" && to !== "stderr");
+  return to.length > 1 || to.some(path => !path || /^~|[$`\0]/.test(path)) ? {} : { tests: { files: given.flatMap(({ path, as }) => as === "aimed" ? [path] : []), ...to.length ? { report: to[0]! } : {} } };
 }
 /**
  * The directories a line that ended well put another state of the code into: `git archive HEAD | tar -x -C dir`, `git worktree add dir`, `git clone . dir`.
@@ -235,7 +244,9 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
   });
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
-export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null; /** The one file node was told to write what it says to. */ report?: string }
+export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null; tests?: TestRun }
+/** `report`: the one file node was told to write what it says to. */
+export interface TestRun { files: string[]; report?: string }
 /** `aimed`: the check looks at it. `other`: it may, or writes there, or it is no path at all. `perhaps`: only worth a thought where it stands in the code. */
 export interface Given { path: string; as: "aimed" | "other" | "perhaps" }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
@@ -252,7 +263,7 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell), given: givenTo(all[i]!), ...reportOf(all[i]!) });
+  const one = (i: number): CheckIn => { const given = givenTo(all[i]!); return { name: nameOf(all[i]!), ...wentTo(all, i, shell), given, ...testRunOf(all, i, given) }; };
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, line: null, ran: [{ ...one(at), passed: null }], others: [] };
   const { names, passed: came } = cameOut(line, at, exitCode), sure = new Set(names);
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);
