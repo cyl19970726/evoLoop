@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, lstat, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, open, readFile, readdir, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { SeatMediaKept } from "@evoloop/contracts/seats";
 import { MEDIA_LIMITS, attachmentUpload, type SessionMediaRecord, type TimelineMediaRef } from "@evoloop/contracts/session-media";
@@ -53,9 +53,13 @@ export class WaitingUploads {
   private async parsed<T>(path: string): Promise<T | null> {
     try { return JSON.parse(await readFile(path, "utf8")) as T; } catch (error) { if (gone(error)) return null; throw error; }
   }
+  /** On the disk, name and all, when this is over: the database says next that there is a Session these belong to. */
   private async write(path: string, value: unknown): Promise<void> {
-    const part = `${path}.${randomUUID()}.part`;
-    try { await writeFile(part, JSON.stringify(value), { mode: 0o600, flag: "wx" }); await rename(part, path); }
+    const part = `${path}.${randomUUID()}.part`, synced = async (at: string, flags: string, work?: (file: Awaited<ReturnType<typeof open>>) => Promise<void>) => {
+      const file = await open(at, flags, 0o600);
+      try { await work?.(file); await file.sync(); } finally { await file.close(); }
+    };
+    try { await synced(part, "wx", file => file.writeFile(JSON.stringify(value))); await rename(part, path); await synced(dirname(path), "r"); }
     catch (error) { await rm(part, { force: true }).catch(() => undefined); throw error; }
   }
   private async names(projectId: string): Promise<string[]> {
@@ -139,11 +143,26 @@ export class WaitingUploads {
       await this.write(this.path(projectId, ownSessionId, "held"), { ids: unique, at: this.deps.now() } satisfies Held);
     });
   }
+  /** Nothing is to go with its first words any more; what was kept can go with others for a day. */
   async release(projectId: string, ownSessionId: string): Promise<void> { await rm(this.path(projectId, ownSessionId, "held"), { force: true }); }
+  /** They are in the Session now, so none is kept here but what another one still waits for. */
+  async handedOver(projectId: string, ownSessionId: string): Promise<void> {
+    await this.exclusive(async () => {
+      const ids = (await this.parsed<Held>(this.path(projectId, ownSessionId, "held")))?.ids ?? [];
+      await this.release(projectId, ownSessionId);
+      const others = new Set((await Promise.all((await this.names(projectId)).filter(name => name.endsWith(".held"))
+        .map(name => this.parsed<Held>(join(this.deps.waiting.root, projectId, name))))).flatMap(held => held?.ids ?? []));
+      const { waiting } = this.deps;
+      for (const id of ids) if (!others.has(id)) {
+        await rm(this.path(projectId, id, "json"), { force: true });
+        await waiting.remove([waiting.keyOf(projectId, id), waiting.keyOf(projectId, id, true)]);
+      }
+    });
+  }
   /** What is kept for it, in the order it was uploaded; empty when nothing is. */
   private async kept(projectId: string, ownSessionId: string): Promise<Waiting[]> {
     const held = await this.parsed<Held>(this.path(projectId, ownSessionId, "held"));
-    const found = await Promise.all((held?.ids ?? []).map(async id => await this.record(projectId, id) ?? refuse("MEDIA_NOT_STORED", "带的图或文件有一项已经不在了")));
+    const found = await Promise.all((held?.ids ?? []).map(async id => await this.record(projectId, id) ?? refuse("MEDIA_NOT_STORED", "有一项已经不在了。结束这个会话，重新开一个再带。")));
     return found.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
   /** As the page shows them with the words. */
@@ -152,23 +171,22 @@ export class WaitingUploads {
       ({ mediaId: id, kind, state: "stored", name, width, height, byteSize, reason: null }));
   }
   /**
-   * Puts the bytes where those of Sessions are, and says what is to be written of them with the Session. Done again it writes the same files again: a
-   * copy that broke off is not taken for a whole one, and one that no Session came to use is cleared away with the other files nobody refers to.
+   * Puts the bytes where those of Sessions are, and says what is to be written of them with the Session. Done again it writes the same files again, each
+   * whole at once, as another Session may be reading it; one that no Session came to use is cleared away with the other files nobody refers to.
    */
   async place(projectId: string, ownSessionId: string): Promise<SeatMediaKept[]> {
     const { waiting, files } = this.deps, out: SeatMediaKept[] = [];
     for (const item of await this.kept(projectId, ownSessionId)) {
       const copy = async (thumb: boolean) => {
-        const key = files.keyOf(projectId, item.id, thumb), bytes = await waiting.read(waiting.keyOf(projectId, item.id, thumb), MEDIA_LIMITS.fileBytes);
-        await files.remove([key]);
-        await files.put(key, bytes);
+        const key = files.keyOf(projectId, item.id, thumb);
+        const bytes = await waiting.read(waiting.keyOf(projectId, item.id, thumb), MEDIA_LIMITS.fileBytes).catch(error => {
+          throw Object.assign(new DomainError("MEDIA_NOT_STORED", gone(error) ? `「${item.name}」已经不在了。结束这个会话，重新开一个再带。` : `「${item.name}」现在读不出来，可以重试。`), { cause: error }); });
+        await files.replace(key, bytes).catch(error => { throw Object.assign(new DomainError("MEDIA_NOT_STORED", `「${item.name}」${(error as NodeJS.ErrnoException).code === "ENOSPC" ? "存不下，磁盘满了。清出地方再重试。" : "没存下来，可以重试。"}`), { cause: error }); });
         return key;
       };
-      try {
-        const storageKey = await copy(false), thumbKey = item.thumbByteSize === null ? null : await copy(true);
-        out.push({ id: item.id, kind: item.kind, name: item.name, mediaType: item.mediaType, byteSize: item.byteSize, width: item.width, height: item.height,
-          contentHash: item.contentHash, storageKey, thumbKey, thumbByteSize: item.thumbByteSize, actorId: item.actorId, createdAt: item.createdAt });
-      } catch (error) { throw gone(error) ? mediaMissing(item.name) : mediaUnreadable(item.name, error); }
+      const storageKey = await copy(false), thumbKey = item.thumbByteSize === null ? null : await copy(true);
+      out.push({ id: item.id, kind: item.kind, name: item.name, mediaType: item.mediaType, byteSize: item.byteSize, width: item.width, height: item.height,
+        contentHash: item.contentHash, storageKey, thumbKey, thumbByteSize: item.thumbByteSize, actorId: item.actorId, createdAt: item.createdAt });
     }
     return out;
   }

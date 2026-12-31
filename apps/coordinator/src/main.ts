@@ -1381,7 +1381,8 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 const { seatPump, ownSessions, ownSessionRoutes } = ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads: waitingUploads });
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads: waitingUploads,
+  uploadedBytes: (principal, projectId, mediaId, variant) => sessionMedia.uploadedBytes(principal, projectId, mediaId, variant) });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;

@@ -27,6 +27,12 @@ export class MediaFiles {
     const handle = await open(this.pathOf(key), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
   }
+  /** The same for one that may be there already: whoever reads it has the whole of the one or of the other. */
+  async replace(key: string, bytes: Uint8Array): Promise<void> {
+    // Under a name of its own first: a try that broke off is cleared away like any file nobody refers to.
+    const part = this.keyOf(key.split("/")[0]!, randomUUID());
+    try { await this.put(part, bytes); await rename(this.pathOf(part), this.pathOf(key)); } catch (error) { await this.remove([part]); throw error; }
+  }
   async read(key: string, limit: number): Promise<Buffer> {
     const handle = await open(this.pathOf(key), constants.O_RDONLY | constants.O_NOFOLLOW);
     try {

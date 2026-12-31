@@ -161,7 +161,7 @@ export interface OwnSessionOptions {
   repositories: Array<{ id: string; name: string; defaultBranch: string }>;
   /** `efforts`: the levels the engine says this model takes, and `defaultEffort` the one it uses unasked. Both are left out while the engine's own
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
-  /** `takesImages`: whether its engine takes pictures. Left out while that is not known, as before the engine is connected. */
+  /** `takesImages`: whether its engine takes pictures. As its version is known to; left out while that is not known. */
   models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null; takesImages?: boolean }>;
   /** The first words can take pictures and files along (`ownSessionCreateRequest.attachmentIds`). Left out by a service that knows nothing of it. */
   takesAttachments?: true;
@@ -180,8 +180,9 @@ export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, mes
   effort: effort.optional(),
   /**
    * What goes with the words: IDs from `POST …/own-sessions/attachments`, which takes and answers what an upload to a Session does (`attachmentUpload`),
-   * with `sessionId` null. `GET …/own-sessions/attachments/:mediaId?variant=thumb|original` reads one, for whoever uploaded it. When one of them cannot go
-   * along no Session is opened: `NOT_FOUND`, `MEDIA_NOT_STORED`, `IMAGE_INPUT_UNSUPPORTED`. What no words took along is cleared away after a day.
+   * with `sessionId` null. `GET …/own-sessions/attachments/:mediaId?variant=thumb|original` reads one, for whoever uploaded it, also once
+   * it is in a Session. When one of them cannot go along no Session is opened: `NOT_FOUND`, `MEDIA_NOT_STORED`, `IMAGE_INPUT_UNSUPPORTED`. What no words
+   * took along is cleared away after a day.
    */
   attachmentIds: attachmentIds.optional(),
   /** The own Session this one goes on from: its new branch begins with what that one has now, and what is not committed there is there too, still not

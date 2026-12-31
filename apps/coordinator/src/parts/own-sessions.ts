@@ -12,6 +12,7 @@ import { ownerOf } from "@evoloop/contracts/runtime";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "../own-sessions/service.js";
 import { OwnSessionNames } from "../own-sessions/naming.js";
+import type { SessionMediaService } from "../chat-media/media.js";
 import type { WaitingUploads } from "../chat-media/waiting.js";
 import type { OwnSessionSnapshot } from "../own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "../own-sessions/acceptor.js";
@@ -34,7 +35,7 @@ import type { ownerTerminals } from "./terminals.js";
 
 /** Agent seats, what an own Session's pull request changes, and the own Sessions themselves: they call one another, so they are put together in one go. */
 export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads }:
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads, uploadedBytes }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "ids" | "service" | "runner" | "integrations" | "databaseIsNewer" | "currentIdentity" | "sessionLineBusinessActor" | "leaderNoticeSession" | "communication" | "messagePump"
     | "directInput" | "engineTroubles" | "scene" | "postReminder"> &
   Pick<ReturnType<typeof groupPumps>, "harnessPrincipal"> & Pick<ReturnType<typeof ownerTerminals>, "terminalManager"> & {
@@ -43,6 +44,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     reviewRoot: string;
     /** What was uploaded for Sessions that are not there yet. */
     uploads: WaitingUploads;
+    uploadedBytes: SessionMediaService["uploadedBytes"];
     mergedAcceptanceRoutes: (declared: FlowRecipient[]) => Promise<ReturnType<typeof mergeAcceptanceRoutes>>;
     acceptanceCapabilityProblems: ReturnType<typeof acceptanceCapabilityProblemsFor>;
   }) {
@@ -125,7 +127,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, uploads, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, uploads, uploadedBytes, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,

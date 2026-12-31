@@ -15,6 +15,7 @@ import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
+import type { SessionMediaService } from "../chat-media/media.js";
 import type { WaitingUploads } from "../chat-media/waiting.js";
 import { realPathInsideRoots } from "../hub/roots.js";
 import { assertRoom } from "./room.js";
@@ -94,7 +95,9 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   nudge(): void;
   hooks?: OwnSessionHooks;
   /** Pictures and files uploaded for the first words of a Session that is not there yet; not there, words go alone. */
-  uploads?: Pick<WaitingUploads, "upload" | "bytes" | "hold" | "release" | "shown" | "place">;
+  uploads?: Pick<WaitingUploads, "upload" | "bytes" | "hold" | "release" | "handedOver" | "shown" | "place">;
+  /** Reads an upload by its ID once a Session has it; null when it is none of this identity's. */
+  uploadedBytes?: SessionMediaService["uploadedBytes"];
   /** Whether this engine takes pictures; null while that is not known. */
   takesImages?(provider: RuntimeProvider): boolean | null;
   /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
@@ -296,7 +299,7 @@ export class OwnSessionService {
   /** One of them, for whoever uploaded it: also once it went into the Session that was made. */
   async uploaded(principal: Principal, projectId: string, mediaId: string, variant: "thumb" | "original") {
     await this.allowed(principal, projectId);
-    return await this.deps.uploads?.bytes(projectId, principal.actorId, mediaId, variant) ?? fail("NOT_FOUND", "这个图片或附件不存在。");
+    return await this.deps.uploads?.bytes(projectId, principal.actorId, mediaId, variant) ?? await this.deps.uploadedBytes?.(principal, projectId, mediaId, variant) ?? fail("NOT_FOUND", "这个图片或附件不存在。");
   }
 
   async branches(principal: Principal, projectId: string, repositoryId: string, query: string): Promise<OwnSessionBranch[]> {
@@ -511,20 +514,17 @@ export class OwnSessionService {
     const root = await repo.realRoot(project.root);
     if (this.deps.roots && !await realPathInsideRoots(this.deps.roots, root)) fail("FORBIDDEN", "配置的工作目录不在本机允许的范围里。");
 
+    // What is kept goes under this ID: not over what one that is being made still needs, nor along with what a try that broke off left there.
+    if ((source || this.deps.uploads) && await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
+    if (request.attachmentIds?.length) await (this.deps.uploads ?? fail("CAPABILITY_UNAVAILABLE", "这个实例不收图和文件。"))
+      .hold(projectId, principal.actorId, request.id, request.attachmentIds, this.deps.takesImages?.(model.runtime) ?? null);
+    else await this.deps.uploads?.release(projectId, request.id);
     if (source) {
-      // What is kept goes under this ID: not over what one that is being made still needs.
-      if (await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      baseCommit = await repo.carry(source.cwd, request.id, source.branch).catch(error => { throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
+      baseCommit = await repo.carry(source.cwd, request.id, source.branch).catch(async error => { await this.deps.uploads?.release(projectId, request.id).catch(() => undefined); throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
       // What it changes is all that the main line has not, what was done there included.
       baseRef = (await repo.defaultTip(repository!.path, repository!.defaultBranch).catch(() => null))?.ref ?? source.baseRef;
     }
 
-    if (request.attachmentIds?.length) {
-      const uploads = this.deps.uploads ?? fail("CAPABILITY_UNAVAILABLE", "这个实例不收图和文件。");
-      // They are kept under this ID: not in place of what one that is being made still needs.
-      if (await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      await uploads.hold(projectId, principal.actorId, request.id, request.attachmentIds, this.deps.takesImages?.(model.runtime) ?? null);
-    }
     await this.deps.uow.transaction(projectId, async tx => {
       const records = store(tx);
       if (source) await this.standsStill(source, tx, since);
@@ -1160,7 +1160,7 @@ export class OwnSessionService {
           at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
           operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] });
       });
-      await this.deps.uploads?.release(record.projectId, record.id).catch(() => undefined);
+      if (media.length) await this.deps.uploads!.handedOver(record.projectId, record.id).catch(() => undefined);
     }
     if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
     else if (session.state === "ready") {

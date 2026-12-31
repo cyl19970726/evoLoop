@@ -58,7 +58,9 @@ test("pictures and files wait with the first words, through a failure and a rest
   assert.deepEqual(mineSaid?.media.map((value: any) => value.mediaId), [file.id, picture.id]);
   assert.equal((await mine(`/sessions/${sessionId}/media/${file.id}`)).body, "金额要两位小数");
   assert.equal((await ok(`/own-sessions/${id}`)).firstMessage, null);
-  assert.deepEqual(waitingIn().filter(name => name.endsWith(".held")), []);
+  assert.deepEqual(waitingIn(), [], "nothing of them is kept twice");
+  assert.equal((await mine(`/own-sessions/attachments/${file.id}`)).body, "金额要两位小数", "the address it was given first still has it");
+  assert.equal((await theirs(`/own-sessions/attachments/${file.id}`)).status >= 400, true);
 });
 
 test("one that cannot go along opens nothing, and the others can be sent again", async () => {

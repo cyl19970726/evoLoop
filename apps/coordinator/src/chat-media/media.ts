@@ -218,6 +218,11 @@ export class SessionMediaService {
     if (!row) throw new DomainError("NOT_FOUND", "这个图片或附件不存在，或不属于这个 Session");
     return this.publicRow(row);
   }
+  /** The same of one that this identity uploaded, by its ID alone: which Session it went into is looked up. */
+  async uploadedBytes(principal: Principal, projectId: string, mediaId: string, variant: "thumb" | "original") {
+    const sessionId = await this.deps.store.uploadedTo(projectId, mediaId, principal.actorId);
+    return sessionId ? this.bytes(principal, projectId, sessionId, mediaId, variant) : null;
+  }
   /** Bytes for the read API. `fallback` is true when a thumbnail was asked for but the original is served. */
   async bytes(principal: Principal, projectId: string, sessionId: string, mediaId: string, variant: "thumb" | "original"):
     Promise<{ bytes: Buffer; mediaType: string; name: string; kind: "image" | "file"; fallback: boolean }> {
@@ -345,7 +350,8 @@ export class SessionMediaService {
       const old = await this.deps.files.keysOlderThan(projectId, ORPHAN_MIN_AGE_MS);
       if (!old.length) continue;
       const kept = await this.deps.store.storedKeys(projectId);
-      const orphans = old.filter(k => !kept.has(k));
+      // Looked at once more: one that is written again meanwhile, for a Session that is being made, is not old any longer.
+      const orphans = old.some(k => !kept.has(k)) ? (await this.deps.files.keysOlderThan(projectId, ORPHAN_MIN_AGE_MS)).filter(k => old.includes(k) && !kept.has(k)) : [];
       if (orphans.length) { failed += await this.deps.files.remove(orphans); this.deps.log?.(`media sweep removed ${orphans.length} files no row refers to`); }
     }
     await this.deps.files.removeOldAttachmentCopies(ATTACHMENT_COPY_MS);
