@@ -50,6 +50,14 @@ test("a copy with what is read-only or locked in it is taken away as well; one w
   await removeCopy(join(copies, "missing"));
 });
 
+test("a Session whose directory is a link to it is copied whole, and what it works in keeps its history", async () => {
+  const real = session("linked-to"), link = join(home, "link"); symlinkSync(real, link); writeFileSync(join(real, "a.txt"), "改了\n");
+  const { cwd } = await makeCopy({ cwd: link }, join(home, "copies"), "linked", new AbortController().signal);
+  assert.ok(lstatSync(cwd).isDirectory()); assert.equal(git(cwd, "log", "--format=%s"), "start"); assert.equal(git(cwd, "status", "--short"), "M a.txt");
+  git(cwd, "commit", "-qam", "second"); await removeCopy(cwd);
+  assert.deepEqual([git(real, "log", "--format=%s"), git(real, "status", "--short"), existsSync(link)], ["start", "M a.txt", true]);
+});
+
 test("what stands where the copy was is not taken for it: nothing is stopped or deleted at the other end of a link", async t => {
   const elsewhere = join(home, "elsewhere"); mkdirSync(elsewhere); writeFileSync(join(elsewhere, "kept"), "");
   const { cwd } = await makeCopy({ cwd: session("moved") }, copies, "moved", signal), sleeps = (at: string) => { const child = spawn("/bin/sleep", ["60"], { cwd: at, stdio: "ignore", detached: true }); t.after(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* it is gone */ } }); return child; };
