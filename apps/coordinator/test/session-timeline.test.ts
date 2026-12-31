@@ -996,6 +996,15 @@ test('search terms and the live output tail go only to a reader who may open the
   }
 });
 
+test('a running command whose connection was lost and came back goes on where it was: no rest of a secret, and no word is lost',async()=>{
+  const h=harness(),at={projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now};
+  const {detail:_detail,preview:_preview,...bare}={...tool,id:`native:${thread}:turn-live:cmd-2`,turnId:'turn-live',nativeItemId:'cmd-2',state:'running'} as unknown as Record<string,unknown>;
+  const write=(delta:string)=>h.emit({...at,kind:'output-delta',itemId:'cmd-2',delta});
+  h.emit({...at,kind:'entry',entry:bare as unknown as WorkspaceEntry});write('open http://a.example/?q=eyJ and ghp_aB3aB3aB3aB3');
+  h.disconnect();const again=await h.service.updates(reader,project,key);write('aB3aB3aB3aB3aB3 http://localhost:3000?a');h.disconnect();write('=1\n');
+  const step=(await h.service.updates(reader,project,key,again.cursor)).entries.find(entry=>entry.nativeItemId==='cmd-2');if(step?.kind!=='tool')assert.fail('tool expected');
+  assert.equal(step.outputTail,'open http://a.example/?q=eyJ and [redacted] http://localhost:3000?a=1\n');
+});
 test('a running command keeps the redacted end of its output; reasoning text grows into a readable step',async()=>{
   const h=harness();
   const initial=await h.service.updates(reader,project,key);
@@ -1003,13 +1012,15 @@ test('a running command keeps the redacted end of its output; reasoning text gro
   const {detail:_detail,preview:_preview,...bare}=command as unknown as Record<string,unknown>;
   h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'entry',entry:bare as unknown as WorkspaceEntry});
   h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'line one\nTOKEN=abc'});
-  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'123 and sk-live1234567890abcdef\n'});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'123 and sk-live1234567890abcdef ghp_aB3aB3aB3aB3aB3aB3aB3aB3'});
+  h.emit({projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now,kind:'output-delta',itemId:'cmd-1',delta:'xY9xY9\n'});
   const first=await h.service.updates(reader,project,key,initial.cursor);
   const step=first.entries.find(entry=>entry.nativeItemId==='cmd-1');
   if(step?.kind!=='tool')assert.fail('tool expected');
   assert.match(step.outputTail??'',/line one/);
   assert.equal((step.outputTail??'').includes('abc123'),false,'a secret split across two chunks is still removed');
   assert.equal((step.outputTail??'').includes('sk-live1234567890abcdef'),false);
+  assert.doesNotMatch(step.outputTail??'',/aB3|xY9/,'nor the rest of one that was known before it was all there');
   assert.equal(step.state,'running');
   const reasoning:WorkspaceEntry={id:`native:${thread}:turn-live:think-1`,kind:'reasoning',turnId:'turn-live',nativeItemId:'think-1',nativeKind:'reasoning',
     author:{kind:'session',id:sessionId,label:'Agent'},origin:null,occurredAt:null,observedAt:now,freshness:'live',truncated:false,
