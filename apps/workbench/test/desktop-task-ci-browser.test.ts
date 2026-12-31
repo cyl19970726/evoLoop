@@ -1743,7 +1743,7 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await list.waitFor({ timeout: 5_000 });
     await stood(page);
     assert.ok(Math.abs(await top() - before) < 4, `${await top()} was ${before}`);
-    await page.getByRole("button", { name: /回到最新|新消息/ }).first().waitFor({ timeout: 1_000 });
+    await page.getByRole("button", { name: /回到最新|新的 \d+ 条/ }).first().waitFor({ timeout: 1_000 });
   });
 
   await t.test("an option picked on a question in the chat is still picked after spreading and coming back", async t => {

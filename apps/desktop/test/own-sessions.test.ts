@@ -209,6 +209,19 @@ test("GitHub is asked once more about the checks of a pull request, and what it 
   await list.until(item => item.freshness === "current" && !!(item.data as Array<{ checks: { at: string | null } }>)[0]!.checks.at);
 });
 
+test("the log of one check is read by the address of that check, each time, and one not put together as agreed is not taken", async t => {
+  const from = await service(t), id = uuid(600), asked: string[] = [], log = { lines: ["it failed"], cut: true };
+  let answer: unknown = log;
+  from.routes = (method, path, _body, query) => method === "GET" && path === `/own-sessions/${id}/checks/log` ? (asked.push(query!.get("url")!), { status: 200, body: answer })
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {}), url = "https://example.test/checks/1?job=2&try=3";
+  await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
+  assert.deepEqual(await ask("own.checkLog", { spaceId, id, url }), { ok: true, value: log });
+  assert.deepEqual(asked, [url]);
+  answer = { cut: true };
+  assert.equal((await ask("own.checkLog", { spaceId, id, url }) as { ok: boolean }).ok, false);
+});
+
 test("another AI is asked to look: each request goes where the service takes it, is answered by how it stands, and the list is read again", async t => {
   const from = await service(t), id = uuid(600), sent: unknown[] = [], session = { id, seatId: uuid(700), sessionId: uuid(800), state: "open", activity: "idle" };
   const reviews = { review: { id: uuid(1), state: "waiting", by: { model: "m", name: "示例模型" }, findings: [], untried: [] }, before: null, reviewers: [], blocked: null };
@@ -223,9 +236,12 @@ test("another AI is asked to look: each request goes where the service takes it,
   await list.until(item => item.freshness === "current" && !!(item.data as Array<{ review?: unknown }>)[0]!.review);
   assert.deepEqual(await ask("own.skipReview", { spaceId, id, operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }), well);
   assert.deepEqual(await ask("own.stopReview", { spaceId, id, operationId: uuid(4) }), well);
-  assert.deepEqual(sent.map(one => (one as unknown[])[0]), ["GET", "POST", "POST", "POST"]);
+  assert.deepEqual(await ask("own.fixReview", { spaceId, id, operationId: uuid(5), reviewId: uuid(1), findings: [uuid(3)] }), well);
+  assert.deepEqual(await ask("own.fixReview", { spaceId, id, operationId: uuid(6), reviewId: uuid(1) }), well);
+  assert.deepEqual(sent.map(one => (one as unknown[])[0]), ["GET", "POST", "POST", "POST", "POST", "POST"]);
   assert.deepEqual(sent.slice(1).map(one => (one as unknown[]).slice(1)), [["/review", { operationId: uuid(1), model: "m" }],
-    ["/review/skip", { operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }], ["/review/stop", { operationId: uuid(4) }]]);
+    ["/review/skip", { operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }], ["/review/stop", { operationId: uuid(4) }],
+    ["/review/fix", { operationId: uuid(5), reviewId: uuid(1), findings: [uuid(3)] }], ["/review/fix", { operationId: uuid(6), reviewId: uuid(1) }]]);
   // Not put together as the contract says: not read, rather than taken for nothing found.
   shape = { review: { id: uuid(1) }, reviewers: [] };
   assert.equal((await ask("own.review", { spaceId, id }) as { ok: boolean }).ok, false);

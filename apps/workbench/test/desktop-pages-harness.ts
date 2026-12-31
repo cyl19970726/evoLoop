@@ -150,6 +150,7 @@ const bridge = `function (given) {
     "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
     "own.pullRequest": () => null,
     "own.checks": () => null,
+    "own.checkLog": () => ({ lines: [], cut: false }),
     "account.logout": () => window.signOut,
     "chat.media": input => ({ bytes: new Uint8Array((given.media || {})[input.mediaId] || []), mediaType: "image/png" }),
     "picture.copy": nothingBack,
