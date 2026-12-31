@@ -31,7 +31,7 @@ ${said.length ? said.map(quoted).join("\n>\n") : "> （没有说过话）"}
 
 要看的改动${branch ? `（分支 ${branch}）` : ""}：\`git diff ${from}\` 是提交了的和没提交的，\`git status --short\` 里标 ?? 的是新文件，也算。
 ${before ? `
-这一份你或者别人审过一遍。只看那以后改的：\`git diff ${before.tree} ${tree}\`；连带会受影响的也看。上次挑出的这几处，一处一处看改好没有，没好的照样再写一遍，\`before\` 写它在这里的号，新挑出来的不写：
+这一份你或者别人审过一遍。只看那以后改的：\`git diff ${before.tree} ${tree}\`；连带会受影响的也看。上次挑出的这几处，一处一处看改好没有，没好的照样再写一遍。以后改出来的新毛病也要写：
 ${before.places.map((place, n) => `${n + 1}. ${at(place)}${inOne(place.says, 1000)}`).join("\n") || "- （上次没挑出来）"}
 ` : ""}${skipped.length ? `
 使用者说这几处不用改，别再写：
@@ -39,7 +39,7 @@ ${skipped.map(place => `- ${at(place)}${inOne(place.says, 1000)}`).join("\n")}
 ` : ""}
 看完，最后一条回话只写下面这样的 JSON，前后不写别的：
 \`\`\`json
-{"findings":[{"says":"会出什么事，一两句大白话，说给不看代码的人听","how":"怎么试出来的，一句话；没试过写 null","file":"从仓库根算起的路径，说不上哪个文件写 null","line":12${before?.places.length ? ',"before":1' : ""}}],"untried":["没试到的，一样一句"]}
+{"findings":[{"says":"会出什么事，一两句大白话，说给不看代码的人听","how":"怎么试出来的，一句话；没试过写 null","file":"从仓库根算起的路径，说不上哪个文件写 null","line":12${before?.places.length ? ',"before":"还是上面哪一处，写它的号；新的写 null"' : ""}}],"untried":["没试到的，一样一句"]}
 \`\`\`
 要紧的在前，最多 20 处。\`line\` 是现在这份文件里的行号，说的是整个文件就写 null。没挑出毛病，\`findings\` 写空的；没试到的照实写进 \`untried\`。`;
 }
@@ -65,8 +65,8 @@ ${lines.join("\n")}
 export function leftSaid(answers: readonly string[]): Map<number, string> {
   const said = new Map<number, string>();
   for (const line of answers.join("\n").split(/\r\n|[\n\r]/)) {
-    const found = /^[\s>*_•-]*没改\s*(\d{1,3}(?:\s*[、,，和]\s*\d{1,3})*)[\s*_]*[：:][\s*_]*(.*)$/u.exec(line), why = found && kept(inOne(found[2]!.replace(/[\s*_]+$/, ""), 10_000), 500);
-    if (why && why !== "为什么") for (const number of found![1]!.match(/\d+/g)!) said.set(Number(number), why);
+    const found = /^[\s*_•-]*没改\s*(\d{1,3}(?:\s*[、,，和]\s*\d{1,3})*)[\s*_]*[：:][\s*_]*(.*)$/u.exec(line), why = found && inOne(kept(found[2]!.replace(/[\s*_]+$/, ""), 10_000), 499);
+    if (why && !/^(?:为什么|无|没有)[。.]?$/.test(why)) for (const number of found![1]!.match(/\d+/g)!) said.set(Number(number), why);
   }
   return said;
 }

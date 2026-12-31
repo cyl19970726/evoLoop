@@ -82,7 +82,7 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
   await start(one.id, "gpt-6-sol"); const again = await done(one.id); rmSync(at("switch/review"));
   assert.deepEqual([again.by.name, again.found, again.open, again.findings[0]?.skipped, again.changedSince], ["gpt-6-sol", 1, 0, true, 0]);
   const second = asked().at(-1)!.text;
-  assert.match(second, /git diff [0-9a-f]{40} [0-9a-f]{40}/); assert.match(second, /新挑出来的不写：\n1\. src\/money\.js:1：金额是负数/); assert.match(second, /别再写：\n- src\/new\.js：没有填东西/);
+  assert.match(second, /git diff [0-9a-f]{40} [0-9a-f]{40}/); assert.match(second, /新毛病也要写：\n1\. src\/money\.js:1：金额是负数/); assert.match(second, /别再写：\n- src\/new\.js：没有填东西/);
   assert.equal((await mine(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: review.id, findings: [review.findings[0]!.id], skip: true })).status, 409, "that was the one before");
 
   // One that comes to nothing takes nothing back: what was found stands, and is there to be set aside.
@@ -159,6 +159,14 @@ test("why the Session left a place stands with it, also when the next review fin
   // Asked once more it says nothing of it: then nothing is known, whatever it said before.
   answer({ says: "还是空的。", how: "跑了", file: "src/new.js", line: 1, before: 1 }); rmSync(at("switch/review-fix"));
   assert.equal((await fix(one.id, last.id)).status, 200); const again = await rested(one.id, 3); assert.deepEqual([again.rest, left(again)], ["limit", [undefined]]);
+  // With one before it set aside it is number 1 of those sent; and asked for by itself after that, what it said before is over at once.
+  await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: again.id, findings: [again.findings[0]!.id], skip: true });
+  answer({ says: "再一处。", how: null, file: null, line: null }); assert.equal((await fix(one.id, again.id)).status, 409, "nothing is left to change"); await start(one.id); const other = await until("looked at", () => reviews(one.id), value => value.review?.id !== again.id && value.review?.state === "done").then(value => value.review!);
+  await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: other.id, findings: [other.findings[0]!.id], skip: true });
+  await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: other.id, findings: [other.findings[1]!.id], skip: false });
+  writeFileSync(at("switch/review-fix"), "不动\n没改 1：有意的"); assert.equal((await fix(one.id, other.id)).status, 200); const same = await until("it changed nothing", () => reviews(one.id), value => value.review?.rest === "unchanged");
+  assert.deepEqual(left(same.review!), [undefined, "有意的"]);
+  assert.deepEqual(left((await fix(one.id, other.id, [other.findings[1]!.id])).body.review), [undefined, undefined]); await over(one.id); rmSync(at("switch/review-fix"));
   rmSync(at("switch/review"));
 });
 

@@ -112,7 +112,7 @@ export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
 /** A place a review found, as it is kept. `text`: what stood on that line then. */
 export interface OwnSessionReviewPlace { id: string; says: string; how: string | null; file: string | null; line: number | null; text: string | null; skipped: boolean; /** Taken back to the Session to be changed; left out: not. */ sent?: boolean;
   /** Which one it was in the words that took it back last. */ number?: number;
-  /** Why the Session left it, in its own words, when it was last asked to change all of them; left out: it did not say. */ left?: string }
+  /** Why the Session left it, in its own words, when it was asked to change all of them; left out: it did not say, or was asked once more since. */ left?: string }
 /** One time another AI looked at what an own Session changed (./own-session-review.ts is what clients see of it). */
 export interface OwnSessionReviewRecord {
   projectId: string; id: string; ownSessionId: string;

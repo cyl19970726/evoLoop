@@ -343,12 +343,14 @@ export class OwnSessionReviewService {
   }
 }
 
-/** `sent`: as they are numbered in the words. */
-const marked = (findings: readonly OwnSessionReviewPlace[], sent: readonly OwnSessionReviewPlace[]) => findings.map(({ number, ...place }) => { const at = sent.findIndex(one => one.id === place.id) + 1; return at ? { ...place, sent: true, number: at } : place; });
+/** `sent`: as they are numbered in the words. Asked for once more, why it was left before is over. */
+const marked = (findings: readonly OwnSessionReviewPlace[], sent: readonly OwnSessionReviewPlace[]) => findings.map(({ number: _, ...place }) => {
+  const at = sent.findIndex(one => one.id === place.id) + 1; if (!at) return place;
+  const { left: __, ...rest } = place; return { ...rest, sent: true, number: at };
+});
 /** With what the Session said of those it was asked to change, and nothing where it said nothing. */
 const answered = (findings: readonly OwnSessionReviewPlace[], said: ReadonlyMap<number, string>) => findings.map(place => {
-  if (!place.number) return place;
-  const { left: _, ...rest } = place, left = said.get(place.number); return left ? { ...rest, left } : rest;
+  const left = place.number && said.get(place.number); return left ? { ...place, left } : place;
 });
 const notRemoved = (error: unknown) => { console.warn(`A copy an own Session was looked at in could not be taken away: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); };
 /**
