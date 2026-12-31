@@ -209,6 +209,19 @@ test("GitHub is asked once more about the checks of a pull request, and what it 
   await list.until(item => item.freshness === "current" && !!(item.data as Array<{ checks: { at: string | null } }>)[0]!.checks.at);
 });
 
+test("the log of one check is read by the address of that check, each time, and one not put together as agreed is not taken", async t => {
+  const from = await service(t), id = uuid(600), asked: string[] = [], log = { lines: ["it failed"], cut: true };
+  let answer: unknown = log;
+  from.routes = (method, path, _body, query) => method === "GET" && path === `/own-sessions/${id}/checks/log` ? (asked.push(query!.get("url")!), { status: 200, body: answer })
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: [] } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {}), url = "https://example.test/checks/1?job=2&try=3";
+  await see(app, spaceId, { name: "ownSessions" }).until(item => item.freshness === "current");
+  assert.deepEqual(await ask("own.checkLog", { spaceId, id, url }), { ok: true, value: log });
+  assert.deepEqual(asked, [url]);
+  answer = { cut: true };
+  assert.equal((await ask("own.checkLog", { spaceId, id, url }) as { ok: boolean }).ok, false);
+});
+
 test("another AI is asked to look: each request goes where the service takes it, is answered by how it stands, and the list is read again", async t => {
   const from = await service(t), id = uuid(600), sent: unknown[] = [], session = { id, seatId: uuid(700), sessionId: uuid(800), state: "open", activity: "idle" };
   const reviews = { review: { id: uuid(1), state: "waiting", by: { model: "m", name: "示例模型" }, findings: [], untried: [] }, before: null, reviewers: [], blocked: null };
