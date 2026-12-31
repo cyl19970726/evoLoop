@@ -5,6 +5,9 @@ import type { Step } from "./rows";
 
 /** What a row can do. The value stays the same while one chat is open, so rows are not drawn again for it. */
 export interface ChatActions {
+  /** The list of steps the strip on the box shows, by its record; null: it shows none. */
+  barPlan: string | null;
+  showPlan(): void;
   spaceId: string;
   /** The person at this computer. */
   me: string;

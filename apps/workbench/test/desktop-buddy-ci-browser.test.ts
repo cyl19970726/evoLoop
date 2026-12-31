@@ -34,7 +34,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
 
   await t.test("think, work, asked, work, done: one line of one height, and nothing else on the page moves", async t => {
     const { page } = await open(t, dist, { chat: busy() });
-    const talk = talkOf(page), line = talk.locator("[data-doing]");
+    const talk = talkOf(page), line = page.locator("[data-doing]");
     const place = async () => { const at = (await line.boundingBox())!; return [at.x, at.height]; };
     await is(page, "think");
     const first = await place();
@@ -86,8 +86,8 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await page.locator(".buddy").waitFor();
     await push(page, "resource:decisions", asking(question));
     await is(page, "wait");
-    const line = talkOf(page).locator("[data-doing=waiting]");
-    assert.equal(await line.innerText(), "等你定");
+    const line = page.locator("[data-doing=waiting]");
+    assert.equal(await line.innerText(), "等你定\n等你答：提示放哪一行");
     const card = talkOf(page).getByText("提示放哪一行").last();
     assert.ok((await line.boundingBox())!.y > (await card.boundingBox())!.y, "at the very bottom");
     assert.deepEqual(await moves(page), ["buddy-blink", "buddy-wave"]);
@@ -106,7 +106,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
       await page.locator(".buddy").waitFor();
       await push(page, "resource:decisions", asking(question));
       await is(page, "wait", `wait-${phase}`);
-      await talkOf(page).getByText("等你定", { exact: true }).waitFor({ timeout: 3_000 });
+      await page.locator("[data-doing]").getByText("等你定", { exact: true }).waitFor({ timeout: 3_000 });
     }
   });
 
@@ -115,10 +115,10 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await is(page, "rest", "rest-before");
     await push(page, recovery, read(stopped(true)));
     await is(page, "stop", "held");
-    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+    assert.equal(await page.locator("[data-doing]").getByText("做完了", { exact: true }).count(), 0);
     await push(page, recovery, read({ gate: gate("retrying"), hold: null }));
     await page.locator(".buddy").waitFor({ state: "detached", timeout: 3_000 });
-    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+    assert.equal(await page.locator("[data-doing]").getByText("做完了", { exact: true }).count(), 0);
     await push(page, recovery, read({ gate: null, hold: null }));
     await is(page, "rest", "rest-after");
   });
@@ -128,7 +128,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const before = (failedChat() as any).segments[0];
     const { page } = await open(t, dist, { chat: chatOf([...before.entries, tidied], [...before.turns, turn({ id: "t2", startedAt: at(5), completedAt: at(6) })], { session: "idle" }) });
     await is(page, "stop", "stop-then-tidied");
-    assert.equal(await talkOf(page).getByText("做完了", { exact: true }).count(), 0);
+    assert.equal(await page.locator("[data-doing]").getByText("做完了", { exact: true }).count(), 0);
   });
 
   await t.test("what waits for the person is only known from before: not said to be done until the service has said that nothing does", async t => {
@@ -144,7 +144,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await is(page, "stop");
     const talk = talkOf(page);
-    assert.equal(await talk.locator("[data-doing]").count(), 0);
+    assert.equal(await page.locator("[data-doing]").count(), 0);
     assert.equal(await talk.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 1);
     assert.deepEqual(await moves(page), []);
     // The dot in its corner, against the colour the page has for it.
@@ -156,7 +156,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const mine = await open(t, dist, { chat: chatOf([asked, step(1)], [turn({ state: "interrupted" })], { session: "blocked" }), recovery: { gate: gate("blocked"), hold: null, onWords: true } });
     await mine.page.getByRole("heading", { name: "你让它停下了" }).waitFor({ timeout: 5_000 });
     await is(mine.page, "rest", "stop-own");
-    assert.equal(await talkOf(mine.page).getByText("做完了", { exact: true }).count(), 0);
+    assert.equal(await mine.page.locator("[data-doing]").count(), 0);
     assert.deepEqual(await moves(mine.page), [], "stopped long before anybody looked");
     await push(mine.page, "chat", says(chatOf([asked, step(1)], [turn({ id: "t1", state: "running", completedAt: null })], { session: "working" })));
     await mine.page.locator("[data-doing]").waitFor({ timeout: 3_000 });
@@ -196,7 +196,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     for (const [chat, mood, said] of [[busy(), "think", "正在处理"], [busy(command), "work", "正在运行"], [done(), "rest", "做完了"]] as const) {
       await push(page, "chat", says(chat));
       await is(page, mood, `still-${mood}`);
-      await talkOf(page).locator("[data-doing]").getByText(said).waitFor({ timeout: 3_000 });
+      await page.locator("[data-doing]").getByText(said).waitFor({ timeout: 3_000 });
       assert.deepEqual(await moves(page), [], mood);
     }
   });
@@ -205,6 +205,6 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const { page } = await open(t, dist, { chat: busy(command) });
     await is(page, "work", "told");
     assert.equal(await page.locator(".buddy").getAttribute("aria-hidden"), "true");
-    assert.equal((await talkOf(page).locator("[data-doing]").getByRole("status").innerText()).replace(/\s+/g, " "), "正在运行 npm test");
+    assert.equal((await page.locator("[data-doing]").getByRole("status").innerText()).replace(/\s+/g, " "), "正在运行 npm test");
   });
 });

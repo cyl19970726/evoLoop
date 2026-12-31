@@ -630,9 +630,10 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...before, { ...step(2, "t2"), state: "running", durationMs: null }],
       [turn(), turn({ id: "t2", state: "running", startedAt: at(31), completedAt: null })], { outgoing: [going], session: "working" })) });
     // While the Turn runs nothing says whose it is; its origin is read with the record.
-    await page.getByText("step 2").first().waitFor({ timeout: 3_000 });
+    const fold = page.getByRole("region", { name: "对话" }).getByRole("button", { name: /跑了 1 条命令/ });
+    await fold.nth(1).waitFor({ timeout: 3_000 });
     const top = async (text: string) => (await page.getByRole("main").getByText(text, { exact: true }).last().boundingBox())!.y;
-    assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
+    assert.ok(await top("看一下导出") < (await fold.nth(1).boundingBox())!.y, "above the Turn it began, where the record will have it");
     // The Turn is under way: nothing is said of these words any more, however long it takes.
     await pass(page, 2_500);
     // What is read: the box holds a short name of the queueing way that shows only where it is narrow.
@@ -871,8 +872,9 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...before, { ...step(2, "t2"), state: "running", durationMs: null }],
         [turn(), turn({ id: "t2", state: "running", completedAt: null, ...other })], { outgoing: [going], session: "working" })) });
       const top = async (text: string) => (await page.getByRole("main").getByText(text, { exact: true }).last().boundingBox())!.y;
-      await page.getByText("step 2").first().waitFor({ timeout: 3_000 });
-      assert.ok(await top("看一下导出") > await top("step 2"), JSON.stringify(other));
+      const fold = page.getByRole("region", { name: "对话" }).getByRole("button", { name: /跑了 1 条命令/ });
+      await fold.nth(1).waitFor({ timeout: 3_000 });
+      assert.ok(await top("看一下导出") > (await fold.nth(1).boundingBox())!.y, JSON.stringify(other));
     }
   });
 
