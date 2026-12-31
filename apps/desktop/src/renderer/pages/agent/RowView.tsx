@@ -56,7 +56,7 @@ function Content({ row, latest, docked }: { row: Row; latest: Latest | null; doc
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
     // Drawn by the page, which has what its buttons do.
     case "sending": return null;
-    case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
+    case "answer": return <Answer row={row} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
@@ -163,16 +163,15 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
 /** Names of the pictures shown under a message, so its text does not name them again. */
 const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMemo(() => new Set(media?.filter(item => item.kind === "image" && item.state === "stored").map(item => item.name)), [media]);
 
-function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
+function Answer({ row: { sessionKey, entry, running } }: { row: Extract<Row, { kind: "answer" }> }) {
   useWholeMessage(sessionKey, entry);
-  const { offline } = useChatActions(), running = entry.state === "running" && !offline;
   const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-6">
       {/* What "复制" reads: the words, without what is drawn under them. */}
-      <div data-words=""><Markdown source={entry.body} pictures={pictures} /></div>
+      <div data-words=""><Markdown source={entry.body} pictures={pictures} streaming={running} /></div>
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[2px] bg-running" />}
-      {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
+      {entry.truncated && entry.state !== "running" && <p className="text-label text-text-secondary">正在读全文</p>}
       {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
     </article>
   );
