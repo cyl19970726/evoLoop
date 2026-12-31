@@ -1177,8 +1177,8 @@ export class OwnSessionService {
           at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
           operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] });
       });
-      // Not waited for: somebody else's upload may be on its way there. Cut off, the rest goes with what nobody sent.
-      if (media.length) void this.deps.uploads!.handedOver(record.projectId, record.id).catch(() => undefined);
+      // That they are gone from there is not waited for. Cut off, the rest goes with what nobody sent.
+      if (media.length) await this.deps.uploads!.handedOver(record.projectId, record.id).then(({ cleared }) => void cleared.catch(() => undefined), () => undefined);
     }
     if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
     else if (session.state === "ready") {

@@ -145,11 +145,14 @@ export class WaitingUploads {
   }
   /** Nothing is to go with its first words any more; what was kept can go with others for a day. */
   async release(projectId: string, ownSessionId: string): Promise<void> { await rm(this.path(projectId, ownSessionId, "held"), { force: true }); }
-  /** They are in the Session now, so none is kept here but what another one still waits for. */
-  async handedOver(projectId: string, ownSessionId: string): Promise<void> {
-    await this.exclusive(async () => {
-      const ids = (await this.parsed<Held>(this.path(projectId, ownSessionId, "held")))?.ids ?? [];
-      await this.release(projectId, ownSessionId);
+  /**
+   * They are in the Session now, so none is kept here but what another one still waits for. Once this is over nobody finds them for this Session any more; the
+   * files go after that, which `cleared` tells: somebody else's upload may be on its way first.
+   */
+  async handedOver(projectId: string, ownSessionId: string): Promise<{ cleared: Promise<void> }> {
+    const ids = (await this.parsed<Held>(this.path(projectId, ownSessionId, "held")))?.ids ?? [];
+    await this.release(projectId, ownSessionId);
+    return { cleared: this.exclusive(async () => {
       const others = new Set((await Promise.all((await this.names(projectId)).filter(name => name.endsWith(".held"))
         .map(name => this.parsed<Held>(join(this.deps.waiting.root, projectId, name))))).flatMap(held => held?.ids ?? []));
       const { waiting } = this.deps;
@@ -157,7 +160,7 @@ export class WaitingUploads {
         await rm(this.path(projectId, id, "json"), { force: true });
         await waiting.remove([waiting.keyOf(projectId, id), waiting.keyOf(projectId, id, true)]);
       }
-    });
+    }) };
   }
   /** What is kept for it, in the order it was uploaded; empty when nothing is. */
   private async kept(projectId: string, ownSessionId: string): Promise<Waiting[]> {

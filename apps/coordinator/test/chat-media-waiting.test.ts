@@ -78,16 +78,21 @@ test("held for a Session all or none, shown in the order they came, and handed o
 });
 
 test("once they are in a Session they are kept here no longer and count for nothing, but what another Session waits for stays", async t => {
-  const { uploads, lie } = await made(t, { limits: { projectBytes: 3 * 1048576 } }), one = randomUUID(), two = randomUUID();
+  let slow: Promise<void> | null = null;
+  const { uploads, lie } = await made(t, { limits: { projectBytes: 3 * 1048576 }, thumbnail: async () => { await slow; return false; } }), one = randomUUID(), two = randomUUID();
   const both = await uploads.upload(project, me, sent("a.bin", Buffer.alloc(1048576))), only = await uploads.upload(project, me, sent("b.bin", Buffer.alloc(1048576)));
   await uploads.hold(project, me, one, [both.id, only.id], true); await uploads.hold(project, me, two, [both.id], true);
   // At the same time, and neither finds half of what the other writes.
   for (let again = 0; again < 20; again++) await Promise.all([uploads.place(project, one), uploads.place(project, two)]);
-  await uploads.handedOver(project, one);
+  await (await uploads.handedOver(project, one)).cleared;
   assert.deepEqual([await uploads.bytes(project, me, only.id, "original"), (await uploads.shown(project, two)).length], [null, 1]);
   await uploads.upload(project, me, sent("c.bin", Buffer.alloc(1048576 + 1000)));
-  await uploads.handedOver(project, two);
-  assert.equal(readdirSync(lie).length, 2, "the one nobody sent yet, and what is known of it");
+  // Somebody else's upload takes its time: asked for again meanwhile, the Session has nothing left to take, and not half of it.
+  let go!: () => void; slow = new Promise(done => { go = done; });
+  const other = uploads.upload(project, me, sent("d.png", png(800, 600))), { cleared } = await uploads.handedOver(project, two);
+  assert.deepEqual([await uploads.place(project, two), readdirSync(lie).includes(both.id)], [[], true]);
+  go(); await Promise.all([other, cleared]);
+  assert.equal(readdirSync(lie).length, 4, "the two nobody sent yet, and what is known of them");
 });
 
 test("nobody sent it for a day: it goes; held for a Session that is not made yet it stays, however long that takes", async t => {
