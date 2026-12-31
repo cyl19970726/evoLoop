@@ -33,7 +33,9 @@ const shown = pr => {
   // What is on the pull request: the branch against where it left the base.
   const size = changes(head ? git(...numstat, `origin/${pr.baseRefName}...${head}`) : "");
   // Once merged it keeps the commits and the changes it brought, which are no longer ahead of the base.
-  const whole = { ...pr, headRefOid: head, commits, ...size, statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
+  // What `stand.ts pr <directory> checks` said of this commit: after a push nothing has begun yet, as on GitHub.
+  const { said = [], mergeable = "MERGEABLE" } = pr.checks?.head === head ? pr.checks : {};
+  const whole = { ...pr, headRefOid: head, commits, ...size, statusCheckRollup: said, mergeable, isDraft: false, ...(pr.merged ?? {}) };
   const fields = value("--json");
   return fields ? Object.fromEntries(fields.split(",").map(name => [name, whole[name] ?? null])) : whole;
 };
@@ -99,6 +101,19 @@ else if (group === "pr" && action === "list") {
   save([...list, { number, url, title: value("--title") ?? value("-t") ?? git("log", "-1", "--format=%s"), body: value("--body") ?? value("-b") ?? "", state: "OPEN", headRefName: head, baseRefName: base, headRefOid: null }]);
   console.log(url);
 } else if (group === "pr" && action === "merge") merge();
+// Not one of the real program's: what its checks are to be, for the commit it stands at now.
+else if (group === "stand" && action === "checks") {
+  const pr = find(operand), how = args[3];
+  if (!pr) fail("no such pull request");
+  const check = (name, status, conclusion = "") => ({ __typename: "CheckRun", workflowName: "CI", name, status, conclusion, startedAt: "2026-01-01T00:00:00Z", detailsUrl: `${pr.url}/checks/${encodeURIComponent(name)}` });
+  const passed = ["unit", "build", "docs", "browser (1)", "browser (2)", "integration"].map(name => check(name, "COMPLETED", "SUCCESS")), skipped = check("release", "COMPLETED", "SKIPPED");
+  const known = { none: [[]], passed: [[...passed, skipped]], running: [[passed[0], check("build", "IN_PROGRESS"), passed[2], check("browser (1)", "QUEUED"), check("browser (2)", "QUEUED"), passed[5]]],
+    failed: [[check("unit", "COMPLETED", "FAILURE"), ...passed.slice(1, 4), check("browser (2)", "COMPLETED", "CANCELLED"), check("integration", "IN_PROGRESS"), skipped]],
+    conflict: [passed, "CONFLICTING"], unknown: [passed, "UNKNOWN"] }[how];
+  if (!known) fail("none | running | failed | passed | conflict | unknown");
+  const [said, mergeable = "MERGEABLE"] = known;
+  save(all().map(row => row.number === pr.number ? { ...row, checks: { head: shown({ ...pr, checks: null }).headRefOid, said, mergeable } } : row));
+}
 else if (group === "pr" && action === "close") {
   const pr = find(operand);
   if (!pr) fail("no such pull request");

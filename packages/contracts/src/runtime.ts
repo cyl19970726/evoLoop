@@ -340,12 +340,20 @@ export interface CapabilityTrialTurn {
   skills: { codexConfig?: Record<string, unknown>; claudePlan?: RuntimeSkillPlan };
   /** A question and no trial of the engine: the model is told only this, in place of all the engine tells it, and has no right to change anything. */
   plain?: { instructions: string };
+  /**
+   * Somebody who looks at a copy of what a Session changed and tries it out: told this beside all the engine tells, and free to change that copy (`cwd`)
+   * and nothing else. That is kept by the cage the engine as a whole was started in, not by the engine.
+   */
+  review?: { instructions: string };
+  /** How long it may take; the engine's own limit for a trial when it is not given. */
+  timeoutMs?: number;
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */
   signal?: AbortSignal;
 }
 /** Only `answered` says something about the engine; `refused` and `error` are about the account, the service or the try itself. */
 export type CapabilityTrialTurnResult =
-  | { outcome: "answered"; text: string; asked: boolean; usage: RuntimeUsage | null }
+  /** `text`: all it said; of a review what it said last. `looked`, of a review: how many files it read by name, and how many commands it ran. */
+  | { outcome: "answered"; text: string; asked: boolean; usage: RuntimeUsage | null; looked?: { files: number; commands: number } }
   | { outcome: "refused"; failure: RuntimeTurnFailure; usage: RuntimeUsage | null }
   | { outcome: "error"; detail: string; usage: RuntimeUsage | null };
 

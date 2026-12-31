@@ -328,6 +328,12 @@ const integrationSchema = z.strictObject({
       warningRatio: z.number().min(0.1).max(0.99).default(0.8),
       pauseOrdinaryTurns: z.boolean().default(true),
     }).optional(),
+    /**
+     * The engines another AI looks at an own Session's changes with (docs/architecture/own-sessions.md, 请另一个 AI 审), put in a cage by whoever installs them:
+     * they may write in the one copy, whose path stands in EVOLOOP_REVIEW_COPY, and in the engine's own places, nowhere else, and may not move that copy away.
+     * What is not named here is not asked: neither engine keeps what it runs to the copy by itself.
+     */
+    review: z.strictObject({ codex: absolute.optional(), claude: absolute.optional() }).optional(),
     /** Claude Agent SDK runtime; required when this coordinator drives claude. No credential is stored here. */
     claude: z.strictObject({
       /** Claude Code executable; absent uses the one bundled with the pinned SDK. */

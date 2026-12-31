@@ -1,8 +1,8 @@
 /**
- * A stop is said on one card, and there is one button that sets it going. It stands at the card's head while the head can be seen, and in the box,
- * where "停下" stands, when it cannot, or when no card is drawn.
+ * A stop is said in one place, and there is one button that sets it going: on the strip on the box (Stopped.tsx), or at the head of the card in the
+ * conversation where there is no box.
  */
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Check, LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
@@ -15,10 +15,6 @@ import { sayHint, stopCard, type Card, type Facts } from "./stop";
 import type { StopLine } from "./stopLines";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
-
-/** Where the card's head is: not drawn at all, just drawn, in sight, or out of it. */
-export type Sight = "none" | "drawn" | "seen" | "away";
-export const CardSight = createContext<(sight: Sight) => void>(() => undefined);
 
 /** What the button does, the same wherever it stands. */
 export interface Go {
@@ -45,8 +41,6 @@ export interface Latest {
   go: Go | null;
   /** The other button of the card, to have it done another way: there wherever the first one can be pressed. */
   another: Pick<Go, "busy" | "turns" | "pressed" | "press"> | null;
-  /** The box is below: the button can stand there while the card's head is out of sight. */
-  boxed: boolean;
 }
 
 /** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. The rest is as in `Facts`. */
@@ -115,41 +109,27 @@ export function GoButton({ go }: { go: Go }) {
 }
 
 /** Their own stop: nothing went wrong, it rests. Any other is a stop. */
-function Mark({ mark, title, now, still }: { mark: Card["mark"]; title: string; now: boolean; still: boolean }) {
+export function Mark({ mark, title, now, still, size = 52 }: { mark: Card["mark"]; title: string; now: boolean; still: boolean; size?: number }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
   </span>;
-  if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={52} still={still} />;
+  if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={size} still={still} />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
 }
 
-/** `now`: it is stopped at this card; an older one is history, and has a dot. `still`: it stopped before anybody looked. `told`: its line is read out as it comes. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
-export function CardHead({ card, go, watch, now, still = false, told = false }: { card: Card; go: Go | null; watch: boolean; now: boolean; still?: boolean; told?: boolean }) {
-  const report = useContext(CardSight), head = useRef<HTMLDivElement>(null);
-  const [away, setAway] = useState(false);
-  useLayoutEffect(() => {
-    if (!watch) return;
-    report("drawn");
-    // The head, not the whole card: a card taller than two screens is never half in sight. Not the button: it is not there once it has gone.
-    const observer = new IntersectionObserver(entries => {
-      const out = entries.at(-1)!.intersectionRatio < 0.5;
-      setAway(out);
-      report(out ? "away" : "seen");
-    }, { threshold: [0, 0.5] });
-    observer.observe(head.current!);
-    return () => { observer.disconnect(); setAway(false); report("none"); };
-  }, [watch, report]);
-  const here = go && !(watch && away) ? go : null, large = now && card.mark !== "spin";
+/** `now`: it is stopped at this card; an older one is history, and has a dot. `still`: it stopped before anybody looked. `told`: its line is read out as it comes. */
+export function CardHead({ card, go, now, still = false, told = false }: { card: Card; go: Go | null; now: boolean; still?: boolean; told?: boolean }) {
+  const large = now && card.mark !== "spin";
   return <>
-    <div ref={head} className={`flex items-center ${large ? "gap-3.5" : "min-h-8 gap-2.5"}`}>
+    <div className={`flex items-center ${large ? "gap-3.5" : "min-h-8 gap-2.5"}`}>
       <Mark mark={card.mark} title={card.title} now={now} still={still} />
       <div className="min-w-0 flex-1">
         <h3 className={`truncate font-semibold ${large ? "text-body leading-6" : ""}`} title={card.title || undefined}>{card.title}</h3>
         {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-6">{card.line}</p>}
       </div>
-      {here && <GoButton go={here} />}
+      {go && <GoButton go={go} />}
     </div>
-    {here?.trouble && <NotDone unknown={here.trouble === unheard} className="text-label">{here.trouble}</NotDone>}
+    {go?.trouble && <NotDone unknown={go.trouble === unheard} className="text-label">{go.trouble}</NotDone>}
   </>;
 }
 

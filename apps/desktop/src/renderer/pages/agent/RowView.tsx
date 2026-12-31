@@ -21,6 +21,7 @@ import { Elapsed, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
 import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
+import type { Card } from "./stop";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -33,8 +34,8 @@ import { duration, failed, groupSummary, listedFiles, messageFailure, patchTroub
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
 /** `hold`: given to the card of the latest stop only, while the stop holds the Session. */
-export function RowView({ row, latest }: { row: Row; latest: Latest | null }) {
-  const content = <Content row={row} latest={latest} />;
+export function RowView({ row, latest, docked = null }: { row: Row; latest: Latest | null; /** The card of this stop is on the strip. */ docked?: Card | null }) {
+  const content = <Content row={row} latest={latest} docked={docked} />;
   return <div className={column}>{row.kind === "input" || row.kind === "answer" ? <Spoken row={row}>{content}</Spoken> : content}</div>;
 }
 
@@ -49,7 +50,7 @@ function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
 }
 
-function Content({ row, latest }: { row: Row; latest: Latest | null }) {
+function Content({ row, latest, docked }: { row: Row; latest: Latest | null; docked: Card | null }) {
   switch (row.kind) {
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
     // Drawn by the page, which has what its buttons do.
@@ -61,7 +62,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "day": return <DayLine date={row.date} />;
     case "record": return <RecordRow row={row} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
-    case "failure": return <Failure row={row} latest={latest} />;
+    case "failure": return <Failure row={row} latest={latest} docked={docked} />;
     case "held": return latest && <Held latest={latest} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
@@ -197,8 +198,8 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
         className="group/steps flex min-h-8 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
-        {/* Only the count is red (canvas board 141): the rest of the line stays as quiet as any. */}
-        {failures > 0 && <span className="-ml-1.5 flex-none">，<span className="text-destructive">{failures} 步没成</span></span>}
+        {/* Not red: mostly it only looked for something that is not there. Red is for a Turn that did not get done. */}
+        {failures > 0 && <span className="-ml-1.5 flex-none">，{failures} 步没成</span>}
         <ChevronRight size={16} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
@@ -207,7 +208,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 
 function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
-  if (failed(step)) return { node: <X size={16} className="text-destructive" />, word: "失败" };
+  if (failed(step)) return { node: <X size={16} className="text-text-secondary" />, word: "失败" };
   if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={16} className="text-text-secondary" />, word: "结果未确认" };
   return { node: <Check size={16} className="text-(--role-green)" />, word: "完成" };
 }
@@ -366,21 +367,32 @@ function RecordRow({ row: { sessionKey, entry, turn, open } }: { row: Extract<Ro
   );
 }
 
-/** A Turn that did not get done. `latest`: given to the one nothing has followed, which says what happens now and has the button. */
-function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest | null }) {
-  const { turn, last } = row, { byYou, sessionId } = useChatActions(), settles = useSettles(), openFile = useContext(OpenFile);
-  const [opened, setOpened] = useState(false), details = useId();
-  // It rests for ten seconds where it was seen to stop; found stopped, it does not move.
-  const [still] = useState(() => longAgo(turn.completedAt));
+/** A Turn that did not get done, in the conversation. `latest`: given to the one nothing has followed where there is no box for the strip to stand on;
+ * it says what happens now and has the button. `docked`: the strip on the box says it (Stopped.tsx), and one line stays here. */
+function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" }>; latest: Latest | null; docked: Card | null }) {
+  const { turn } = row, { byYou } = useChatActions(), settles = useSettles();
   const box = "my-2.5 flex flex-col gap-3.5 rounded-lg border border-line-strong p-4";
+  if (docked) return docked.title ? <p ref={settles} className="flex min-h-8 items-center text-label text-muted-foreground">{docked.title}</p> : null;
   // An older one is history: what it was about in one line, and nothing to do or to wait for. What it had listed stands in the conversation again.
-  if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} watch={false} now={false} /></section>;
-  const { card, hold } = latest, failure = turn.failure, coming = hold?.state === "resuming";
+  if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} now={false} /></section>;
+  const { card, hold } = latest;
+  return (
+    <section ref={settles} aria-label="这一轮停了" className={box}>
+      <CardHead card={card} go={latest.go} now still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
+      <StopBody row={row} latest={latest} />
+    </section>
+  );
+}
+
+/** Under the title of the latest stop: where it stopped, what it left at work, and the rest that can be done or looked at. */
+export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest }) {
+  const { turn, last } = row, { sessionId } = useChatActions(), openFile = useContext(OpenFile);
+  const [opened, setOpened] = useState(false), details = useId();
+  const failure = turn.failure, coming = latest.hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
-    <section ref={settles} aria-label="这一轮停了" className={box}>
-      <CardHead card={card} go={latest.go} watch={latest.boxed} now still={still} told={hold?.state === "released"} />
+    <>
       {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
@@ -394,13 +406,13 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
           看详情<ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
         </button>}
       </div>}
-      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-caption text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
-    </section>
+      {opened && said && <pre id={details} tabIndex={0} className="max-h-[160px] flex-none select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-caption text-text-secondary [overflow-wrap:anywhere]">{said}</pre>}
+    </>
   );
 }
 
 /** Longer ago than 环环 moves after a stop, or not known when. */
-const longAgo = (at: string | null): boolean => !at || Date.now() - Date.parse(at) > 10_000;
+export const longAgo = (at: string | null): boolean => !at || Date.now() - Date.parse(at) > 10_000;
 
 /** How many files the stopped Turn changed. `open`: the changes beside the chat, which are those of the latest Turn; null: they are not to be had here. */
 function Changed({ count, open }: { count: number; open: (() => void) | null }) {
@@ -409,16 +421,16 @@ function Changed({ count, open }: { count: number; open: (() => void) | null }) 
     : <p className="text-label text-text-secondary">{words}</p>;
 }
 
-/** Held with no stopped Turn to say it on. */
+/** Held with no stopped Turn to say it on, where there is no box for the strip. */
 function Held({ latest }: { latest: Latest }) {
-  const { card, go, boxed, hold } = latest;
+  const { card, go, hold } = latest;
   // Found held, it does not move; when it stopped may be read a moment after that it did.
   const [seen] = useState(() => Date.now()), still = !hold?.since || seen - Date.parse(hold.since) > 10_000;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
-  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} watch={false} now /></div>;
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} now /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 rounded-lg border border-line-strong p-4">
-      <CardHead card={card} go={go} watch={boxed} now still={still} told={hold?.state === "released"} />
+      <CardHead card={card} go={go} now still={still} told={hold?.state === "released"} />
     </section>
   );
 }

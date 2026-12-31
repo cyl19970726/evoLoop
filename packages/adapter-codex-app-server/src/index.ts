@@ -62,6 +62,8 @@ const CHILD_ENV_KEYS = [
   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
   "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+  // Which copy the cage of a review lets it write in.
+  "EVOLOOP_REVIEW_COPY",
 ] as const;
 function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
@@ -330,6 +332,10 @@ class TrialThread {
   text = "";
   asked = false;
   usage: RuntimeUsage | null = null;
+  /** What was said last, whole; the files read by name; and the commands run. */
+  last = "";
+  readonly read = new Set<string>();
+  commands = 0;
   private turnId: string | null = null;
   private whenKnown: ((turnId: string) => void) | null = null;
   constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void) {}
@@ -344,7 +350,11 @@ class TrialThread {
   notice(method: string, params: Record<string, unknown>): void {
     this.turnIs(params.turnId ?? object(params.turn)?.id);
     const item = object(params.item), turn = object(params.turn), total = object(object(params.tokenUsage)?.total);
-    if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT);
+    if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) { this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT); this.last = item.text; }
+    else if (method === "item/completed" && item?.type === "commandExecution") {
+      this.commands++;
+      for (const value of Array.isArray(item.commandActions) ? item.commandActions : []) { const action = object(value); if (action?.type === "read" && nonempty(action.path)) this.read.add(action.path); }
+    }
     else if (method === "thread/tokenUsage/updated" && total) this.usage = trialUsage(total);
     else if (method === "turn/completed" && turn) this.settle(turn);
   }
@@ -1325,7 +1335,7 @@ export class CodexAppServerAdapter implements RuntimePort {
    * One whole Turn on an ephemeral thread that belongs to no Session and leaves no rollout, with the rights a Session has. What it said,
    * whether it asked, and what it cost; the caller judges the answer.
    */
-  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = spec.timeoutMs ?? 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.ready) return { outcome: "error", detail: "App Server not ready", usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     let threadId: string | null = null;
@@ -1337,9 +1347,12 @@ export class CodexAppServerAdapter implements RuntimePort {
     const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
     try {
       // Plain: nor what the project tells whoever works in it.
-      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 } : spec.skills.codexConfig;
+      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 }
+        // Not trusted: nothing the repository names is started, and the copy, which is gone soon, is not written down as trusted in the owner's configuration.
+        : spec.review ? { ...spec.skills.codexConfig, projects: { [spec.cwd]: { trust_level: "untrusted" } } }
+          : spec.skills.codexConfig;
       const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : "danger-full-access",
-        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(config ? { config } : {}) }));
+        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(spec.review ? { developerInstructions: spec.review.instructions } : {}), ...(config ? { config } : {}) }));
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
       threadId = id;
@@ -1361,7 +1374,8 @@ export class CodexAppServerAdapter implements RuntimePort {
       if (turn === "stopped") return { outcome: "error", detail: "the trial was stopped", usage };
       if (turn === "timeout") return { outcome: "error", detail: `no answer within ${Math.round(timeoutMs / 1000)} s`, usage };
       if (turn === "lost") return { outcome: "error", detail: "the connection to the App Server was lost", usage };
-      if (turn.status === "completed") return { outcome: "answered", text: trial.text, asked: trial.asked, usage };
+      if (turn.status === "completed") return { outcome: "answered", text: spec.review ? trial.last : trial.text, asked: trial.asked, usage,
+        ...(spec.review ? { looked: { files: trial.read.size, commands: trial.commands } } : {}) };
       const failure = turnFailure(turn.error, new Date());
       return failure ? { outcome: "refused", failure, usage } : { outcome: "error", detail: `the trial Turn ended ${String(turn.status).slice(0, 40)}`, usage };
     } catch (error) {

@@ -128,7 +128,7 @@ const check = (name: string, status: string) => ({ name, status, detailsUrl: nul
 const green = [check("unit", "success"), check("lint", "skipped")];
 const sha = () => createHash("sha1").update(randomUUID()).digest("hex");
 const pullRequest = (over: Partial<PullRequestDetails> = {}): PullRequestDetails => ({ state: "open", headRefOid: sha(), mergedAt: null, mergeCommit: null, isDraft: false, title: "导出的文件名带日期",
-  body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, size: { files: 1, added: 2, removed: 0 }, checks: green, ...over });
+  body: body(), base: "main", mergeable: true, files: ["packages/x/src/a.ts"], allFiles: true, size: { files: 1, added: 2, removed: 0 }, checks: green, latest: over.checks ?? green, ...over });
 
 let numbers = 100;
 /** An own Session that is open, with a pull request recorded for it. */

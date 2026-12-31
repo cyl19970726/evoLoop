@@ -1,5 +1,6 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
 import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
+import type { OwnSessionReviewState } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
@@ -107,6 +108,20 @@ export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
   /** Changes whenever a client would be shown something else. */
   mark: string;
 }
+/** A place a review found, as it is kept. `text`: what stood on that line then. */
+export interface OwnSessionReviewPlace { id: string; says: string; how: string | null; file: string | null; line: number | null; text: string | null; skipped: boolean }
+/** One time another AI looked at what an own Session changed (./own-session-review.ts is what clients see of it). */
+export interface OwnSessionReviewRecord {
+  projectId: string; id: string; ownSessionId: string;
+  state: OwnSessionReviewState; runtime: RuntimeProvider; model: string; modelName: string;
+  /** What it looked at: the tree of all there was, committed or not; null until the copy is made. */
+  tree: string | null;
+  /** How often it was begun: again after the service was started in the middle of it. */
+  attempts: number;
+  files: number | null; commands: number | null;
+  findings: OwnSessionReviewPlace[]; untried: string[]; problem: string | null;
+  createdAt: string; endedAt: string | null;
+}
 /** An answer on its way to the agent of the own Session. */
 export interface OwnSessionAnswer { askedAt: string; text: string; answeredAt: string; by: string; outcome: "answered" | "too_long"; answer: string | null; mixed: boolean }
 /**
@@ -121,7 +136,7 @@ export interface OwnSessionReader {
   list(): Promise<OwnSessionRecord[]>;
   /**
    * Those whose pull request may still change: an open one, also after the Session ended; a closed one while the Session is not
-   * ended, for it can be reopened. A merged one never changes again. Left out while a pull request is being asked for.
+   * ended, for it can be reopened. A merged one never changes again.
    */
   following(): Promise<OwnSessionRecord[]>;
   /**
@@ -159,6 +174,13 @@ export interface OwnSessionReader {
    * place that knows: what opens the Turn, what releases a stop, and what may be put into a running Turn all go by it.
    */
   asks(messageId: string): Promise<"team" | "group" | null>;
+  /** The last one of this Session. */
+  review(id: string): Promise<OwnSessionReviewRecord | null>;
+  reviewById(reviewId: string): Promise<OwnSessionReviewRecord | null>;
+  /** The last one before this that came to its end; the others found nothing out. */
+  reviewBefore(id: string, reviewId: string): Promise<OwnSessionReviewRecord | null>;
+  /** What its owner said in it, oldest first: the first words and the newest ones, as many as fit. */
+  saidByOwner(id: string): Promise<string[]>;
 }
 export interface OwnSessionStore extends OwnSessionReader {
   /** Null when there is no such Session. */
@@ -184,4 +206,8 @@ export interface OwnSessionStore extends OwnSessionReader {
   addQuestion(value: OwnSessionQuestionRecord): Promise<void>;
   /** Writes down how it ended, once, and announces it. */
   settleQuestion(value: OwnSessionQuestionNow): Promise<void>;
+  /** False when one of this Session is under way already. */
+  addReview(value: OwnSessionReviewRecord): Promise<boolean>;
+  /** Writes it over the row while that is not over, or, with `over`, what the owner said to a finished one; and announces it. False when there was nothing to write over. */
+  updateReview(value: OwnSessionReviewRecord, over?: boolean): Promise<boolean>;
 }

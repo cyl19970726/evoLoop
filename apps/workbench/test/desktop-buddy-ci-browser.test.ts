@@ -116,8 +116,10 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await push(page, recovery, read(stopped(true)));
     await is(page, "stop", "held");
     assert.equal(await page.locator("[data-doing]").getByText("做完了", { exact: true }).count(), 0);
+    // Coming back by itself: the strip stands and says so, not that it is done, nor that it is the person's turn.
     await push(page, recovery, read({ gate: gate("retrying"), hold: null }));
-    await page.locator(".buddy").waitFor({ state: "detached", timeout: 3_000 });
+    await page.locator("[data-doing]").getByText("正在接上", { exact: true }).waitFor({ timeout: 3_000 });
+    await is(page, "think", "back-by-itself");
     assert.equal(await page.locator("[data-doing]").getByText("做完了", { exact: true }).count(), 0);
     await push(page, recovery, read({ gate: null, hold: null }));
     await is(page, "rest", "rest-after");
@@ -135,7 +137,8 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const before = { ...asking(), freshness: "checking" };
     const { page } = await open(t, dist, { chat: done(), resources: { "resource:decisions": before } });
     await talkOf(page).getByText("改好了，测试都过。").waitFor({ timeout: 5_000 });
-    assert.equal(await page.locator(".buddy").count(), 0);
+    await page.locator("[data-doing]").getByText("等你开口", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("做完了", { exact: true }).count(), 0);
     await push(page, "resource:decisions", asking());
     await is(page, "rest", "rest-known");
   });
@@ -145,7 +148,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await is(page, "stop");
     const talk = talkOf(page);
     assert.equal(await page.locator("[data-doing]").count(), 0);
-    assert.equal(await talk.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 1);
+    assert.equal(await page.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 1);
     assert.deepEqual(await moves(page), []);
     // The dot in its corner, against the colour the page has for it.
     assert.equal(await page.locator(".buddy circle").evaluate((dot: Element) => {
@@ -167,20 +170,24 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const next = [{ ...words("q2", "接着改", "t2"), occurredAt: at(6) }, { ...command, id: "s9", nativeItemId: "n9", turnId: "t2", occurredAt: at(7) }];
     await push(page, "chat", says(chatOf([...(failedChat() as any).segments[0].entries, ...next], [...(failedChat() as any).segments[0].turns, turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })));
     await is(page, "work", "after-stop");
+    assert.equal(await page.locator("[data-dock]").getByRole("region", { name: "这一轮停了" }).count(), 0);
     assert.equal(await talk.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 0);
   });
 
-  await t.test("done long before: found at rest. No connection: not drawn", async t => {
+  await t.test("done long before: found at rest. No connection: it rests and says so", async t => {
     const { page } = await open(t, dist, { chat: done() });
     await is(page, "rest", "rest-found");
     assert.deepEqual(await moves(page), []);
+    const gone = page.locator("[data-doing]").getByText("连不上服务", { exact: true });
     await push(page, "link", { state: "offline", since: at(1) });
-    await page.locator(".buddy").waitFor({ state: "detached", timeout: 3_000 });
+    await gone.waitFor({ timeout: 3_000 });
+    await is(page, "rest", "offline");
     await push(page, "link", { state: "online", chat: true });
     await push(page, "chat", says(busy(command)));
     await is(page, "work", "back");
     await push(page, "link", { state: "offline", since: at(1) });
-    await page.locator(".buddy").waitFor({ state: "detached", timeout: 3_000 });
+    await gone.waitFor({ timeout: 3_000 });
+    await is(page, "rest", "offline-busy");
   });
 
   await t.test("less motion asked for: the same drawings and words, and no movement. The window away: it holds still", async t => {
@@ -193,7 +200,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await page.evaluate(() => document.documentElement.removeAttribute("data-away"));
     assert.deepEqual(await state(), ["running"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    for (const [chat, mood, said] of [[busy(), "think", "正在处理"], [busy(command), "work", "正在运行"], [done(), "rest", "做完了"]] as const) {
+    for (const [chat, mood, said] of [[busy(), "think", "正在想"], [busy(command), "work", "正在运行"], [done(), "rest", "做完了"]] as const) {
       await push(page, "chat", says(chat));
       await is(page, mood, `still-${mood}`);
       await page.locator("[data-doing]").getByText(said).waitFor({ timeout: 3_000 });

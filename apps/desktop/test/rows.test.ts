@@ -118,6 +118,9 @@ test("a turn that was stopped keeps what it was at: the step left open, else the
   const listed = plan("p", 1, "1. [inProgress] 改"), open = ran("open", 2, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null });
   assert.deepEqual(stop([said("q", 0, "input", "做"), listed, ran("a", 2)]), ["a", "p"]);
   assert.deepEqual(stop([said("q", 0, "input", "做"), ran("a", 2), said("r", 3, "assistant", "好了，正在")]), ["r", null]);
+  // What it was still writing when stopped is not among the steps; it is kept with the Turn, and is where it stopped.
+  const cut = rowBuilder()([segment([said("q", 0, "input", "做"), said("r", 3, "assistant", "先改字号：")], [turn("t1", { state: "interrupted", cutAt: ran("w", 4) } as never)])], closed, [], false).at(-1)!;
+  assert.equal(cut.kind === "failure" && cut.at?.id, "w");
   // It went on talking while a command ran: that command is what was left in the middle.
   assert.deepEqual(stop([said("q", 0, "input", "做"), open, said("r", 3, "assistant", "等它跑完")]), ["open", null]);
   // Of these the engine never says how they ended, or no longer does: what came after is what it was at.

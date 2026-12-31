@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { openPullRequest, pullRequestDetails, pullRequestFacts, pullRequestState } from "../src/own-sessions/git.js";
+import { PullRequestChecks } from "../src/own-sessions/checks.js";
 import { PullRequestWork, workOf, type PullRequestWorkDeps } from "../src/own-sessions/work.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-pr-lookup-")));
@@ -27,10 +28,10 @@ after(() => { process.env.PATH = path; rmSync(home, { recursive: true, force: tr
 const says = (value: unknown) => writeFileSync(answer, typeof value === "string" ? value : JSON.stringify(value));
 const asked = () => { const [args, cwd] = readFileSync(called, "utf8").trim().split("\n"); return { args, cwd }; };
 
-test("it is asked by the recorded address, in the repository, and all four come back", async () => {
+test("it is asked by the recorded address, in the repository, and all of it comes back", async () => {
   says({ state: "OPEN", headRefOid: "abc123", mergedAt: null, isDraft: true });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true });
-  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,mergedAt,isDraft`, cwd: repository });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true, mergeable: null, checks: [], latest: [] });
+  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup`, cwd: repository });
 });
 
 test("how much is on the pull request is asked in the same call, and is what the owner is shown of it", async () => {
@@ -91,7 +92,7 @@ test("a repository that was moved or deleted still gets an answer, asked from th
 
 test("a merge time alone says merged", async () => {
   says({ headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false, mergeable: null, checks: [], latest: [] });
 });
 
 test("a state it does not know is not taken for any state", async () => {
@@ -142,4 +143,41 @@ test("a repository without a remote is not one that GitHub did not answer for", 
   assert.deepEqual([missing, known], ["这个仓库没有叫 origin 的远端。", true]);
   execFileSync("git", ["-C", cwd, "remote", "add", "origin", join(home, "nowhere.git")]);
   assert.deepEqual([(await pullRequestFacts(cwd, "work")).missing, (await pullRequestFacts(cwd, "work")).known], ["连不上 GitHub。", false]);
+});
+
+test("of a check that ran again on the same commit only the latest counts; the same name in another workflow is another check", async () => {
+  const run = (name: string, conclusion: string, startedAt: string, workflowName = "CI") => ({ __typename: "CheckRun", name, workflowName, status: conclusion ? "COMPLETED" : "QUEUED", conclusion, startedAt, detailsUrl: "" });
+  says({ state: "OPEN", headRefOid: "abc", mergedAt: null, isDraft: false, mergeable: "CONFLICTING", statusCheckRollup: [run("unit", "SUCCESS", "2026-01-01T00:02:00Z"), run("unit", "FAILURE", "2026-01-01T00:01:00Z"),
+    run("unit", "FAILURE", "2026-01-01T00:01:00Z", "Nightly"), run("docs", "CANCELLED", "2026-01-01T00:01:00Z"), run("docs", "", "0001-01-01T00:00:00Z"), { __typename: "StatusContext", context: "docs", state: "SUCCESS" }] });
+  const now = await pullRequestState(repository, url);
+  assert.deepEqual(now.latest!.map(check => [check.name, check.status]), [["unit", "success"], ["unit", "failure"], ["docs", "pending"], ["docs", "success"]]);
+  assert.deepEqual([now.checks.length, now.mergeable], [6, false], "what a pull request is handed in by goes on seeing all of them");
+  // Begun by the push and by the pull request, one failed and the other, a second later, did not; a cancelled one gave way; tried again in the same run.
+  const of = (id: number, name: string, conclusion: string, startedAt: string) => ({ ...run(name, conclusion, startedAt), detailsUrl: `https://github.com/acme/app/actions/runs/${id}/job/${startedAt.slice(17, 19)}` });
+  says({ state: "OPEN", headRefOid: "abc", mergedAt: null, isDraft: false, statusCheckRollup: [of(1, "unit", "FAILURE", "2026-01-01T00:01:00Z"), of(2, "unit", "SUCCESS", "2026-01-01T00:01:01Z"),
+    of(1, "docs", "CANCELLED", "2026-01-01T00:01:00Z"), of(2, "docs", "SUCCESS", "2026-01-01T00:01:01Z"), of(1, "e2e", "FAILURE", "2026-01-01T00:01:00Z"), of(1, "e2e", "SUCCESS", "2026-01-01T00:09:00Z")] });
+  assert.deepEqual((await pullRequestState(repository, url)).latest!.map(check => [check.name, check.status]), [["unit", "failure"], ["docs", "success"], ["e2e", "success"]]);
+});
+
+test("the worst checks are listed first and never among those only counted; no address that is none; another pull request starts anew", () => {
+  const checks = new PullRequestChecks(), check = (name: string, status: "success" | "failure" | "pending" | "skipped" | "cancelled", detailsUrl: string | null = null) => ({ name, status, detailsUrl });
+  const said = (latest: ReturnType<typeof check>[], mergeable: boolean | null = true) => checks.heard("one", 7, { headRefOid: "abc", mergeable, latest }, "2026-01-01T00:00:00.000Z");
+  assert.equal(said([check("d", "skipped"), check("c", "success"), check("b", "pending"), check("e", "cancelled"), check("a", "failure", "https://example.invalid/1"), check("f", "failure", "javascript:alert(1)")]), true);
+  const { items, more, conflict } = checks.shown("one", 7);
+  assert.deepEqual(items.map(item => item.name), ["a", "f", "e", "b", "c", "d"]); assert.deepEqual([items[0]!.detailsUrl, items[1]!.detailsUrl, more, conflict], ["https://example.invalid/1", null, 0, "none"]);
+  said([...Array.from({ length: 100 }, (_, n) => check(`p${n}`, "success")), check("late", "failure"), check(`长${"长".repeat(400)}`, "pending")], null);
+  const many = checks.shown("one", 7); assert.deepEqual([many.items.length, many.more, many.items[0]!.name, many.conflict], [60, 42, "late", "unknown"]); assert.equal(many.items[1]!.name.length, 200);
+  assert.equal(checks.unread("one", 7), true); assert.equal(checks.unread("one", 7), false, "said once"); assert.equal(checks.shown("one", 7).at, "2026-01-01T00:00:00.000Z");
+  assert.equal(checks.shown("one", 8).at, null); checks.keepOnly(new Set()); assert.equal(checks.shown("one", 7).at, null);
+});
+
+test("a login that may not see the checks still learns whether it was merged, and says that the checks were not read", async () => {
+  const gh = join(bin, "gh"), before = readFileSync(gh);
+  writeFileSync(gh, `#!/bin/sh\ncase "$*" in *statusCheckRollup*) echo 'GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)' >&2; exit 1;; esac\ncat '${answer}'\n`);
+  try {
+    says({ state: "MERGED", headRefOid: "abc", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
+    const now = await pullRequestState(repository, url), checks = new PullRequestChecks();
+    assert.deepEqual([now.state, now.latest], ["merged", null]);
+    checks.heard("one", 7, now, "2026-01-01T00:00:00.000Z"); assert.deepEqual(checks.shown("one", 7), { at: null, head: null, items: [], more: 0, conflict: "unknown", unread: true });
+  } finally { writeFileSync(gh, before); }
 });
