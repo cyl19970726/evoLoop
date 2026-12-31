@@ -179,8 +179,8 @@ export class PullRequestFixes {
     }
     const checks = this.deps.checks(record);
     if (!checks.at || checks.unread || !checks.head) return;
-    // Something more was pushed: that is looked at instead.
-    if (checks.head !== fix.head) { await pushed(checks.head); return; }
+    // Something more was pushed: that is looked at instead. Whoever looked at the changes does not look at them while they go on.
+    if (checks.head !== fix.head) { if (await this.deps.rests(record)) await pushed(checks.head); else { this.rested.delete(fix.id); await write({ head: checks.head }); } return; }
     const said = verdict(checks, fix.what);
     if (said === "good" ? fix.what === "conflict" || this.stillPassed(fix.id, checks) : false) { await rest(null); return; }
     if (said !== "good") this.passed.delete(fix.id);
