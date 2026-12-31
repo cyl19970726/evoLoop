@@ -1204,6 +1204,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
     await push(page, "resource:ownOptions", unread);
     await page.keyboard.press("Meta+n");
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
+    // 环环 stands on the box before anything is said (board 145).
+    await page.locator("[data-dock]").getByText("等你开口", { exact: true }).waitFor({ timeout: 5_000 });
     await askedTimes(6);
     await push(page, "resource:ownOptions", both);
     await page.getByRole("button", { name: /^模型：/ }).click();
