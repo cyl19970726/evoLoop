@@ -252,7 +252,7 @@ function told({ words, to, fed }: Part): Told {
     || program === "prettier" && rest.some(word => /^(?:-c|--check|-l|--list-different)$/.test(word)) || program === "cargo" && first === "clippy" || program === "go" && first === "vet") return linted;
   if (/^(?:vite|next|cargo|go|swift)$/.test(program) && first === "build" || program === "xcodebuild" && !plain.includes("test") || program === "make" && (!first || first === "build")) return built;
   if (/^(?:cargo|go|swift|deno|bun|make|gradle|gradlew|mvn)$/.test(program) && plain.includes("test")) {
-    const after = rest.slice(rest.indexOf("test") + 1).filter((word, i, all) => !(program === "go" && goes.test(all[i - 1] ?? "")));
+    const after = rest.slice(rest.indexOf("test") + 1).filter((_, i, all) => !(program === "go" && goes.test(all[i - 1] ?? "")));
     // `./...` and `.` are all of them; `./pkg/...` is that package.
     return tests(given(after, true).map(word => word.replace(/\/?\.\.\.$/, "")).filter(word => word && word !== "." && !(pick === word)), pick);
   }
