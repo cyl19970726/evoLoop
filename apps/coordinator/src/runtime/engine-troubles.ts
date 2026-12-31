@@ -1,4 +1,4 @@
-import { redactSecrets, unknownModel } from "@evoloop/adapter-codex-app-server";
+import { shownText, unknownModel } from "@evoloop/adapter-codex-app-server";
 import type { RuntimeEvent, RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { Untold } from "./untold.js";
@@ -124,7 +124,7 @@ export class EngineTroubles {
   private observe(event: RuntimeEvent): void {
     if (!heard.has(event.method)) return;
     const params = object(event.params) ?? {}, connectionId = this.connection();
-    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${redactSecrets(params.message.slice(0, 4000)).slice(0, 1000)}`);
+    if (event.method === "warning" && typeof params.message === "string" && params.message) this.deps.log(`Engine warning: ${shownText(params.message, 1000)}`);
     if (!connectionId || !event.projectId || !event.sessionId) return;
     this.forgetOld();
     const { projectId, sessionId } = event, key = keyOf(projectId, sessionId);
