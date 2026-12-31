@@ -3,12 +3,8 @@ import { CircleX } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { Request } from "./asked";
 
-/** Not in the contract yet: a service that reads the pull request's checks says them here. */
-interface Checks { at: string | null; items: Array<{ status: string }>; more: number; unread?: true }
-
 /** How far the checks are, in few words; nothing where the service does not say, or names only some of them. */
-function checked(own: OwnSession): string | null {
-  const checks = (own as OwnSession & { checks?: Checks }).checks;
+function checked({ checks }: OwnSession): string | null {
   if (!checks?.at || checks.more || checks.unread) return null;
   const passed = checks.items.filter(item => item.status === "success" || item.status === "skipped").length;
   return checks.items.length ? `检查过了 ${passed} / ${checks.items.length}` : "检查还没开始";

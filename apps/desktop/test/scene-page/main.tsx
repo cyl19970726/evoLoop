@@ -49,6 +49,9 @@ const io: SceneIO = {
   },
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
+  // `holdChecks`: answered when the test says so, as one GitHub is slow to answer.
+  checks: async () => { note("checks"); if ((window as any).h.holdChecks) await new Promise<void>(done => { (window as any).h.answerChecks = done; }); const refusal = (window as any).h.refuseChecks; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
+  useZone: () => "Asia/Shanghai",
   openExternal: url => note("openExternal", url),
   // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
   media: async (mediaId, variant) => {
