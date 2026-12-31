@@ -33,13 +33,13 @@ function oneTold(t: { mock: typeof test.mock }, state: "changing" | "checking") 
   const start = Date.parse("2026-12-31T00:00:00.000Z"), iso = () => new Date().toISOString(); t.mock.timers.enable({ apis: ["Date"], now: start });
   const known = { projectId: "p", id: "s", sessionId: "s1", state: "open", branch: "own/a", pullRequest: { number: 7, state: "open", url: "u" }, repository: {} };
   const row = { projectId: "p", id: "f1", ownSessionId: "s", number: 7, what: "checks", round: 2, state, fromHead: "1", head: state === "checking" ? "2" : null, rest: null, createdAt: iso(), updatedAt: iso() } as OwnSessionPullRequestFixRecord;
-  const it = { fixes: [row], checks: { ...checks([]), head: "1" } as OwnSessionChecks, answers: true, next: {} as Partial<OwnSessionChecks>, tried: false, asked: 0, said: [] as string[], turns: [] as { messageId: string; stopped: boolean; state: string }[], logs: async () => ({ lines: ["坏了"], cut: false }), pass: async (seconds: number) => {
+  const it = { fixes: [row], checks: { ...checks([]), head: "1" } as OwnSessionChecks, answers: true, own: known as object, found: {}, next: {} as Partial<OwnSessionChecks>, tried: false, asked: 0, said: [] as string[], turns: [] as { messageId: string; stopped: boolean; state: string }[], logs: async () => ({ lines: ["坏了"], cut: false }), pass: async (seconds: number) => {
     for (let n = 0; n < seconds; n += 4) { t.mock.timers.setTime(Date.now() + 4_000); if (n % 60 === 56 && it.answers) it.checks = { ...it.checks, at: iso() }; await one.look(); } return it.fixes.at(-1)!; } };
   const reader = { ownSessions: { get: async () => known, activity: async () => "idle", turnsSince: async () => it.turns, pullRequestFix: async () => it.fixes.at(-1), addPullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => !!it.fixes.push(fix),
     updatePullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => { it.fixes = it.fixes.map(one => one.id === fix.id ? fix : one); return true; } }, seats: { message: async () => ({ state: "sent", sessionMessageId: "m1" }) }, sessionMessages: { getSessionMessage: async () => ({ state: "delivered" }) } };
   const one: PullRequestFixes = new PullRequestFixes({ uow: { read: async (_: string, run: (r: typeof reader) => unknown) => run(reader), transaction: async (_: string, run: (r: typeof reader) => unknown) => run(reader) }, now: iso, newId: () => `f${it.fixes.length + 1}`, canWrite: () => true,
-    own: async () => known, principal: async () => ({}), say: async (_p: unknown, _r: unknown, _id: string, text: string, along: { write(tx: typeof reader): Promise<void> }) => { await along.write(reader); it.said.push(text); }, asked: async (_: unknown, id: string) => it.fixes.some(fix => fix.id === id) ? "over" : "lost", rests: async () => true, checks: () => it.checks,
-    askChecks: async () => { it.asked += 1; it.checks = it.answers ? { ...it.checks, at: iso(), unread: undefined, ...it.next } : { ...it.checks, unread: true }; }, log: () => it.logs(), goesInto: async () => "main", tried: async () => it.tried, again: async () => undefined, underWay: async () => it.fixes.filter(fix => fix.state !== "over") } as unknown as PullRequestFixesDeps);
+    own: async () => it.own, principal: async () => ({}), say: async (_p: unknown, _r: unknown, _id: string, text: string, along: { write(tx: typeof reader): Promise<void> }) => { await along.write(reader); it.said.push(text); }, asked: async (_: unknown, id: string) => it.fixes.some(fix => fix.id === id) ? "over" : "lost", rests: async () => true, checks: () => it.checks,
+    askChecks: async () => { it.asked += 1; it.own = { ...known, ...it.found }; it.checks = it.answers ? { ...it.checks, at: iso(), unread: undefined, ...it.next } : { ...it.checks, unread: true }; }, log: () => it.logs(), goesInto: async () => "main", tried: async () => it.tried, again: async () => undefined, underWay: async () => it.fixes.filter(fix => fix.state !== "over") } as unknown as PullRequestFixesDeps);
   return Object.assign(it, { one });
 }
 
@@ -62,13 +62,16 @@ test("it pushed and has not finished its Turn: the commit is there already, whil
 });
 
 test("pressed, GitHub is asked first: it may have pushed since, and that push is not what comes of this", async t => {
-  const it = oneTold(t, "changing"), wrong = [item("unit", "failure")]; it.fixes = [];
+  const it = oneTold(t, "changing"), { own } = it, wrong = [item("unit", "failure")]; it.fixes = [];
   const press = async (what: "checks" | "conflict", before: Partial<OwnSessionChecks>, after: Partial<OwnSessionChecks>) => {
-    it.checks = { ...checks(wrong), head: "1", conflict: "conflict", ...before }; it.next = { unread: undefined, ...after }; const had = it.fixes.length;
+    it.checks = { ...checks(wrong), head: "1", conflict: "conflict", ...before }; it.next = { unread: undefined, ...after }; it.own = own; const had = it.fixes.length;
     return it.one.fix({} as never, "p", "s", { operationId: `o${had}`, what }).then(() => it.fixes.at(-1)!.fromHead, (error: Error) => error.message); };
   assert.equal(await press("checks", {}, { head: "2" }), "2"); assert.match(await press("checks", {}, { head: "2", items: [item("unit", "pending")] }), /现在没有没过的检查/);
   assert.equal(await press("checks", {}, { unread: true }), "1", "no answer: what was known"); assert.match(await press("checks", {}, { items: [item("unit", "success")] }), /现在没有没过的检查/, "run again meanwhile");
+  assert.match(await press("checks", {}, { items: [item("unit", "success")], conflict: "unknown" }), /现在没有没过的检查/);
   assert.equal(await press("conflict", {}, { conflict: "unknown" }), "1", "worked out anew"); assert.match(await press("conflict", {}, { head: "2", conflict: "unknown" }), /现在没有冲突/); assert.match(await press("conflict", {}, { conflict: "none" }), /现在没有冲突/);
+  const said = it.said.length; it.found = { pullRequest: { number: 7, state: "merged", url: "u" } }; assert.match(await press("checks", {}, {}), /没有开着的 PR/, "merged meanwhile");
+  it.found = { state: "kept" }; assert.match(await press("checks", {}, {}), /先留着了/, "put aside meanwhile"); assert.equal(it.said.length, said);
 });
 
 test("a push that is not seen for twenty seconds was none", async t => { const it = oneTold(t, "changing"), last = await it.pass(40); assert.deepEqual([last.state, last.rest, it.asked <= 4], ["over", "unchanged", true]); });
