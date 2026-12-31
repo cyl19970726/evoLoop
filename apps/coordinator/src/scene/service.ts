@@ -63,7 +63,7 @@ const NOT_TOLD: RanIn = { cwd: null, errexit: true };
 interface Failed { file: string | null; key: string; name: string; error: string }
 interface Place { /** Where the Session put another state of the code, inside the working tree but none of it, or beside it. Not known of before the service was started. `made`: which directory it is, for another one may stand there later. */ copies: Array<{ dir: string; made: string }>;
   /** Which tests failed on such a copy, and with which words; and those that failed on the code, of the latest tree a check ran on. Not known of before the service was started either. */
-  onOld: Map<string, Map<string, string>>; failed: { tree: string; of: Array<{ check: CheckKey; tests: Failed[] }> };
+  onOld: Map<string, Map<string, string>>; failed: { tree: string; of: Array<{ check: CheckKey; itemId: string; tests: Failed[] }> };
   /** The commit that copy is of; and how many runs are still to be read: until then nothing is said of them. */
   oldCode: string | null; reading: number; read: Promise<void>; worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
   /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
@@ -232,7 +232,7 @@ export class SceneService implements TurnStarts {
       this.linesDone.set(key, lines);
     }
     if (exitCode === 0) this.keepCopies(projectId, sessionId, command, ran.cwd);
-    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output, own?.begun ?? null))
+    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output, own?.begun ?? null, itemId))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
@@ -250,7 +250,7 @@ export class SceneService implements TurnStarts {
     }).catch(error => this.deps.note(`a copy of the code was not noticed: ${words(error)}`));
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
-  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null, begun: number | null = null): boolean {
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null, begun: number | null = null, itemId = ""): boolean {
     const place = this.ownPlace(projectId, sessionId), base = this.deps.own(projectId, sessionId)?.base ?? null, shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.passed ?? null;
     if (!place || !check) return false;
     const checks = [...check.ran, ...check.others], runs = checks.filter(one => one.tests);
@@ -286,7 +286,7 @@ export class SceneService implements TurnStarts {
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
     // Beside the queue, for a copy of a Turn waits there.
-    place.read = Promise.all([place.read, recorded]).then(async () => { if (kept) await this.keepFailures(place, { ...kept, base, cwd, text: await text, checks }); else { place.failed.of = []; place.onOld.clear(); } })
+    place.read = Promise.all([place.read, recorded]).then(async () => { if (kept) await this.keepFailures(place, { ...kept, base, cwd, itemId, text: await text, checks }); else { place.failed.of = []; place.onOld.clear(); } })
       .catch(error => { place.failed.of = []; place.onOld.clear(); this.deps.note(`which tests failed was not kept: ${words(error)}`); }).finally(() => { place.reading--; this.emit(projectId, sessionId, ["processes"]); });
     return true;
   }
@@ -301,7 +301,7 @@ export class SceneService implements TurnStarts {
    * line names, and that is as it was then: a new or changed one has to fail there. Whatever a run may have settled is forgotten first, all of it where it is
    * not known what ran. `now`: those files in the code it ran on, as `ls-tree` tells them.
    */
-  private async keepFailures(place: Place, { base, tree, now, copies, cwd, text, checks }: { base: string | null; tree: string; now: string[]; copies: readonly string[]; cwd: string | null; text: string | null; checks: SettledIn[] }): Promise<void> {
+  private async keepFailures(place: Place, { base, tree, now, copies, cwd, itemId, text, checks }: { base: string | null; tree: string; now: string[]; copies: readonly string[]; cwd: string | null; itemId: string; text: string | null; checks: SettledIn[] }): Promise<void> {
     if (place.failed.tree !== tree) place.failed = { tree, of: [] };
     const forget = () => { place.failed.of = []; place.onOld.clear(); }, real = (path: string) => realpath(path).catch(() => null), root = await real(place.worktree), timeoutMs = 15_000;
     // Where its branch comes from, as `range=branch` has it. Another one is other old code.
@@ -322,7 +322,7 @@ export class SceneService implements TurnStarts {
     const failures = one.passed !== true && text ? failuresIn(text) : null; if (!failures || !from) return;
     const same = old ? await this.asAtFirst(place, first, [...paths], from, timeoutMs) : await this.sameAsAtFirst(place, first, [...paths], now, timeoutMs), tests: Failed[] = [];
     for (const { file, at, path, error } of failures) { const it = await of(file); tests.push({ file: it && paths.has(it.path) && same.has(it.path) ? it.path : null, key: JSON.stringify([at, ...path]), name: path.at(-1)!, error }); }
-    if (!old) { place.failed.of = [...place.failed.of, { check, tests }].slice(-100); return; }
+    if (!old) { place.failed.of = [...place.failed.of, { check, itemId, tests }].slice(-100); return; }
     for (const { file, key, error } of tests) if (file) place.onOld.set(file, (place.onOld.get(file) ?? new Map<string, string>()).set(key, error));
     while (place.onOld.size > 200) place.onOld.delete(place.onOld.keys().next().value!);
   }
@@ -355,13 +355,15 @@ export class SceneService implements TurnStarts {
   /** Of a check that did not pass: that all of the tests that failed fail on the old code too. */
   private alsoOnOld(place: Place, { tree, passed, open }: { tree: string; passed: boolean | null; open: OpenCheck[] }): Pick<SceneCheck, "failedOnOldToo"> {
     if (passed !== false || place.reading || place.failed.tree !== tree) return {};
-    const all = new Map<string, string>();
+    const all = new Map<string, string>(), runs: NonNullable<SceneCheck["failedOnOldToo"]>["runs"] = [], told = (of: ReadonlyMap<string, string>) => ({ count: of.size, names: [...of.values()].slice(0, 20) });
     for (const { ran } of open) {
-      const [one] = ran, known = one && ran.length === 1 ? place.failed.of.find(({ check }) => check.name === one.name && one.whole && check.dir === one.dir) : undefined;
+      const [one] = ran, known = one && ran.length === 1 ? place.failed.of.find(({ check }) => check.name === one.name && one.whole && check.dir === one.dir) : undefined, own = new Map<string, string>();
       if (!known) return {};
-      for (const { file, key, name, error } of known.tests) { if (!file || place.onOld.get(file)?.get(key) !== error) return {}; all.set(`${file} ${key}`, this.deps.redact(name).slice(0, 500)); }
+      for (const { file, key, name, error } of known.tests) { if (!file || place.onOld.get(file)?.get(key) !== error) return {}; own.set(`${file} ${key}`, this.deps.redact(name).slice(0, 500)); }
+      for (const [key, name] of own) all.set(key, name);
+      if (known.itemId) runs.push({ nativeItemId: known.itemId, ...told(own) });
     }
-    return all.size ? { failedOnOldToo: { count: all.size, names: [...all.values()].slice(0, 20) } } : {};
+    return all.size ? { failedOnOldToo: { ...told(all), runs } } : {};
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
   async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> {
