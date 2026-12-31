@@ -488,6 +488,9 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await page.getByRole("alert").filter({ hasText: "没撤回来" }).waitFor({ timeout: 5_000 });
     assert.equal(await later(page).inputValue(), "");
     await page.getByText("两个对着看", { exact: true }).waitFor({ timeout: 5_000 });
+    // Under the words while it is made ready, as they stand once it is taken up.
+    const said = (await page.getByText("两个对着看", { exact: true }).boundingBox())!, carried = (await page.getByText("订单.csv").boundingBox())!;
+    assert.ok(carried.y >= said.y + said.height, `the file begins at ${carried.y}, the words end at ${said.y + said.height}`);
     assert.equal(await stop(page).isEnabled(), true);
   });
 
