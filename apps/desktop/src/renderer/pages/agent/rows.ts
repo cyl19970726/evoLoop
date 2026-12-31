@@ -264,10 +264,14 @@ const silent = (entry: WorkspaceEntry): boolean =>
  */
 export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
-  if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在处理", target: "", since: null };
+  // Thinking is timed from the first of the thoughts it is at, one after another; the words it thinks in are not written.
+  let from = entries.length;
+  while (from > 0 && entries[from - 1]!.kind === "reasoning") from -= 1;
+  const thought = entries[from]?.occurredAt ?? null;
+  if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在想", target: "", since: at ? null : thought };
   const kind = stepKind(at);
   if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
-  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
+  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null };
 }
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
