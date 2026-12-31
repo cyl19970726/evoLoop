@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OwnSessionReviewBrief } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { PullRequestCheck } from "./pull-requests.js";
 import type { RuntimeProvider } from "./runtime.js";
@@ -110,6 +111,9 @@ export interface OwnSession {
   /** A helper its engine opened for it is at work, also when its own Turn is over (`activity` says nothing of them). Left out when none is, and when
    * that is not known, as after the service was started. `POST …/own-sessions/:id/stop-helpers` stops them. */
   helpersAtWork?: true;
+  /** Those it opened itself, in the order they came: each at work, and each that is over, until it next begins a Turn with none at work. Left out when there
+   * are none, and when that is not known, as `helpersAtWork` is. Once all are over the service has the Session go on by itself (own-sessions.md). */
+  helpers?: OwnSessionHelper[];
   /** Absent when there is none. */
   troubles?: SessionTrouble[];
   /** Not committed; null without a worktree. */
@@ -117,6 +121,8 @@ export interface OwnSession {
   pullRequest: OwnSessionPullRequest | null;
   /** Left out unless the pull request is open, and by a service that does not say. */
   checks?: OwnSessionChecks;
+  /** The last time another AI was asked to look at what it changed; left out when none was. */
+  review?: OwnSessionReviewBrief;
   /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
    * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
   pullRequestBlocked?: string;
@@ -126,6 +132,18 @@ export interface OwnSession {
    * while it works on the next it stands, and while nobody knows yet what became of one. Left out by a service that does not say. */
   repliedAt?: string | null;
   createdAt: string; lastAt: string; version: number;
+}
+
+/** A helper the engine opened for an own Session, as far as was heard since the service was started. */
+export interface OwnSessionHelper {
+  id: string;
+  /** The first words it was given, cut at 400 characters; null when none were heard. They are the model's own, written for the helper. */
+  asked: string | null;
+  /** `stopped`: before it was done. `done` says that it answered, not that it managed what it was asked. */
+  state: "working" | "done" | "failed" | "stopped";
+  startedAt: string; endedAt: string | null;
+  /** Only with `failed`: why, as the engine says it. */
+  problem?: string;
 }
 
 export interface OwnSessionOptions {

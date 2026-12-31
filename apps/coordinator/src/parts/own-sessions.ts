@@ -23,17 +23,22 @@ import { postAttentionMessage } from "../session-attention/pump.js";
 import { fixedId } from "../task-attention/recheck.js";
 import type { mergeAcceptanceRoutes } from "../acceptance-relay/flow-routes.js";
 import type { FlowRecipient } from "@evoloop/adapter-postgres/acceptance-queue";
+import { reviewsUnderWay } from "@evoloop/adapter-postgres/own-session-reviews";
+import { OwnSessionReviewService } from "../own-sessions/reviews.js";
+import { reviewEngine } from "./review-engine.js";
 import type { groupPumps } from "./groups.js";
 import type { ServerOptions, Shared } from "./shared.js";
 import type { ownerTerminals } from "./terminals.js";
 
 /** Agent seats, what an own Session's pull request changes, and the own Sessions themselves: they call one another, so they are put together in one go. */
 export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager }:
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "ids" | "service" | "runner" | "integrations" | "databaseIsNewer" | "currentIdentity" | "sessionLineBusinessActor" | "leaderNoticeSession" | "communication" | "messagePump"
     | "directInput" | "engineTroubles" | "scene" | "postReminder"> &
   Pick<ReturnType<typeof groupPumps>, "harnessPrincipal"> & Pick<ReturnType<typeof ownerTerminals>, "terminalManager"> & {
     ownSessionSnapshot: OwnSessionSnapshot;
+    /** Where the copies are that another AI looks at. */
+    reviewRoot: string;
     mergedAcceptanceRoutes: (declared: FlowRecipient[]) => Promise<ReturnType<typeof mergeAcceptanceRoutes>>;
     acceptanceCapabilityProblems: ReturnType<typeof acceptanceCapabilityProblemsFor>;
   }) {
@@ -112,15 +117,18 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       const session = await uow.read(record.projectId, reader => reader.getRuntimeSession(record.sessionId));
       return session ? runner.lastSaidIn(session, nativeTurnId) : "";
     } });
+  const ownSessionReviews = runner && !databaseIsNewer ? new OwnSessionReviewService({ uow, ...reviewEngine(() => integrations.runtime, drivenRuntimeProviders), underWay: () => reviewsUnderWay(pool), root: reviewRoot,
+    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+    project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
         messages: orWithout(() => !!current.sessionMessages?.enabled, false), inputs: orWithout(() => !!current.directInputs?.enabled, false) };
     },
     identities: currentIdentity,
-    execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+    execute: (principal, command, guard) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, guard),
     say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
     troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
     ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId), models: provider => runner.listModelsFor(provider),
@@ -137,7 +145,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
       latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
       ...(runner ? { stopHelpers: async (projectId: string, sessionId: string, besideTurn?: boolean) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session, besideTurn); },
-        helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
+        helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId), helpers: (sessionId: string) => runner.helpers(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
       leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), leftByHelpers: (projectId, sessionId, before) => scene.leftByHelpers(projectId, sessionId, before), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
   if (runner) {
@@ -151,5 +159,5 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
   const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record), maxOpen: projectId => ownSessions.maxOpen(projectId),
     now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
-  return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, messageSendAuthority } satisfies Partial<ServerOptions> };
+  return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, ...(ownSessionReviews ? { ownSessionReviews } : {}), messageSendAuthority } satisfies Partial<ServerOptions> };
 }

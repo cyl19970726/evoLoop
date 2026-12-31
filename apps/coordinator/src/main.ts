@@ -156,6 +156,7 @@ import { createSessionUsability } from "./runtime/session-usability.js";
 import { AcceptanceIdentityProbe } from "./acceptance-relay/identity-probe.js";
 import { acceptanceCapabilityProblemsFor } from "./acceptance-relay/capability.js";
 import { answersWith, questionAsks } from "@evoloop/adapter-postgres/own-session-questions";
+import { saidForHelpers, withdrawnForWords } from "./own-sessions/helpers-done.js";
 import { answersText } from "./own-sessions/questions.js";
 import { postAttentionMessage } from "./session-attention/pump.js";
 import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-line.js";
@@ -670,6 +671,8 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
 };
 const sceneRoot = process.env.EVOLOOP_SCENE_ROOT ?? join(dirname(blobRoot), "scene");
 if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_SCENE_ROOT must be an absolute data directory outside the development checkout.");
+const reviewRoot = process.env.EVOLOOP_REVIEW_ROOT ?? join(dirname(blobRoot), "reviews");
+if (!isAbsolute(reviewRoot) || reviewRoot === process.cwd() || reviewRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_REVIEW_ROOT must be an absolute directory outside the development checkout.");
 /** The project owner for own Sessions, their terminals, previews and undo; null when the settings name none that can be. */
 async function configuredOwner(projectId: string): Promise<string | null> {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1059,10 +1062,11 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
     remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
   senderClass: async message => {
+    if (saidForHelpers(message)) return { kind: "system", actorId: message.senderActorId, goesOn: true };
     const asks = await questionAsks(pool, message.projectId, message.id);
     return { ...await senderClassOf(senderFromMessage(message)), ...asks ? { asks } : {} };
   },
-  answers: async (message, fresh) => message.target.kind === "owned" ? answersText(await answersWith(pool,
+  answers: async (message, fresh) => message.target.kind === "owned" && !saidForHelpers(message) ? answersText(await answersWith(pool,
     { projectId: message.projectId, sessionId: message.target.sessionId, actorId: message.senderActorId, messageId: message.id }, fresh)) : "",
   // The Role context, then the group harness part for a group assistant (open takeovers, a send around the gate, order reminders, practice book), within the stored limit.
   roleContext: async message => groupHarnessWiring.roleContext(message, await ordinaryRoleContextOf(message), projectId => new PgGroupTakeovers(pool, projectId),
@@ -1078,6 +1082,7 @@ const messagePump = runner ? new SessionMessagePump({ service: messageService, r
   pollIntervalMs: integrations.sessionMessages?.pollIntervalMs ?? 2000,
   connectorSource: async message => !!await connectorLinks.getByMessageId(message.projectId,message.id),
   beforePreflight: async message => {
+    if(saidForHelpers(message)&&await withdrawnForWords(uow,message,()=>clock.now()))return false;
     if(!await acceptanceMessageAdmission(message.projectId,message.id))return false;
     const admission=await leaderResultNoticePump.messageAdmission(message);
     if(!admission.allowed&&admission.reason)
@@ -1371,7 +1376,7 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 const { seatPump, ownSessions, ownSessionRoutes } = ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager });
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;

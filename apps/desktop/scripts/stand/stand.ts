@@ -137,7 +137,8 @@ async function up(asked: boolean, options: string[]): Promise<void> {
   const program = engine?.executable ?? at("codex/codex");
   const codexHome = real ? makeRealEngine(root, program, real).codexHome : at("codex");
   if (!real && !claude) writeFileSync(program, `#!/bin/sh\nexport EVOLOOP_STAND_STATE='${at("codex")}'\n${own ? `export PATH='${at("bin")}':"$PATH"\n` : ""}exec '${process.execPath}' '${join(repository, "apps/desktop/scripts/stand/codex.mjs")}' "$@"\n`, { mode: 0o755 });
-  // The stand-in can only pass the surface check; the real program passes the exact one, which asking a question with options needs.
+  // The stand-in does no harm where a real one would need a cage to look at a Session's copy in (`review`).
+  // It can only pass the surface check; the real program passes the exact one, which asking a question with options needs.
   /** Who signs for this seat: with `--claude` the seat itself, else the one identity of all seats. */
   const signs = (agent: { name: string; projectId: string }) => claude && agent.projectId === big ? agent.name : leader;
   const seat = (name: string | undefined) => agents.find(agent => agent.projectId === big && agent.name === name);
@@ -152,7 +153,7 @@ async function up(asked: boolean, options: string[]): Promise<void> {
   const integrations = (roles: Map<string, string>) => secret("integrations.json", {
     ...teamwork(roles),
     runtime: { enabled: true, ...(claude ? { provider: "claude", claude: { executable: program, configRoot: claude.config, maxTurns: rounds.steps, maxConcurrentTurns: rounds.atOnce } }
-        : { executable: program, protocolVersion: "0.170.0", ...(real ? { protocolCheck: "exact" } : { protocolCheck: "surface", minimumVersion: "0.170.0" }), codexHome }),
+        : { executable: program, protocolVersion: "0.170.0", ...(real ? { protocolCheck: "exact" } : { protocolCheck: "surface", minimumVersion: "0.170.0", review: { codex: program } }), codexHome }),
       // The second is for the owner, without which stopping a Turn that is under way is refused.
       grants: agents.flatMap(agent => roles.has(agent.sessionId) ? [leader, owner].map(actorId => ({ projectId: agent.projectId, actorId, roleId: roles.get(agent.sessionId), authorizationScope: scope, cwd: agent.cwd, model: used })) : []),
       // So the stand-in can ask a question with options (Codex only). This file is the stand's own; whether a real instance turns it on is its owner's call.

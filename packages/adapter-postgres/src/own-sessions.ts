@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -8,6 +8,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
+import { addReview, lastReview, reviewBefore, reviewById, saidByOwner, updateReview } from "./own-session-reviews.js";
 
 /** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
 export function pullRequestTaskId(projectId: string, url: string): string {
@@ -181,6 +182,11 @@ export class PgOwnSessions implements OwnSessionStore {
       (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);
     return r.rows[0]?.at ? iso(r.rows[0].at) : null;
   }
+  async messagesSince(sessionId: string, at: string | null, limit: number) {
+    const r = await this.client.query(`SELECT message_id::text AS id,operation_id::text AS operation_id FROM session_message
+      WHERE project_id=$1 AND session_id=$2 AND target_kind='owned' AND ($3::timestamptz IS NULL OR created_at>$3) ORDER BY created_at DESC,message_id LIMIT $4`, [this.projectId, sessionId, at, limit]);
+    return r.rows.map(row => ({ projectId: this.projectId, id: row.id as string, operationId: row.operation_id as string }));
+  }
   async waiting(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_native_input_request
       WHERE project_id=$1 AND session_id=$2 AND state='pending' AND supported) AS waiting`, [this.projectId, sessionId]);
@@ -189,6 +195,12 @@ export class PgOwnSessions implements OwnSessionStore {
   questions(id: string) { return questionsOf(this.client, this.projectId, id); }
   asks(messageId: string) { return questionAsks(this.client, this.projectId, messageId); }
   async addQuestion(v: OwnSessionQuestionRecord) { this.scope(v.projectId); await addQuestion(this.client, v); }
+  review(id: string) { return lastReview(this.client, this.projectId, id); }
+  reviewById(reviewId: string) { return reviewById(this.client, this.projectId, reviewId); }
+  reviewBefore(id: string, reviewId: string) { return reviewBefore(this.client, this.projectId, id, reviewId); }
+  addReview(v: OwnSessionReviewRecord) { this.scope(v.projectId); return addReview(this.client, v); }
+  updateReview(v: OwnSessionReviewRecord, over = false) { this.scope(v.projectId); return updateReview(this.client, v, over); }
+  saidByOwner(id: string) { return saidByOwner(this.client, this.projectId, id); }
   settleQuestion(v: OwnSessionQuestionNow) { this.scope(v.projectId); return settleQuestion(this.client, v); }
 
   async naming(id: string, since: string): Promise<OwnSessionNaming | null> {

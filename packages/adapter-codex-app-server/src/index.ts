@@ -62,6 +62,8 @@ const CHILD_ENV_KEYS = [
   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
   "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+  // Which copy the cage of a review lets it write in.
+  "EVOLOOP_REVIEW_COPY",
 ] as const;
 function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
@@ -330,6 +332,10 @@ class TrialThread {
   text = "";
   asked = false;
   usage: RuntimeUsage | null = null;
+  /** What was said last, whole; the files read by name; and the commands run. */
+  last = "";
+  readonly read = new Set<string>();
+  commands = 0;
   private turnId: string | null = null;
   private whenKnown: ((turnId: string) => void) | null = null;
   constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void) {}
@@ -344,7 +350,11 @@ class TrialThread {
   notice(method: string, params: Record<string, unknown>): void {
     this.turnIs(params.turnId ?? object(params.turn)?.id);
     const item = object(params.item), turn = object(params.turn), total = object(object(params.tokenUsage)?.total);
-    if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT);
+    if (method === "item/completed" && item?.type === "agentMessage" && nonempty(item.text)) { this.text = `${this.text}\n${item.text}`.slice(-MAX_TRIAL_TEXT); this.last = item.text; }
+    else if (method === "item/completed" && item?.type === "commandExecution") {
+      this.commands++;
+      for (const value of Array.isArray(item.commandActions) ? item.commandActions : []) { const action = object(value); if (action?.type === "read" && nonempty(action.path)) this.read.add(action.path); }
+    }
     else if (method === "thread/tokenUsage/updated" && total) this.usage = trialUsage(total);
     else if (method === "turn/completed" && turn) this.settle(turn);
   }
@@ -386,7 +396,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   private trials = new Map<string, TrialThread>();
   private seenToolCalls = new Set<string>();
   private disconnects = new Set<(reason: string) => void>();
-  private readonly helpers = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
+  private readonly helperWork = new Helpers((threadId, turnId) => this.request("turn/interrupt", { threadId, turnId }, this.timeout, undefined, undefined, true), threadId => this.bindings.has(threadId),
     threadId => { const { projectId, sessionId } = this.bindings.get(threadId)!; for (const listener of this.helperListeners) try { listener({ projectId, sessionId }); } catch { /* observers cannot break transport */ } });
   private readonly patches = new PatchWriting();
   private readonly helperListeners = new Set<(session: { projectId: string; sessionId: string }) => void>();
@@ -955,7 +965,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       const params = object(message.params);
       const threadId = params?.threadId;
       if (message.method === "turn/completed" && nonempty(threadId) && object(params?.turn)) this.probes.get(threadId)?.(object(params!.turn)!);
-      if (nonempty(threadId)) { this.trials.get(threadId)?.notice(message.method, params!); this.helpers.notice(message.method, params!); }
+      if (nonempty(threadId)) { this.trials.get(threadId)?.notice(message.method, params!); this.helperWork.notice(message.method, params!); }
       if (!nonempty(threadId) || !this.bindings.has(threadId)) {
         // Not about a Session of ours, and still the engine's own word about itself.
         if (message.method === "warning") this.emit({ method: message.method, params: message.params });
@@ -1186,7 +1196,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(this.childDiagnostics.length>MAX_CHILD_DIAGNOSTICS)this.childDiagnostics.shift();
       this.emitChildDiagnostic(this.childDiagnostics.at(-1)!);
     }
-    this.trials.clear();this.helpers.clear();this.patches.clear();
+    this.trials.clear();this.helperWork.clear();this.patches.clear();
     if(wasConnected)for(const binding of this.bindings.values()){
       const update:WorkspaceRuntimeUpdate={kind:'reset',projectId:binding.projectId,sessionId:binding.sessionId,
         threadId:binding.nativeThreadId,turnId:null,observedAt:new Date().toISOString(),reason:'owner connection changed'};
@@ -1325,7 +1335,7 @@ export class CodexAppServerAdapter implements RuntimePort {
    * One whole Turn on an ephemeral thread that belongs to no Session and leaves no rollout, with the rights a Session has. What it said,
    * whether it asked, and what it cost; the caller judges the answer.
    */
-  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = spec.timeoutMs ?? 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.ready) return { outcome: "error", detail: "App Server not ready", usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     let threadId: string | null = null;
@@ -1337,9 +1347,12 @@ export class CodexAppServerAdapter implements RuntimePort {
     const call = (method: string, params: Record<string, unknown>) => this.request(method, params, this.timeout, undefined, undefined, true);
     try {
       // Plain: nor what the project tells whoever works in it.
-      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 } : spec.skills.codexConfig;
+      const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 }
+        // Not trusted: nothing the repository names is started, and the copy, which is gone soon, is not written down as trusted in the owner's configuration.
+        : spec.review ? { ...spec.skills.codexConfig, projects: { [spec.cwd]: { trust_level: "untrusted" } } }
+          : spec.skills.codexConfig;
       const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : "danger-full-access",
-        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(config ? { config } : {}) }));
+        approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(spec.review ? { developerInstructions: spec.review.instructions } : {}), ...(config ? { config } : {}) }));
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };
       threadId = id;
@@ -1361,7 +1374,8 @@ export class CodexAppServerAdapter implements RuntimePort {
       if (turn === "stopped") return { outcome: "error", detail: "the trial was stopped", usage };
       if (turn === "timeout") return { outcome: "error", detail: `no answer within ${Math.round(timeoutMs / 1000)} s`, usage };
       if (turn === "lost") return { outcome: "error", detail: "the connection to the App Server was lost", usage };
-      if (turn.status === "completed") return { outcome: "answered", text: trial.text, asked: trial.asked, usage };
+      if (turn.status === "completed") return { outcome: "answered", text: spec.review ? trial.last : trial.text, asked: trial.asked, usage,
+        ...(spec.review ? { looked: { files: trial.read.size, commands: trial.commands } } : {}) };
       const failure = turnFailure(turn.error, new Date());
       return failure ? { outcome: "refused", failure, usage } : { outcome: "error", detail: `the trial Turn ended ${String(turn.status).slice(0, 40)}`, usage };
     } catch (error) {
@@ -2302,14 +2316,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (!nonempty(turnId)) throw new RuntimeProtocolError("turn ID required");
     const asked = this.request("turn/interrupt", { threadId: binding.nativeThreadId, turnId });
     // Right behind it, so that it opens no more, and whatever comes of it: whether a helper stops is told by `stopHelpers`, never by this answer.
-    this.helpers.stop(binding.nativeThreadId);
+    this.helperWork.stop(binding.nativeThreadId);
     await asked;
     // Acknowledgement is only a stop request; the caller must inspect final turn status.
   }
 
   async stopHelpers(nativeThreadId: string, within = HELPER_STOP_MS, besideTurn = false): Promise<boolean> {
-    let over = () => !this.helpers.working(nativeThreadId);
-    if (besideTurn) over = this.helpers.stopNow(nativeThreadId); else this.helpers.stopAfter(nativeThreadId);
+    let over = () => !this.helperWork.working(nativeThreadId);
+    if (besideTurn) over = this.helperWork.stopNow(nativeThreadId); else this.helperWork.stopAfter(nativeThreadId);
     for (const since = Date.now(); !over();) {
       if (Date.now() - since > within) return false;
       await new Promise(resolve => setTimeout(resolve, 25));
@@ -2317,8 +2331,9 @@ export class CodexAppServerAdapter implements RuntimePort {
     return true;
   }
 
-  helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helpers.ran(nativeThreadId); }
-  helpersAtWork(sessionId: string): boolean { return this.helpers.busy().some(threadId => this.bindings.get(threadId)?.sessionId === sessionId); }
+  helperCommands(nativeThreadId: string): Array<[number, number | null]> { return this.helperWork.ran(nativeThreadId); }
+  helpersAtWork(sessionId: string): boolean { return this.helperWork.busy().some(threadId => this.bindings.get(threadId)?.sessionId === sessionId); }
+  helpers(sessionId: string) { const threadId = [...this.bindings.values()].find(binding => binding.sessionId === sessionId)?.nativeThreadId; return threadId ? this.helperWork.of(threadId) : []; }
   onHelpers(listener: (session: { projectId: string; sessionId: string }) => void): () => void { this.helperListeners.add(listener); return () => { this.helperListeners.delete(listener); }; }
 
   onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }

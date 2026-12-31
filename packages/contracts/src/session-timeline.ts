@@ -71,6 +71,8 @@ export interface WorkspaceMessage extends WorkspaceEntryBase {
   body: string;
   clientId: string | null;
   state: WorkspaceState;
+  /** Not what its sender said: the service wrote it so that an own Session goes on, now that its helpers are over. The author is `system`. */
+  said?: 'helpers_done';
   /** Why a saved, still pending message is waiting (for example a missing message grant); absent when nothing blocks it. */
   blockedReason?: string | null;
   /** Machine-readable lead of `blockedReason` (for example RUNTIME_NOT_READY, SESSION_BUSY, MESSAGE_GRANT_MISSING, DRAINING); null for a free-text reason. */

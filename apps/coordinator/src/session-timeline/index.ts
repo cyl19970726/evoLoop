@@ -14,6 +14,7 @@ import type { SessionObservationService } from '@evoloop/core/session-observatio
 import { turnUsageOf } from '@evoloop/core/native-observation';
 import type { NativeObservationRecord } from '@evoloop/contracts/native-observation';
 import type { GivenPages, TimelineEnricher } from '../chat-media/enrich.js';
+import { saidForHelpers } from '../own-sessions/helpers-done.js';
 
 /** A started runner or a separately opened read-only adapter can own these exact reads. */
 export interface WorkspaceHistoryOwner {
@@ -85,9 +86,9 @@ const failureText=(p:SessionMessageProcessing|undefined):string|null=>{
 export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:SessionMessageProcessing):WorkspaceMessage=>({
   id:`message:${m.id}`,kind:'message',role:'input',phase:'unknown',body:m.content,
   clientId:null,state:messageState(m.state),turnId,nativeItemId:null,nativeKind:null,
-  author:{kind:'actor',id:m.senderActorId,label:m.senderActorId},
+  ...(saidForHelpers(m)?{said:'helpers_done' as const,author:{kind:'system' as const,id:null,label:'服务'}}:{author:{kind:'actor' as const,id:m.senderActorId,label:m.senderActorId}}),
   origin:{kind:'message',id:m.id,taskId:m.context?.taskId??null,taskRevisionId:m.context?.taskRevisionId??null,
-    initiatingActorId:m.senderActorId},occurredAt:m.createdAt,sentAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
+    initiatingActorId:saidForHelpers(m)?null:m.senderActorId},occurredAt:m.createdAt,sentAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
   order:{kind:'saved-message',key:`message:${m.id}`,position:null,generation:null},
   ...(m.state==='queued'&&m.blockedReason?{blockedReason:m.blockedReason.slice(0,600),blockedCode:waitCodeOf(m.blockedReason)}:{}),
   ...(m.state==='queued'&&m.retryAt?{retryAt:m.retryAt}:{}),
