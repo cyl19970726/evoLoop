@@ -195,3 +195,16 @@ test("its helpers are told to stop by the Session, and the list is read again: w
   assert.deepEqual(sent, [{ operationId: uuid(1) }]);
   await list.until(item => item.freshness === "current" && !(item.data as Array<{ helpersAtWork?: true }>)[0]!.helpersAtWork);
 });
+
+test("GitHub is asked once more about the checks of a pull request, and what it says is read with the list", async t => {
+  const from = await service(t), id = uuid(600), sent: unknown[] = [], session = { id, seatId: uuid(700), sessionId: uuid(800), state: "open", activity: "idle", checks: { at: null } };
+  let listed: unknown[] = [session];
+  const told = { ...session, checks: { at: "2026-01-01T00:00:00Z" } };
+  from.routes = (method, path, body) => method === "POST" && path === `/own-sessions/${id}/checks` ? (sent.push(body), listed = [told], { status: 200, body: told })
+    : method === "GET" && path === "/own-sessions" ? { status: 200, body: listed } : null;
+  const app = client(t, tempDir(t)), spaceId = await signedIn(app, from), ask = requestHandler(app, async () => {}), list = see(app, spaceId, { name: "ownSessions" });
+  await list.until(item => item.freshness === "current");
+  assert.deepEqual(await ask("own.checks", { spaceId, id, operationId: uuid(1) }), { ok: true, value: told });
+  assert.deepEqual(sent, [{ operationId: uuid(1) }]);
+  await list.until(item => item.freshness === "current" && !!(item.data as Array<{ checks: { at: string | null } }>)[0]!.checks.at);
+});

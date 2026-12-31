@@ -173,6 +173,14 @@ test("one told to stop is known by that, also when it would not; one the Session
   assert.equal(helpers.of("main")[0]!.problem, "引擎断了");
 });
 
+test("a stop also holds for one that is over, when only its own helper is at work; beside a Turn it does not", async () => {
+  const { helpers, asked, begins, ends, opens } = engine(), seen = () => helpers.of("main").map(one => [one.id, one.unread, one.rested]);
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); opens("one", "nested"); begins("nested", "n1"); ends("one", "h1");
+  helpers.stopNow("main"); await Promise.resolve(); assert.deepEqual([asked, seen()], [["nested/n1"], [["one", true, false]]]);
+  ends("main", "m1"); begins("nested", "n2"); helpers.stopNow("main"); await Promise.resolve();
+  assert.deepEqual([asked, seen()], [["nested/n1", "nested/n2"], [["one", true, true]]]);
+});
+
 test("one its Session waited for is no news to it, also when its end is told after that of the wait; its next piece of work is", () => {
   const { helpers, begins, ends, opens, says } = engine(), unread = () => helpers.of("main").map(one => [one.id, one.unread]);
   const waited = (states: Record<string, string>) => says("main", { type: "collabAgentToolCall", tool: "wait", senderThreadId: "main", receiverThreadIds: Object.keys(states), agentsStates: Object.fromEntries(Object.entries(states).map(([id, status]) => [id, { status, message: null }])) });
