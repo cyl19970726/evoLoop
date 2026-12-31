@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
-import { ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewFixRequest, ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -61,6 +61,7 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   if (reviews) {
     app.get(`${base}/:id/review`, async request => { const t = target(request); return reviews.list(t.principal, t.projectId, t.id); });
     app.post(`${base}/:id/review`, async request => { const t = target(request); return reviews.start(t.principal, t.projectId, t.id, parse(ownSessionReviewRequest, request.body)); });
+    app.post(`${base}/:id/review/fix`, async request => { const t = target(request); return reviews.fix(t.principal, t.projectId, t.id, parse(ownSessionReviewFixRequest, request.body)); });
     app.post(`${base}/:id/review/skip`, async request => { const t = target(request); return reviews.skip(t.principal, t.projectId, t.id, parse(ownSessionReviewSkipRequest, request.body)); });
     app.post(`${base}/:id/review/stop`, async request => { const t = target(request); parse(ownSessionActionRequest, request.body); return reviews.stopReview(t.principal, t.projectId, t.id); });
   }

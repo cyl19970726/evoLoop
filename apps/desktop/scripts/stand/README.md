@@ -120,6 +120,7 @@ node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 | PR 被合并、关掉 | `stand.ts pr <目录> merged 1`、`closed 1` |
 | PR 的检查：没开始、在跑、没过、全过；有冲突、还不知道有没有冲突 | `pr <目录> checks 1 none`，或 `running`、`failed`、`passed`、`conflict`、`unknown`。说的是现在这个提交，再推一次就从没开始算起 |
 | 请另一个 AI 审：平常挑出两处；要别的结果、要它一直在审 | 把它最后那条回话写进 `<目录>/switch/review`（一句“没问题”就是没照样子回）；建一个空的 `<目录>/switch/review-later`，删掉才往下走 |
+| 让它改：它没改却说改好了，或者那一轮断了 | 建一个空的 `<目录>/switch/review-fix`；断掉的在里面写“没做成”。平常它每次改一处，再审少挑出一处，第三遍就没有了 |
 | 服务正常停、被杀掉 | `stop`、`stop --hard`，再 `start` |
 | 改到一半 | 说“慢慢改”，中途停住或 `stop --hard` |
 | 引擎退出 | 说“引擎挂掉” |

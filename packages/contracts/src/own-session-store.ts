@@ -1,6 +1,6 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
 import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
-import type { OwnSessionReviewState } from "./own-session-review.js";
+import type { OwnSessionReviewRest, OwnSessionReviewState } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
@@ -109,7 +109,7 @@ export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
   mark: string;
 }
 /** A place a review found, as it is kept. `text`: what stood on that line then. */
-export interface OwnSessionReviewPlace { id: string; says: string; how: string | null; file: string | null; line: number | null; text: string | null; skipped: boolean }
+export interface OwnSessionReviewPlace { id: string; says: string; how: string | null; file: string | null; line: number | null; text: string | null; skipped: boolean; /** Taken back to the Session to be changed; left out: not. */ sent?: boolean }
 /** One time another AI looked at what an own Session changed (./own-session-review.ts is what clients see of it). */
 export interface OwnSessionReviewRecord {
   projectId: string; id: string; ownSessionId: string;
@@ -121,6 +121,12 @@ export interface OwnSessionReviewRecord {
   files: number | null; commands: number | null;
   findings: OwnSessionReviewPlace[]; untried: string[]; problem: string | null;
   createdAt: string; endedAt: string | null;
+  /** Which one in a row; `byItself`: begun by the service, after what the one before found was changed. */
+  round: number; byItself: boolean;
+  /** Everything it found was taken back to be changed, and it is looked at again after that. `messageId`: the words, at the seat; `round`: of the next one;
+   * `tree`: the files as they were then. `over`: nothing more comes of it. */
+  fix: { messageId: string; state: "asked" | "over"; round: number; tree: string | null } | null;
+  rest: OwnSessionReviewRest | null;
 }
 /** An answer on its way to the agent of the own Session. */
 export interface OwnSessionAnswer { askedAt: string; text: string; answeredAt: string; by: string; outcome: "answered" | "too_long"; answer: string | null; mixed: boolean }

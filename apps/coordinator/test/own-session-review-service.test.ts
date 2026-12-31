@@ -8,7 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
-import { as, at, crash, mine, ok, over, projectId, restart, rows, tokens, until } from "./own-session-harness.js";
+import { press } from "./own-session-commands.js";
+import { as, at, crash, mine, ok, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
 
 const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch/review-later"), ""), now = () => rmSync(at("switch/review-later"), { force: true });
 const tree = (id: string) => join(at("own-worktrees"), id), copies = () => existsSync(at("reviews")) ? readdirSync(at("reviews")) : [];
@@ -54,8 +55,8 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
   assert.deepEqual([review.files, review.commands, review.untried, review.problem, review.changedSince], [2, 3, ["没有在真的手机上看过。"], null, 0]);
   assert.equal(existsSync(ran), false);
   assert.deepEqual(review.findings.map(({ id: _, ...value }) => value), [
-    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, skipped: false },
-    { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, skipped: false }]);
+    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, sent: false, skipped: false },
+    { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, sent: false, skipped: false }]);
   const [said] = asked();
   assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", kimi, join(realpathSync(at("reviews")), operationId)]);
   assert.match(said!.text, /> 金额是负数的时候，减号放在前面/); assert.match(said!.text, /git diff [0-9a-f]{40}/); assert.match(said!.developerInstructions, /你来审另一个 AI 刚改的代码/);
@@ -109,4 +110,43 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   assert.match((await done(one.id, "stopped")).problem!, /会话结束了/); now();
   assert.match((await reviews(one.id)).blocked!, /结束/);
   assert.doesNotMatch(execFileSync("git", ["-C", at("app"), "worktree", "list"], { encoding: "utf8" }), /reviews/, "nothing of a copy is known to the repository");
+});
+
+/** The Session's own words since, as the button sends them. */
+const back = (id: string) => rows<{ content: string }>(`SELECT m.content FROM agent_seat_message m JOIN own_session o USING(project_id,seat_id) WHERE o.own_session_id=$1 AND m.content LIKE '另一个 AI 审了%' ORDER BY m.created_at`, [id]).then(all => all.map(one => one.content));
+const fix = (id: string, reviewId: string, findings?: string[], operationId = randomUUID()) => mine(`/own-sessions/${id}/review/fix`, { operationId, reviewId, ...findings ? { findings } : {} });
+const rested = (id: string, round: number) => until(`round ${round} is over and nothing more comes`, () => reviews(id), value => value.review?.round === round && value.review.state === "done" && !value.review.fixing).then(value => value.review!);
+
+test("all of it goes back to the Session, which changes it, and it is looked at again by itself, three times at most; nobody needs to be there, and the service may be killed", async () => {
+  withKimi(); const one = await opened(); await start(one.id); const first = await done(one.id);
+  // One alone goes back, and nothing comes after it by itself.
+  const operationId = randomUUID(), alone = await fix(one.id, first.id, [first.findings[1]!.id], operationId);
+  assert.deepEqual([alone.status, alone.body.review.fixing, alone.body.review.findings.map((place: { sent: boolean }) => place.sent)], [200, false, [false, true]]);
+  assert.equal((await fix(one.id, first.id, [first.findings[1]!.id], operationId)).status, 200); await over(one.id);
+  const said = await back(one.id); assert.equal(said.length, 1, "pressed twice it is said once"); assert.match(said[0]!, /\n1\. `src\/new\.js` 没有填东西/); assert.doesNotMatch(said[0]!, /自动再审/);
+  assert.equal((await reviews(one.id)).review!.id, first.id);
+  // All of them, but one that needs no change: again and again, while the one who looks finds something every time.
+  await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: first.id, findings: [first.findings[1]!.id], skip: true });
+  const found = (says: string) => writeFileSync(at("switch/review"), `\`\`\`json\n${JSON.stringify({ findings: [{ says, how: "跑了", file: "src/money.js", line: 1 }], untried: [] })}\n\`\`\``);
+  found("还是反的。"); later(); const count = asked().length, all = await fix(one.id, first.id);
+  assert.deepEqual([all.status, all.body.review.fixing], [200, true]);
+  assert.deepEqual([(await fix(one.id, first.id)).status, (await fix(one.id, first.id, [first.findings[0]!.id])).status], [409, 409], "it went back already");
+  await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2 && value.review.state === "looking"); await crash(); now();
+  const last = await rested(one.id, 3);
+  assert.deepEqual([last.rest, last.open, last.found, last.findings.map(place => [place.says, place.sent, place.skipped])], ["limit", 1, 2, [["还是反的。", false, false], ["没有填东西的时候会显示 undefined。", true, true]]]);
+  const words = (await back(one.id)).slice(1); assert.deepEqual(words.map(text => /第 (\d) 遍/.exec(text)?.[1]), ["2", "3"]); assert.doesNotMatch(words.join(), /没有填东西/, "what needs no change does not go back");
+  assert.equal(asked().length, count + 3, "twice, and once more for the kill"); assert.doesNotMatch(asked().at(-1)!.text, /另一个 AI 审了/, "nor is that what the owner said");
+  await wait(5_000); assert.equal((await back(one.id)).length, 3); assert.equal((await reviews(one.id)).review!.id, last.id); rmSync(at("switch/review"));
+  // Pressed after that, it begins to count anew; and there is an end when nothing is found.
+  assert.equal((await fix(one.id, last.id)).status, 200); const clean = await rested(one.id, 2); assert.deepEqual([clean.open, clean.rest], [0, null]);
+});
+
+test("it goes no further when the Session changed nothing, was stopped, or the owner wants no more of it", async () => {
+  withKimi(); const one = await opened(); await start(one.id); const first = await done(one.id), rest = (reason: string | null) => until(`it rests: ${reason}`, () => reviews(one.id), value => !!value.review && !value.review.fixing && value.review.rest === reason);
+  writeFileSync(at("switch/review-fix"), ""); assert.equal((await fix(one.id, first.id)).status, 200); assert.equal((await rest("unchanged")).review!.id, first.id);
+  assert.equal((await fix(one.id, first.id)).status, 200); const stopped: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() }); assert.deepEqual([stopped.review!.fixing, stopped.review!.rest], [false, "stopped"]);
+  await over(one.id); writeFileSync(at("switch/review-fix"), "没做成"); assert.equal((await fix(one.id, first.id)).status, 200); await rest("failed"); rmSync(at("switch/review-fix"));
+  // Its Turn is stopped: whatever it had changed by then, nobody asked for more.
+  assert.equal((await fix(one.id, first.id)).status, 200); await until("it works on it", () => ok(`/own-sessions/${one.id}`), view => view.activity === "working"); await press(one); await rest("stopped");
+  await wait(3_000); assert.equal((await reviews(one.id)).review!.id, first.id, "it is not looked at again");
 });

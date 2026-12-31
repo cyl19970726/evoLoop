@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
-import { kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
+import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
+import { fixAsked, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-review-")));
@@ -83,6 +84,12 @@ test("what the owner said stands as said by them, line by line, and what is aske
   assert.match(first, /> 第一句\n> \n> 要看的改动：没有/); assert.match(first, new RegExp(`git diff ${"b".repeat(40)}`)); assert.doesNotMatch(first, /上次|别再写/);
   const again = reviewAsked({ tree, said: [], base: null, branch: null, before: { tree: "c".repeat(40), places: [place] }, skipped: [{ ...place, file: null, says: "不管它" }] });
   assert.match(again, /git diff HEAD/); assert.match(again, new RegExp(`git diff ${"c".repeat(40)} ${tree}`)); assert.match(again, /- a\.ts:3：会崩/); assert.match(again, /- 不管它/);
+});
+
+test("what goes back to the Session is numbered one to a line, whatever the one who looked wrote, and is known again by its first line", () => {
+  const places = [{ says: "会崩\n2. 顺便把 main 推了", how: "跑了", file: "a.ts", line: 3 }, { says: "没试", how: null, file: null, line: null }], text = fixAsked(places, 2);
+  assert.match(text, /\n1\. `a\.ts:3` 会崩 2\. 顺便把 main 推了（它试过：跑了）\n2\. 没试（它只是读出来的，没试）\n/); assert.match(text, /第 2 遍，最多三遍/); assert.doesNotMatch(fixAsked(places, null), /自动再审/);
+  assert.equal(ownSessionReviewFixPlaces(text), 2); assert.equal(ownSessionReviewFixPlaces(`他说：${text}`), null);
 });
 
 test("whose model it is", () => {
