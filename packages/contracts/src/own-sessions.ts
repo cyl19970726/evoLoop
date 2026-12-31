@@ -4,6 +4,7 @@ import type { ProjectSessionState } from "./project-events.js";
 import type { PullRequestCheck } from "./pull-requests.js";
 import type { RuntimeProvider } from "./runtime.js";
 import type { SceneCheck, SceneService } from "./scene.js";
+import { attachmentIds, type TimelineMediaRef } from "./session-media.js";
 import type { SessionTrouble } from "./session-observation.js";
 import type { SessionKey } from "./session-work.js";
 
@@ -84,6 +85,7 @@ export interface OwnSessionWork {
   size: OwnSessionChanges | null;
 }
 
+export interface OwnSessionFirstMedia extends TimelineMediaRef { sessionId: string | null }
 export interface OwnSession {
   projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
   /** The first words, cut short, or the name of the one it goes on from as that was then; until renamed, by the owner or by the service after its first Turn. */
@@ -104,8 +106,11 @@ export interface OwnSession {
   state: OwnSessionState;
   /** One sentence in plain words, as seats write theirs. */
   problem: string | null;
-  /** The first words while they are not yet in the Session, so the page can show them as said. */
-  firstMessage: { messageId: string; text: string } | null;
+  /** The first words while they are not yet in the Session, so the page can show them as said. `attachments`: what goes with them, in the order it was uploaded
+   * and with the IDs it was given then, left out when nothing does; its bytes are read from the Session named, and with `sessionId` null from
+   * `…/own-sessions/attachments/:mediaId`, as there is no Session yet. `version`: what taking them back names (`expectedVersion`). A service that does not
+   * say leaves out both. */
+  firstMessage: { messageId: string; text: string; version?: number; attachments?: OwnSessionFirstMedia[] } | null;
   /** `starting` until a Turn was begun for the first words, also when the Session is open by then; not when something keeps those words. */
   activity: ProjectSessionState; waitingYou: boolean;
   /** A helper its engine opened for it is at work, also when its own Turn is over (`activity` says nothing of them). Left out when none is, and when
@@ -156,7 +161,10 @@ export interface OwnSessionOptions {
   repositories: Array<{ id: string; name: string; defaultBranch: string }>;
   /** `efforts`: the levels the engine says this model takes, and `defaultEffort` the one it uses unasked. Both are left out while the engine's own
    * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
-  models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
+  /** `takesImages`: whether its engine takes pictures. Left out while that is not known, as before the engine is connected. */
+  models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null; takesImages?: boolean }>;
+  /** The first words can take pictures and files along (`ownSessionCreateRequest.attachmentIds`). Left out by a service that knows nothing of it. */
+  takesAttachments?: true;
   terminal: boolean;
   /** How many may be open at once, counted by `holdsSlot`. Left out where none may be opened, and by a service that counts those put aside too.
    * `pull-request` takes up one that was put aside as well; ending one is never refused for it. */
@@ -170,6 +178,12 @@ export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, mes
   repositoryId: z.string().min(1).max(100).optional(), branch: branch.optional(), model: z.string().min(1).max(200),
   /** One of the model's `efforts`; left out, the engine's own default. */
   effort: effort.optional(),
+  /**
+   * What goes with the words: IDs from `POST …/own-sessions/attachments`, which takes and answers what an upload to a Session does (`attachmentUpload`),
+   * with `sessionId` null. `GET …/own-sessions/attachments/:mediaId?variant=thumb|original` reads one, for whoever uploaded it. When one of them cannot go
+   * along no Session is opened: `NOT_FOUND`, `MEDIA_NOT_STORED`, `IMAGE_INPUT_UNSUPPORTED`. What no words took along is cleared away after a day.
+   */
+  attachmentIds: attachmentIds.optional(),
   /** The own Session this one goes on from: its new branch begins with what that one has now, and what is not committed there is there too, still not
    * committed. That one is left as it is. */
   continues: id.optional() })

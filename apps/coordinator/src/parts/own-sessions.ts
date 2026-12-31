@@ -8,9 +8,11 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { SeatDeliveryPump } from "../seats/pump.js";
 import { SeatService } from "../seats/service.js";
 import { leaderHas, onceToLeader } from "../leader-word.js";
+import { ownerOf } from "@evoloop/contracts/runtime";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "../own-sessions/service.js";
 import { OwnSessionNames } from "../own-sessions/naming.js";
+import type { WaitingUploads } from "../chat-media/waiting.js";
 import type { OwnSessionSnapshot } from "../own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "../own-sessions/acceptor.js";
 import { onlyMainAdded } from "../own-sessions/git.js";
@@ -32,13 +34,15 @@ import type { ownerTerminals } from "./terminals.js";
 
 /** Agent seats, what an own Session's pull request changes, and the own Sessions themselves: they call one another, so they are put together in one go. */
 export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot }:
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "ids" | "service" | "runner" | "integrations" | "databaseIsNewer" | "currentIdentity" | "sessionLineBusinessActor" | "leaderNoticeSession" | "communication" | "messagePump"
     | "directInput" | "engineTroubles" | "scene" | "postReminder"> &
   Pick<ReturnType<typeof groupPumps>, "harnessPrincipal"> & Pick<ReturnType<typeof ownerTerminals>, "terminalManager"> & {
     ownSessionSnapshot: OwnSessionSnapshot;
     /** Where the copies are that another AI looks at. */
     reviewRoot: string;
+    /** What was uploaded for Sessions that are not there yet. */
+    uploads: WaitingUploads;
     mergedAcceptanceRoutes: (declared: FlowRecipient[]) => Promise<ReturnType<typeof mergeAcceptanceRoutes>>;
     acceptanceCapabilityProblems: ReturnType<typeof acceptanceCapabilityProblemsFor>;
   }) {
@@ -121,7 +125,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, uploads, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
@@ -131,7 +135,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     execute: (principal, command, guard) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, guard),
     say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
     troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
-    ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId), models: provider => runner.listModelsFor(provider),
+    ...(runner ? { takesImages: provider => runner.imageInputFor({ owner: ownerOf(provider) }), notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId), models: provider => runner.listModelsFor(provider),
       preflightModel: (principal, command) => runner.preflightExecutionProfileRevision(principal, command), answered: async (projectId, sessionId, nativeTurnId) => {
         const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId));
         return !!session && await runner.answeredIn(session, nativeTurnId);

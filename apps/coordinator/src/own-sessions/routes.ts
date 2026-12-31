@@ -3,6 +3,7 @@ import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
 import { ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
+import { sendMedia, uploadLimit } from "../chat-media/routes.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { OwnSessionQuestionService } from "./questions.js";
@@ -42,6 +43,15 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   app.post(base, async request => {
     const s = scope(request);
     return service.create(s.principal, s.projectId, parse(ownSessionCreateRequest, request.body));
+  });
+  app.post(`${base}/attachments`, { bodyLimit: uploadLimit }, async (request, reply) => {
+    const s = scope(request);
+    return reply.code(201).send(await service.upload(s.principal, s.projectId, request.body));
+  });
+  app.get(`${base}/attachments/:mediaId`, async (request, reply) => {
+    const s = scope(request), { mediaId } = parse(z.object({ mediaId: z.uuid() }), request.params);
+    const { variant } = parse(z.strictObject({ variant: z.enum(["thumb", "original"]).default("original") }), request.query);
+    return sendMedia(reply, await service.uploaded(s.principal, s.projectId, mediaId, variant));
   });
   app.get(`${base}/:id`, async request => { const t = target(request); return service.get(t.principal, t.projectId, t.id); });
   app.get(`${base}/:id/ending`, async request => { const t = target(request); return service.ending(t.principal, t.projectId, t.id); });
