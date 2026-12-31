@@ -118,8 +118,9 @@ test("a line nobody would write is read in no time", () => {
 
 test("keys are told by their shape as well, and what only looks like one stays", () => {
   const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3", "SflKxwRJSMeKKF2QT4"].join("."), made = (start: string, n: number) => start + "aB3".repeat(20).slice(0, n);
-  for (const key of [made("ghp_", 36), made("gho_", 36), made("github_pat_", 40), `AKIA${"A1B2".repeat(4)}`, made("xoxb-", 24), jwt]) assert.equal(redactSecrets(`用 ${key} 登录`), "用 [redacted] 登录");
+  for (const key of [made("ghp_", 36), made("gho_", 36), made("github_pat_", 40), `AKIA${"A1B2".repeat(4)}`, made("xoxb-", 24), jwt, `ghs_123456_${jwt}`, `ASIA${"A1B2".repeat(4)}`]) assert.equal(redactSecrets(`用 ${key} 登录`), "用 [redacted] 登录");
   assert.equal(redactSecrets("连 postgres://me:p4ss@db/x 和 https://a.example/b@c"), "连 postgres://me:[redacted]@db/x 和 https://a.example/b@c"); assert.equal(redactSecrets(redactSecrets("x://u:p@h")), "x://u:[redacted]@h");
-  for (const plain of ["ghp_short", "http://127.0.0.1:4318/a@b", "eyJ.a.b", "xoxb"]) assert.equal(redactSecrets(plain), plain);
+  assert.equal(redactSecrets("redis://:p4ss@h"), "redis://:[redacted]@h"); assert.equal(redactSecrets("AWS_SECRET_ACCESS_KEY=abc/def+1 x"), "[redacted] x");
+  for (const plain of ["ghp_short", "http://127.0.0.1:4318/a@b", `{"url":"http://127.0.0.1:4318","mail":"me@b.example"}`, "eyJ.a.b", "xoxb"]) assert.equal(redactSecrets(plain), plain);
   const began = performance.now(); for (const long of ["eyJ".repeat(700), "://".repeat(700), "a-".repeat(1000), `://${":".repeat(2000)}`]) redactSecrets(long); assert.ok(performance.now() - began < 1000);
 });
