@@ -11,26 +11,28 @@ const none: OwnSessionChecks = { at: null, head: null, items: [], more: 0, confl
 
 /** What GitHub says of the open pull requests of own Sessions (docs/architecture/own-sessions.md, 检查和冲突), as it was told last, by Session. */
 export class PullRequestChecks {
-  private readonly told = new Map<string, { number: number; checks: OwnSessionChecks }>();
+  private readonly told = new Map<string, { number: number; checks: OwnSessionChecks; base: string | null }>();
 
   /** What is shown of this one. One that was not asked yet says so. */
   shown(key: string, number: number): OwnSessionChecks { const known = this.told.get(key); return known?.number === number ? known.checks : none; }
+  /** The branch it goes into; null until GitHub said so. */
+  base(key: string, number: number): string | null { const known = this.told.get(key); return known?.number === number ? known.base : null; }
   /** Says whether anything but the time is new. No checks because this login may not see them is no answer to what they say. */
-  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt">, at: string): boolean {
+  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt" | "base">, at: string): boolean {
     if (!now.latest) return this.unread(key, number);
     const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
       .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
     return this.put(key, number, { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED),
-      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} });
+      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} }, now.base || null);
   }
   /** GitHub did not answer: what was said stands, with the time it was said. */
   unread(key: string, number: number): boolean { return this.put(key, number, { ...this.shown(key, number), unread: true }); }
   keys(): Iterable<string> { return this.told.keys(); }
   keepOnly(seen: ReadonlySet<string>): void { for (const key of this.told.keys()) if (!seen.has(key)) this.told.delete(key); }
 
-  private put(key: string, number: number, checks: OwnSessionChecks): boolean {
+  private put(key: string, number: number, checks: OwnSessionChecks, base = this.base(key, number)): boolean {
     const what = (value: OwnSessionChecks) => JSON.stringify({ ...value, at: value.at !== null }), before = what(this.shown(key, number));
-    this.told.set(key, { number, checks });
+    this.told.set(key, { number, checks, base });
     return what(checks) !== before;
   }
 }

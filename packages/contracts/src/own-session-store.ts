@@ -1,6 +1,7 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
 import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
 import type { OwnSessionReviewPast, OwnSessionReviewRest, OwnSessionReviewState } from "./own-session-review.js";
+import type { OwnSessionPullRequestFix } from "./own-session-fix.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
@@ -128,6 +129,8 @@ export interface OwnSessionReviewRecord {
   fix: { messageId: string; state: "asked" | "over"; round: number; tree: string | null } | null;
   rest: OwnSessionReviewRest | null;
 }
+/** One time a Session was told what is wrong with its pull request. `id`: of the words, at the seat; `fromHead`: the commit it was wrong with. */
+export interface OwnSessionPullRequestFixRecord extends OwnSessionPullRequestFix { projectId: string; id: string; ownSessionId: string; number: number; fromHead: string; createdAt: string; updatedAt: string }
 /** An answer on its way to the agent of the own Session. */
 export interface OwnSessionAnswer { askedAt: string; text: string; answeredAt: string; by: string; outcome: "answered" | "too_long"; answer: string | null; mixed: boolean }
 /**
@@ -181,6 +184,8 @@ export interface OwnSessionReader {
    */
   asks(messageId: string): Promise<"team" | "group" | null>;
   /** The last one of this Session. */
+  /** The last one. */
+  pullRequestFix(id: string): Promise<OwnSessionPullRequestFixRecord | null>;
   review(id: string): Promise<OwnSessionReviewRecord | null>;
   reviewById(reviewId: string): Promise<OwnSessionReviewRecord | null>;
   /** The last one before this that came to its end; the others found nothing out. */
@@ -215,6 +220,10 @@ export interface OwnSessionStore extends OwnSessionReader {
   /** Writes down how it ended, once, and announces it. */
   settleQuestion(value: OwnSessionQuestionNow): Promise<void>;
   /** False when one of this Session is under way already. */
+  /** False: something of the kind is still under way, or the ID is taken. */
+  addPullRequestFix(value: OwnSessionPullRequestFixRecord): Promise<boolean>;
+  /** Only one that is not over; says whether it was not. */
+  updatePullRequestFix(value: OwnSessionPullRequestFixRecord): Promise<boolean>;
   addReview(value: OwnSessionReviewRecord): Promise<boolean>;
   /** Writes it over the row while that is not over, or, with `over`, what the owner said to a finished one; and announces it. False when there was nothing to write over. */
   updateReview(value: OwnSessionReviewRecord, over?: boolean): Promise<boolean>;

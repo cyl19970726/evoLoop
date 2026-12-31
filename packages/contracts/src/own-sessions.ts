@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OwnSessionPullRequestFix } from "./own-session-fix.js";
 import type { OwnSessionReviewBrief } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { PullRequestCheck } from "./pull-requests.js";
@@ -49,7 +50,7 @@ export interface OwnSessionChecks {
   doneAt?: string;
   /** The last time it was asked there was no answer; the rest is as of `at`. */
   unread?: true;
-  /** The Session's branch ends in that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
+  /** The Session's branch, and its working directory, are at that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
   pushed?: true;
 }
 
@@ -125,6 +126,9 @@ export interface OwnSession {
   checks?: OwnSessionChecks;
   /** The last time another AI was asked to look at what it changed; left out when none was. */
   review?: OwnSessionReviewBrief;
+  /** What its open pull request had wrong and the Session was last asked to put right; null when it never was. Left out where it cannot be asked: no
+   * open pull request, the service itself has it put right (`work`), or a service that does not know of this. So the page offers it only where this is. */
+  pullRequestFix?: OwnSessionPullRequestFix | null;
   /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
    * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
   pullRequestBlocked?: string;
