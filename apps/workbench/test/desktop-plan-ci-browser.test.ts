@@ -21,7 +21,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
   const dist = await pages();
   const parts = (page: any) => {
     const strip = page.locator("[data-dock]"), talk = page.getByRole("region", { name: "对话" });
-    return { strip, talk, status: strip.getByRole("status"), squares: () => strip.locator("[data-step]").evaluateAll((all: Element[]) => all.map(each => getComputedStyle(each).backgroundColor)),
+    return { strip, talk, status: strip.getByRole("status"), squares: async () => { await page.waitForFunction(() => document.getAnimations().every(item => !(item instanceof CSSTransition) || item.playState === "finished"));
+        return strip.locator("[data-step]").evaluateAll((all: Element[]) => all.map(each => getComputedStyle(each).backgroundColor)); },
       row: async () => (await strip.locator("[data-doing]").boundingBox())!.height, list: strip.getByRole("list", { name: "计划的步子" }) };
   };
   const colour = (page: any, name: string) => page.evaluate((variable: string) => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = `var(${variable})`; const is = getComputedStyle(probe).color; probe.remove(); return is; }, name);
@@ -34,7 +35,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     assert.equal(await strip.getByRole("button").count(), 0);
     assert.equal(await row(), 56);
     await push(page, "chat", says(busy(listed(["inProgress", "pending", "pending"]), running)));
-    await status.filter({ hasText: "看现在的样子" }).waitFor({ timeout: 3_000 });
+    // The step is named at once; what its hands are at holds for a second before the next is said.
+    await status.filter({ hasText: "正在运行 npm test" }).waitFor({ timeout: 3_000 });
     assert.equal((await status.innerText()).replace(/\s+/g, " "), "看现在的样子 正在运行 npm test");
     assert.equal(await row(), 56);
     assert.deepEqual(await squares(), [await colour(page, "--running"), "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
@@ -43,7 +45,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     await line.waitFor();
     assert.equal(await talk.getByRole("listitem").count(), 0);
     await push(page, "chat", says(busy(listed(["completed", "inProgress", "pending"], { observedAt: at(3) }), running)));
-    await status.filter({ hasText: "改结算页" }).waitFor({ timeout: 3_000 });
+    // What its hands are at holds for a second before the next is said.
+    await status.filter({ hasText: "正在运行 npm test" }).waitFor({ timeout: 3_000 });
     assert.equal(await list.count(), 0);
     await strip.getByRole("button", { name: "展开计划" }).click();
     const items = list.getByRole("listitem");

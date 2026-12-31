@@ -89,7 +89,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   // How long it has been at this is part of the words. With nothing to time it by, from when these words were first seen.
   const seen = useRef({ words: "", at: "" });
   if (seen.current.words !== activity) seen.current = { words: activity, at: new Date().toISOString() };
-  const since = at.timed && !done && !waiting ? at.since ?? seen.current.at : null, spell = useElapsed(since);
+  const since = at.timed && !done && !waiting ? at.since ?? (at.state === "command" ? null : seen.current.at) : null, spell = useElapsed(since);
   const long = since !== null && (at.state === "thinking" || Date.now() - Date.parse(since) >= longMs);
   const step = done || over || on < 0 ? undefined : steps[on];
   const first = done ? all ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
@@ -101,8 +101,8 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   // Done while this was looked at: 环环 settles down. Done before: it is found at rest.
   const worked = useRef(false);
   if (!done) worked.current = true;
-  const square = (each: PlanStep, index: number) => `transition-colors duration-300 motion-reduce:transition-none ${each.state === "completed" ? "bg-(--role-green)"
-    : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle"}`;
+  const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green) transition-colors duration-300 motion-reduce:transition-none"
+    : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const buddy = useRef<HTMLSpanElement>(null), mood = moods[at.state], was = useRef(mood);
   useEffect(() => {
     if (was.current === mood) return;
@@ -112,7 +112,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const Chevron = unfolded ? ChevronDown : ChevronUp;
   // The seconds are drawn and not told: a reader of the screen would hear the words again at each.
   // Cut short, the words give way and the time stays.
-  const timed = (words: string) => long && words === activity ? <span className="flex min-w-0"><span className="truncate">{words}</span><span aria-hidden="true" className="flex-none">，{spell}</span></span> : words;
+  const timed = (words: string) => long && words === activity ? <span className="flex min-w-0"><span className="truncate">{words}</span><span aria-hidden="true" className="flex-none tabular-nums">，{spell}</span></span> : words;
   return (
     <Dock unfolded={unfolded}>
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
