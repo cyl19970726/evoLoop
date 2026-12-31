@@ -116,6 +116,10 @@ test("a line nobody would write is read in no time", () => {
   assert.ok(performance.now() - from < 5_000);
 });
 
+test("a key with something invisible in it is told as well", () => {
+  const key = `ghp_${"aB3".repeat(12)}`; for (const at of [2, 9]) assert.doesNotMatch(preview(engine(`echo ${key.slice(0, at)}\u200B${key.slice(at)}`))!, /hp_|aB3/);
+});
+
 test("keys are told by their shape as well, and what only looks like one stays", () => {
   const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3", "SflKxwRJSMeKKF2QT4"].join("."), made = (start: string, n: number) => start + "aB3".repeat(20).slice(0, n);
   for (const key of [made("ghp_", 36), made("gho_", 36), made("github_pat_", 40), `AKIA${"A1B2".repeat(4)}`, made("xoxb-", 24), jwt, `ghs_123456_${jwt}`, `ASIA${"A1B2".repeat(4)}`]) assert.equal(redactSecrets(`用 ${key} 登录`), "用 [redacted] 登录");
