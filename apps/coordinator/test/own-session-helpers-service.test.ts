@@ -41,6 +41,10 @@ test("what a helper runs now is said, and whoever looks is told when that is ano
   // It runs it once more: neither did a helper begin, nor is one over.
   process.kill(-first.pid, "SIGKILL"); await its.nth(2); await until("whoever looks is told", () => told(session), count => count > before);
   assert.ok((await running()).helpers[0].runs.startedAt > one.runs.startedAt);
+  // And then none: it thinks.
+  await wait(4_500); const then = await told(session), second = await its.nth(2); writeFileSync(at("command.sh"), "exit 8"); process.kill(-second.pid, "SIGKILL");
+  await until("whoever looks is told", () => told(session), count => count > then);
+  await until("none is said", () => ok(`/own-sessions/${session.id}`), view => view.helpersAtWork && view.helpers[0].state === "working" && !("runs" in view.helpers[0]));
 });
 
 test("the service is killed while a helper is at work: it is not said any more, and the next words go to it as ever", async () => {
