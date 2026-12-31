@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
-import { press } from "./own-session-commands.js";
+import { press, say } from "./own-session-commands.js";
 import { as, at, crash, mine, ok, origin, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
 
 const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch/review-later"), ""), now = () => rmSync(at("switch/review-later"), { force: true });
@@ -132,7 +132,8 @@ test("all of it goes back to the Session, which changes it, and it is looked at 
   found("还是反的。"); later(); const count = asked().length, all = await fix(one.id, first.id);
   assert.deepEqual([all.status, all.body.review.fixing], [200, true]);
   assert.deepEqual([(await fix(one.id, first.id)).status, (await fix(one.id, first.id, [first.findings[0]!.id])).status], [409, 409], "it went back already");
-  await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2 && value.review.state === "looking"); await crash(); now();
+  await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2 && value.review.state === "looking");
+  await until("its engine looks", async () => asked().length, value => value === count + 1); assert.equal((await reviews(one.id)).review!.fixing, true, "it is not over yet"); await crash(); now();
   const last = await rested(one.id, 3);
   assert.deepEqual([last.rest, last.open, last.found, last.findings.map(place => [place.says, place.sent, place.skipped])], ["limit", 1, 2, [["还是反的。", false, false], ["没有填东西的时候会显示 undefined。", true, true]]]);
   const words = (await back(one.id)).slice(1); assert.deepEqual(words.map(text => /第 (\d) 遍/.exec(text)?.[1]), ["2", "3"]); assert.doesNotMatch(words.join(), /没有填东西/, "what needs no change does not go back");
@@ -164,4 +165,22 @@ test("it goes no further when the Session changed nothing, was stopped, or the o
   // They stopped it themselves: to have it change them after all is enough.
   rmSync(at("switch/review-fix")); later(); assert.equal((await fix(one.id, first.id)).status, 200); await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2);
   const halted: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() }); now(); assert.deepEqual([halted.review!.state, halted.before!.fixing], ["stopped", false]);
+});
+
+test("words the service said, taken back before they were read, are the end of it; and it lets go of no stop its owner pressed meanwhile", async () => {
+  withKimi(); const one = await opened(); await start(one.id); const first = await done(one.id);
+  writeFileSync(at("switch/review"), `\`\`\`json\n${JSON.stringify({ findings: [{ says: "还是反的。", how: null, file: "src/money.js", line: 1 }], untried: [] })}\n\`\`\``);
+  /** All of it goes back, and while it is looked at again its owner has it do something long. */
+  const again = async (id: string) => {
+    later(); assert.equal((await fix(one.id, id)).status, 200); await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2 && value.review.state === "looking");
+    await say(one, "慢慢说"); await until("it works", () => ok(`/own-sessions/${one.id}`), view => view.activity === "working");
+  };
+  const last = () => rows<{ id: string; state: string; version: number }>("SELECT m.message_id AS id,m.state,m.version FROM session_message m WHERE m.session_id=$1 AND m.content LIKE '另一个 AI 审了%第 3 遍%' ORDER BY m.created_at DESC LIMIT 1", [one.sessionId]).then(all => all[0]);
+  const over = (rest: string) => until(`it rests: ${rest}`, () => reviews(one.id), value => value.review?.round === 2 && value.review.rest === rest && !value.review.fixing);
+  await again(first.id); now(); const words = await until("they wait behind it", last, value => value?.state === "queued");
+  const taken = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
+    body: JSON.stringify({ type: "session.message.cancel", operationId: randomUUID(), projectId, messageId: words!.id, expectedVersion: words!.version, reason: "使用者撤回" }) }).then(reply => reply.json()) as { status: string };
+  assert.equal(taken.status, "applied", JSON.stringify(taken)); const second = (await over("stopped")).review!; await press(one);
+  await again(second.id); await press(one); now(); const third = (await over("stopped")).review!; assert.notEqual(third.id, second.id);
+  assert.equal((await last())!.id, words!.id, "it was not told"); assert.equal(third.findings[0]!.sent, false); assert.equal((await ok(`/own-sessions/${one.id}`)).activity, "blocked"); rmSync(at("switch/review"));
 });

@@ -1114,7 +1114,9 @@ export class OwnSessionService {
       if (message.state !== "sent") return "over";
       if (message.delivery === "interjected") return await records.activity(record.sessionId) === "idle" ? "over" : "waiting";
       const processing = await reader.sessionMessages?.getSessionMessageProcessing(message.sessionMessageId!);
-      return processing && !ACTIVE_TURN.includes(processing.state) ? "over" : "waiting";
+      // Taken back while it waited in the Session: no Turn comes of it.
+      if (!processing) return (await reader.sessionMessages?.getSessionMessage(message.sessionMessageId!))?.state === "cancelled" ? "over" : "waiting";
+      return ACTIVE_TURN.includes(processing.state) ? "waiting" : "over";
     });
   }
 
