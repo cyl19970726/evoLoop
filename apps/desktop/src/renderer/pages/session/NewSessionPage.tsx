@@ -11,6 +11,7 @@ import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
+import { tilt } from "../agent/tilt";
 import { PageHead } from "../../shell/PageHead";
 import { Reading } from "../../shell/Reading";
 import { leaving } from "./landing";
@@ -153,19 +154,19 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   };
 
   return (
-    <form onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
+    <form data-chat="" onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
       <div ref={strip} data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
-        <Buddy mood={sending ? "think" : "rest"} still={!sending} />
+        <span data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={sending ? "think" : "rest"} still={!sending} /></span>
         <p role="status" className="text-label font-semibold">{sending ? "正在建" : "等你开口"}</p>
       </div>
       <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
-        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => { setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown}
           onPaste={event => {
             const files = event.clipboardData.files;
             if (!pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;

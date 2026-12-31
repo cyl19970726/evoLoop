@@ -6,7 +6,7 @@
  */
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { OwnSessionHelper } from "@evoloop/contracts/own-sessions";
 import { Buddy } from "./Buddy";
 import type { PlanStep, StepTimes } from "./plan";
@@ -14,6 +14,7 @@ import { duration } from "./rows";
 import { useElapsed } from "./Running";
 import type { Line } from "./line";
 import { moods, type Doing } from "./WorkingLine";
+import { hop } from "../session/landing";
 
 export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean; noTime?: true }
 export interface Listed { steps: PlanStep[]; times: StepTimes }
@@ -77,7 +78,7 @@ function Helper({ one, unlisted }: { one: OwnSessionHelper; unlisted: boolean })
 const Helpers = ({ list, unlisted }: { list: readonly OwnSessionHelper[]; unlisted: boolean }) => <ul aria-label="帮手">{list.map(one => <Helper key={one.id} one={one} unlisted={unlisted} />)}</ul>;
 
 /** `helpers`: those it opened, listed under the step it is on. `tally`: what stands under the title while they are at work. `action`: a button in the row. */
-export function PlanBar({ at: given, plan, asked, over, open, toggle, said = null, note = null, helpers, unlisted = false, tally = null, action = null }: { at: AtWork; plan: Listed | null; asked: string; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void; said?: Line | null; note?: string | null; helpers?: readonly OwnSessionHelper[] | undefined; unlisted?: boolean; tally?: string | null; action?: ReactNode }) {
+export function PlanBar({ at: given, plan, asked, over, open, toggle, said = null, note = null, helpers, unlisted = false, tally = null, action = null, ask }: { at: AtWork; plan: Listed | null; asked: string; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void; said?: Line | null; note?: string | null; helpers?: readonly OwnSessionHelper[] | undefined; unlisted?: boolean; tally?: string | null; action?: ReactNode; /** Goes to what it asks. */ ask?: ((event: MouseEvent) => void) | undefined }) {
   const at = useStays(given, over || tally !== null);
   const steps = plan?.steps ?? [], count = steps.length;
   const all = count > 0 && steps.every(step => step.state === "completed"), finished = steps.filter(step => step.state === "completed").length;
@@ -104,11 +105,15 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green) transition-colors duration-300 motion-reduce:transition-none"
     : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const buddy = useRef<HTMLSpanElement>(null), mood = moods[at.state], was = useRef(mood);
+  // A question, and work of the conversation's that is done, are worth a small jump.
+  const jumps = waiting || done && !!at.timed;
   useEffect(() => {
     if (was.current === mood) return;
     was.current = mood;
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) buddy.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100 });
-  }, [mood]);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    buddy.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100 });
+    if (jumps) buddy.current?.animate(hop, { duration: 300, easing: "cubic-bezier(.2,0,0,1)" });
+  }, [mood, jumps]);
   const Chevron = unfolded ? ChevronDown : ChevronUp;
   // The seconds are drawn and not told: a reader of the screen would hear the words again at each.
   // Cut short, the words give way and the time stays.
@@ -135,7 +140,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
           </ol>}
         </div>}
         <div data-doing={at.state} className="relative flex min-h-14 flex-none items-center gap-3 pl-3 pr-4">
-          <span ref={buddy} className="flex flex-none"><Buddy mood={mood} still={!worked.current} /></span>
+          <span ref={buddy} data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={mood} still={!worked.current} /></span>
           <div className="min-w-0 flex-1 py-1">
             <p role="status">
               <span className={`block truncate text-label font-semibold ${unfolded && waiting && second ? "text-warning" : ""}`}>{timed(title)}</span>
@@ -144,6 +149,8 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
             {said && <SaidLine said={said} />}
           </div>
           {action && <span className="relative z-10 flex flex-none">{action}</span>}
+          {/* Asked something, the row goes to it; the steps are unfolded by their squares. */}
+          {ask && waiting && <button type="button" aria-label="看它问的那道题" title={[first, second].filter(Boolean).join("\n")} onClick={ask} className="absolute inset-0 rounded-lg hover:bg-selected/40" />}
           {unfolds && <>
             {count > 0 && <span role="img" aria-label={`计划 ${count} 步，做完 ${finished} 步`} className="flex flex-none items-center gap-1">
               {count <= mostSquares ? steps.map((each, index) => <i key={index} data-step={each.state} className={`size-3 rounded-[2px] ${square(each, index)}`} />)
@@ -151,7 +158,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
             </span>}
             <Chevron size={16} aria-hidden="true" className="flex-none text-text-secondary" />
             {/* The whole row is pressed; the words in it stay the status, not the name of a button. */}
-            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} onClick={toggle} className="absolute inset-0 rounded-lg hover:bg-selected/40" />
+            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} onClick={toggle} className={ask && waiting ? "absolute inset-y-0 right-0 w-10 rounded-lg hover:bg-selected/40" : "absolute inset-0 rounded-lg hover:bg-selected/40"} />
           </>}
         </div>
     </Dock>

@@ -2,7 +2,7 @@
  * One conversation and the box under it, for every page that talks to an agent: the agent's page and one's own session page. What it did folds
  * into a line, what it waits for is chosen with one press. The head of the page is the caller's: it is handed what the conversation knows.
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
@@ -133,6 +133,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const trust = useTrust(decisionsRead), unread = trust === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
   const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
+  /** The last row there was when the person turned away from the end: what stands after it is new to them. */
+  const turnedAt = useRef<string | null>(null);
   const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
   const view = chat.data, segments = view?.segments ?? [], last = segments.at(-1);
   const changed = useMemo(() => changedIn(view?.segments ?? []), [view?.segments]);
@@ -353,7 +355,18 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
+  /** To the first thing it asks, whose ground lights up once. */
+  const goToAsked = (event: MouseEvent) => {
+    const card = event.currentTarget.closest("[data-chat]")?.querySelector<HTMLElement>('[aria-label="需要你选择"]');
+    if (!card) return;
+    card.scrollIntoView({ block: "center" });
+    card.focus({ preventScroll: true });
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) card.animate([{ backgroundColor: "color-mix(in srgb, var(--warning) 30%, transparent)" }, {}], { duration: 600 });
+  };
   const nothing = view && !alone && !listedRows.length && !pending.length && !outgoing.length;
+  // What has come under the end since the person turned away from it; the lines between days and the like are not things said.
+  const from = !following && turnedAt.current ? shown.findLastIndex(row => row.id === turnedAt.current) : -1;
+  const fresh = from < 0 ? 0 : shown.slice(from + 1).filter(row => row.kind !== "day" && row.kind !== "gap" && row.kind !== "handover").length;
 
   // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
   // Only words to a seat carry anything, and only where there is a box.
@@ -379,7 +392,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
-    <div ref={making ? land : undefined} className="flex min-h-0 flex-1 flex-col" {...drop}>
+    <div ref={making ? land : undefined} data-chat="" className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: comesBack, retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
@@ -392,7 +405,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
             : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
             : <LongList ref={list} key={name} name={name} label="对话" items={shown} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
                 startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
-                onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
+                onFollowing={now => { turnedAt.current = now ? null : shown.at(-1)?.id ?? null; setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
                 before={<>
                   <div aria-hidden="true" className="grow" />
                   {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
@@ -406,13 +419,13 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 </div> : null} />}
           {!following && <button type="button" onClick={() => list.current?.toEnd()}
             className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
-            <ArrowDown size={16} aria-hidden="true" />回到最新
+            <ArrowDown size={16} aria-hidden="true" />{fresh ? `新的 ${fresh} 条` : "回到最新"}
           </button>}
           <Picked />
         </div>
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
-            helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
+            ask={pending.length ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
             over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>

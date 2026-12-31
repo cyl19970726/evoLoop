@@ -81,6 +81,19 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     const yellow = await colour(page, "--warning");
     assert.equal((await squares())[1], yellow);
     assert.equal(await status.locator("span").nth(1).evaluate((element: Element) => getComputedStyle(element).color), yellow);
+    // The row goes to the question (board 145); the steps still unfold at their squares.
+    const { strip, list } = parts(page);
+    await strip.getByRole("button", { name: "看它问的那道题" }).click({ position: { x: 100, y: 20 } });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "需要你选择");
+    assert.equal(await list.count(), 0);
+    await strip.getByRole("button", { name: "展开计划" }).click();
+    await list.waitFor();
+    // Words being written: 环环 leans to look at the box, and sits up two seconds after the last of them.
+    const buddy = strip.locator("[data-buddy]"), looking = () => buddy.getAttribute("data-looking");
+    assert.equal(await looking(), null);
+    await page.getByRole("textbox", { name: "给开发甲发消息" }).fill("放页头");
+    assert.equal(await looking(), "");
+    await page.waitForFunction(() => !document.querySelector("[data-buddy][data-looking]"), undefined, { timeout: 5_000 });
   });
 
   await t.test("many steps are counted in figures; unfolded they take half of the conversation at most and scroll", async t => {

@@ -19,6 +19,7 @@ import type { Line } from "./line";
 import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
 import { Answering } from "./Answering";
+import { tilt } from "./tilt";
 import { HowToSend, useWay } from "./HowToSend";
 import { sentFromBox } from "./sentWords";
 import { offered, whenBusy, type Busy } from "./ways";
@@ -187,7 +188,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
         {seatId && <Tray tiles={hung.tiles} remove={takeOff} />}
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
-        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
+        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
           onPaste={event => {
             // Words and a picture of them often come together, and files come with their names: see `pasteAttaches`.
             const files = event.clipboardData.files;

@@ -1071,7 +1071,10 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByRole("region", { name: "对话" }).hover();
     await page.mouse.wheel(0, -2000);
     await told(true);
-    await page.getByRole("button", { name: "回到最新" }).click();
+    await page.getByRole("button", { name: "回到最新" }).waitFor({ timeout: 5_000 });
+    // What comes while one is up there is counted, and does not pull the page down.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(Array.from({ length: 62 }, (_, n) => words(`w${n}`, `第 ${n} 句`)), [turn()])) });
+    await page.getByRole("button", { name: "新的 2 条" }).click();
     await told(false);
   });
 });
