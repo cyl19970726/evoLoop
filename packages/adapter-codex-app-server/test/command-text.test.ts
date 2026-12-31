@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RuntimeBinding } from "@evoloop/contracts/runtime";
-import { mapFileChanges, mapWebSearch, mapWorkspaceItem, redactSecrets, shownText } from "../src/workspace-map.js";
+import { mapFileChanges, mapWebSearch, mapWorkspaceItem, redactSecrets, runningTail, shownText } from "../src/workspace-map.js";
 
 const binding = { nativeThreadId: "thread", sessionId: "session", projectId: "project", cwd: "/project" } as unknown as RuntimeBinding;
 /** As the engine writes it down: the line in single quotes behind the shell. */
@@ -149,6 +149,17 @@ test("a shown text is cut last: no half of a credential, and nothing else is los
   const cut = diff(`+${"line\n+".repeat(3331)}${" ".repeat(20_000 - 1 - 6 * 3331 - 9)}${key}\n`); none(cut); assert.ok(cut.length > 19_900);
   assert.ok(diff(`@@ -1 +1 @@\n+${"字".repeat(9000)}`).length > 6000);
   const began = performance.now(); for (const long of ["a-", "eyJ", "://", "a_TOKEN", "gh", "x", "ghs_1_", "0f", "\u200B", "a\u200B", "\x1b[", "\x1b]"]) shownText(long.repeat(20_000 / long.length), 500); assert.ok(performance.now() - began < 1000);
+});
+
+test("what a running command wrote shows no part of a credential, wherever its pieces are cut, and all of the rest", () => {
+  const run = (pieces: string[], most = 4000) => { let before = ""; const shown = pieces.map(piece => { const next = runningTail(before, piece, most); before = next.written; return next; }); assert.ok(before.length <= 16_000); return shown; };
+  for (const key of credentials) for (const size of [1, 3, 11, 26, 60]) {
+    const text = `building\n${key}\ndone\n`, all = run(text.match(new RegExp(`[^]{1,${size}}`, "g"))!); for (const { shown } of all) { none(shown); assert.doesNotMatch(shown, /Z9Z9/); } assert.match(all.at(-1)!.shown, /^building\n.*\[redacted\].*\ndone\n$/);
+    // Where the end that is kept begins in the middle of one.
+    for (const { shown } of run([key, ..."line\n".repeat(3300).match(/[^]{1,777}/g)!])) none(shown); for (const lost of [0, 9, 30]) none(run([`${key}${"\n".repeat(16_000 - key.length + lost)}`])[0]!.shown);
+  }
+  for (const text of ["http://localhost:3000", "http://localhost:3000/a", "task-force", "a b", "十".repeat(3)]) assert.equal(run([text])[0]!.shown, text);
+  assert.deepEqual(run(["x".repeat(5000)], 4000).map(({ shown, cut }) => [shown.length, cut]), [[4000, true]]); const wide = run(["y".repeat(12_000), "y".repeat(12_000)], 4000)[1]!; assert.deepEqual([wide.shown.length, wide.cut], [4000, true]);
 });
 
 test("keys are told by their shape as well, and what only looks like one stays", () => {

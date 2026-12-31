@@ -329,6 +329,14 @@ export function liveTail(text:string):{value:string;truncated:boolean}{
   while(start<bytes.length&&(bytes[start]!&0xc0)===0x80)start+=1;
   return {value:bytes.subarray(start).toString('utf8'),truncated:true};
 }
+/** How much of what a command wrote is kept to look for credentials in: more than is shown, or one that lost its beginning would be. */
+const WRITTEN=16_000;
+/** The end of what a command wrote that still runs. `written` goes with the next piece: that may go on with a credential this one ends in, which is not shown until it is known for one or for none. */
+export const runningTail=(before:string,piece:string,most:number):{written:string;shown:string;cut:boolean}=>{
+  const all=before+piece,over=all.length>WRITTEN,written=over?all.slice(-WRITTEN).replace(/^[\x21-\x7e\p{Cf}\p{DI}]{1,8000}/u,''):all;
+  const safe=redactSecrets(written),whole=wholeWords(safe),plain=whole+safe.slice(whole.length).replace(/(?<![A-Za-z0-9_])(?:sk-|gh[pousr]_|github_pat_|A[KS]IA|xox[abeoprs]-|eyJ)\S*$|(?<=:\/\/[^\s/:@"',]{0,200}:)(?!\d*$)[^\s/@"',]{1,500}$/,'');
+  return {written,shown:plain.slice(-most),cut:over||plain.length>most};
+};
 export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBinding,observedAt:string,generation:string|null=null):WorkspaceRuntimeUpdate|null{
   const p=obj(params);if(!p||p.threadId!==binding.nativeThreadId)return null;
   const t=obj(p.turn);const turnId=str(p.turnId)??str(t?.id);

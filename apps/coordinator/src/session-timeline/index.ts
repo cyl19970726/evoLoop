@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, type Principal } from '@evoloop/contracts';
 import type { UnitOfWork } from '@evoloop/contracts/ports';
+import { runningTail } from '@evoloop/adapter-codex-app-server';
 import { DomainError } from '@evoloop/contracts/ports';
 import type { NativeInputSource } from '@evoloop/contracts/native-input';
 import { waitCodeOf, whileReadOnly, type SessionMessageRecord, type SessionMessageProcessing } from '@evoloop/contracts/session-messages';
@@ -117,9 +118,6 @@ const originOf=(source:NativeInputSource|null):WorkspaceOrigin|null=>source?.kin
   initiatingActorId:source.actorId}:null;
 const toolDetailDenied='原始工具详情需要本项目读取与复核权限。';
 const LIVE_OUTPUT_CHARS=4000;
-/** Credentials that must not reach a page, applied to the whole kept tail so a secret split across two chunks is still caught. */
-const redactOutput=(text:string):string=>text.replace(
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
 /**
  * The client ID a native input carries for its business source. An ordinary message or Run sends its operation ID. A direct
  * idle start (the workbench's "send to an idle Session") saves a message whose ID is the direct input ID and sends that ID as the
@@ -236,6 +234,8 @@ const withUsage=(turn:WorkspaceTurn,observation:NativeObservationRecord|null):Wo
 /** Project reads and exact owned binding checks occur on every request; the buffer grants no authority. */
 export class SessionTimelineService {
   private readonly live=new Map<string,LiveState>();
+  /** What each running command wrote, as it came. */
+  private readonly written=new WeakMap<WorkspaceEntry,string>();
   private readonly waiters=new Map<string,Set<()=>void>>();
   // Only settled evidence is shared across requests, never message text or reader permissions.
   private readonly settledInputBindings=new Map<string,InputBinding>();
@@ -297,13 +297,13 @@ export class SessionTimelineService {
         old.body.length+event.delta.length>16000,
         observedAt:event.observedAt};state.entries.set(entry.id,entry);
     }else if(event.kind==='output-delta'){
-      // A running command's output keeps only its end, redacted after joining so a secret cut across two chunks is still caught.
+      // A running command's output shows only its end. What it is made from stays beside it, as it was written: a secret cut across two chunks is still caught.
       const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
       if(old?.kind!=='tool'||old.nativeKind!=='commandExecution')return;
-      const joined=redactOutput((old.outputTail??'')+event.delta);
-      const cut=joined.length>LIVE_OUTPUT_CHARS;
-      entry={...old,outputTail:cut?joined.slice(joined.length-LIVE_OUTPUT_CHARS):joined,
+      const {written,shown,cut}=runningTail(this.written.get(old)??old.outputTail??'',event.delta,LIVE_OUTPUT_CHARS);
+      entry={...old,outputTail:shown,
         outputTruncated:old.outputTruncated===true||event.truncated===true||cut,state:'running',observedAt:event.observedAt};
+      this.written.set(entry,written);
       state.entries.set(entry.id,entry);
     }else if(event.kind==='reasoning-delta'){
       const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
