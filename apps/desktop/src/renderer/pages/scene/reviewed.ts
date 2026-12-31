@@ -8,13 +8,13 @@ import { refused, useIO, type Refused } from "./io";
 import type { Mark } from "./pr-checks";
 import { useEvery, useMoved } from "./steady";
 
-/** `clear`: nothing is left that the owner has not said needs no change. `changed`: the files are not what was looked at any more. */
-export type Stage = "none" | "under_way" | "failed" | "stopped" | "changed" | "found" | "clear";
+/** `clear`: nothing is left that the owner has not said needs no change. `changed`: the files are not what was looked at any more. `unsure`: nothing left, but whether they are cannot be told. */
+export type Stage = "none" | "under_way" | "failed" | "stopped" | "changed" | "found" | "clear" | "unsure";
 export function stageOf(review: OwnSessionReviewBrief | null | undefined): Stage {
   if (!review) return "none";
   if (review.state === "waiting" || review.state === "looking") return "under_way";
   if (review.state !== "done") return review.state;
-  return review.changedSince ? "changed" : review.open ? "found" : "clear";
+  return review.changedSince ? "changed" : review.open ? "found" : review.changedSince === null ? "unsure" : "clear";
 }
 
 /** What the one that is done came to. How many it named is said only while none was set aside: those set aside the time before are among them, and the service does not say which. */
@@ -80,14 +80,19 @@ export interface Trouble extends Refused { at: "foot" | "bar" }
 export interface Reviewing {
   /** Null: not read, or the service has none of this. */
   data: OwnSessionReviews | null;
-  /** The last one, from the list of Sessions while the whole of it is not read. */
+  /** The last one: from the list of Sessions while the whole of it is not read, or where what was read is behind. */
   brief: OwnSessionReviewBrief | null;
+  /** The whole of that one; null where what was read is not of it. */
+  last: OwnSessionReview | null;
   /** The one whose places count: the last that was done. */
   done: OwnSessionReview | null;
+  /** The last reading failed; what was read before it may be behind. */
   unread: boolean;
   again(): void;
   pick: OwnSessionReviewer | null;
-  choose(model: string): void;
+  /** The review that was up when somebody was picked here; "" where there was none. */
+  picked: string | null;
+  choose(model: string, over?: string): void;
   /** Why nobody can be asked now. */
   blocked: string | null;
   /** Everyone who can be asked is of the maker that wrote it. */
@@ -99,6 +104,9 @@ export interface Reviewing {
   skip(finding: string, skip: boolean): void;
 }
 
+/** Who was picked in each Session, over which review. */
+const picks = new Map<string, { model: string; over: string | null }>();
+
 /** `tree`: the files as they are read now; the places are looked for in them again. */
 export function useReview(own: OwnSession | null, on: boolean, tree: string | null): Reviewing | null {
   const io = useIO(), wanted = on && !!own && (own.mode === "branch_new" || own.mode === "branch_existing") && (own.state === "open" || own.state === "kept");
@@ -106,7 +114,7 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
   // A press is answered at once; the answer stands until the next reading.
   const [answer, setAnswer] = useState<{ value: OwnSessionReviews; over: OwnSessionReviews | null } | null>(null);
   const data = answer && answer.over === read.data ? answer.value : read.data;
-  const [last, keep] = io.useReviewer(), [here, setHere] = useState<string | null>(null);
+  const key = own?.id ?? "", [before, keep] = io.useReviewer(), [, drawn] = useState(0), here = picks.get(key);
   const [busy, setBusy] = useState<Reviewing["busy"]>(null), [trouble, setTrouble] = useState<Trouble | null>(null);
   const at = useRef(false);
   useEvery(wanted && !!read.error && read.code !== "HTTP_404", again);
@@ -126,12 +134,15 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
   };
   const latest = useRef(read.data);
   latest.current = read.data;
-  const choose = useCallback((model: string) => { setHere(model); keep(model); }, [keep]);
+  const choose = useCallback((model: string, over?: string) => { picks.set(key, { model, over: over ?? picks.get(key)?.over ?? null }); keep(model); drawn(times => times + 1); }, [key, keep]);
   if (!wanted || !read.data && read.code === "HTTP_404") return null;
   const review = data?.review ?? null, reviewers = data?.reviewers ?? [];
+  // The list of Sessions can know of a later one than what was read, or, where reading again failed, of how that one ended.
+  const behind = !!brief && (!review || brief.startedAt > review.startedAt || !!read.error && brief.startedAt === review.startedAt);
+  const said = !data || behind ? brief : review, whole = review && said && review.id === said.id && review.state === said.state ? review : null;
   return {
-    data, brief: data ? review : brief, done: review?.state === "done" ? review : data?.before ?? null, unread: !data && !!read.error, again,
-    pick: pickOf(reviewers, here, last), choose, busy, trouble,
+    data, brief: said, last: whole, done: said?.state === "done" ? whole : review?.state === "done" ? review : data?.before ?? null, unread: !!read.error, again,
+    pick: pickOf(reviewers, here?.model ?? null, before), picked: here?.over ?? null, choose, busy, trouble,
     blocked: own!.activity === "working" && reviewers.length ? "它还在干活，停下来再审。" : data?.blocked ?? null,
     onlyOwn: !!reviewers.length && reviewers.every(one => one.same),
     ask: (model, where) => void press("ask", where, () => io.review.ask(model, review?.id ?? null)),

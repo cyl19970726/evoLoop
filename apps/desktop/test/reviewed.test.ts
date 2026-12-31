@@ -25,6 +25,8 @@ test("the PR tab says that it was looked at only of one that was finished, and g
   assert.deepEqual(seen(brief({ found: 3, open: 1 })), ["red", "GPT，还有 1 处"]);
   assert.deepEqual(seen(brief({ found: 3, open: 0 })), ["done", "GPT，你说了都不用改"]);
   assert.equal(stageOf(brief({ state: "failed", changedSince: 4 })), "failed");
+  // Whether the files are still the ones looked at cannot be told: never clear.
+  assert.deepEqual([stageOf(brief({ changedSince: null })), stageOf(brief({ changedSince: null, found: 2, open: 1 }))], ["unsure", "found"]);
 });
 
 test("who is asked: picked here, else picked last unless it wrote it, else the service's choice", () => {

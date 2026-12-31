@@ -59,8 +59,9 @@ const tags = { add: "新", delete: "删", rename: "改名", update: null } as co
 const unreadOf = (data: SceneChanges | null): readonly string[] => (data as (SceneChanges & { unread?: string[] }) | null)?.unread ?? [];
 const missed = (unread: readonly string[], path: string) => unread.some(entry => entry === path || entry.endsWith("/") && path.startsWith(entry));
 
-function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnType<typeof diffLines>>, shut: ReadonlySet<string>, said: Range | null, unread: readonly string[], findings: readonly OwnSessionReviewFinding[]): Row[] {
-  const { loose, byFile } = placed(findings, files, lines);
+/** `byLine`: the numbers on screen are those of the files as they are now, which a place's line is. */
+function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnType<typeof diffLines>>, shut: ReadonlySet<string>, said: Range | null, unread: readonly string[], findings: readonly OwnSessionReviewFinding[], byLine: boolean): Row[] {
+  const { loose, byFile } = placed(findings, files, byLine ? lines : new Map());
   const put = (path: string, these: readonly OwnSessionReviewFinding[] = [], on = false) => these.map((finding): Row => ({ type: "finding", key: `r:${finding.id}`, path, finding, on }));
   const all: Row[] = put("", loose);
   for (const file of files) {
@@ -93,7 +94,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const [atTop, setAtTop] = useState<string | null>(null), [held, setHeld] = useState(false);
   if (focus !== opened) { setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
-  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff>; findings: readonly OwnSessionReviewFinding[]; focus: boolean } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff>; findings: readonly OwnSessionReviewFinding[]; focus: boolean; review: string | undefined } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
   const data = saying ? pick.on : fresh.data;
   // The span of what is on screen: it may have moved on by itself under a pick.
@@ -134,9 +135,11 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const under = saying && !props.away ? pick.range : null;
   useBoxed(props, !!under && !shut.has(under.group));
   // Beside lines that are held still the places are where they were too; which are set aside is as it is now.
-  const named = review?.done?.findings, at = saying ? pick.findings : named;
+  const named = review?.done?.findings, same = saying && pick.review === review?.done?.id, at = same ? pick.findings : named;
   const findings = useMemo(() => (at ?? []).map(one => ({ ...one, skipped: named?.find(now => now.id === one.id)?.skipped ?? one.skipped })), [at, named]);
-  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under, unreadOf(data), findings), [data, lines, shut, under, findings]);
+  // A turn's numbers are of when it ended; and one finished since the lines were held still counts them in files that have moved on.
+  const byLine = showing !== "turn" && !(newer && !same);
+  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under, unreadOf(data), findings, byLine), [data, lines, shut, under, findings, byLine]);
   const [talls, setTalls] = useState<ReadonlyMap<string, number>>(new Map());
   const roomOf = useCallback((row: Row) => row.type === "finding" ? talls.get(row.key) ?? heights.finding : heightOf(row), [talls]);
   const { isCut, show, whole } = useWhole<string>();
@@ -152,7 +155,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
     if (!chosen.length) return;
     const pointed = pointedFromDiff(picked.group, chosen, showing);
-    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber, findings });
+    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber, findings, review: review?.done?.id });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);
@@ -165,7 +168,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
 
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
   const render = useCallback((row: Row) => {
-    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} skip={skip => review?.skip(row.finding.id, skip)}
+    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} skip={skip => review?.skip(row.finding.id, skip)}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">
@@ -420,7 +423,7 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
   const stage = stageOf(review?.brief), askable = stage === "none" && !!review?.data && !review.onlyOwn && (!!review.data.reviewers.length || !!review.blocked);
   // One white button: to have it looked at, before that is done; else to send it off. With nobody else to ask, sending it off stays white.
   const asks = askable && !!review.data!.reviewers.length && !request;
-  const sends = !review?.data || stage === "clear" || !asks && stage === "none" || stage !== "found" && (review.onlyOwn || !review.data.reviewers.length);
+  const sends = !review || stage === "clear" || !asks && stage === "none" || stage !== "found" && !!review.data && (review.onlyOwn || !review.data.reviewers.length);
   const white = sends ? "primary" as const : "secondary" as const;
   if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed && !request && !askable) return null;
   const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;

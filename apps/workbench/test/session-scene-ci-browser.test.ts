@@ -2527,13 +2527,16 @@ test("the one picked last is picked in the next session, but not to look at its 
   await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 GPT 审一遍").waitFor();
   const page = await open(t, scene({ own: written }));
   await page.getByRole("button", { name: "提交并创建 PR" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: /审/ }).count(), 0);
+  assert.deepEqual([await page.getByRole("button", { name: /审|重试/ }).count(), await page.getByRole("group", { name: "审得怎样" }).count()], [0, 0]);
 });
 
 test("only its own maker can be asked: that is said, and sending it off stays white; nobody at all: why, on the button", { skip, timeout: 60_000 }, async t => {
   const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [{ ...whos[2], default: true }] }));
   await bar.getByText("没有别家能审", { exact: true }).waitFor();
   await bar.getByText("Kimi 审自己写的，容易漏掉同一处").waitFor();
+  // Of the same maker is not the same as having written it.
+  await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }] }), { model: { model: "kimi-mini", name: "Kimi mini", runtime: "codex" } });
+  await bar.getByText("Kimi 跟写的是一家，容易漏掉同一处").waitFor();
   assert.deepEqual([await white("还是请 Kimi 审"), await white("提交并创建 PR"), await button(/审一遍/).count()], [false, true, 0]);
   await button("还是请 Kimi 审").click();
   assert.deepEqual(await calls(page, "review.ask"), [["kimi", null]]);
@@ -2579,6 +2582,10 @@ test("how the review stands is over the files: waiting, looking, stopped, not fi
   await button("换谁来审").click();
   await page.getByRole("menuitem", { name: /Kimi/ }).click();
   await button("请 Kimi 审").waitFor();
+  // It is still who was picked on coming back from another tab.
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.getByRole("tab", { name: "改动" }).click();
+  await button("请 Kimi 审").waitFor();
   await stand(asReviews(looked({ id: "r2", state: "failed", problem: "GPT 审到一半断了。", files: null, commands: null })));
   await button("再审一次").waitFor();
 
@@ -2606,6 +2613,58 @@ test("nothing found is said with what was not tried, and what the engine did not
   await bar.getByText("GPT 审完，挑出 1 处", { exact: true }).waitFor();
   await bar.getByRole("button", { name: "重试" }).click();
   assert.ok((await calls(page, "again")).some(([key]) => key === "reviews"));
+});
+
+test("what was read and could not be read again is not shown over what the list of Sessions says since; unchanged is not said where it cannot be told", { skip, timeout: 60_000 }, async t => {
+  const clean = looked({ startedAt: at(0) });
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(clean));
+  await bar.getByText("GPT 没挑出毛病", { exact: true }).waitFor();
+  assert.equal(await white("提交并创建 PR"), true);
+  // Another one since came to nothing, and reading it failed.
+  const failed = looked({ id: "r2", state: "failed", startedAt: at(1), problem: "断了。", files: null, commands: null });
+  await stand({ refused: { code: "INTERNAL", message: "读不到。" }, was: asReviews(clean) }, { review: failed });
+  await bar.getByText("GPT 没审成", { exact: true }).waitFor();
+  assert.deepEqual([await bar.getByText("没挑出毛病").count(), await white("提交并创建 PR"), await bar.getByRole("button", { name: "重试" }).count()], [0, false, 1]);
+  // The same one, with files changed since: what was read before the change does not stand.
+  await stand({ refused: { code: "INTERNAL", message: "读不到。" }, was: asReviews(clean) }, { review: { ...clean, changedSince: 3 } });
+  await bar.getByText("审过以后，又改了 3 个文件", { exact: true }).waitFor();
+  assert.equal(await white("提交并创建 PR"), false);
+
+  // Whether anything changed since cannot be told: no green ring, sending it off is not the white one, and it can be looked at once more.
+  await stand(asReviews(looked({ changedSince: null })));
+  await bar.getByText("审过以后改没改，现在比不出", { exact: true }).waitFor();
+  assert.deepEqual([await white("再审一次"), await white("提交并创建 PR")], [true, false]);
+  await button("再审一次").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["gpt", "r1"]]);
+});
+
+test("one finished while lines are picked is shown; a turn's lines are not taken for those of now; one press at a time, and the keyboard stays", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, button } = await reviewing(t, asReviews(looked({ state: "looking", files: null, commands: null })));
+  const card = (id: string) => page.getByRole("group", { name: `毛病 ${id}` });
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await page.getByRole("textbox").first().waitFor();
+  await stand(asReviews(looked({}, [place("行"), place("二", { line: null })])));
+  await card("行").waitFor();
+  await card("二").waitFor();
+  await page.getByRole("textbox").first().waitFor();
+
+  // One press is taken at a time, and the other says so by being off.
+  await page.evaluate((value: unknown) => { const h = (window as any).h; h.holdReview = true; h.reviewed = value; }, asReviews(looked({}, [place("行", { skipped: true }), place("二", { line: null })])));
+  await card("行").getByRole("button", { name: "不用改" }).focus();
+  await page.keyboard.press("Enter");
+  const other = card("二").getByRole("button", { name: "不用改" });
+  assert.equal(await other.getAttribute("aria-disabled"), "true");
+  await other.click({ force: true });
+  assert.equal((await calls(page, "review.skip")).length, 1);
+  await page.evaluate(() => (window as any).h.answerReview());
+  await until(async () => await button("反悔：毛病 行").evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+
+  // A turn's numbers are of when it ended: a place stands over its file there, with its number said.
+  await stand(asReviews(looked({}, [place("行")])));
+  await page.evaluate((value: unknown) => (window as any).h.set("changes:turn", value), changes([css]));
+  await button(/^看哪些改动/).click();
+  await page.getByRole("menuitem", { name: "本轮改动" }).click();
+  await card("行").getByText("第 20 行", { exact: true }).waitFor();
 });
 
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
@@ -2681,6 +2740,10 @@ test("the PR tab: who looked and what came of it, and to the changes from there"
   await stand(asReviews(looked({}, [place("一")])), { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } });
   await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
   await steps.getByRole("img", { name: "审：GPT，挑出 1 处" }).waitFor();
+  // What the one before found is still to be seen to, also when a later one came to nothing.
+  await stand(asReviews(looked({ id: "r2", state: "failed", problem: "断了。", found: 3, open: 3 })), { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } });
+  await steps.getByText("GPT 没审成", { exact: true }).waitFor();
+  await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
   await stand(asReviews(looked()), { pullRequest: pull });
   await steps.getByRole("img", { name: "审：GPT，没挑出毛病" }).waitFor();
   await stand(asReviews(looked({ state: "failed", problem: "断了。" })), { pullRequest: pull });
