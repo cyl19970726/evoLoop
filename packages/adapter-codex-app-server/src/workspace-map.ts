@@ -69,16 +69,20 @@ const shapes=(gap:''|'\u200b'):Array<[RegExp,string]>=>{
 };
 const PLAIN=shapes(''),LOOSE=shapes('\u200b');
 const masked=(text:string,all:typeof PLAIN):string=>all.reduce((left,[shape,instead])=>left.replace(shape,instead),text);
-/** Everything nobody sees as one character: what a terminal is told, colors for one, control characters other than blanks. After a letter that is not ASCII what joins or colors it stays, an emoji for one: no credential has such a letter. */
-const marked=(text:string):string=>text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b(?:[ -/][0-~]|[78=>])|[^\P{Cc}\n\r\t]/gu,'\u200b')
+/** What a terminal is told that is a text of its own, the title of a window or where a link goes. */
+const TOLD=/(\x1b\])([^\x07\x1b\n]*)(\x07|\x1b\\)/g;
+/** Everything nobody sees as one character: what a terminal is told, colors for one, control characters other than blanks. A letter that ends what a terminal is told does not where a credential begins with it.
+ * After a letter that is not ASCII what joins or colors it stays, an emoji for one: no credential has such a letter. */
+const marked=(text:string):string=>text.replace(TOLD,'\u200b')
+  .replace(/(?:(?:\x1b\[|\x9b)[0-?]*[ -/]*|\x1b[ -/]?)(?=sk-|Bearer\s|gh[pousr]_|github_pat_|A[KS]IA|xox[abeoprs]-|eyJ|[\w-]{0,200}(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY)=)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[ -/][0-~]|[78=>McDEH])|[^\P{Cc}\n\r\t]/giu,'\u200b')
   .replace(/[\p{Cf}\p{DI}]+/gu,(run,at:number,whole:string)=>whole.charCodeAt(at-1)>0x7f&&/^[\u200c\u200d\ufe0f]+$/.test(run)?run:'\u200b');
 const unhidden=(text:string):string=>marked(text).replaceAll('\u200b','');
 /** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address.
  * What nobody sees may stand before one or in the middle of one; it goes only where one is found. */
 export const redactSecrets=(text:string):string=>{
   if(!/[\p{Cf}\p{DI}]|[^\P{Cc}\n\r\t]/u.test(text))return masked(text,PLAIN);
-  const gaps=marked(text),left=masked(gaps,LOOSE);
-  return left===gaps?text:left.replaceAll('\u200b','');
+  const told=text.replace(TOLD,(_,start:string,words:string,end:string)=>start+redactSecrets(words)+end),gaps=marked(told),left=masked(gaps,LOOSE);
+  return left===gaps?masked(told,PLAIN):left.replaceAll('\u200b','');
 };
 /** Without the last word, which a cut may have gone through: half a credential has no shape. None is longer than this, or has a letter that is not ASCII. */
 const wholeWords=(text:string):string=>{let end=text.length;while(end>0&&text.length-end<8_000&&/[\x21-\x7e\p{Cf}\p{DI}]/u.test(text[end-1]!))end-=1;return text.slice(0,end);};
