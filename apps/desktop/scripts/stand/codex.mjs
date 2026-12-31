@@ -21,8 +21,11 @@
  *   原地打转    compacts again and again with the window 91% full after each, until it is stopped.
  * A question outside every Session (an ephemeral thread told in one line what it is for, as when a Session is to be named) is answered with what stands in
  * <stand>/switch/name, `无` without one, once there is no <stand>/switch/name-later, and leaves nothing but a line in <state>/questions.jsonl.
+ * Asked to look at what a Session changed (an ephemeral thread with instructions beside the engine's own), it reads the changed files of the copy it is given, runs
+ * its tests, tries to write beside it, and finds two places; <stand>/switch/review says something else in its place, and it waits while there is a <stand>/switch/review-later.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
+import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -247,9 +250,37 @@ const passingTurn = (threadId, input) => {
   setImmediate(answer);
   return { turn: { id, status: "inProgress" } };
 };
+/** One that looks at a copy of a Session's files. */
+const reviewTurn = (threadId, input) => {
+  const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "review");
+  let over = false;
+  thread.stop = () => { if (over) return; over = true; send({ method: "turn/completed", params: { threadId, turn: { id, status: "interrupted" } } }); };
+  const git = (...args) => execFileSync("git", args, { cwd: thread.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const base = /git diff ([0-9a-f]{40}|HEAD)/.exec(input[0].text)?.[1] ?? "HEAD";
+  const changed = [...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
+  // Written down once it has read what changed: whoever waits for this may touch the copy.
+  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
+  const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
+  const [first, second = first] = changed, made = { findings: first ? [
+    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: first, line: 1 },
+    { says: "没有填东西的时候会显示 undefined。", how: null, file: second, line: null }] : [], untried: ["没有在真的手机上看过。"] };
+  const answer = () => {
+    if (over) return; if (existsSync(`${file}-later`)) return void setTimeout(answer, 50).unref();
+    over = true;
+    for (const path of changed.slice(0, 5)) command(`cat ${path}`, [{ type: "read", command: `cat ${path}`, name: basename(path), path: join(thread.cwd, path) }]);
+    command("npm test", [{ type: "unknown", command: "npm test" }]);
+    writeFileSync(join(thread.cwd, "审的时候写的.txt"), "只在副本里\n");
+    const text = existsSync(file) ? readFileSync(file, "utf8").trim() : `\`\`\`json\n${JSON.stringify(made)}\n\`\`\``;
+    send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: `say-${id}`, phase: "final_answer", text } } });
+    send({ method: "turn/completed", params: { threadId, turn: { id, status: "completed" } } });
+  };
+  setImmediate(answer);
+  return { turn: { id, status: "inProgress" } };
+};
 const methods = {
   "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
-  "thread/start": ({ cwd, model, config, sandbox, ephemeral, baseInstructions }) => { const id = randomUUID();
+  "thread/start": ({ cwd, model, config, sandbox, ephemeral, baseInstructions, developerInstructions }) => { const id = randomUUID();
+    if (ephemeral && developerInstructions) { passing.set(id, { id, cwd, model, sandbox, developerInstructions, config, review: true }); return { thread: { id } }; }
     if (ephemeral && baseInstructions) { passing.set(id, { id, cwd, model, sandbox, baseInstructions, config }); return { thread: { id } }; }
     keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); loaded.add(id); told("thread/start", id, config); return settings(threads.get(id)); },
   "thread/resume": ({ threadId, model, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); if (!loaded.has(threadId)) { loaded.add(threadId); thread.model = model ?? thread.model; } told("thread/resume", threadId, config); return settings(thread); },
@@ -269,7 +300,7 @@ const methods = {
   "thread/unsubscribe": ({ threadId }) => { passing.delete(threadId); return {}; },
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
   "turn/start": ({ threadId, input, clientUserMessageId, model, effort }) => {
-    if (passing.has(threadId)) return passingTurn(threadId, input);
+    if (passing.has(threadId)) return (passing.get(threadId).review ? reviewTurn : passingTurn)(threadId, input);
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };
@@ -286,6 +317,7 @@ const methods = {
     return { turnId: active.id };
   },
   "turn/interrupt": ({ threadId, turnId }) => {
+    if (passing.has(threadId)) { passing.get(threadId).stop?.(); return {}; }
     const helper = helpers.get(threadId);
     if (helper) { if (helper.over || helper.turnId !== turnId) throw { code: -32600, message: "no active turn to interrupt" }; helper.stop = true; return {}; }
     const { active } = threads.get(threadId);
