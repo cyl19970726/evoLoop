@@ -182,7 +182,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
       {line}
       {/* Narrowed, one not made yet is its conversation alone: the box stands where it will. */}
       {!(coming && narrow) && (narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
-        <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
+        <Scene end={mayEnd ? () => setEnding(true) : undefined} onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}

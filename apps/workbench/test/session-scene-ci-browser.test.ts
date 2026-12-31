@@ -872,6 +872,12 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ pullRequest: { ...pull, state: "merged" } });
   await status("合了");
   assert.equal(await button("提交并创建 PR").count(), 0);
+  // Nobody to ask to end it: no button. With somebody, it is the one thing left.
+  assert.equal(await button("结束会话").count(), 0);
+  // As a string: a function written here would be given a name by the compiler that the page does not know.
+  await page.evaluate("window.h.setProps({ end: () => { window.h.ended = (window.h.ended ?? 0) + 1; } })");
+  await button("结束会话").click();
+  assert.equal(await page.evaluate(() => (window as any).h.ended), 1);
   await become({ pullRequest: { ...pull, state: "merged" }, changes: { files: 2, added: 1, removed: 1 } });
   await button("提交并创建 PR").waitFor();
   assert.deepEqual([await tab.getByText(/个文件/).count(), await primary()], [0, false], "what is not in it is not counted as its own");
