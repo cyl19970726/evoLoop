@@ -1004,7 +1004,8 @@ test("terminal: a command nobody knows the end of is not said to have failed or 
 test("terminal: three lists, the latest first; the same thing run again is one line, and an earlier run of it can be looked at", { skip, timeout: 60_000 }, async t => {
   const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
   const at = (minute: number, seconds: number) => ({ startedAt: `2026-01-01T06:${minute}:00Z`, endedAt: `2026-01-01T06:${minute}:${seconds}Z` });
-  const others = [1, 2, 3, 4, 5, 6].map(n => one(`o${n}`, `grep -rn word${n} src`));
+  // A search with nothing to find ends with 1.
+  const others = [1, 2, 3, 4, 5, 6].map(n => one(`o${n}`, `grep -rn word${n} src`, n === 6 ? { state: "failed", exitCode: 1 } : {}));
   const commands = [...others, one("w", "pg_ctl -D var start", { state: "failed", exitCode: 1 }), one("s1", "cd apps/x && node --test dist/test/scene.test.js", { check: true, ...at(12, 31) }),
     one("t", "npx tsc -b", { check: true, ...at(14, 41) }), one("s2", "TEST_DB=1 node --test dist/test/scene.test.js 2>&1 | tail -5", { check: false, ...at(29, 34) }), one("r", "npm run dev", { state: "running", exitCode: null, endedAt: null })];
   const page = await open(t, { ...scene({ tab: "terminal" }, { processes: { ...processes, commands } }), outputs: { s1: { output: "the first run\n", cut: false }, s2: { output: "the second run\n", cut: false } } });
@@ -1012,10 +1013,12 @@ test("terminal: three lists, the latest first; the same thing run again is one l
   await left.getByRole("button", { name: /测 scene/ }).waitFor();
   assert.deepEqual(await names("在跑"), ["npm run dev", "开发服务"]);
   assert.deepEqual(await names("检查"), ["测 scene", "查类型"]);
-  assert.deepEqual(await names("别的命令"), ["pg_ctl var", "找“word6”", "找“word5”", "找“word4”", "找“word3”", "还有 2 条"]);
+  assert.deepEqual(await names("别的命令"), ["pg_ctl start", "找“word6”", "找“word5”", "找“word4”", "找“word3”", "还有 2 条"]);
   assert.match(await left.getByRole("button", { name: /测 scene/ }).innerText(), /没过，34 秒/);
   assert.equal(await left.getByRole("button", { name: /pg_ctl/ }).locator("svg.lucide-x").count(), 1);
   assert.match(await left.getByRole("button", { name: /pg_ctl/ }).innerText(), /没成/);
+  assert.match(await left.getByRole("button", { name: /word6/ }).innerText(), /没找到/);
+  assert.equal(await left.getByRole("button", { name: /word6/ }).locator("svg.lucide-x").count(), 0);
   await left.getByRole("button", { name: "还有 2 条" }).click();
   assert.equal((await names("别的命令")).length, 7);
 
@@ -2876,7 +2879,7 @@ test("what was found can be had changed, one place or all; while that goes on it
   // Three looks and still something: leave it, or have it changed as said. Pressed, it is decided.
   const last = (findings = two()) => asReviews(found({ id: "r3", round: 3, rest: "limit" }, findings));
   await stand(last());
-  await bar.getByText(/^审了三遍还有，你来定；/).waitFor();
+  await bar.getByText("改了三遍还有，你来定", { exact: true }).waitFor();
   assert.deepEqual([await button("都让它改").count(), await white("照 GPT 说的改")], [0, true]);
   await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last(two({ sent: true })));
   await button("照 GPT 说的改").click();
