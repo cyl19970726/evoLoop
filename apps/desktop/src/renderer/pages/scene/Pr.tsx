@@ -55,33 +55,44 @@ function Line({ sign, words, under, children }: { sign: ReactNode; words: string
   );
 }
 
-/** What one that failed wrote, up to where it failed: asked for when it is opened, and not before. */
-function Log({ url }: { url: string }) {
-  const io = useIO(), [got, setGot] = useState<OwnSessionCheckLog | Refused | null>(null), [again, setAgain] = useState(0);
-  const box = useRef<HTMLPreElement>(null);
+const hostOf = (url: string): string => URL.canParse(url) ? new URL(url).host : "";
+
+/** What one that failed wrote, up to where it failed: asked for when it is opened, and not before. `github`: its page is on GitHub, where the log is. */
+function Log({ url, github }: { url: string; github: boolean }) {
+  const io = useIO(), [got, setGot] = useState<OwnSessionCheckLog | Refused | null>(null), [again, setAgain] = useState(0), [busy, setBusy] = useState(true);
+  const whole = useRef<HTMLDivElement>(null), box = useRef<HTMLPreElement>(null), pressed = useRef(false);
   useEffect(() => {
     let gone = false;
-    setGot(null);
-    void io.checkLog(url).then(value => { if (!gone) setGot(value); });
+    setBusy(true);
+    void io.checkLog(url).then(value => { if (!gone) { setGot(value); setBusy(false); } });
     return () => { gone = true; };
   }, [url, again]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Where it failed is at the end.
-  useLayoutEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [got]);
-  const out = <button type="button" onClick={() => io.openExternal(url)} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-small text-text-secondary hover:text-foreground">在 GitHub 看<ExternalLink size={16} aria-hidden="true" /></button>;
+  useLayoutEffect(() => {
+    if (!box.current) return;
+    // Where it failed is at the end.
+    box.current.scrollTop = box.current.scrollHeight;
+    // 重试 goes away with what it brought: the keyboard goes to that, unless it has gone elsewhere meanwhile.
+    const at = document.activeElement;
+    if (pressed.current && (at === document.body || whole.current!.contains(at))) box.current.focus();
+    pressed.current = false;
+  }, [got]);
+  const out = <button type="button" onClick={() => io.openExternal(url)} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-small text-text-secondary hover:text-foreground">{github ? "在 GitHub 看" : "打开它的网页"}<ExternalLink size={16} aria-hidden="true" /></button>;
   return (
-    <div className="pb-2 pl-[30px]">
+    <div ref={whole} className="pb-2 pl-[30px]">
       {!got ? <p role="status" className="flex min-h-24 items-center justify-center rounded-md border border-border bg-raised text-small text-text-secondary">在取</p>
         : refused(got) ? <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><NotDone className="min-w-0 flex-1 basis-40 text-small">{got.message}</NotDone>
-          <Button variant="secondary" size="compact" className="flex-none" onClick={() => setAgain(times => times + 1)}>重试</Button>{out}</div>
+          {/* A log that is not on GitHub is not had by asking again. */}
+          {github && <Button variant="secondary" size="compact" className="flex-none" aria-disabled={busy || undefined} onClick={() => { if (busy) return; pressed.current = true; setAgain(times => times + 1); }}>
+            {busy && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{busy ? "正在取" : "重试"}</Button>}{out}</div>
         : <>
-          <pre ref={box} tabIndex={0} aria-label="日志" className="max-h-64 select-text overflow-auto rounded-md border border-border bg-raised px-3 py-2 font-mono text-caption">{got.lines.join("\n") || "日志是空的"}</pre>
+          <pre ref={box} role="region" tabIndex={0} aria-label="日志" className="max-h-64 select-text overflow-auto rounded-md border border-border bg-raised px-3 py-2 font-mono text-caption">{got.lines.join("\n") || "日志是空的"}</pre>
           <div className="flex justify-end">{out}</div>
         </>}
     </div>
   );
 }
 
-function Failed({ item }: { item: NonNullable<OwnSession["checks"]>["items"][number] }) {
+function Failed({ item, pr }: { item: NonNullable<OwnSession["checks"]>["items"][number]; pr: string }) {
   const [shown, setShown] = useState(false);
   return (
     <li className="border-t border-border">
@@ -92,12 +103,18 @@ function Failed({ item }: { item: NonNullable<OwnSession["checks"]>["items"][num
           {shown ? <>收起<ChevronDown size={16} aria-hidden="true" /></> : <>看哪里错<ChevronRight size={16} aria-hidden="true" /></>}
         </button>}
       </div>
-      {shown && item.detailsUrl && <Log url={item.detailsUrl} />}
+      {shown && item.detailsUrl && <Log url={item.detailsUrl} github={hostOf(item.detailsUrl) === hostOf(pr)} />}
     </li>
   );
 }
 
-function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
+/** By its name and address, which two can share: a key each all the same, so that none is left behind. */
+function keyed<Item extends { name: string; detailsUrl: string | null }>(items: Item[]): Array<[string, Item]> {
+  const seen = new Map<string, number>();
+  return items.map(item => { const of = `${item.name}\n${item.detailsUrl ?? ""}`, at = seen.get(of) ?? 0; seen.set(of, at + 1); return [`${of}\n${at}`, item]; });
+}
+
+function Checks({ checks, pr }: { checks: NonNullable<OwnSession["checks"]>; pr: string }) {
   const [shown, setShown] = useState(false);
   const n = counted(checks), good = checks.items.filter(passed), unlisted = checks.more > 0 && n.passed === null;
   const look = (item: typeof checks.items[number]) => failed(item) ? "bg-destructive" : passed(item) ? "bg-(--role-green)" : "bg-running";
@@ -113,7 +130,7 @@ function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
           : n.pending > 0 && <span className="flex-none text-caption tabular-nums text-text-secondary">{n.passed} / {n.total}</span>}
       </div>
       {n.failed > 0 && <ul aria-label="没过的检查">
-        {checks.items.filter(failed).map(item => <Failed key={item.detailsUrl ?? item.name} item={item} />)}
+        {keyed(checks.items.filter(failed)).map(([key, item]) => <Failed key={key} item={item} pr={pr} />)}
       </ul>}
       {!!n.passed && <>
         <button type="button" aria-expanded={shown} onClick={() => setShown(now => !now)} className="flex min-h-12 w-full items-center gap-3 border-t border-border py-2 text-left">
@@ -138,8 +155,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const pr = own.pullRequest, button = prButton(own, sent, pressed);
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const { checks } = own, request = pr ? requestAt(own, sent, button.again) : null;
-  // Nothing of it is left on this machine, and nobody is at it.
-  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && !own.changes?.files && (!request || request.at === "in");
+  // Nothing of it is left on this machine, as far as that is known, and nobody is at it, another AI looking it over included.
+  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && (!request || request.at === "in");
   const view = pr ? prShown(pr.state, checks, settled) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
   // A refusal that arrives after that read is over too.
@@ -169,7 +186,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   }
   const open = pr.state === "open", ended = own.state === "ended";
   // What was committed and is not on it would be counted here with what is.
-  const elsewhere = open && !!checks?.at && !checks.pushed;
+  const elsewhere = open && !checks?.pushed;
   // What the branch changes is what the pull request does only with nothing beside it: uncommitted, on its way there, or said not to have got there.
   const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files && !elsewhere && (!request || request.at === "in") ? branch.files : null;
   const sum = (of: "added" | "removed") => files!.reduce((all, file) => all + (file[of] ?? 0), 0);
@@ -197,7 +214,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         {view.line === "not_yet" && <Line sign={<Dot tone="quiet" />} words="还没读到检查">{retry}</Line>}
         {view.line === "unread" && <Line sign={<Dot tone="quiet" />} words="没读到检查" under={seen && `看到的是 ${seen} 的`}>{retry}</Line>}
         {unasked && retriable && <NotDone unknown={unasked.unanswered} className="pb-3 text-small">{unasked.message}</NotDone>}
-        {!!listed?.items.length && <Checks checks={listed} />}
+        {!!listed?.items.length && <Checks checks={listed} pr={pr.url} />}
         <div className="flex min-h-12 flex-wrap items-center gap-x-3 border-t border-border py-2 text-small">
           <GitBranch size={16} aria-hidden="true" className="ml-px flex-none text-text-secondary" />
           <span className="flex-1 whitespace-nowrap font-semibold">{files ? `${files.length} 个文件` : !branch && !read.error || branch && !branch.unavailable ? "改动" : "改动没读到"}</span>

@@ -628,6 +628,15 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: { at: "2020-01-01T00:00:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true, items: [{ name: "unit", status: "success", detailsUrl: null }] } });
   await line.getByText("都在 PR 里了", { exact: true }).waitFor();
   await line.getByText("检查过了 1 / 1", { exact: true }).waitFor();
+  const green = () => line.locator("svg.lucide-circle-check").count();
+  assert.equal(await green(), 1);
+  // One that did not pass: all in it, and no green ring. Read a while ago: neither is said.
+  const shown = (more: Record<string, unknown>) => ({ at: "2020-01-01T00:00:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true, items: [{ name: "unit", status: "failure", detailsUrl: null }], ...more });
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({}) });
+  await line.getByText("检查过了 0 / 1", { exact: true }).waitFor();
+  assert.deepEqual([await line.getByText("都在 PR 里了").count(), await green()], [1, 0]);
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({ unread: true }) });
+  await line.waitFor({ state: "detached" });
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } });
   await line.waitFor({ state: "detached" });
   assert.equal(await button(/提交并|正在开/).count(), 0);
@@ -803,7 +812,8 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ checks: pushed, review: lookedOver });
   await until(primary, "looked over and all passed, the one thing left to do is not the white button");
   // Left to do here, or somebody still at it: not yet.
-  for (const more of [{ activity: "working" }, { activity: "unknown" }, { activity: "blocked" }, { helpersAtWork: true }, { changes: { files: 1, added: 1, removed: 0 } }]) {
+  for (const more of [{ activity: "working" }, { activity: "unknown" }, { activity: "blocked" }, { helpersAtWork: true }, { changes: { files: 1, added: 1, removed: 0 } }, { changes: null },
+    { review: { ...lookedOver, state: "looking" } }, { problem: "PR 没更新成：推送被拒绝了。" }]) {
     await become({ checks: pushed, review: lookedOver, ...more });
     await status("都过了");
     // A button's colour changes over a moment.
@@ -904,10 +914,32 @@ test("a check that failed is opened on this page: its last lines read then, wait
   await tab.getByRole("alert").filter({ hasText: "没取到日志，过一会儿再试。" }).waitFor();
   assert.equal(await log.count(), 0);
   await button("在 GitHub 看").waitFor();
-  await page.evaluate(() => { (window as any).h.log = { lines: ["it failed here"], cut: false }; });
-  await button("重试").click();
+  await page.evaluate(() => { const h = (window as any).h; h.holdLog = true; h.log = { lines: ["it failed here"], cut: false }; });
+  await button("重试").press("Enter");
+  await button("正在取").press("Enter");
+  assert.equal((await calls(page, "checkLog")).length, 3, "a second press");
+  await page.evaluate(() => (window as any).h.answerLog());
   await log.getByText("it failed here").waitFor();
-  assert.equal((await calls(page, "checkLog")).length, 3);
+  await until(async () => await log.evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  await button("收起：unit").click();
+
+  // Two that share an address are each a row of their own, and the one that passed since is not left behind.
+  const show = (items: Array<[string, string]>, at = address) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own_, checks: { ...own_.checks, items: items.map(([name, status]) => ({ name, status, detailsUrl: at })) } });
+  const rows = () => tab.getByRole("list", { name: "没过的检查" }).getByRole("listitem");
+  await show([["cov/patch", "failure"], ["cov/project", "failure"]]);
+  await rows().filter({ hasText: "cov/project" }).waitFor();
+  await show([["cov/patch", "failure"], ["lint", "failure"], ["cov/project", "success"]]);
+  await rows().filter({ hasText: "lint" }).waitFor();
+  await show([["lint", "failure"], ["lint", "failure"]]);
+  await show([["lint", "failure"]]);
+  await until(async () => await rows().count() === 1, "a row was left behind");
+
+  // Not on GitHub: its own page, under its own name, and no asking again.
+  await show([["elsewhere", "failure"]], "https://ci.example.org/build/1");
+  await page.evaluate(() => { const h = (window as any).h; h.holdLog = false; h.log = { message: "这一项的日志不在 GitHub 上，点开它自己的网页看。" }; });
+  await button("看哪里错：elsewhere").click();
+  await tab.getByRole("alert").waitFor();
+  assert.deepEqual([await button("重试").count(), await button("在 GitHub 看").count(), await button("打开它的网页").count()], [0, 0, 1]);
 });
 
 test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {

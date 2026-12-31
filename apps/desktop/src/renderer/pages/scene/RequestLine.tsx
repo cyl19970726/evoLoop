@@ -14,10 +14,12 @@ const Dot = ({ tone }: { tone: string }) => <span aria-hidden="true" className="
 
 export function RequestLine({ request, own }: { request: Request; own: OwnSession }) {
   // Nothing left to commit does not tell that all of it was pushed: that is said only where the service says so, else of the checks, else nothing.
-  const count = request.at === "in" ? checked(own) : null, all = request.at === "in" && !!own.checks?.pushed;
+  const count = request.at === "in" ? checked(own) : null, all = request.at === "in" && !!own.checks?.pushed && !own.checks.unread;
+  // The green ring only where all of it is in and every check of that passed.
+  const green = all && !!count && own.checks!.items.every(item => item.status === "success" || item.status === "skipped") && own.checks!.items.length > 0;
   if (request.at === "in" && !count && !all) return null;
   const [sign, words, under] = request.at === "opening" ? [<Dot tone="bg-running" />, own.waitingYou ? "在等你回答" : own.activity === "working" ? "正在推代码" : own.pullRequest?.state === "open" ? "在核对更新没有" : "在核对开好没有", null]
-    : request.at === "in" ? all ? [<CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" />, "都在 PR 里了", count] : [<Dot tone="bg-idle" />, count, null]
+    : request.at === "in" ? all ? [green ? <CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Dot tone="bg-idle" />, "都在 PR 里了", count] : [<Dot tone="bg-idle" />, count, null]
     : request.at === "changed" ? [<Dot tone="bg-idle" />, request.left ? `还有 ${request.files} 个文件没进 PR` : `又改了 ${request.files} 个文件`, request.left ? null : "还没进 PR"]
     // GitHub not answering is not a failure: nobody knows yet.
     : [request.unknown ? <Dot tone="border-[1.5px] border-idle" /> : <CircleX size={16} aria-hidden="true" className="flex-none text-destructive" />,
