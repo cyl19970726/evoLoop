@@ -97,6 +97,20 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "开一个会话" }).click();
   });
 
+  await t.test("one the person stopped is grey wherever it is listed, and red is for one that broke", async t => {
+    const mine = session(1, "自己停的", { activity: "blocked" }), broke = session(2, "出错停的", { activity: "blocked" });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([mine, broke]),
+      [`resource:recovery:${mine.sessionId}`]: read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true }),
+      [`resource:recovery:${broke.sessionId}`]: read(stopped(true)) } });
+    await page.getByRole("button", { name: /^新会话/ }).click();
+    for (const list of [page.getByRole("region", { name: "接着做" }), page.getByRole("navigation", { name: "我的会话" })]) {
+      const dot = (name: RegExp) => list.getByRole("button", { name }).locator("span[aria-hidden]").first().getAttribute("class");
+      await list.getByRole("button", { name: /自己停的/ }).waitFor({ timeout: 5_000 });
+      assert.match(await dot(/自己停的/), /bg-idle/);
+      assert.match(await dot(/出错停的/), /bg-destructive/);
+    }
+  });
+
   await t.test("rows of one name say after it who each is, and keep that whole where the name has no room", async t => {
     const name = "登录页改一遍，顺便把找回密码那几步也理清楚", codexModel = { model: "n", name: "另一家的", runtime: "codex" };
     const claude = session(1, name), codex = session(2, name, { model: codexModel }), alone = session(5, "核对口径");
@@ -279,6 +293,31 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     // Not made again, as the Session stands now: it can be asked once more.
     await push(page, "resource:ownSessions", read([{ ...failed, problem: "没建成 PR：又被拒绝了。", version: 2 }]));
     await page.getByRole("status").filter({ hasText: "又被拒绝了" }).locator("..").getByRole("button", { name: "再试" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where the service can tell it is not there, the strip says so and the foot of 改动 why, and no red line stands at the top", async t => {
+    const told = { what: "open", known: true, reason: "not_logged_in", says: "会话里没登录 GitHub。" };
+    const failed = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, problem: "没建成 PR：会话里没登录 GitHub。", pullRequestFailed: told });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const strip = page.locator("[data-dock]"), panel = page.getByRole("region", { name: "现场" });
+    await strip.getByText("没开成 PR", { exact: true }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
+    // Once, at the foot.
+    assert.equal(await page.getByText("会话里没登录 GitHub").count(), 1);
+    // With the right side on another tab, the strip leads there.
+    await panel.getByRole("tab", { name: "终端" }).click();
+    await strip.getByRole("button", { name: "看原因" }).click();
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: /^(再试|去结束)$/ }).count(), 0);
+    // A list ticked off to the end does not say over it that all is done.
+    const done = turn({ state: "completed" }), ticked = { ...step(1), id: "native:t:plan", nativeItemId: "plan", kind: "plan", body: "1. [completed] 提交\n2. [completed] 开 PR", state: "completed", turnId: done.id };
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "开个 PR"), ticked], [done])) });
+    await strip.getByText("没开成 PR", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await strip.getByText("步都做完了").count(), 0);
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "还不知道 PR 建没建，GitHub 没回话。", pullRequestFailed: { ...told, known: false, reason: "offline" }, version: 2 }]));
+    await strip.getByText("还不知道 PR 开成没有", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("a pull request that is there and was not brought up to date is tried again the same way", async t => {

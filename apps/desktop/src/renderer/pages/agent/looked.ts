@@ -3,7 +3,7 @@ import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-revie
 import type { AtWork } from "./PlanBar";
 
 /** Why what was sent back is not looked at again by itself: the second line says so instead. */
-const after = { limit: "改了三遍还有，你来定", unchanged: "发回去过，它没改，等你看", stopped: "发回去的那一轮停了，等你看", failed: "发回去的那一轮没做成，等你看" };
+const after = { limit: "改了三遍还有，你来定", unchanged: "发回去过，它没改，等你看", stopped: "停下了，没接着改，等你看", failed: "没能接着改，等你看" };
 
 export function lookedAtWork(review: OwnSessionReviewBrief | undefined): AtWork | null {
   if (!review) return null;

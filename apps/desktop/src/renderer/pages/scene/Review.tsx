@@ -6,7 +6,7 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewFinding, OwnSessionReviewer } from "@evoloop/contracts/own-session-review";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
-import { cameTo, lookedAt, nextAfter, spent, stageOf, type Reviewing, type Trouble } from "./reviewed";
+import { cameTo, lookedAt, nextAfter, restSaid, roundSaid, spent, stageOf, type Reviewing, type Trouble } from "./reviewed";
 import { Ring } from "./Ring";
 
 const turning = <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
@@ -74,7 +74,9 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   }
   // Not read this time: what the list of Sessions says of it is still so.
   const retry = review.unread && <Button variant="secondary" size="compact" onClick={review.again}>重试</Button>;
-  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, null, false,
+  // What it found has gone back to the Session: its changing the files is not a change to be asked about.
+  if (brief!.fixing && stage !== "under_way") return line(<Dot look="bg-running" />, "在改，改完自动再审", roundSaid(brief!.round) || null, false, retry || null);
+  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, brief!.fixing ? roundSaid(brief!.round) || null : null, false,
     <><Spent since={brief!.startedAt} />{last && <Button variant="secondary" size="compact" className={dimmed} aria-disabled={!!review.busy || undefined} onClick={() => { if (!review.busy) review.stop(); }}>{review.busy === "stop" ? <>{turning}正在停</> : "停下"}</Button>}{retry}</>);
   if (stage === "failed" || stage === "stopped") {
     const next = last && data && nextAfter(last, data.reviewers, review.pick), who = over ? review.pick : next?.who ?? null;
@@ -86,17 +88,36 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   const missed = untried && <div className="flex min-h-12 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
     <ul aria-label="没试到的" className="max-h-28 min-w-0 flex-1 select-text overflow-y-auto">{untried.map((one, at) => <li key={at} className="wrap-anywhere">{one}</li>)}</ul></div>;
   const came = brief!.found ? `${name} 审完，${cameTo(brief!)}` : `${name} ${cameTo(brief!)}`;
+  // What is still to be had changed or left: not set aside, and where the service tells, not yet handed back.
+  const places = review.done?.findings.filter(one => !one.skipped) ?? [], unsent = places.filter(one => !one.sent).map(one => one.id);
+  // All of it handed back after the third look: that was the owner's decision, and it is made. Before the third, one handed back can have come to nothing
+  // without a word of it (only all of them are looked at again), so they can be asked again.
+  const decided = brief!.rest === "limit" && !!places.length && !unsent.length;
+  const rest = !brief!.open ? null : decided ? "让它改了" : brief!.rest ? restSaid[brief!.rest] : null;
   if (stage === "changed" || stage === "unsure") {
     const who = over ? review.pick : data?.reviewers.find(one => one.model === last?.by.model) ?? review.pick;
     const again = (words: string) => last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" choice={false} /> : retry;
-    return stage === "changed" ? line(<Dot look="bg-idle" />, `审过以后，又改了 ${brief!.changedSince} 个文件`, null, false, again("审新改的"))
+    return stage === "changed" ? line(<Dot look="bg-idle" />, `审过以后，又改了 ${brief!.changedSince} 个文件`, rest, false, again("审新改的"))
       : line(<Dot look="bg-idle" />, came, [last && lookedAt(last), "审过以后改没改，现在比不出"].filter(Boolean).join("；"), false, again("再审一次"), missed);
   }
-  return line(<Ring mark={stage === "found" ? "red" : "done"} />, came, last && lookedAt(last) || null, false, retry || null, missed);
+  // To have it changed: only by a service that can, which tells of that on what it found.
+  const can = stage === "found" && review.done?.fixing !== undefined && !!places.length && !decided;
+  const why = own.state !== "open" ? own.state === "kept" ? "这个会话先留着了，接回来再让它改。" : "这个会话现在不能接着干。" : own.activity === "working" ? "它还在干活，停下来再让它改。" : null;
+  const limit = brief!.rest === "limit" && unsent.length > 0;
+  const press = (words: string, white: boolean, act: () => void, still: string | null) => (
+    <Why words={still}><Button variant={white ? "primary" : "secondary"} size="compact" className={`${dimmed} min-w-0`} aria-disabled={!!still || !!review.busy || undefined} onClick={() => { if (!still && !review.busy) act(); }}>
+      <span className="truncate">{words}</span></Button></Why>
+  );
+  // Three looks and still something: what is left is the owner's to decide, one way or the other.
+  const change = !can ? null : limit ? <>{press("不改了", false, () => review.skip(unsent, true), null)}{press(`照 ${name} 说的改`, true, () => review.fix(unsent), why)}</>
+    : press("都让它改", true, () => review.fix(), why);
+  return line(can && limit ? <Dot look="bg-warning" /> : <Ring mark={stage === "found" ? "red" : "done"} />, came, [rest, last && lookedAt(last)].filter(Boolean).join("；") || null, false,
+    change || retry ? <>{change}{retry}</> : null, missed);
 }
 
 /** One place it named, under its line. `tall`: how much room it takes, which only drawing it tells. */
-export function Finding({ finding, where, still, busy, skip, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; skip(skip: boolean): void; tall(height: number): void }) {
+export function Finding({ finding, where, still, busy, skip, fix, fixing, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; skip(skip: boolean): void
+  /** Has this one changed; null: the service cannot. */ fix: (() => void) | null; /** All that was found is being changed. */ fixing: boolean; tall(height: number): void }) {
   const box = useRef<HTMLDivElement>(null), latest = useRef(tall);
   latest.current = tall;
   useEffect(() => {
@@ -104,17 +125,20 @@ export function Finding({ finding, where, still, busy, skip, tall }: { finding: 
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  // The button pressed goes away with the press: the one that takes it back has the keyboard then.
-  const held = useRef(false), press = (next: boolean) => { if (still || busy) return; held.current = !!box.current?.contains(document.activeElement); skip(next); };
+  // The button pressed goes away with the press: the one that takes it back has the keyboard then. A place handed back keeps it on the card,
+  // where a second Enter does nothing: the button left there would set aside what was just sent.
+  const held = useRef<"skip" | "fix" | null>(null), pressed = (what: "skip" | "fix", act: () => void) => { if (still || busy) return; held.current = box.current?.contains(document.activeElement) ? what : null; act(); };
+  const press = (next: boolean) => pressed("skip", () => skip(next));
   useEffect(() => {
-    if (!held.current) return;
-    held.current = false;
+    const what = held.current;
+    if (!what) return;
+    held.current = null;
     // Gone elsewhere meanwhile, to the chat's box, it is left there.
     const at = document.activeElement;
-    if (at === document.body || box.current!.contains(at)) box.current!.querySelector("button")?.focus();
-  }, [finding.skipped]);
+    if (at === document.body || box.current!.contains(at)) box.current!.querySelector<HTMLElement>(what === "fix" ? "[data-card]" : "button")?.focus();
+  }, [finding.skipped, finding.sent]);
   // Answered without a change, as by a refusal: nothing is waited for any more.
-  useEffect(() => { if (!busy) held.current = false; }, [busy]);
+  useEffect(() => { if (!busy) held.current = null; }, [busy]);
   const off = !!still || busy || undefined;
   return (
     <div ref={box} data-finding={finding.id} className="sticky left-0 w-[100cqw] whitespace-normal py-2 pl-3 pr-4 font-sans">
@@ -124,7 +148,7 @@ export function Finding({ finding, where, still, busy, skip, tall }: { finding: 
           <span className="flex-none">不用改</span><span className="min-w-0 flex-1 truncate">{finding.says}</span><span className="flex-none">反悔</span>
         </button></Why>
       ) : (
-        <div role="group" aria-label={finding.says} className="rounded-lg border border-line-strong bg-raised px-3.5 py-3">
+        <div role="group" aria-label={finding.says} tabIndex={-1} data-card="" className="rounded-lg border border-line-strong bg-raised px-3.5 py-3">
           <div className="flex items-start gap-3">
             <span className="mt-px flex-none"><Ring mark="red" /></span>
             <span className="min-w-0 flex-1 select-text wrap-anywhere">
@@ -133,7 +157,13 @@ export function Finding({ finding, where, still, busy, skip, tall }: { finding: 
               {where && <span className="block text-caption text-text-secondary">{where}</span>}
             </span>
           </div>
-          <Why words={still}><Button variant="ghost" size="compact" className={`ml-[18px] mt-2 ${dimmed}`} aria-disabled={off} onClick={() => press(true)}>不用改</Button></Why>
+          <div className="ml-[18px] mt-2 flex flex-wrap items-center gap-2 pl-3">
+            {/* While it is looked at again nothing is being changed. */}
+            {fix && (finding.sent ? <span className="text-caption text-text-secondary">{fixing && !still ? "在改" : "让它改了"}</span>
+              : !fixing && <Why words={still}><Button variant="secondary" size="compact" className={dimmed} aria-disabled={off} onClick={() => pressed("fix", fix)}>让它改</Button></Why>)}
+            {/* What is being changed is waited for, not set aside (board 146). */}
+            {!(fixing && finding.sent) && <Why words={still}><Button variant="ghost" size="compact" className={dimmed} aria-disabled={off} onClick={() => press(true)}>不用改</Button></Why>}
+          </div>
         </div>
       )}
     </div>

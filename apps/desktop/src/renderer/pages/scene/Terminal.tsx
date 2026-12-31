@@ -8,6 +8,7 @@ import { LoaderCircle, Plus, RotateCw, X } from "lucide-react";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
+import { CommandList, grouped, Runs, Typed, type Group } from "./Commands";
 import { Why } from "../../shell/Why";
 import type { Placed } from "./diff";
 import { refused, useIO, type TerminalInfo, type Terminals } from "./io";
@@ -31,8 +32,8 @@ const height = () => 24, key = (line: Line) => String(line.at), place = (line: L
 /** As long as the main process refuses typing after a loss. */
 const quietMs = 1000;
 
-function Output({ props, command, again }: { props: SceneProps; command: SceneCommand; again: (() => void) | null }) {
-  const io = useIO();
+function Output({ props, command, group, choose, again }: { props: SceneProps; command: SceneCommand; group: Group; choose(entry: string): void; again: (() => void) | null }) {
+  const io = useIO(), zone = io.useZone();
   const [got, setGot] = useState<{ of: string; lines: Line[]; cut: boolean; trouble: string | null } | null>(null);
   const [pick, setPick] = useState<{ range: Range; lines: Line[]; pointed: ReturnType<typeof pointedFromTerminal>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === command.entryId && samePointed(pick.pointed, props.pointed);
@@ -78,11 +79,12 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
 
   return (
     <section aria-label="命令的输出" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
-        <h3 className="min-w-0 truncate font-mono text-label" title={command.command}>{command.command}</h3>
-        <span className="flex-1" />
-        {again && <Button variant="secondary" size="compact" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
+      <div className="flex min-h-12 flex-none flex-wrap items-center gap-x-2 border-b border-border py-1.5 pl-4 pr-2.5">
+        <h3 className={`min-w-0 truncate ${group.mono ? "font-mono text-caption" : "text-label"}`} title={group.name}>{group.name}</h3>
+        <Runs group={group} run={command} zone={zone} choose={choose} />
+        {again && <Button variant="secondary" size="compact" className="ml-auto" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
       </div>
+      <Typed key={entryId} command={command.command} />
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
         : got?.of !== command.entryId ? <div className="px-4 py-3"><Reading what="正在读输出" /></div>
         : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>
@@ -227,12 +229,12 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
   );
 }
 
-const ago = (since: string) => { const minutes = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 60_000)); return minutes < 1 ? "刚开" : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`; };
-function Entry({ on, dot, name, note, onClick }: { on: boolean; dot: string; name: string; note: string; onClick(): void }) {
+function Mine({ on, name, ended, onClick }: { on: boolean; name: string; ended: boolean; onClick(): void }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} title={name} className={`flex min-h-12 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${on ? "bg-selected" : "hover:bg-selected"}`}>
-      <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} />
-      <span className="min-w-0 flex-1"><span className="block truncate text-small">{name}</span><span className="block truncate text-label text-text-secondary">{note}</span></span>
+    <button type="button" aria-pressed={on} onClick={onClick} title={name} className={`flex h-8 w-full flex-none items-center gap-2 rounded-md px-2 text-left ${on ? "bg-selected" : "hover:bg-selected"}`}>
+      <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center"><span className={`size-2 rounded-full ${ended ? "border-[1.5px] border-idle" : "bg-done"}`} /></span>
+      <span className="min-w-0 flex-1 truncate text-small">{name}</span>
+      {ended && <span className="flex-none text-label text-muted-foreground">已经结束</span>}
     </button>
   );
 }
@@ -243,7 +245,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
   const io = useIO(), { terminals } = io;
   const read = useSteadyRead("scene.processes", {});
   const [mine, setMine] = useState<TerminalInfo[]>([]);
-  const [shown, setShown] = useState<{ command: string | null; terminal: string | null }>({ command: null, terminal: null });
+  const [shown, setShown] = useState<{ command: string | null; run: string | null; terminal: string | null }>({ command: null, run: null, terminal: null });
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
   const shellBox = !!said && samePointed(said, props.pointed) && !props.away;
@@ -267,11 +269,13 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
   useEvery(unlisted !== null, () => void relist());
   useMoved(() => void relist());
 
-  // The same command run again is the same line, as it is now.
-  const commands = useMemo(() => [...new Map((read.data?.commands ?? []).map(command => [command.command, command])).values()].reverse(), [read.data]);
+  const zone = io.useZone();
+  const groups = useMemo(() => grouped(read.data?.commands ?? []), [read.data]);
   const services = (read.data?.services ?? []).filter(service => service.by === "session");
   // Both stay: the latest command above, the person's terminal below.
-  const command = commands.find(item => item.command === shown.command) ?? commands[0];
+  const group = groups.find(item => item.key === shown.command) ?? groups[0];
+  // An earlier run stays the one looked at while it is listed; else the latest, also as more of them come.
+  const command = group && (group.runs.find(run => run.entryId === shown.run) ?? group.runs.at(-1)!);
   const terminal = mine.find(item => item.id === shown.terminal) ?? mine[0];
   const [held, setHeld] = useState<Held | null>(null);
   // One taken elsewhere is watched afresh, as turning away from it and back would.
@@ -306,34 +310,31 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
     await relist();
   };
   const can = off === null ? terminals : null;
-  const caption = (text: string) => <h3 className="px-2.5 pb-1.5 pt-3 text-label text-text-secondary">{text}</h3>;
+  const nothing = !groups.length && !services.length;
 
   return (
-    <div className="flex min-h-0 flex-1">
-      <nav aria-label="终端" className="w-[176px] flex-none overflow-y-auto border-r border-border px-2 pb-2">
-        {caption("它开的")}
-        {commands.map(item => {
-          // One with a check in it is told by how the check came out, read deeper than the line's own exit code: `npm test | tail` ends as `tail` does.
-          const checked = item.state === "completed" && item.check !== undefined;
-          const dot = item.state === "running" ? "bg-running" : item.unsure || checked && item.check === null ? "bg-line-strong"
-            : item.check === false || item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]";
-          const note = item.state === "running" ? "在跑" : item.unsure || checked && item.check === null ? "结果未确认"
-            : item.check === false || item.state === "failed" || item.exitCode ? "没过" : "跑完了";
-          return <Entry key={item.entryId} on={command?.command === item.command} name={item.command} dot={dot} note={note} onClick={() => setShown(now => ({ ...now, command: item.command }))} />;
-        })}
-        {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
-        {!commands.length && !services.length && (read.data || read.error ? <p className="px-2.5 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2.5" />)}
-        {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
-        {can && <>
-          {caption("你开的")}
-          {mine.map((item, index) => <Entry key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} dot={item.state === "open" ? "bg-done" : "bg-line-strong"}
-            note={item.state === "open" ? "开着" : "已经结束"} onClick={() => { setListed(count => count + 1); setShown(now => ({ ...now, terminal: item.id })); }} />)}
-          <Button variant="ghost" size="compact" className="w-full justify-start" onClick={event => { if (event.detail < 2) void open(); }}><Plus aria-hidden="true" />开一个</Button>
-        </>}
+    <div className="@container flex min-h-0 flex-1">
+      <nav aria-label="终端" className="flex w-[248px] flex-none flex-col border-r border-border @max-[560px]:w-[176px]">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          <CommandList groups={groups} services={services} chosen={group?.key} zone={zone} open={port}
+            choose={key => setShown(now => ({ ...now, command: key, run: null }))} />
+          {nothing && (read.data || read.error ? <p className="px-2 pt-3 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2 pt-3" />)}
+        </div>
+        {/* The person's own stay at the foot, whatever the list above has scrolled to. */}
+        {(off || can) && <div role="group" aria-label="你开的" className="flex max-h-[40%] flex-none flex-col border-t border-border px-2 pb-2">
+          <div className="flex h-8 flex-none items-center gap-2 pl-2">
+            <h3 className="min-w-0 flex-1 text-label text-text-secondary">你开的</h3>
+            {can && <IconButton compact label="开一个" icon={<Plus aria-hidden="true" />} onClick={event => { if (event.detail < 2) void open(); }} />}
+          </div>
+          {off && <p className="px-2 text-label text-text-secondary">{off}</p>}
+          {can && <div className="min-h-0 overflow-y-auto">{mine.map((item, index) => <Mine key={item.id} on={terminal?.id === item.id} name={item.title || `终端 ${index + 1}`} ended={item.state !== "open"}
+            onClick={() => { setListed(count => count + 1); setShown(now => ({ ...now, terminal: item.id })); }} />)}</div>}
+        </div>}
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
-        {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
+        {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run: run === group!.runs.at(-1)!.entryId ? null : run }))}
+          again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
@@ -352,7 +353,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
-        ) : !command && (commands.length > 0 || services.length > 0) && <p className="px-4 py-3 text-small">还没有可看的输出。</p>}
+        ) : !command && services.length > 0 && <p className="px-4 py-3 text-small">还没有可看的输出。</p>}
         {shellBox && <div className="absolute bottom-3 right-3 z-10"><SayBox props={props} focus={false} /></div>}
       </div>
     </div>
