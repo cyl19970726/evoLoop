@@ -1227,8 +1227,8 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     await page.getByRole("button", { name: "停下", exact: true }).click();
     await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
     // The Turn and what holds the Session are heard of first; that the Session stands, a moment later.
-    const cut = (session: string) => ({ kind: "snapshot", snapshot: read(chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted", failure: { category: "interrupted", summary: "stopped", message: null } })], { session })) });
-    await push(page, `resource:recovery:${sessionId}`, read(stopped(false)));
+    const cut = (session: string) => ({ kind: "snapshot", snapshot: read(chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session })) });
+    await push(page, `resource:recovery:${sessionId}`, read({ gate: gate("blocked"), hold: null, onWords: true }));
     await push(page, "chat", cut("working"));
     await page.waitForTimeout(300);
     assert.equal(await page.getByText("你让它停下了").count(), 0);
