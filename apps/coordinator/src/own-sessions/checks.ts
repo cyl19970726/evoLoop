@@ -50,7 +50,7 @@ export function endOfLog(text: string): OwnSessionCheckLog {
   const last = failed >= 0 ? failed + 1 : all.length, named = failed >= 0 ? all.slice(0, last).findLastIndex(line => /^\W*failing tests:\s*$/i.test(stripVTControlCharacters(line.slice(0, 100)))) : -1;
   const start = named >= 0 ? Math.min(named, Math.max(0, last - LOG_LINES)) : Math.max(0, last - LOG_LINES);
   return { cut: start > 0 || text.length > WHOLE, lines: all.slice(start, Math.min(last, start + LOG_LINES)).map(line => {
-    const plain = shownText(stripVTControlCharacters(line), Infinity).trimEnd().replace(/^##\[(error|warning)\]/, "$1: ").replace(/^##\[(?:group|endgroup|section|command|debug)\]/, "");
+    const plain = shownText(line, Infinity).trimEnd().replace(/^##\[(error|warning)\]/, "$1: ").replace(/^##\[(?:group|endgroup|section|command|debug)\]/, "");
     return plain.length > LINE ? `${plain.slice(0, LINE)}…` : plain;
   }) };
 }

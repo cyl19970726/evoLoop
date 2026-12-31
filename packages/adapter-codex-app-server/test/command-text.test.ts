@@ -122,7 +122,7 @@ test("a key with something invisible in it is told as well", () => {
 
 const part = "aB3".repeat(12), none = (text: string) => assert.doesNotMatch(text, /aB3/, JSON.stringify(text.slice(0, 200)));
 const credentials = [`ghp_${part}`, `sk-proj-${part}`, `Bearer ${part}`, `eyJ${part}.${part}.${part}`, `AKIA${"Z9".repeat(8)}`, `xoxb-${part}`, `github_pat_${part}`, `API_KEY=${part}`, `postgres://me:${part}@db`];
-const unseen = ["\u200B", "\u2060", "\u00AD", "\uFE0F", "\u200D", "\0", "\u0007", "\x1b[32m", "\x1b[0m\u200B", "\x1b]0;title\u0007"];
+const unseen = ["\u200B", "\u2060", "\u00AD", "\uFE0F", "\u200D", "\0", "\u0007", "\x1b[32m", "\x1b[0m\u200B", "\x1b]0;title\u0007", "\x1b(B", "\x1b7", "\x1bc"];
 
 test("what nobody sees hides no credential, before one, after one or in the middle, also not where the text itself stays as it was", () => {
   for (const key of credentials) for (const gap of unseen) for (const before of ["", "word", "令牌", "a "]) {
