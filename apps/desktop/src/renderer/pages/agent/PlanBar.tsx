@@ -15,7 +15,7 @@ import { useElapsed } from "./Running";
 import type { Line } from "./line";
 import { moods, type Doing } from "./WorkingLine";
 
-export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean }
+export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean; noTime?: true }
 export interface Listed { steps: PlanStep[]; times: StepTimes }
 
 /** A square a step, up to this many; more are counted in figures. */
@@ -89,7 +89,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   // How long it has been at this is part of the words. With nothing to time it by, from when these words were first seen.
   const seen = useRef({ words: "", at: "" });
   if (seen.current.words !== activity) seen.current = { words: activity, at: new Date().toISOString() };
-  const since = at.timed && !done && !waiting ? at.since ?? (at.state === "command" ? null : seen.current.at) : null, spell = useElapsed(since);
+  const since = at.timed && !done && !waiting ? at.since ?? (at.noTime ? null : seen.current.at) : null, spell = useElapsed(since);
   const long = since !== null && (at.state === "thinking" || Date.now() - Date.parse(since) >= longMs);
   const step = done || over || on < 0 ? undefined : steps[on];
   const first = done ? all ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;

@@ -240,7 +240,7 @@ export type Row =
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
   /** The one line at the bottom while it is busy, and once its last Turn is done. `since`: when the command it names began; null: no command, or not known. */
-  | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null }
+  | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null; noTime?: true }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
@@ -265,7 +265,7 @@ const silent = (entry: WorkspaceEntry): boolean =>
  * What is being done now, from the last entry still at work that a page draws: what the line at the bottom and the head of a chat say. A thought
  * nobody may read is not drawn, and what it goes with is said instead.
  */
-export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null } {
+export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null; /** A command whose start is not known: no time is made up for it. */ noTime?: true } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
   // Thinking is timed from the first of the thoughts it is at, one after another; the words it thinks in are not written.
   let from = entries.length;
@@ -274,7 +274,7 @@ export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; do
   if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在想", target: "", since: at ? null : thought };
   const kind = stepKind(at);
   if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
-  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null };
+  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null, ...kind === "command" && !at.occurredAt && { noTime: true } };
 }
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
