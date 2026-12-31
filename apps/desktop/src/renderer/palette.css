@@ -28,6 +28,8 @@
   --warning: #cfa04c;
   /* Yellow words; the dot, the ring and the edge are --warning. And words on a yellow fill. */
   --warning-text: var(--warning);
+  /* The ground of a card that waits for the person: in the dark, the page's own. */
+  --waiting-card: transparent;
   --on-warning: var(--background);
   --danger: #e0717a;
   --role-green: #5fb287;
@@ -95,7 +97,9 @@
   --running: #1f5bd6;
   --warning: #d99200;
   --warning-text: #855300;
-  --warning-soft: #fff8e5;
+  --warning-soft: #fceed1;
+  --danger-soft: #fde9e9;
+  --waiting-card: #fff8e5;
   --on-warning: var(--text);
   --danger: #b92c39;
   --done: #484e59;

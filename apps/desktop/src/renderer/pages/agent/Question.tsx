@@ -197,7 +197,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     // Its edge stays yellow where a press or a strip brought the focus: a ring is for the keys (board 145).
     <section ref={hold} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
-      className={`overflow-clip rounded-lg border outline-none focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:outline-solid focus-visible:-outline-offset-2 ${folded ? "my-2 border-border" : `appear border-warning ${className}`}`}>
+      className={`overflow-clip rounded-lg border outline-none focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:outline-solid focus-visible:-outline-offset-2 ${folded ? "my-2 border-border" : `appear border-warning bg-(--waiting-card) ${className}`}`}>
       {folded ? <p role="status" className="flex items-center gap-2.5 px-3 py-2">
         <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin text-muted-foreground motion-reduce:animate-none" />
         <span className="sr-only">正在送出：</span>
