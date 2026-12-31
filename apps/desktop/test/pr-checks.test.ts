@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnSessionChecks } from "@evoloop/contracts/own-sessions";
-import { counted, prShown } from "../src/renderer/pages/scene/pr-checks";
+import { counted, prShown, tellingLine } from "../src/renderer/pages/scene/pr-checks";
 
 type Status = OwnSessionChecks["items"][number]["status"];
 const checks = (statuses: Status[], more: Partial<OwnSessionChecks> = {}): OwnSessionChecks =>
@@ -42,4 +42,11 @@ test("merged, the step of the checks says how they stood by then, and nothing wh
   assert.deepEqual(then(checks(["success", "skipped"])), ["done", "2 项都过了"]);
   assert.deepEqual(then(checks(["failure", "success", "pending"])), ["red", "3 项，1 项没过"]);
   for (const given of [checks(["success", "pending"]), checks([]), checks(["success"], { unread: true }), checks([], { at: null })]) assert.deepEqual(then(given), [null, ""]);
+});
+
+test("a log is stood on the line that says what failed", () => {
+  assert.equal(tellingLine(["TypeError: early", "ok", "✖ failing tests:", "", "  AssertionError [ERR_ASSERTION]: 16", "error: Process completed with exit code 1."]), 2);
+  assert.equal(tellingLine(["> tsc", "src/a.ts(3,5): error TS2322: no", "error: Process completed with exit code 2."]), 1);
+  assert.equal(tellingLine(["ran", "  AssertionError [ERR_ASSERTION]: 16"]), 1);
+  assert.equal(tellingLine(["0 errors", "done", "error: Process completed with exit code 1."]), -1);
 });

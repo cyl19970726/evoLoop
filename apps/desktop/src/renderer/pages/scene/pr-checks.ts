@@ -20,6 +20,14 @@ export function counted({ items, more }: Pick<OwnSessionChecks, "items" | "more"
     atLeast: rest && items.every(failed), passed: rest ? null : good + more };
 }
 
+/** The line of a log that says what failed, where one stands out: the list of the failed tests, else the first that reads as an error. -1: none does, and the end of it is what there is to see. */
+export function tellingLine(lines: readonly string[]): number {
+  const named = lines.findLastIndex(line => /^\W*failing tests:\s*$/i.test(line));
+  if (named >= 0) return named;
+  // That a step ended with an exit code says nothing of why.
+  return lines.findIndex(line => /\b\w*Error(\s\[\w+\])?:|\berror TS\d+|^\s*(error\b|not ok\b|FAIL\b|[✖✕×]\s)/.test(line) && !line.includes("Process completed with exit code"));
+}
+
 /** How many did not pass, in the words every place says it in. */
 export const wrongWords = (n: Counted): string => `${n.atLeast ? "至少 " : ""}${n.failed} 项没过`;
 
