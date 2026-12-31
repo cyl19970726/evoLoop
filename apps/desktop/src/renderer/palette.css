@@ -87,9 +87,8 @@
   --border-strong: #c0c6d0;
   --ink: #16181d;
   --on-ink: #ffffff;
-  /* Links are black with a line under them, and the keyboard's ring is black: no blue but for work going on. */
-  --accent: #16181d;
-  --accent-strong: #000000;
+  --accent: #1f5bd6;
+  --accent-strong: #1747ab;
   --accent-soft: #dfe3ea;
   --surface-chosen: var(--surface-selected);
   --on-accent: #ffffff;
@@ -103,8 +102,8 @@
   --done-soft: #f6f7f9;
   --role-green: #146c42;
   --role-blue: #1f5bd6;
-  --role-teal: #1f6577;
-  --role-violet: #5b4bb0;
+  --role-teal: #1f6b80;
+  --role-violet: #6250b0;
   --role-amber: #855300;
   --idle: #98a0ad;
   --unstarted: #8b93a0;
@@ -124,11 +123,11 @@
   --on-user-bubble: #16181d;
   --brand: #16181d;
   --on-brand: #ffffff;
-  --brand-hover: #2c3038;
-  --brand-pressed: #000000;
+  --brand-hover: #000000;
+  --brand-pressed: #30343c;
   --brand-soft: #ffffff;
   --on-brand-soft: #16181d;
-  --brand-soft-hover: #f6f7f9;
+  --brand-soft-hover: #f0f2f5;
   --brand-soft-pressed: #dfe3ea;
   --count-bg: #16181d;
   --count-fg: #ffffff;
@@ -160,10 +159,14 @@
   --diff-add: #1fa36324;
   --diff-del: #e5484d1f;
   --backdrop: rgb(255 255 255 / 96%);
+  /* The keyboard's ring is black here. */
+  --focus-ring: inset 0 0 0 2px var(--text), inset 0 0 0 4px var(--background);
   /* The arrow that cannot send yet. */
   --send-off: #dfe3ea;
   --send-off-mark: #747b88;
 }
+
+:root[data-theme="light"] :focus-visible { outline-color: var(--text); }
 
 /* Corners and heights, the same in both. */
 :root[data-theme] {

@@ -22,3 +22,14 @@ test("dark until another is chosen, which is written into the page it is served 
   computer = true;
   assert.match(look.written(page), /data-theme="dark" data-look="system"/);
 });
+
+test("every colour the dark block of the palette names, the light one names too: one left out would fall back to another client's", () => {
+  const palette = readFileSync(join(import.meta.dirname, "../src/renderer/palette.css"), "utf8");
+  const names = (theme: string) => {
+    const block = new RegExp(`^:root\\[data-theme="${theme}"\\] \\{([\\s\\S]*?)^\\}`, "m").exec(palette);
+    assert.ok(block, theme);
+    return new Set([...block[1]!.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(--[a-z0-9-]+):/g)].map(found => found[1]!));
+  };
+  const light = names("light");
+  assert.deepEqual([...names("dark")].filter(name => !light.has(name)), []);
+});

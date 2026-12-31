@@ -154,7 +154,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
           </div>
           {action && <span className="relative z-10 flex flex-none">{action}</span>}
           {/* Asked something, the row goes to it; the steps are unfolded by their squares. */}
-          {ask && waiting && <button type="button" aria-label="看它问的那道题" title={[first, second].filter(Boolean).join("\n")} onClick={ask} className="absolute inset-0 rounded-lg hover:bg-selected/40" />}
+          {ask && waiting && <button type="button" aria-label="看它问的那道题" title={[first, second].filter(Boolean).join("\n")} data-over="" onClick={ask} className="absolute inset-0 rounded-lg" />}
           {unfolds && <>
             {count > 0 && <span role="img" aria-label={`计划 ${count} 步，做完 ${finished} 步`} className="flex flex-none items-center gap-1">
               {count <= mostSquares ? steps.map((each, index) => <i key={index} data-step={each.state} className={`size-3 rounded-[2px] ${square(each, index)}`} />)
@@ -162,7 +162,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
             </span>}
             <Chevron size={16} aria-hidden="true" className="flex-none text-text-secondary" />
             {/* The whole row is pressed; the words in it stay the status, not the name of a button. */}
-            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} onClick={toggle} className={ask && waiting ? "absolute inset-y-0 right-0 w-10 rounded-lg hover:bg-selected/40" : "absolute inset-0 rounded-lg hover:bg-selected/40"} />
+            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} data-over="" onClick={toggle} className={ask && waiting ? "absolute inset-y-0 right-0 w-10 rounded-lg" : "absolute inset-0 rounded-lg"} />
           </>}
         </div>
     </Dock>

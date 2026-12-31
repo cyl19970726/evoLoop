@@ -50,6 +50,10 @@ textarea[data-reading] { caret-color: transparent; }
 .buddy-ground { background: var(--buddy-ground); }
 /* On the blue itself, not in the box: the lines are the block's own, a grey button has its edge, and the third grey is not used. */
 .buddy-on { --border: var(--buddy-line); --border-strong: var(--buddy-edge); --elevation-button: inset 0 0 0 1px var(--buddy-edge), var(--highlight-button); --text-muted: var(--text-secondary); }
+/* What is pressed on the blue answers in the block's own line: the grey of a chosen row is not seen there. A row pressed by a button laid over
+   its words (PlanBar) answers under them. */
+.buddy-on button:not(.bg-brand, [data-over]):hover:not(:disabled) { background-color: var(--buddy-line); color: var(--text); }
+.buddy-on [data-doing]:has(> [data-over]:hover) { background-color: var(--buddy-line); border-radius: var(--radius-card); --text-secondary: var(--text); }
 /* The box stands on it, of the page's own ground; its edge is the block's line until it is written in. */
 .buddy-box { background: var(--background); }
 .buddy-box:not(:focus-within) { border-color: var(--buddy-line); }
