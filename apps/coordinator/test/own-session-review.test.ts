@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
-import { kept, readReview, reviewAsked } from "../src/own-sessions/review-words.js";
+import { kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-review-")));
@@ -61,6 +61,10 @@ test("what stands where the copy was is not taken for it: nothing is stopped or 
 
 test("what is kept of its words has no credentials, and nothing the database refuses", () => {
   assert.equal(kept("令牌 API_KEY=abc123 \u0000写进了日志", 100), "令牌 [redacted] 写进了日志"); assert.equal(kept("好😀", 2), "好"); assert.equal(kept("😀\n行", 10), "😀\n行");
+  // A line without a gap: looked through whole, this one takes half a minute, and the service answers nobody meanwhile.
+  const long = "a-".repeat(100_000), began = Date.now(), secret = "TOKEN=abc;";
+  assert.equal(kept(long, 500), long.slice(0, 500)); assert.deepEqual(rowsLike([long, "b", secret, long], long.slice(0, 500), 500), [1, 4]); assert.deepEqual(rowsLike(["b", secret], kept(secret, 500), 500), [2]);
+  assert.ok(Date.now() - began < 2_000);
 });
 
 test("what it answers is read only as it was asked for: anything else is not known, and not clean", () => {

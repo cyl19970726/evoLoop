@@ -11,7 +11,7 @@ import { readPlain } from "../scene/plain-files.js";
 import type { OwnSessionsProject } from "./config.js";
 import { git, workingState, type WorkingState } from "./git.js";
 import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy } from "./review-copy.js";
-import { kept, readReview, reviewAsked, REVIEW_INSTRUCTIONS } from "./review-words.js";
+import { kept, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
 
 /**
  * Another AI looks at what an own Session changed (docs/architecture/own-sessions.md, 请另一个 AI 审): in an engine started for it alone, in a copy of the
@@ -204,7 +204,7 @@ export class OwnSessionReviewService {
       const findings: OwnSessionReviewPlace[] = [];
       for (const place of answer.findings) findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false });
       // What needs no change stays there, to be taken back.
-      await end({ state: "done", files: result.looked?.files ?? null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped], untried: answer.untried });
+      await end({ state: "done", files: result.looked?.files || null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped], untried: answer.untried });
     } catch (error) {
       // Stopped with the service: begun again after the next start.
       if (signal.aborted) return;
@@ -248,7 +248,7 @@ async function placeNow(cwd: string, { text, skipped, ...place }: OwnSessionRevi
   const rows = await linkAbove(cwd, place.file) ? null : await readPlain(join(cwd, place.file)).then(({ bytes }) => bytes.toString("utf8").split("\n"), () => null);
   if (!rows) return { ...known, line: null, changed: true };
   if (!place.line || text === null) return known;
-  const same = rows.flatMap((row, n) => kept(row, 500) === text ? [n + 1] : []);
+  const same = rowsLike(rows, text, 500);
   // A line with nothing in it, or a bracket, stands anywhere: it is only found where it was.
   if (same.includes(place.line)) return known;
   const nearest = text.trim().length > 3 ? same.sort((a, b) => Math.abs(a - place.line!) - Math.abs(b - place.line!))[0] : undefined;

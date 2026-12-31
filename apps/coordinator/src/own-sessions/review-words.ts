@@ -45,8 +45,15 @@ ${skipped.map(place => `- ${at(place)}${place.says}`).join("\n")}
 
 export interface Reviewed { findings: Array<{ says: string; how: string | null; file: string | null; line: number | null }>; untried: string[] }
 const PLACES = 20;
-/** Words of whoever looked, or of a file, as they are kept: without credentials, which an ignored file may hold, and without what the database takes for no text. */
-export const kept = (value: string, most: number): string => redactSecrets(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").slice(0, most).replace(/\p{Surrogate}/gu, "");
+/** Without what the database takes for no text. */
+const clean = (value: string): string => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+/** Words of whoever looked, or of a file, as they are kept: without credentials, which an ignored file may hold. Cut before those are looked for: with the length of a line without a gap that takes ever longer. */
+export const kept = (value: string, most: number): string => clean(redactSecrets(value.slice(0, most * 2))).slice(0, most).replace(/\p{Surrogate}/gu, "");
+/** The rows of a file that read as one that was kept, by where they stand. Only for one that lost a credential are those of the others looked for. */
+export const rowsLike = (rows: readonly string[], text: string, most: number): number[] => {
+  const as = text.includes("[redacted]") ? kept : (row: string, most: number) => clean(row.slice(0, most * 2)).slice(0, most).replace(/\p{Surrogate}/gu, "");
+  return rows.flatMap((row, n) => as(row, most) === text ? [n + 1] : []);
+};
 const text = (value: unknown, most: number): string | null => typeof value === "string" ? kept(value.trim(), most) || null : null;
 /** A path inside the repository as git writes it; null for anything else. */
 const inside = (value: unknown): string | null => {

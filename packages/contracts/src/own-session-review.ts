@@ -41,7 +41,7 @@ export interface OwnSessionReviewFinding {
 }
 /** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {
-  /** The files it read and the commands it ran; null until it is done, and when the engine did not say. */
+  /** The files it read and the commands it ran; null until it is done, and when the engine did not say. One that reads by way of scripts read none by name: `files` is null then too. */
   files: number | null; commands: number | null;
   findings: OwnSessionReviewFinding[];
   /** What it says it did not try. */
