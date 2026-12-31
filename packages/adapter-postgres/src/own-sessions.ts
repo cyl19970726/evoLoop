@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionWrittenFor } from "@evoloop/contracts/own-session-fix";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionPullRequestFixRecord, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -8,6 +9,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
+import { addFix, lastFix, updateFix } from "./own-session-fixes.js";
 import { addReview, lastReview, reviewBefore, reviewById, saidByOwner, updateReview } from "./own-session-reviews.js";
 
 /** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
@@ -195,6 +197,9 @@ export class PgOwnSessions implements OwnSessionStore {
   questions(id: string) { return questionsOf(this.client, this.projectId, id); }
   asks(messageId: string) { return questionAsks(this.client, this.projectId, messageId); }
   async addQuestion(v: OwnSessionQuestionRecord) { this.scope(v.projectId); await addQuestion(this.client, v); }
+  pullRequestFix(id: string) { return lastFix(this.client, this.projectId, id); }
+  addPullRequestFix(v: OwnSessionPullRequestFixRecord) { this.scope(v.projectId); return addFix(this.client, v); }
+  updatePullRequestFix(v: OwnSessionPullRequestFixRecord) { this.scope(v.projectId); return updateFix(this.client, v); }
   review(id: string) { return lastReview(this.client, this.projectId, id); }
   reviewById(reviewId: string) { return reviewById(this.client, this.projectId, reviewId); }
   reviewBefore(id: string, reviewId: string) { return reviewBefore(this.client, this.projectId, id, reviewId); }
@@ -208,11 +213,11 @@ export class PgOwnSessions implements OwnSessionStore {
         (SELECT p.native_turn_id FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state='completed'
           AND p.native_turn_id IS NOT NULL AND p.interrupt_operation_id IS NULL ORDER BY p.started_at,p.processing_id LIMIT 1) AS turn,
         (SELECT json_agg(json_build_object('messageId',m.message_id,'text',m.content,'at',m.created_at) ORDER BY m.created_at,m.position) FROM agent_seat_message m
-          WHERE m.project_id=s.project_id AND m.seat_id=s.seat_id AND m.sender_actor_id=s.owner_actor_id AND m.state='sent' AND m.updated_at>=$3
+          WHERE m.project_id=s.project_id AND m.seat_id=s.seat_id AND m.sender_actor_id=s.owner_actor_id AND m.state='sent' AND m.updated_at>=$3 AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) lead WHERE starts_with(m.content,lead))
             AND (n.at IS NULL OR m.created_at>n.at)) AS said
       FROM own_session s LEFT JOIN agent_seat_message f ON f.project_id=s.project_id AND f.message_id=s.first_message_id
         CROSS JOIN LATERAL (SELECT max(o.created_at) AS at FROM own_session_operation o WHERE o.project_id=s.project_id AND o.own_session_id=s.own_session_id AND o.action='rename') n
-      WHERE s.project_id=$1 AND s.own_session_id=$2`, [this.projectId, id, since])).rows[0];
+      WHERE s.project_id=$1 AND s.own_session_id=$2`, [this.projectId, id, since, ownSessionWrittenFor])).rows[0];
     return r ? { since, renamedAt: r.renamed_at ? iso(r.renamed_at) : null, first: r.first, firstAt: r.first_at, turn: r.turn, said: r.said ?? [] } : null;
   }
   async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {

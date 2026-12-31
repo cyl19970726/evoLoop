@@ -3,7 +3,7 @@
  * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
  */
 import { createContext, createElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type StateInline } from "markdown-it";
 import { FileText } from "lucide-react";
 import { ask } from "../../data/store";
 import { localAddress } from "../scene/address";
@@ -15,6 +15,49 @@ import { fromRoot, linkedFile, namedFile } from "./files";
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
 // Only a whole address becomes a link; no bare domain or e-mail is guessed into one.
 markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false });
+
+/** Could this destination (and optional title) be finished by writing more at the end? */
+function unfinishedDestination({ md: { helpers } }: StateInline, tail: string): boolean {
+  const rest = tail.trimStart();
+  if (!rest) return true;
+  if (rest.includes("`")) return false;
+  // Markdown-it allows up to 32 nested parentheses in a destination.
+  const padded = rest + (rest.startsWith("<") ? ">>" : ")".repeat(32));
+  const destination = helpers.parseLinkDestination(padded, 0, padded.length);
+  if (!destination.ok) return false;
+  const after = rest.slice(destination.pos);
+  if (!after.trim()) return true;
+  if (!/^\s+["'(]/.test(after)) return false;
+  const title = after.trimStart(), close = title[0] === "(" ? ")" : title[0]!;
+  const finished = title + close + close;
+  const parsed = helpers.parseLinkTitle(finished, 0, finished.length);
+  return parsed.ok && !title.slice(parsed.pos).trim();
+}
+
+// Only the last inline text can contain a link the writer is still finishing. Reuse the usual inline rules in it, with one fallback after `link`.
+markdown.core.ruler.after("inline", "streaming_link", state => {
+  if (!state.env.streaming) return;
+  const tail = state.tokens.findLast(token => token.nesting === 0);
+  if (tail?.type !== "inline") return;
+  tail.children = [];
+  state.md.inline.parse(tail.content, state.md, { ...state.env, streamingLink: true }, tail.children);
+});
+markdown.inline.ruler.after("link", "streaming_link", (state, silent) => {
+  const { src, pos, posMax, md } = state;
+  if (!state.env.streamingLink || silent || state.linkLevel || src[pos] !== "[" || src[pos - 1] === "!") return false;
+  const end = md.helpers.parseLinkLabel(state, pos, true);
+  if (end < 0 || src[end + 1] !== "(" || !unfinishedDestination(state, src.slice(end + 2, posMax))) return false;
+  // The label is parsed as in a link, but has no href and draws as a span.
+  state.push("link_open", "span", 1);
+  state.pos = pos + 1;
+  state.posMax = end;
+  state.linkLevel++;
+  md.inline.tokenize(state);
+  state.linkLevel--;
+  state.push("link_close", "span", -1);
+  state.pos = state.posMax = posMax;
+  return true;
+});
 
 type Token = ReturnType<typeof markdown.parse>[number];
 
@@ -144,14 +187,14 @@ function Image({ src, alt }: { src: string; alt: string }) {
 
 /** The inline tokens of one line of text. */
 function inline(tokens: Token[]): ReactNode[] {
-  const stack: Array<{ tag: string; href: string; children: ReactNode[] }> = [{ tag: "", href: "", children: [] }];
+  const stack: Array<{ tag: string; href: string; link: boolean; children: ReactNode[] }> = [{ tag: "", href: "", link: false, children: [] }];
   const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
   tokens.forEach((token, index) => {
-    if (token.nesting === 1) stack.push({ tag: token.type === "link_open" ? "a" : token.tag, href: String(token.attrGet("href") ?? ""), children: [] });
+    if (token.nesting === 1) stack.push({ tag: token.tag, href: String(token.attrGet("href") ?? ""), link: token.type === "link_open", children: [] });
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (made) put(made.tag === "a" ? <Link key={index} href={made.href}>{made.children}</Link> : createElement(made.tag, { key: index }, ...made.children));
-    } else if (token.type === "code_inline") put(stack.some(open => open.tag === "a") ? <code key={index} className={codeClass}>{token.content}</code> : <Code key={index} words={token.content} />);
+    } else if (token.type === "code_inline") put(stack.some(open => open.link) ? <code key={index} className={codeClass}>{token.content}</code> : <Code key={index} words={token.content} />);
     else if (token.type === "softbreak" || token.type === "hardbreak") put(<br key={index} />);
     else if (token.type === "image") put(<Image key={index} src={String(token.attrGet("src") ?? "")} alt={token.content} />);
     else put(token.content);
@@ -179,14 +222,16 @@ function elements(tokens: Token[]): ReactNode[] {
   return stack[0]!.children;
 }
 
-const Block = memo(function Block({ source }: { source: string }) {
-  return <>{elements(markdown.parse(source, {}))}</>;
+const Block = memo(function Block({ source, streaming }: { source: string; streaming: boolean }) {
+  return <>{elements(markdown.parse(source, { streaming }))}</>;
 });
 
-export const Markdown = memo(function Markdown({ source, pictures }: { source: string; /** Names of the pictures shown with this message. */ pictures?: ReadonlySet<string> }) {
+export const Markdown = memo(function Markdown({ source, pictures, streaming = false }: { source: string; /** Names of the pictures shown with this message. */ pictures?: ReadonlySet<string>; streaming?: boolean }) {
+  const blocks = blocksOf(source, pictures), last = blocks.at(-1);
+  const writing = streaming && last !== undefined && source.trimEnd().endsWith(last.trimEnd());
   return (
     <div className="flex min-w-0 select-text flex-col gap-3 [overflow-wrap:anywhere]">
-      {blocksOf(source, pictures).map((block, index) => <Block key={index} source={block} />)}
+      {blocks.map((block, index) => <Block key={index} source={block} streaming={writing && index === blocks.length - 1} />)}
     </div>
   );
 });

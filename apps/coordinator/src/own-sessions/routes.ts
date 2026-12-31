@@ -1,12 +1,14 @@
 import type { Principal } from "@evoloop/contracts";
 import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
-import { ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewFixRequest, ownSessionReviewRequest, ownSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import { ownSessionPullRequestFixRequest } from "@evoloop/contracts/own-session-fix";
 import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { OwnSessionQuestionService } from "./questions.js";
 import type { OwnSessionReviewService } from "./reviews.js";
+import type { PullRequestFixes } from "./pull-request-fixes.js";
 import type { OwnSessionService } from "./service.js";
 
 const project = z.object({ projectId: z.uuid() });
@@ -24,7 +26,7 @@ const who = (request: FastifyRequest): Principal => {
   return request.principal;
 };
 
-export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService, questions?: OwnSessionQuestionService, reviews?: OwnSessionReviewService) {
+export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService, questions?: OwnSessionQuestionService, reviews?: OwnSessionReviewService, fixes?: PullRequestFixes) {
   const base = "/api/projects/:projectId/own-sessions";
   const scope = (request: FastifyRequest) => ({ principal: who(request), ...parse(project, request.params) });
   const target = (request: FastifyRequest) => ({ principal: who(request), ...parse(one, request.params) });
@@ -63,9 +65,14 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
     const t = target(request);
     return service.checkLog(t.principal, t.projectId, t.id, parse(checkLogQuery, request.query).url);
   });
+  if (fixes) {
+    app.post(`${base}/:id/checks/fix`, async request => { const t = target(request); await fixes.fix(t.principal, t.projectId, t.id, parse(ownSessionPullRequestFixRequest, request.body)); return service.get(t.principal, t.projectId, t.id); });
+    app.post(`${base}/:id/checks/fix/stop`, async request => { const t = target(request); parse(ownSessionActionRequest, request.body); await fixes.stopFix(t.principal, t.projectId, t.id); return service.get(t.principal, t.projectId, t.id); });
+  }
   if (reviews) {
     app.get(`${base}/:id/review`, async request => { const t = target(request); return reviews.list(t.principal, t.projectId, t.id); });
     app.post(`${base}/:id/review`, async request => { const t = target(request); return reviews.start(t.principal, t.projectId, t.id, parse(ownSessionReviewRequest, request.body)); });
+    app.post(`${base}/:id/review/fix`, async request => { const t = target(request); return reviews.fix(t.principal, t.projectId, t.id, parse(ownSessionReviewFixRequest, request.body)); });
     app.post(`${base}/:id/review/skip`, async request => { const t = target(request); return reviews.skip(t.principal, t.projectId, t.id, parse(ownSessionReviewSkipRequest, request.body)); });
     app.post(`${base}/:id/review/stop`, async request => { const t = target(request); parse(ownSessionActionRequest, request.body); return reviews.stopReview(t.principal, t.projectId, t.id); });
   }

@@ -58,7 +58,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   for (const [added, removed, totals] of [[22, 0, ["+22"]], [0, 9, ["−9"]], [0, 0, []], [22, 9, ["+22", "−9"]]] as const) {
     await t.test(`the PR footer shows the file count and nonzero totals (${added} added, ${removed} removed)`, async t => {
-      const made = scene(session());
+      const checks = { at: at(30), head: "a".repeat(40), items: [], more: 0, conflict: "none", pushed: true };
+      const made = scene(session({ checks }));
       const branch = made.sceneReads["changes:branch"], file = branch.files[0]!;
       branch.files = [{ ...file, added, removed }, { ...file, path: "src/styles.css", added: 0, removed: 0 }];
       const { page } = await open(t, dist, made);
@@ -68,36 +69,6 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
       assert.deepEqual((await footer.innerText()).match(/[+−]\d+/g) ?? [], totals);
     });
   }
-
-  await t.test("the changes footer keeps its gray dot until every check has passed", async t => {
-    const checks = (status: string) => ({ at: at(30), head: "a".repeat(40), more: 0, conflict: "none",
-      items: ["success", status === "failure" ? "pending" : "skipped", status].map((status, index) => ({ name: `check ${index}`, status, detailsUrl: null })) });
-    const own = (status: string, version: number) => session({ changes: { files: 0, added: 0, removed: 0 }, checks: checks(status), version });
-    const { page } = await open(t, dist, scene(own("pending", 1)));
-    const panel = await toTab(page, "PR");
-    await panel.getByRole("button", { name: "看改动" }).click();
-    const footer = page.getByRole("group", { name: "PR 走到哪" });
-    await footer.getByText("检查过了 2 / 3").waitFor({ timeout: 5_000 });
-    assert.equal(await footer.locator(".bg-idle").count(), 1);
-
-    await push(page, "resource:ownSessions", read([own("failure", 2)]));
-    await footer.getByText("检查过了 1 / 3").waitFor({ timeout: 5_000 });
-    assert.equal(await footer.locator(".bg-idle").count(), 1);
-
-    await push(page, "resource:ownSessions", read([own("success", 3)]));
-    await footer.getByText("检查过了 3 / 3").waitFor({ timeout: 5_000 });
-    const sign = footer.locator("svg.lucide-check");
-    assert.equal(await sign.count(), 1);
-    const ring = await sign.evaluate((element: Element) => {
-      const style = getComputedStyle(element.parentElement!);
-      const probe = document.createElement("span"); probe.style.color = "var(--role-green)"; element.parentElement!.append(probe);
-      const green = getComputedStyle(probe).color; probe.remove();
-      return { rounded: parseFloat(style.borderRadius) >= element.parentElement!.clientWidth / 2,
-        outlined: parseFloat(style.borderTopWidth) > 0 && style.borderTopColor === green,
-        greenCheck: getComputedStyle(element).color === green };
-    });
-    assert.deepEqual(ring, { rounded: true, outlined: true, greenCheck: true });
-  });
 
   await t.test("it failed twice and is being changed: what failed is first, with what was seen, and the count is said", async t => {
     const detail = task({ deliveries: [delivery(1), delivery(2)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "按钮被键盘挡住"]]), looked(2, 2, [["passed", "按钮右边离屏幕 24"], ["failed", "横过来拿还是挡住"]])] });

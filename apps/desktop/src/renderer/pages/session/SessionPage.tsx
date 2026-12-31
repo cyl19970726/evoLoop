@@ -13,7 +13,6 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
-import { WorkingLine } from "../agent/WorkingLine";
 import { OpenFile, OpenLinked } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
@@ -63,7 +62,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
   const [file, setFile] = useState<{ path: string | null; whole?: boolean } | null>(null);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, own: { id: session.id, helpers: !!session.helpersAtWork } }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, own: { id: session.id, helpers: !!session.helpersAtWork, ...session.helpers && { list: session.helpers }, prFailed: session.pullRequestFailed } }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork, session.helpers, session.pullRequestFailed]);
   // Its files are being written, by itself or by a helper it opened.
   const writing = session.activity === "working" || !!session.helpersAtWork;
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
@@ -76,9 +75,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
-  // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
+  // Narrowed, the two sides are one row of tabs.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
-  const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
+  const sides = useSides(true, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
   const { column, style, line } = useParted(!narrow && right.open && !right.wide);
   // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
   // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
@@ -138,8 +137,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
         className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
         {opens.mark && <span aria-hidden="true" className="absolute right-1 top-1 size-[7px] rounded-full bg-running" />}</button>}
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
-    {/* What the service could not do when last asked, such as a pull request that was not made. */}
-    {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+    {/* What the service could not do when last asked. A pull request it can tell is not there is said on the strip and at the foot of 改动, not here too. */}
+    {session.problem && session.state !== "failed" && !(session.pullRequestFailed && (session.state === "open" || session.state === "kept") && !committedToEnd.has(session.sessionId)) && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-destructive [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
@@ -154,19 +153,20 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
     {ending && <EndDialog session={session} working={working || writing} onClose={() => setEnding(false)} />}
   </>;
   // One's own session begins with words: it never asks for the first ones.
-  const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
+  // As wide as the conversation's rows, so that the words stay where they are when the conversation comes.
+  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
-        {coming ? <>
+        {session.state === "failed" ? <>
           {head}
           {/* Like Chat, start at the end of the words and leave the line below in view. */}
           <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">{opening}</div>
-          {session.state === "failed" ? <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
+          <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
-          </div> : <div className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} note={writing ? null : undone.words}
+          </div>
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} making={coming} marks={undone.marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
@@ -174,13 +174,14 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" onOpen={onOpenSession} />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
+          composer={coming ? { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, notYet: "建好了才发得出去" } : { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,
              // While it works nothing can be taken back or put back.
              ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {line}
-      {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
+      {/* Narrowed, one not made yet is its conversation alone: the box stands where it will. */}
+      {!(coming && narrow) && (narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />

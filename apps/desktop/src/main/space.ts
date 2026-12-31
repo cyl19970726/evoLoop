@@ -14,10 +14,11 @@ import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/wait
 import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
 import { readWebdoc, type WebdocRead } from "./webdoc-source";
-import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, checkLogFits, reviewsFit, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import { stopCurrent, stopTurn, type Stopped } from "./stop";
-import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import type { OwnSession, OwnSessionBranch, OwnSessionCheckLog, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
@@ -677,6 +678,13 @@ export class Space {
     const reply = await this.act<OwnSession>(path, body);
     return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
   }
+  checkLog(id: string, url: string): Promise<Reply<OwnSessionCheckLog>> { return this.ask("ownCheckLog", `/own-sessions/${id}/checks/log?${new URLSearchParams({ url })}`, checkLogFits, 30_000); }
+  /** What another AI made of its changes; every press on that is answered by how it stands then. */
+  reviews(id: string): Promise<Reply<OwnSessionReviews>> { return this.ask("ownReviews", `/own-sessions/${id}/review`, reviewsFit); }
+  async actOnReview(path: string, body: unknown): Promise<Reply<OwnSessionReviews>> {
+    const reply = await this.act<OwnSessionReviews>(path, body);
+    return !reply.ok || reviewsFit(reply.value) ? reply : { ok: false, error: this.unfit("ownReviews").failure };
+  }
   /** Asked of the service each time: which of them are in use changes without a word. */
   branches(repository: string, query: string): Promise<Reply<OwnSessionBranch[]>> {
     return this.ask("ownBranches", `/own-sessions/branches?${new URLSearchParams({ repository, q: query })}`, branchesFit);
@@ -688,10 +696,10 @@ export class Space {
   }
   /** What there is to deal with before one is ended, as it is at this moment. */
   ending(id: string): Promise<Reply<OwnSessionEnding>> { return this.ask("ownEnding", `/own-sessions/${id}/ending`, endingFits); }
-  private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean): Promise<Reply<T>> {
+  private async ask<T>(name: string, path: string, fits: (body: unknown) => boolean, timeoutMs?: number): Promise<Reply<T>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
     try {
-      const value = await this.deps.api.read<T>(projectPath(this.deps.info.projectId, path));
+      const value = await this.deps.api.read<T>(projectPath(this.deps.info.projectId, path), timeoutMs);
       if (!fits(value)) throw this.unfit(name);
       return { ok: true, value };
     } catch (error) { return { ok: false, error: failureOf(error) }; }

@@ -22,6 +22,7 @@ import { Withdraw } from "./Withdraw";
 import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
 import type { Card } from "./stop";
+import { byService } from "./helping";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -55,7 +56,7 @@ function Content({ row, latest, docked }: { row: Row; latest: Latest | null; doc
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
     // Drawn by the page, which has what its buttons do.
     case "sending": return null;
-    case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
+    case "answer": return <Answer row={row} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
@@ -122,6 +123,9 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
+  // Written by the service for the model, to have it go on: said in a line of its own, and not as anybody's words.
+  if (byService(entry)) return broke && !stopped ? <p role="alert" className="py-1 text-label text-destructive">帮手都停下来了，没能让它接着做{wrong ? `：${wrong}` : ""}</p>
+    : <p className="py-1 text-label text-text-secondary">帮手都停下来了{!pending ? "，它接着做" : waiting ? `，还没接着做：${waiting}` : ""}</p>;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
@@ -159,16 +163,15 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
 /** Names of the pictures shown under a message, so its text does not name them again. */
 const usePictures = ({ media }: WorkspaceMessage): ReadonlySet<string> => useMemo(() => new Set(media?.filter(item => item.kind === "image" && item.state === "stored").map(item => item.name)), [media]);
 
-function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceMessage }) {
+function Answer({ row: { sessionKey, entry, running } }: { row: Extract<Row, { kind: "answer" }> }) {
   useWholeMessage(sessionKey, entry);
-  const { offline } = useChatActions(), running = entry.state === "running" && !offline;
   const pictures = usePictures(entry);
   return (
     <article aria-busy={running} className="py-2.5 text-small leading-6">
       {/* What "复制" reads: the words, without what is drawn under them. */}
-      <div data-words=""><Markdown source={entry.body} pictures={pictures} /></div>
+      <div data-words=""><Markdown source={entry.body} pictures={pictures} streaming={running} /></div>
       {running && <span aria-label="正在写" role="img" className="writing-mark ml-0.5 inline-block h-[14px] w-[7px] translate-y-[2px] rounded-[2px] bg-running" />}
-      {entry.truncated && !running && <p className="text-label text-text-secondary">正在读全文</p>}
+      {entry.truncated && entry.state !== "running" && <p className="text-label text-text-secondary">正在读全文</p>}
       {entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null}
     </article>
   );
@@ -308,7 +311,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
 
 /** The native source's records, in words. */
 const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图",
-  "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
+  "Subagent activity": "用了帮手", "Review started": "开始复查", "Review ended": "复查结束" };
 /** A plan as the native source writes it: "1. [inProgress] step". */
 
 /**
@@ -386,14 +389,14 @@ function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" 
 
 /** Under the title of the latest stop: where it stopped, what it left at work, and the rest that can be done or looked at. */
 export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest }) {
-  const { turn, last } = row, { sessionId } = useChatActions(), openFile = useContext(OpenFile);
+  const { turn, last } = row, { sessionId, byYou } = useChatActions(), openFile = useContext(OpenFile);
   const [opened, setOpened] = useState(false), details = useId();
   const failure = turn.failure, coming = latest.hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <>
-      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at))} />}
+      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at, byYou.has(turn.id)))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

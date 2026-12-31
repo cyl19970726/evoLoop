@@ -30,8 +30,8 @@ const asked = () => { const [args, cwd] = readFileSync(called, "utf8").trim().sp
 
 test("it is asked by the recorded address, in the repository, and all of it comes back", async () => {
   says({ state: "OPEN", headRefOid: "abc123", mergedAt: null, isDraft: true });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true, mergeable: null, checks: [], latest: [] });
-  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup`, cwd: repository });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true, base: null, mergeable: null, checks: [], latest: [] });
+  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,baseRefName,mergedAt,isDraft,mergeable,statusCheckRollup`, cwd: repository });
 });
 
 test("how much is on the pull request is asked in the same call, and is what the owner is shown of it", async () => {
@@ -92,7 +92,7 @@ test("a repository that was moved or deleted still gets an answer, asked from th
 
 test("a merge time alone says merged", async () => {
   says({ headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false, mergeable: null, checks: [], latest: [] });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false, base: null, mergeable: null, checks: [], latest: [] });
 });
 
 test("a state it does not know is not taken for any state", async () => {
@@ -139,10 +139,15 @@ test("of the open pull requests of a branch it is the recorded one, and one from
 test("a repository without a remote is not one that GitHub did not answer for", async () => {
   const cwd = join(home, "alone"); execFileSync("git", ["init", "-q", "-b", "work", cwd]);
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "start"]);
-  const { missing, known } = await pullRequestFacts(cwd, "work");
-  assert.deepEqual([missing, known], ["这个仓库没有叫 origin 的远端。", true]);
+  const facts = async (recorded: number | null = null) => { const { missing, known } = await pullRequestFacts(cwd, "work", { recorded }); return [missing, known]; };
+  assert.deepEqual(await facts(), ["这个仓库没有叫 origin 的远端。", true]);
+  // A remote that is no repository of GitHub's: there is no pull request, and nothing to wait for.
   execFileSync("git", ["-C", cwd, "remote", "add", "origin", join(home, "nowhere.git")]);
-  assert.deepEqual([(await pullRequestFacts(cwd, "work")).missing, (await pullRequestFacts(cwd, "work")).known], ["连不上 GitHub。", false]);
+  assert.deepEqual(await facts(), ["仓库的远端不是 GitHub 上的仓库。", true]);
+  assert.deepEqual(await facts(7), ["仓库的远端不是 GitHub 上的仓库。", false], "one was there before: what became of it is not known");
+  // Nobody answers at that address: nothing is known.
+  execFileSync("git", ["-C", cwd, "remote", "set-url", "origin", "http://127.0.0.1:1/acme/app.git"]);
+  assert.deepEqual(await facts(), ["服务那台电脑连不上 GitHub。", false]);
 });
 
 test("of a check that ran again on the same commit only the latest counts; the same name in another workflow is another check", async () => {

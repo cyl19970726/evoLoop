@@ -1,45 +1,36 @@
 /** PR (canvas board 146): how far the pull request of this Session has come, what its checks found, and whether it conflicts; or the way to ask for one. */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { counted, failed, passed, prShown, type Mark, type Tone } from "./pr-checks";
+import { prReview, stageOf } from "./reviewed";
+import { Ring } from "./Ring";
 import { useSteadyRead } from "./steady";
 
 const tones: Record<Tone, [text: string, dot: string]> = {
-  running: ["text-running", "bg-running"], done: ["text-(--role-green)", "bg-(--role-green)"],
+  running: ["text-running", "bg-running"], yours: ["text-warning", "bg-warning"], done: ["text-(--role-green)", "bg-(--role-green)"],
   failed: ["text-destructive", "bg-destructive"], quiet: ["text-text-secondary", "border-[1.5px] border-idle"],
 };
 const Dot = ({ tone }: { tone: Tone }) => <i aria-hidden="true" className={`size-2 flex-none rounded-full ${tones[tone][1]}`} />;
 
-const looks: Record<NonNullable<Mark> | "none", string> = { done: "text-(--role-green)", now: "text-running", red: "text-destructive", none: "text-line-strong" };
-/** The ring of 18, drawn whole with what is in it. */
-function Ring({ mark, label }: { mark: Mark; label?: string }) {
-  return (
-    <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={`flex-none ${looks[mark ?? "none"]}`}
-      {...label ? { role: "img", "aria-label": label } : { "aria-hidden": true }}>
-      <circle cx="9" cy="9" r="8.25" fill={mark === "red" ? "currentColor" : "none"} />
-      {mark === "done" && <path d="M5.75 9.25 8 11.5l4.25-4.75" />}
-      {mark === "red" && <path d="m6.5 6.5 5 5m0-5-5 5" className="stroke-background" />}
-      {mark === "now" && <circle cx="9" cy="9" r="3.5" fill="currentColor" stroke="none" />}
-    </svg>
-  );
-}
-const said: Record<NonNullable<Mark>, string> = { done: "完", now: "在看", red: "没过" };
+const said: Record<NonNullable<Mark>, string> = { done: "完", now: "在看", red: "没过", yours: "等你" };
 
-interface Step { name: string; mark: Mark; note: string; press?: (() => void) | undefined }
+/** `said`: what the mark is read as, where its own word would not do. */
+interface Step { name: string; mark: Mark; note: string; said?: string; press?: (() => void) | undefined }
 function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
-      {steps.map(({ name, mark, note, press }, at) => {
+      {steps.map(({ name, mark, note, said: word, press }, at) => {
         const inside = <>
-          <Ring mark={mark} {...mark ? { label: `${name}：${mark === "now" && note || said[mark]}` } : {}} />
+          <Ring mark={mark} {...mark ? { label: `${name}：${word || mark === "now" && note || said[mark]}` } : {}} />
           <span className="text-small font-semibold">{name}</span>
-          <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
+          <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "yours" ? "text-warning" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
         </>;
         const box = "flex w-full min-w-0 flex-col items-center gap-1 text-center";
         return (
@@ -64,8 +55,67 @@ function Line({ sign, words, under, children }: { sign: ReactNode; words: string
   );
 }
 
-function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
-  const io = useIO(), [shown, setShown] = useState(false);
+const hostOf = (url: string): string => URL.canParse(url) ? new URL(url).host : "";
+
+/** What one that failed wrote, up to where it failed: asked for when it is opened, and not before. `github`: its page is on GitHub, where the log is. */
+function Log({ url, github }: { url: string; github: boolean }) {
+  const io = useIO(), [got, setGot] = useState<OwnSessionCheckLog | Refused | null>(null), [again, setAgain] = useState(0), [busy, setBusy] = useState(true);
+  const whole = useRef<HTMLDivElement>(null), box = useRef<HTMLPreElement>(null), pressed = useRef(false);
+  useEffect(() => {
+    let gone = false;
+    setBusy(true);
+    void io.checkLog(url).then(value => { if (!gone) { setGot(value); setBusy(false); } });
+    return () => { gone = true; };
+  }, [url, again]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!box.current) return;
+    // Where it failed is at the end.
+    box.current.scrollTop = box.current.scrollHeight;
+    // 重试 goes away with what it brought: the keyboard goes to that, unless it has gone elsewhere meanwhile.
+    const at = document.activeElement;
+    if (pressed.current && (at === document.body || whole.current!.contains(at))) box.current.focus();
+    pressed.current = false;
+  }, [got]);
+  const out = <button type="button" onClick={() => io.openExternal(url)} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-small text-text-secondary hover:text-foreground">{github ? "在 GitHub 看" : "打开它的网页"}<ExternalLink size={16} aria-hidden="true" /></button>;
+  return (
+    <div ref={whole} className="pb-2 pl-[30px]">
+      {!got ? <p role="status" className="flex min-h-24 items-center justify-center rounded-md border border-border bg-raised text-small text-text-secondary">在取</p>
+        : refused(got) ? <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><NotDone className="min-w-0 flex-1 basis-40 text-small">{got.message}</NotDone>
+          {/* A log that is not on GitHub is not had by asking again. */}
+          {github && <Button variant="secondary" size="compact" className="flex-none" aria-disabled={busy || undefined} onClick={() => { if (busy) return; pressed.current = true; setAgain(times => times + 1); }}>
+            {busy && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{busy ? "正在取" : "重试"}</Button>}{out}</div>
+        : <>
+          <pre ref={box} role="region" tabIndex={0} aria-label="日志" className="max-h-64 select-text overflow-auto rounded-md border border-border bg-raised px-3 py-2 font-mono text-caption">{got.lines.join("\n") || "日志是空的"}</pre>
+          <div className="flex justify-end">{out}</div>
+        </>}
+    </div>
+  );
+}
+
+function Failed({ item, pr }: { item: NonNullable<OwnSession["checks"]>["items"][number]; pr: string }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <li className="border-t border-border">
+      <div className="flex min-h-12 items-center gap-3 py-2">
+        <Ring mark="red" />
+        <span className="min-w-0 flex-1 select-text wrap-anywhere"><span className="block text-small font-semibold">{item.name}</span>{item.status === "cancelled" && <span className="block text-caption text-destructive">取消了</span>}</span>
+        {item.detailsUrl && <button type="button" aria-expanded={shown} aria-label={`${shown ? "收起" : "看哪里错"}：${item.name}`} onClick={() => setShown(now => !now)} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-small text-text-secondary hover:text-foreground">
+          {shown ? <>收起<ChevronDown size={16} aria-hidden="true" /></> : <>看哪里错<ChevronRight size={16} aria-hidden="true" /></>}
+        </button>}
+      </div>
+      {shown && item.detailsUrl && <Log url={item.detailsUrl} github={hostOf(item.detailsUrl) === hostOf(pr)} />}
+    </li>
+  );
+}
+
+/** By its name and address, which two can share: a key each all the same, so that none is left behind. */
+function keyed<Item extends { name: string; detailsUrl: string | null }>(items: Item[]): Array<[string, Item]> {
+  const seen = new Map<string, number>();
+  return items.map(item => { const of = `${item.name}\n${item.detailsUrl ?? ""}`, at = seen.get(of) ?? 0; seen.set(of, at + 1); return [`${of}\n${at}`, item]; });
+}
+
+function Checks({ checks, pr }: { checks: NonNullable<OwnSession["checks"]>; pr: string }) {
+  const [shown, setShown] = useState(false);
   const n = counted(checks), good = checks.items.filter(passed), unlisted = checks.more > 0 && n.passed === null;
   const look = (item: typeof checks.items[number]) => failed(item) ? "bg-destructive" : passed(item) ? "bg-(--role-green)" : "bg-running";
   const word = { failure: "没过", cancelled: "取消了", pending: "在跑", success: "过了", skipped: "跳过了" };
@@ -80,13 +130,7 @@ function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
           : n.pending > 0 && <span className="flex-none text-caption tabular-nums text-text-secondary">{n.passed} / {n.total}</span>}
       </div>
       {n.failed > 0 && <ul aria-label="没过的检查">
-        {checks.items.filter(failed).map((item, at) => (
-          <li key={at} className="flex min-h-12 items-center gap-3 border-t border-border py-2">
-            <Ring mark="red" />
-            <span className="min-w-0 flex-1 select-text wrap-anywhere"><span className="block text-small font-semibold">{item.name}</span>{item.status === "cancelled" && <span className="block text-caption text-destructive">取消了</span>}</span>
-            {item.detailsUrl && <button type="button" aria-label={`看哪里错：${item.name}`} onClick={() => io.openExternal(item.detailsUrl!)} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-small text-text-secondary hover:text-foreground">看哪里错<ExternalLink size={16} aria-hidden="true" /></button>}
-          </li>
-        ))}
+        {keyed(checks.items.filter(failed)).map(([key, item]) => <Failed key={key} item={item} pr={pr} />)}
       </ul>}
       {!!n.passed && <>
         <button type="button" aria-expanded={shown} onClick={() => setShown(now => !now)} className="flex min-h-12 w-full items-center gap-3 border-t border-border py-2 text-left">
@@ -102,7 +146,7 @@ function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
   );
 }
 
-export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnSession; /** To all that the branch changes. */ toChanges: () => void }) {
+export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void }) {
   const io = useIO(), zone = io.useZone();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [asking, setAsking] = useState(false), [unasked, setUnasked] = useState<Refused | null>(null);
@@ -110,7 +154,10 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   const pr = own.pullRequest, button = prButton(own, sent, pressed);
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
-  const { checks } = own, view = pr ? prShown(pr.state, checks) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
+  const { checks } = own, request = pr ? requestAt(own, sent, button.again) : null;
+  // Nothing of it is left on this machine, as far as that is known, and nobody is at it, another AI looking it over included.
+  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && !reviewed?.fixing && (!request || request.at === "in");
+  const view = pr ? prShown(pr.state, checks, settled) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
   // A refusal that arrives after that read is over too.
   useEffect(() => { if (!retriable && unasked) setUnasked(null); }, [retriable, unasked]);
@@ -137,9 +184,11 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
       </section>
     );
   }
-  const open = pr.state === "open", ended = own.state === "ended", request = requestAt(own, sent, button.again);
+  const open = pr.state === "open", ended = own.state === "ended";
+  // What was committed and is not on it would be counted here with what is.
+  const elsewhere = open && !checks?.pushed;
   // What the branch changes is what the pull request does only with nothing beside it: uncommitted, on its way there, or said not to have got there.
-  const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files && (!request || request.at === "in") ? branch.files : null;
+  const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files && !elsewhere && (!request || request.at === "in") ? branch.files : null;
   const sum = (of: "added" | "removed") => files?.reduce((all, file) => all + (file[of] ?? 0), 0) ?? 0;
   const added = sum("added"), removed = sum("removed");
   const seen = checks?.at ? readTime(checks.at, zone) : "", listed = open && checks?.at ? checks : null;
@@ -154,9 +203,9 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="min-w-0 select-text text-heading font-semibold wrap-anywhere">{own.title || own.branch}</h2>
             <span className="flex-none font-mono text-caption text-text-secondary">PR #{pr.number}</span>
-            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words}</span></p>
+            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words === "都过了" && reviewed?.open ? "检查都过了" : view.words}</span></p>
           </div>
-          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", mark: null, note: "没审", press: ended ? undefined : toChanges },
+          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", ...prReview(reviewed), press: ended ? undefined : toChanges },
             { name: "检查", mark: view.marks[0], note: view.notes[0] }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}
@@ -166,7 +215,7 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
         {view.line === "not_yet" && <Line sign={<Dot tone="quiet" />} words="还没读到检查">{retry}</Line>}
         {view.line === "unread" && <Line sign={<Dot tone="quiet" />} words="没读到检查" under={seen && `看到的是 ${seen} 的`}>{retry}</Line>}
         {unasked && retriable && <NotDone unknown={unasked.unanswered} className="pb-3 text-small">{unasked.message}</NotDone>}
-        {!!listed?.items.length && <Checks checks={listed} />}
+        {!!listed?.items.length && <Checks checks={listed} pr={pr.url} />}
         <div className="flex min-h-12 flex-wrap items-center gap-x-3 border-t border-border py-2 text-small">
           <GitBranch size={16} aria-hidden="true" className="ml-px flex-none text-text-secondary" />
           <span className="flex-1 whitespace-nowrap font-semibold">{files ? `${files.length} 个文件` : !branch && !read.error || branch && !branch.unavailable ? "改动" : "改动没读到"}</span>
@@ -180,7 +229,8 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
       <div className="flex-none border-t border-border px-4 py-3 @min-[480px]:px-6">
         {trouble && <NotDone unknown={trouble.unanswered} className="pb-2 text-small">{trouble.message}</NotDone>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          {/* White only when another has looked and there is nothing left to see to. */}
+          <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
           {offered && press}
         </div>
       </div>

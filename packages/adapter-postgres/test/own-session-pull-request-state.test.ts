@@ -214,7 +214,7 @@ test("the Session is ended with its pull request, then merged: the lookup keeps 
   // One call says the head, the merge time and the draft flag too, for what comes next.
   const head = git(repository, "ls-remote", "origin", `refs/heads/${view.branch}`).split("\t")[0];
   const told = await pullRequestState(repository, standUrl(number));
-  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false, mergeable: true, checks: [], latest: [] });
+  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false, base: "main", mergeable: true, checks: [], latest: [] });
   assert.ok(!Number.isNaN(Date.parse(told.mergedAt!)), `mergedAt: ${told.mergedAt}`);
   const asked = lookups(number);
   later(HOUR);
@@ -424,7 +424,7 @@ test("a pull request opened in the conversation is found after the Turn, followe
   assert.equal(await pullRequestOf(view.id), null, "somebody else's");
 
   push(tree, branch); const first = opens(tree, branch);
-  await problemOf(view.id, "没建成 PR：推送没成功，GitHub 上还没有这条分支。");
+  await problemOf(view.id, "没建成 PR：推送没成功，没查出原因，GitHub 上还没有这条分支。");
   await saidAndDone(view);
   await look();
   assert.deepEqual(await pullRequestOf(view.id), { number: first, url: standUrl(first), state: "open" });
@@ -456,7 +456,7 @@ test("while GitHub does not answer nothing is said to be missing, and it is aske
   let number = 0;
   try {
     await press(() => { push(tree, branch); number = opens(tree, branch); down(true); });
-    assert.equal(await said(), "还不知道 PR 建没建：查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。会再查。");
+    assert.equal(await said(), "还不知道 PR 建没建：查不到 PR，服务那台电脑连不上 GitHub。会再查。");
     const calls = listed(branch);
     await look(); await look(4 * MINUTE);
     assert.equal(listed(branch), calls + 1, "not asked again at every look");
@@ -467,7 +467,7 @@ test("while GitHub does not answer nothing is said to be missing, and it is aske
     assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, null]);
     // The same for one that is open: whether it was brought up to date.
     await press(() => { push(tree, branch); away(true); });
-    assert.equal(await said(), "还不知道 PR 更新没有：连不上 GitHub。会再查。");
+    assert.equal(await said(), "还不知道 PR 更新没有：仓库的远端不是 GitHub 上的仓库。会再查。");
     away(false); await look();
     assert.equal(await said(), null);
     await press(() => { git(tree, "commit", "--allow-empty", "-m", "没推"); away(true); });
@@ -503,7 +503,7 @@ test("what was changed after the press is no part of whether the press got there
   const own = another({}), look = async (ms = PR_SCAN) => { later(ms); await own.followPullRequests(); }, said = async () => (await row(view.id)).problem;
   const origin = git(repository, "remote", "get-url", "origin"), away = (yes: boolean) => git(repository, "remote", "set-url", "origin", yes ? join(directory, "nowhere.git") : origin);
   const press = async (work: () => void) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, work); await own.kick(projectId, view.id); };
-  const waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。";
+  const waits = "还不知道 PR 更新没有：仓库的远端不是 GitHub 上的仓库。会再查。";
   try {
     await press(() => { push(tree, branch); opens(tree, branch); });
     assert.equal(await said(), null);

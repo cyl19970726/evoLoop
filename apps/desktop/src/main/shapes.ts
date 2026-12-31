@@ -15,6 +15,9 @@ const list: Check = body => Array.isArray(body);
 
 /** One of one's own sessions: what a page finds it and talks to it by. */
 export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(key => typeof at(body, key) === "string");
+export const checkLogFits: Check = lists("lines");
+const reviewFits: Check = body => body === null || typeof at(body, "id") === "string" && object(at(body, "by")) && lists("findings", "untried")(body);
+export const reviewsFit: Check = body => lists("reviewers")(body) && reviewFits(at(body, "review")) && reviewFits(at(body, "before"));
 /** What the dialog before ending goes through. */
 export const endingFits: Check = body => lists("services", "terminals")(body)
   && (at(body, "unsent") === undefined || Array.isArray(at(body, "unsent"))) && (at(body, "ignored") === undefined || Array.isArray(at(at(body, "ignored"), "names")))

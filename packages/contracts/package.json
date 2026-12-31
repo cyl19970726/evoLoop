@@ -65,6 +65,7 @@
     "./own-session-store": "./dist/own-session-store.js",
     "./own-session-questions": "./dist/own-session-questions.js",
     "./own-session-review": "./dist/own-session-review.js",
+    "./own-session-fix": "./dist/own-session-fix.js",
     "./waiting": "./dist/waiting.js",
     "./scene": "./dist/scene.js",
     "./terminal": "./dist/terminal.js",

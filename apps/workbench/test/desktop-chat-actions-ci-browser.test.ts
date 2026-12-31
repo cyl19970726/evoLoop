@@ -347,17 +347,19 @@ test("the desktop pages: the line where a day turns, and how long a command has 
     const { page } = await open(t, dist, { clock: "2026-01-01T07:55:00Z", chat: chat(running({ occurredAt: at(1) })) });
     await page.clock.pauseAt(new Date("2026-01-01T08:01:13Z"));
     const figure = page.getByRole("main").locator("span.tabular-nums");
-    await figure.filter({ hasText: /^1[23] 秒$/ }).waitFor({ timeout: 3_000 });
+    await figure.filter({ hasText: /^，1[23] 秒$/ }).waitFor({ timeout: 3_000 });
     // What the conversation tells a reader of screens (the page's head has its own word of it, by the minute).
     const told = page.locator("[data-dock]").getByRole("status");
-    assert.equal(await told.filter({ hasText: "npm run watch" }).innerText().then((text: string) => /秒/.test(text)), false, "not told over and over to a reader of screens");
+    // The time stands after the words, drawn and not told.
+    const heard = await told.filter({ hasText: "npm run watch" }).evaluate((node: Element) => { const copy = node.cloneNode(true) as Element; for (const drawn of copy.querySelectorAll("[aria-hidden=true]")) drawn.remove(); return copy.textContent!; });
+    assert.equal(/秒/.test(heard), false, "not told over and over to a reader of screens");
     await pass(page, 3_000);
-    await figure.filter({ hasText: /^1[56] 秒$/ }).waitFor({ timeout: 3_000 });
+    await figure.filter({ hasText: /^，1[56] 秒$/ }).waitFor({ timeout: 3_000 });
     const colour = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
     const drawn = page.locator("[data-dock] .buddy"), calm = [await drawn.getAttribute("data-mood"), await colour(figure)];
     assert.equal(calm[0], "work");
     await pass(page, 90_000);
-    await figure.filter({ hasText: /^1 分 4\d 秒$/ }).waitFor({ timeout: 3_000 });
+    await figure.filter({ hasText: /^，1 分 4\d 秒$/ }).waitFor({ timeout: 3_000 });
     // Yellow is for what waits for a person, and nothing here does.
     assert.deepEqual([await drawn.getAttribute("data-mood"), await colour(figure)], calm);
     // Offline it is not said to be running at all.

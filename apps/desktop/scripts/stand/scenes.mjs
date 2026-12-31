@@ -9,6 +9,8 @@ import { dirname, join, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { note as writeDown, noted, same } from "./pids.mjs";
 import { ownSessionPullRequestText } from "../../../../packages/contracts/dist/own-sessions.js";
+import { ownSessionChecksFixLead, ownSessionConflictFixLead } from "../../../../packages/contracts/dist/own-session-fix.js";
+import { ownSessionReviewFixLead } from "../../../../packages/contracts/dist/own-session-review.js";
 
 export const SCENES = {
   "改三个文件": "改两个文件、加一个文件，跑一遍测试。每说一次改的内容都不一样",
@@ -29,11 +31,13 @@ export const SCENES = {
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
   "自己提交": "改完自己提交了（不推送）",
   "指向外面": "在工作树里放两个指向工作树外面的链接",
-  "创建 PR": "提交、推送、开 PR（客户端“提交并创建 PR”发的那句话也认）。`stand.ts set <目录> push=fail` 时远端拒绝；`push=lie` 时什么都没做却说做好了",
+  "照审的改": "客户端“让它改”“都让它改”发的那句话：改 src/money.js 一处。试场里有 switch/review-fix 这个文件，就什么都没改却说改好了；里面写着“没做成”，那一轮就断掉；写着“一直改”，要按停才停",
+  "修 PR": "客户端“让它去修”“让它解决冲突”发的那句话：改 src/money.js 一处，提交，推上去。有 switch/pr-fix 这个文件就只改、不提交",
+  "创建 PR": "提交、推送、开 PR（客户端“提交并创建 PR”发的那句话也认）。`stand.ts set <目录> push=fail` 时远端拒绝；`push=lie` 时什么都没做却说做好了；`login=off` 时推得上去，会话里没登录 GitHub，PR 开不成",
 };
 
 /** The keyword the message has, or null. */
-export const sceneOf = text => text.includes(ownSessionPullRequestText) || /创建\s*(一个\s*)?PR/i.test(text) ? "创建 PR" : Object.keys(SCENES).find(word => word !== "创建 PR" && text.includes(word)) ?? (text.includes("有哪些场面") ? "help" : null);
+export const sceneOf = text => text.includes(ownSessionReviewFixLead) ? "照审的改" : text.includes(ownSessionChecksFixLead) || text.includes(ownSessionConflictFixLead) ? "修 PR" : text.includes(ownSessionPullRequestText) || /创建\s*(一个\s*)?PR/i.test(text) ? "创建 PR" : Object.keys(SCENES).find(word => word !== "创建 PR" && text.includes(word)) ?? (text.includes("有哪些场面") ? "help" : null);
 
 export async function playScene(name, { root, thread, turnId, item, say, note, pause, stopped, refuseStop, helps }) {
   if (name === "help") { say(`试场认得这些话：\n\n${Object.entries(SCENES).map(([word, what]) => `- **${word}**：${what}`).join("\n")}`); return {}; }
@@ -103,6 +107,21 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
     await change([{ path: "web/checkout.css", content: `${read("web/checkout.css")}.amount { white-space: nowrap; } /* ${n} */\n` }, { path: `src/note-${n}.js`, content: `export const note${n} = "第 ${n} 次加的文件";\n` }]);
     const { exitCode } = await test();
     return done(`改了 \`src/money.js\`、\`web/checkout.css\`，新加 \`src/note-${n}.js\`。测试${exitCode ? "没过" : "过了"}。`);
+  }
+  if (name === "修 PR") {
+    await pause(500);
+    await change([{ path: "src/money.js", content: `${read("src/money.js")}// 照检查改了第 ${stamp()} 次\n` }]);
+    if (existsSync(join(root, "switch", "pr-fix"))) return done("改好了，还没推。");
+    git("commit", "-qam", `照检查改第 ${stamp() - 1} 次`); git("push", "-q", "origin", "HEAD");
+    return done(stopped() ? "" : "修好推上去了。");
+  }
+  if (name === "照审的改") {
+    const other = join(root, "switch", "review-fix"), instead = existsSync(other) ? readFileSync(other, "utf8").trim() : null;
+    await pause(500);
+    if (instead === null || instead === "一直改") await change([{ path: "src/money.js", content: `${read("src/money.js")}// 照审的改了第 ${stamp()} 次\n` }]);
+    while (instead === "一直改" && !stopped()) await pause(50);
+    if (instead === "没做成") return done("", { message: "the model gave up", codexErrorInfo: "other" });
+    return done(stopped() ? "" : "照审的改好了。");
   }
   if (name === "改一大批") {
     const items = readdirSync(at("src/items")).filter(file => /^item-\d+\.js$/.test(file)).sort(), edits = [];
@@ -197,6 +216,8 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
         child.unref(); writeDown(root, child.pid, "长命令");
         child.on("exit", code => ran("item/completed", id, { status: code ? "failed" : "completed", exitCode: code ?? 137, durationMs: Date.now() - began }));
         while (!working.stop && child.exitCode === null && child.signalCode === null) await pause(50);
+        // It thinks about what came of that, for as long as nobody stops it.
+        while (!working.stop && child.exitCode === 8) await pause(50);
       }
       const failed = !working.stop && child?.exitCode === 7;
       working.over = true; told("turn/completed", working.stop ? "interrupted" : failed ? "failed" : "completed", failed ? { error: { message: "模型那边没有额度了" } } : {});
@@ -256,6 +277,11 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
   }
   const pushed = await command(`git push -u origin ${branch}`, "git", ["push", "-u", "origin", branch]);
   if (pushed.exitCode) return done("推送被远端拒绝了，PR 没有创建。");
+  // `stand.ts set <directory> login=off`: the Session's own `gh` is not logged in, while the service's is.
+  if (existsSync(join(root, "switch", "login")) && readFileSync(join(root, "switch", "login"), "utf8").trim() === "off") {
+    await command("gh pr create --fill", "sh", ["-c", "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4"]);
+    return done("推上去了，但这里没登录 GitHub，PR 没有创建。");
+  }
   const listed = await command(`gh pr list --head ${branch} --json url`, join(root, "bin", "gh"), ["pr", "list", "--head", branch, "--json", "url"]);
   if (!listed.exitCode && listed.output.trim() !== "[]") return done(`推上去了，这条分支的 PR 已经开着：${JSON.parse(listed.output)[0].url}`);
   const created = await command("gh pr create --fill", join(root, "bin", "gh"), ["pr", "create", "--head", branch, "--title", "结算页的改动"]);
