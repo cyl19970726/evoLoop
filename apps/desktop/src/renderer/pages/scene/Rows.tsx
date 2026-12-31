@@ -49,7 +49,7 @@ export function Rows<T>({ items, keyOf, heightOf, placeOf, render, label, width,
   useLayoutEffect(() => {
     const element = scroller.current, before = last.current;
     last.current = { items, tops };
-    if (!element || before.items === items || !before.items.length || element.scrollTop === 0) return;
+    if (!element || before.tops === tops || !before.items.length || element.scrollTop === 0) return;
     const at = rowAt(before.tops, element.scrollTop), within = element.scrollTop - before.tops[at]!, item = before.items[at]!;
     const same = items.findIndex(next => keyOf(next) === keyOf(item) && placeOf(next).text === placeOf(item).text);
     const found = same >= 0 ? same : findPlace(placeOf(item), items.map(placeOf), at);
