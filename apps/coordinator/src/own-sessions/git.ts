@@ -11,6 +11,7 @@ import { checkOf } from "../chat-media/pull-requests.js";
 import { NO_INDEX } from "../scene/git.js";
 import { makePlain, plainDirectory, readPlain, writePlain } from "../scene/plain-files.js";
 import { linkAbove } from "../scene/shadow.js";
+import { NOT_GITHUB, whyServiceFailed } from "./pull-request-why.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -34,7 +35,7 @@ const run = (file: string, args: readonly string[], options: { cwd: string; env:
       encoding: "utf8" }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       const said = stderr.trim().split("\n").slice(-4).join(" ").slice(0, 600);
-      reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code }));
+      reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code, stderr: stderr.slice(-4_000) }));
     });
   });
 const QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
@@ -801,7 +802,9 @@ export async function dropLostCarried(repository: string, waiting: ReadonlySet<s
 /** Why the remote is not at the local head: what it has is an older one of ours. */
 export const STILL_OLD = "GitHub 上还是旧的一版。", NOT_PUSHED = "推送没成功，", OLDER = NOT_PUSHED + STILL_OLD;
 /** Why it is not there while something is not committed, and why nothing is known though the commits got there. */
-export const UNCOMMITTED = "还有没提交的改动。", UNREAD = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+export const UNCOMMITTED = "还有没提交的改动。", NOT_FOUND = "查不到 PR，", UNREAD = `${NOT_FOUND}服务那台电脑没登录 GitHub，或者现在连不上。`;
+/** The branch there has commits of somebody else; there is no remote to go to; and what is said of one that did not answer and did not say why. */
+export const THEIRS = "GitHub 上有本地没有的改动。再试一次，它会先合进来。", NO_REMOTE = "这个仓库没有叫 origin 的远端。", UNREACHED = "连不上 GitHub。";
 /**
  * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name, and so may the
  * repository the user's own fork was made from. With more than one it is the one already recorded. Null when there is none; throws when `gh` cannot
@@ -829,34 +832,52 @@ export interface NotCommitted { files: number; names: readonly string[] }
  */
 export async function pullRequestFacts(cwd: string, branch: string, { again = false, changedSince = false, recorded = null, signal }: { again?: boolean; changedSince?: boolean; recorded?: number | null; signal?: AbortSignal } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string; left: NotCommitted | null;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
-  pushed: "none" | "unread" | null; known: boolean }> {
+  pushed: "none" | "unread" | null; known: boolean;
+  /** What did not get there though everything is committed: the commits, or the pull request itself. The Turn that was to do it may say why (./pull-request-why.ts). */
+  lacks: "push" | "open" | null }> {
   const state = await workingState(cwd);
   const left = state.dirty && !changedSince ? { files: state.changes.files, names: state.names } : null;
-  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, mark: state.mark, left: null, ...left ? { missing: UNCOMMITTED, pushed: null, known: true } : { missing, pushed, known } });
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true, lacks: "push" | "open" | null = null) => ({ pullRequest: null, mark: state.mark, left: null, ...left ? { missing: UNCOMMITTED, pushed: null, known: true, lacks: null } : { missing, pushed, known, lacks } });
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
-  const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
-  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing("连不上 GitHub。", null, false) : nothing("这个仓库没有叫 origin 的远端。");
+  let unreached = "";
+  const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, (error: Error & { stderr?: string }) => { unreached = whyServiceFailed(error.stderr ?? "", "git")?.says ?? UNREACHED; return null; });
+  // Where the remote is no repository of GitHub's there can be no pull request, whoever asks; one that was found before may be on another remote.
+  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing(unreached, null, unreached === NOT_GITHUB && recorded === null) : nothing(NO_REMOTE);
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : "GitHub 上有本地没有的改动。再试一次，它会先合进来。"));
+    return nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : THEIRS), null, true, remote && !older ? null : "push");
   }
   let pullRequest: OwnSessionPullRequest | null;
   try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }
-  catch { return nothing(UNREAD, "unread", false); }
-  return pullRequest ? { pullRequest, missing: null, mark: state.mark, left, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
+  catch (error) {
+    const why = await whyNoGitHub(error, cwd);
+    // There can be none, whoever asks. That this login does not see the repository says nothing of the Session's, which may have opened one.
+    return why?.says === NOT_GITHUB && recorded === null ? nothing(why.says, "none") : nothing(why ? NOT_FOUND + why.says : UNREAD, "unread", false);
+  }
+  if (pullRequest) return { pullRequest, missing: null, mark: state.mark, left, pushed: null, known: true, lacks: null };
+  const address = await attempt(cwd, ["remote", "get-url", "origin"]) ?? "";
+  return nothing(/^(?:\.{0,2}\/|file:)/.test(address) ? "远端 origin 是这台电脑上的文件夹，不是 GitHub。" : "这条分支还没有开着的 PR。", "none", true, "open");
+}
+
+/** Why `gh` could not be asked, by how it ended and what it wrote; null when that says nothing. It answers 4 where it is not logged in. */
+async function whyNoGitHub(error: unknown, cwd: string) {
+  const { code, message } = error as { code?: unknown; message: string };
+  return whyServiceFailed(code === 4 ? "You are not logged into any GitHub hosts." : code === "ENOENT" && await directoryExists(cwd) ? "gh: command not found" : message, "gh");
 }
 
 /** What `gh` says of a pull request now. */
 export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean;
+  /** The branch it goes into; null when `gh` does not say. */
+  base: string | null;
   /** Whether it can be merged with the branch it goes into as it is; null while GitHub has not worked it out. */
   mergeable: boolean | null;
   /** All that GitHub names, one that ran again as often as it did; `latest` are those that count, null when GitHub does not let this login see them. */
   checks: PullRequestCheck[]; latest: PullRequestCheck[] | null }
 /** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
-export interface PullRequestDetails extends PullRequestNow {
+export interface PullRequestDetails extends Omit<PullRequestNow, "base"> {
   title: string; body: string; base: string;
   /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
   mergeCommit: string | null;
@@ -876,7 +897,7 @@ export interface PullRequestDetails extends PullRequestNow {
  * closed least of all.
  */
 export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
-  const state = "state,headRefOid,mergedAt,isDraft", ask = (fields: string) => askPullRequest(repository, url, fields, timeoutMs, signal);
+  const state = "state,headRefOid,baseRefName,mergedAt,isDraft", ask = (fields: string) => askPullRequest(repository, url, fields, timeoutMs, signal);
   try { return pullRequestNow(await ask(`${state},mergeable,statusCheckRollup`)); }
   catch (error) {
     // A login that may read pull requests and no checks is refused all of it: whether it was merged is known all the same.
@@ -938,7 +959,7 @@ function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
   if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
   const rollup = Array.isArray(found.statusCheckRollup) ? found.statusCheckRollup as unknown[] : [];
-  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true,
+  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true, base: typeof found.baseRefName === "string" && found.baseRefName ? found.baseRefName : null,
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null, checks: rollup.map(checkOf), latest: latestOf(rollup) };
 }
 /**

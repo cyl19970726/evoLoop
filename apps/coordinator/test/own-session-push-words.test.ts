@@ -39,8 +39,8 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   git(app, "fetch", "-q", "origin");
   assert.equal(await said(), theirs);
   git(app, "remote", "set-url", "origin", join(home, "nowhere.git"));
-  assert.equal(await said(), "连不上 GitHub。");
-  assert.equal((await pullRequestFacts(app, "work/money")).known, false, "nothing is known to be missing");
+  assert.equal(await said(), "仓库的远端不是 GitHub 上的仓库。");
+  assert.equal((await pullRequestFacts(app, "work/money")).known, true, "there can be no pull request there, so there is nothing to wait for");
 });
 
 test("what was written then, said of the working directory as it is now", async () => {
@@ -66,9 +66,12 @@ test("what was written then, said of the working directory as it is now", async 
   git(cwd, "checkout", "-q", "money.js"); assert.equal(await now(older), older);
   for (const problem of [closed, unread]) assert.equal(await now(problem), "推上去了，但后来又有新的提交，还没推。");
   for (const problem of others) assert.equal(await now(problem), problem);
+  // Why it did not get there is still so with something changed on top; and gone once it is there.
+  const login = "PR 没更新成：推送没成功，会话里没登录 GitHub。"; assert.equal(await now(login), login);
+  write("第四版"); assert.equal(await now(login), login); git(cwd, "checkout", "-q", "money.js");
   // An older commit is looked at: that says nothing of the branch.
   git(cwd, "checkout", "-q", "--detach", "HEAD~1"); assert.equal(await now(older), older); git(cwd, "checkout", "-q", "work");
-  git(cwd, "push", "-q", "origin", "work"); assert.equal(await now(older), null, "it got there since"); assert.equal(await now(closed), closed);
+  git(cwd, "push", "-q", "origin", "work"); assert.deepEqual([await now(older), await now(login)], [null, null], "it got there since"); assert.equal(await now(closed), closed);
   for (const problem of others) assert.equal(await now(problem), problem);
   // A clone that follows one branch keeps no trace of what it pushed to another: nobody can say, and nothing is written to say it.
   const single = join(home, "single"); execFileSync("git", ["clone", "-q", "--single-branch", "-b", "work", `file://${remote}`, single], { stdio: "ignore" });

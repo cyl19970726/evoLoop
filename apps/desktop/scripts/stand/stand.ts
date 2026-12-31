@@ -246,7 +246,7 @@ ${stand.seats ? stand.seats.map(seat => `${seat.name}的目录 ${seat.cwd}（${s
 线上那一份 ${own.online}，合并以后跑 ${at("bin/deploy")} 才换
 分支：空闲 ${own.branches.free}；已在别处检出 ${own.branches.checkedOut}（${own.worktrees.elsewhere}）；只在远端 ${own.branches.remoteOnly}；本地 ${own.defaultBranch} 比远端少一笔
 建好工作树后要跑的命令 ${at("bin/prepare")}；不属于任何工作树的服务在 127.0.0.1:${own.othersPort}
-开关：stand.ts set ${root} push=fail|lie|ok  gh=down|no-logs|ok  prepare=slow|fail|ok  pictures=on|off（下次 start 才算）
+开关：stand.ts set ${root} push=fail|lie|ok  login=off|ok  gh=down|no-logs|ok  prepare=slow|fail|ok  pictures=on|off（下次 start 才算）
 ${stand.model ? `真引擎${stand.seats ? "（Claude，登录在它自己的配置目录里，down 不删）" : ""}，模型 ${stand.model}。直接对席位说要做什么；每一轮都花模型额度，一次试用控制在十来轮以内。push=lie 只对假引擎有用。`
     : `对任一开发席位说：\n${Object.entries(SCENES).map(([word, what]) => `  ${word}：${what}`).join("\n")}`}`);
 }
@@ -275,7 +275,7 @@ else if (action === "down") await down();
 else if (action === "info") info();
 else if (action === "set" && read<Stand>("stand.json").own) for (const option of options) {
   const [name, value] = option.split("=");
-  if (!["push", "gh", "prepare", "pictures"].includes(name!) || !value) throw new Error(usage);
+  if (!["push", "login", "gh", "prepare", "pictures"].includes(name!) || !value) throw new Error(usage);
   writeFileSync(at(`switch/${name}`), value);
 } else if (action === "pr" && read<Stand>("stand.json").own && ["merged", "closed"].includes(options[0]!)) {
   execFileSync(at("bin/gh"), ["pr", options[0] === "merged" ? "merge" : "close", options[1]!], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });

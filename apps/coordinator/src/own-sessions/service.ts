@@ -26,11 +26,13 @@ import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { endOfLog, PullRequestChecks } from "./checks.js";
 import type { OwnSessionReviewService } from "./reviews.js";
+import type { PullRequestFixes } from "./pull-request-fixes.js";
 import { GitHubLogins } from "./github-login.js";
 import { helperShown, HelpersDone } from "./helpers-done.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
-import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
+import { awaitsAnswer, because, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestFailed, pullRequestProblem, saysLeft } from "./pull-request-words.js";
+import { whyNotDone, type TurnCommands } from "./pull-request-why.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -104,12 +106,16 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
   /** Why no pull request can be opened from this machine, or null; throws when that cannot be told. `gh` unless a test gives one. */
   gitHubLogin?(repository: string, signal: AbortSignal): Promise<string | null>;
+  /** What a Turn ran that may say why its pull request is not there (./pull-request-why.ts); not there, nobody can tell. */
+  commands?(projectId: string, sessionId: string, nativeTurnId: string): Promise<TurnCommands>;
   /** Has a pull request tried by somebody else, for a project that names who (./work.ts); not there, pull requests are only shown. */
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
   pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
   /** Has another AI look at what a Session changed (./reviews.ts); not there, nobody can be asked. */
   reviews?: Pick<OwnSessionReviewService, "brief" | "look" | "stop">;
+  /** Has a Session put right what is wrong with its pull request (./pull-request-fixes.ts). */
+  fixes?: Pick<PullRequestFixes, "brief" | "look" | "stop">;
   /** Gives a Session a short name after its first Turn, or the one asked for in it (./naming.ts); not there, it keeps its first words. */
   names?: Pick<OwnSessionNames, "look" | "stop">;
   /** Looks whether an answer has come to something asked of the team (./questions.ts). */
@@ -239,6 +245,7 @@ export class OwnSessionService {
     // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
+    this.deps.fixes?.stop();
     await Promise.all([this.deps.names?.stop(), this.deps.reviews?.stop()]);
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
     await this.logins.drain();
@@ -354,11 +361,12 @@ export class OwnSessionService {
     // Not written on the record: it is over by itself once the engine will do.
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
+    const failed = pullRequestFailed(problem);
     const checks = record.repository && record.pullRequest?.state === "open" ? this.checks.shown(prKey(record), record.pullRequest.number) : null;
     const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working);
+    const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
     // Written with the Session once it is there; until then they are only kept for it.
     const attachments = facts.first?.state !== "held" ? [] : facts.carried.length ? facts.carried.map(value => ({ ...toMediaRef(value), sessionId: value.sessionId }))
       : NOT_THERE_YET.includes(record.state) ? (await this.deps.uploads?.shown(record.projectId, record.id) ?? []).map(value => ({ ...value, sessionId: null })) : [];
@@ -368,7 +376,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content, version: facts.first.version, ...attachments.length ? { attachments } : {} } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {}, ...review ? { review } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix ? { pullRequestFix } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -377,7 +385,7 @@ export class OwnSessionService {
     return record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
   }
   /** The project's entry when it names who tries its pull requests. */
-  private async tried(projectId: string): Promise<OwnSessionsProject | null> {
+  async tried(projectId: string): Promise<OwnSessionsProject | null> {
     const project = this.deps.work ? (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === projectId) : undefined;
     return project?.acceptorActorId ? project : null;
   }
@@ -962,7 +970,7 @@ export class OwnSessionService {
     if (blocked) fail(gitHubNotLoggedIn, `${blocked}什么都没推，改动都还在。`);
   }
 
-  private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
+  async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
     return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)
       ?.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
   }
@@ -976,18 +984,26 @@ export class OwnSessionService {
   /** Asks GitHub now what it says of the open pull request, and answers with that; or with what is known where GitHub takes longer, and it is told once it is here. */
   async askChecks(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
     this.requireWrite();
-    const record = await this.own(principal, projectId, id), key = prKey(record);
+    const record = await this.own(principal, projectId, id);
     if (!record.repository || record.pullRequest?.state !== "open") fail("INVALID_STATE", "这个会话没有开着的 PR。");
-    const now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
+    await this.askChecksOf(record);
+    return this.get(principal, projectId, id);
+  }
+  checksOf(record: OwnSessionRecord) { return this.checks.shown(prKey(record), record.pullRequest!.number); }
+  goesInto(record: OwnSessionRecord): string | null { return this.checks.base(prKey(record), record.pullRequest!.number); }
+  async askChecksOf(record: OwnSessionRecord): Promise<void> {
+    const key = prKey(record), now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
     // One that is under way may have been asked before the push that this is about: it is asked once more after it.
     if (!this.prPressed.has(key) && (this.prAsking.has(key) || tried === undefined || now - tried >= PR_PRESS_MS))
       this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
     await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
-    return this.get(principal, projectId, id);
   }
   /** What one of the checks that are shown wrote, up to where it failed. */
   async checkLog(principal: Principal, projectId: string, id: string, checkUrl: string): Promise<OwnSessionCheckLog> {
-    const record = await this.own(principal, projectId, id), { repository, pullRequest } = record;
+    return this.checkLogOf(await this.own(principal, projectId, id), checkUrl);
+  }
+  async checkLogOf(record: OwnSessionRecord, checkUrl: string): Promise<OwnSessionCheckLog> {
+    const { repository, pullRequest } = record;
     if (!repository || pullRequest?.state !== "open" || !this.checks.shown(prKey(record), pullRequest.number).items.some(item => item.detailsUrl === checkUrl)) return fail("NOT_FOUND", "这一项检查已经换了，再看一眼。");
     const text = await repo.checkLog(repository.path, pullRequest.url, checkUrl, undefined, this.halt.signal).catch((error: unknown) => {
       const why = said(error);
@@ -1016,6 +1032,7 @@ export class OwnSessionService {
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
     void this.deps.reviews?.look();
+    void this.deps.fixes?.look();
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
@@ -1196,6 +1213,26 @@ export class OwnSessionService {
     });
   }
 
+  /** What the Turn the words `messageId` were said in tells of why it did not get there; without them the last one that tried, of the newest few: more than one may have ended since it was
+   * looked at. Null when that cannot be read: it says no more then. */
+  private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string): Promise<ReturnType<typeof whyNotDone> | null> {
+    if (!lacks || !this.deps.commands) return null;
+    try {
+      const turns = await this.read(record.projectId, async (records, reader) => {
+        const said = messageId ? await reader.seats?.message(messageId) : null;
+        const own = said?.sessionMessageId && said.delivery !== "interjected" ? (await reader.sessionMessages?.getSessionMessageProcessing(said.sessionMessageId))?.nativeTurnId : null;
+        return own ? [own] : (await records.turnsSince(record.sessionId, record.createdAt)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
+      });
+      let last: ReturnType<typeof whyNotDone> | null = null;
+      for (const turn of turns) {
+        const found = whyNotDone(await this.deps.commands(record.projectId, record.sessionId, turn), lacks);
+        if (found.says || found.tried) return found;
+        last ??= found;
+      }
+      return last;
+    } catch (error) { console.warn(`Why an own Session's pull request is not there could not be read: ${said(error)}`); return null; }
+  }
+
   /** Nothing is under way in the Session and nothing waits to be; nor is one of its helpers at work, or over with the Session still to go on for it. */
   async rests(record: OwnSessionRecord): Promise<boolean> {
     if (record.pullRequestMessageId || this.deps.hooks?.helpersAtWork?.(record.sessionId) || this.helpersDone.due(record)) return false;
@@ -1218,7 +1255,7 @@ export class OwnSessionService {
     if (facts.pullRequest && !(beside && record.state === "ending")) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: beside,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    else await this.move(record, { ...facts.pullRequest ? { pullRequest: facts.pullRequest } : {}, pullRequestMessageId: null, problem: beside ?? pullRequestProblem(facts, record.pullRequest?.state === "open"),
+    else await this.move(record, { ...facts.pullRequest ? { pullRequest: facts.pullRequest } : {}, pullRequestMessageId: null, problem: beside ?? pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks, messageId)) }, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
     // Only now: a scan forgets those that have no pull request recorded.
     this.prPushed.add(prKey(record));
@@ -1359,7 +1396,7 @@ export class OwnSessionService {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem(facts, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks), record.problem) }, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }

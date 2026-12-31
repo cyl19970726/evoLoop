@@ -320,6 +320,38 @@ export class RuntimeRunner {
     }
     return said;
   }
+  /**
+   * The commands of a Turn whose words `wanted` takes, in the order they ran, with all they wrote: the last twelve of them. `all` is false when there may
+   * have been others: more than that, one that cannot be read, or something done by a tool that is no command.
+   */
+  async commandsIn(session:RuntimeSessionRecord,nativeTurnId:string,wanted:(text:string)=>boolean):Promise<{commands:Array<{text:string;output:string;exitCode:number|null}>;all:boolean}>{
+    const read=this.runtime.readWorkspaceHistory?.bind(this.runtime),commands:Array<{text:string;output:string;exitCode:number|null}>=[];
+    if(!read)return {commands,all:false};
+    const binding=await this.readBinding(session);
+    let all=true,cursor:string|undefined,looked=0;
+    // The newest page comes first, and what stands in one is in the order it ran.
+    for(let pages=0;pages<10;pages+=1){
+      const page=await read(binding,{turnId:nativeTurnId,limit:50,...(cursor?{cursor}:{})});
+      for(const entry of page.entries.reverse()){
+        if(entry.kind!=="tool"||!entry.nativeItemId)continue;
+        // A helper runs commands of its own, and none of them is in this Turn.
+        if(entry.nativeKind!=="commandExecution"){if(entry.nativeKind==="collabAgentToolCall"||/github|^(?:Agent|Task)$/i.test(entry.name))all=false;continue;}
+        const preview=entry.preview??"";
+        // One that was cut may go on with it.
+        if(!wanted(preview)&&!preview.includes("…"))continue;
+        if(commands.length>=12||looked>=40){all=false;break;}
+        looked+=1;
+        const whole=(await read(binding,{turnId:nativeTurnId,itemId:entry.nativeItemId,detail:true}).catch(()=>null))?.entries[0];
+        const detail=whole?.kind==="tool"?whole.detail:undefined;
+        if(!detail?.input){all=false;continue;}
+        if(wanted(detail.input))commands.unshift({text:detail.input,output:[detail.output,detail.error].filter(Boolean).join("\n"),exitCode:entry.exitCode??null});
+      }
+      if(!page.nextCursor)return {commands,all};
+      if(commands.length>=12||looked>=40)break;
+      cursor=page.nextCursor;
+    }
+    return {commands,all:false};
+  }
   async compactionBinding(principal:Principal, projectId:string, sessionId:string,
     expectedVersion:number, threadId:string):Promise<RuntimeBinding>{
     if(!hasDecisionAuthority(principal,projectId,'session')||!mayAccessSession(principal,projectId,sessionId)||

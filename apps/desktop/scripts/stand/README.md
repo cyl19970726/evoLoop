@@ -114,6 +114,7 @@ node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 | 要试的 | 怎么做 |
 | --- | --- |
 | 远端拒绝推送 | `stand.ts set <目录> push=fail` |
+| 推上去了，会话里没登录 GitHub，PR 开不成 | `stand.ts set <目录> login=off` |
 | 智能体说做好了，其实没做 | `set <目录> push=lie` |
 | GitHub 连不上 | `set <目录> gh=down` |
 | 建工作树后的准备很慢、失败 | `set <目录> prepare=slow`、`prepare=fail` |
@@ -121,6 +122,7 @@ node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 | PR 被合并、关掉 | `stand.ts pr <目录> merged 1`、`closed 1` |
 | PR 的检查：没开始、在跑、没过、全过；有冲突、还不知道有没有冲突 | `pr <目录> checks 1 none`，或 `running`、`failed`、`passed`、`conflict`、`unknown`。说的是现在这个提交，再推一次就从没开始算起。每一项点开都有日志；GitHub 上没有日志：`set <目录> gh=no-logs` |
 | 请另一个 AI 审：平常挑出两处；要别的结果、要它一直在审 | 把它最后那条回话写进 `<目录>/switch/review`（一句“没问题”就是没照样子回）；建一个空的 `<目录>/switch/review-later`，删掉才往下走 |
+| 让它去修、让它解决冲突：改好了却没推上去 | 建一个空的 `<目录>/switch/pr-fix`。平常它改一处、提交、推；检查自己不会变，再用上面的 `checks` 摆 |
 | 让它改：它没改却说改好了，或者那一轮断了 | 建一个空的 `<目录>/switch/review-fix`；断掉的在里面写“没做成”，要它一直改到按停写“一直改”。平常它每次改一处，再审少挑出一处，第三遍就没有了 |
 | 服务正常停、被杀掉 | `stop`、`stop --hard`，再 `start` |
 | 改到一半 | 说“慢慢改”，中途停住或 `stop --hard` |

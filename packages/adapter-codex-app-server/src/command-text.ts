@@ -26,6 +26,10 @@ export function inner(command: string): string {
 class Reader {
   /** A text given with `<<` was seen. */
   found = false;
+  /** The commands that stood in brackets, wherever: `$(…)` in a quoted text too. */
+  readonly inside: string[] = [];
+  /** One stood between backticks, and nobody looked into it. */
+  unread = false;
   private at = 0;
   constructor(private readonly line: string) {}
 
@@ -74,6 +78,7 @@ class Reader {
   /** How long the quote is that opens here. A command between backticks is not looked into, so it must have no text of its own. */
   private quoted(): number {
     const { line, at } = this, from = line[at] === "$" ? at + 1 : at, quote = line[from]!, escapes = quote === "`" || from > at;
+    this.unread ||= quote === "`";
     for (let i = from + 1; i < line.length; i++) if (line[i] === "\\" && escapes) i++; else if (line[i] === quote) {
       if (quote === "`" && line.slice(from, i).includes("<<")) break;
       return i + 1 - at;
@@ -98,6 +103,7 @@ class Reader {
     if (line.startsWith("((", this.at + opening - 1)) throw new Unsure();
     this.at += opening;
     const all = this.parts(depth + 1), only = all.length === 1 ? all[0]! : null;
+    for (const { text } of all) this.inside.push(text);
     this.at++;
     part.text += open === "$(" && only?.text === "cat" && only.given.length ? "…" : `${open}${told(all)})`;
   }
@@ -118,6 +124,15 @@ const told = (all: Part[]): string => all.map(({ text, joint }, n) => {
   const last = n === all.length - 1, plain = joint === "\n" && (reserved.test(text) || reserved.test(all[n + 1]?.text ?? ""));
   return text + (last ? joint === "&" ? " &" : "" : plain ? " " : joint === "\n" || joint === ";" ? "; " : ` ${joint} `);
 }).join("");
+
+/** Every command of a line by itself, those in brackets too, without comments and without the texts given with `<<`. Null when the line is not surely read, or has one between backticks. */
+export function commandsOf(command: string): string[] | null {
+  if (command.length > LIMITS.chars) return null;
+  try {
+    const reader = new Reader(inner(command)), all = [...reader.parts().map(part => part.text), ...reader.inside];
+    return reader.unread ? null : all;
+  } catch (error) { if (error instanceof Unsure) return null; throw error; }
+}
 
 /** The files a patch changes, or null when the command is not just a patch: what comes after `|` or `||` is not simply the next command. */
 function patched(part: Part, before: string): string[] | null {
