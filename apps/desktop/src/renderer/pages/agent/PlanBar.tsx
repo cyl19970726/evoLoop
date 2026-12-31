@@ -92,11 +92,12 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   if (seen.current.words !== activity) seen.current = { words: activity, at: new Date().toISOString() };
   const since = at.timed && !done && !waiting ? at.since ?? (at.noTime ? null : seen.current.at) : null, spell = useElapsed(since);
   const long = since !== null && (at.state === "thinking" || Date.now() - Date.parse(since) >= longMs);
-  const step = done || over || on < 0 ? undefined : steps[on];
+  // A stop on its way is the title (board 145): under a step's words it would give way to the count of the helpers, or to what could not be read.
+  const halting = at.state === "stopping", step = done || over || halting || on < 0 ? undefined : steps[on];
   const first = done ? all && !at.amiss ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
   const second = tally ?? (done ? note ?? "" : waiting ? asked ? `等你答：${asked}` : step ? at.doing : "" : step ? activity : "");
   // Unfolded, the step is in the list: the row says the rest alone.
-  const [title, below] = unfolded && count > 0 && second ? [second, ""] : [first, second];
+  const [title, below] = unfolded && count > 0 && second && !halting ? [second, ""] : [first, second];
   const from = unfolded && !over && under >= 0 ? plan!.times.from[under] ?? null : null;
   const spent = useElapsed(from === null ? null : new Date(from).toISOString());
   // Done while this was looked at: 环环 settles down. Done before: it is found at rest.
