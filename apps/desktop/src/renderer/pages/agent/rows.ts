@@ -227,7 +227,7 @@ export type Row =
   | { kind: "input"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean; at: string | null }
   /** Words just sent, placed where the record will have them: above the Turn they began. */
   | { kind: "sending"; id: string; message: OutgoingMessage }
-  | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
+  | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null; running: boolean }
   /** `live`: its Turn is running, so what is at work in it can be timed. */
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean; cut: string | null }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
@@ -347,7 +347,7 @@ export function rowBuilder() {
     // Of the tries of one message, the last one that broke: only that one has a card.
     const cards = new Map<string, WorkspaceTurn>();
     for (const segment of segments) {
-      const { sessionKey, handover } = segment, entries = afterWords(segment.entries);
+      const { sessionKey, handover } = segment, entries = afterWords(segment.entries), current = segment === segments.at(-1);
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
       if (segment.unreadable) push({ kind: "gap", id: `gap:${sessionKey}:${handover?.at ?? ""}` }, handover?.at ?? null);
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
@@ -395,7 +395,12 @@ export function rowBuilder() {
             if (drawn === undefined) { sent.set(entry.id, rows.length); push(row, entry.occurredAt); }
             else rows[drawn] = { ...row, at: (rows[drawn] as typeof row).at };
           }
-          else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
+          else if (entry.kind === "message") {
+            // A Turn can end without a final update to the answer it was writing.
+            const turn = turns.get(entry.turnId ?? "");
+            const running = working && current && entry.state === "running" && turn?.state === "running" && !turn.failure;
+            push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke, running }, entry.occurredAt);
+          }
           else push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null, ...entry.kind === "plan" && { open: opened.open.has(entry.id) } }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
