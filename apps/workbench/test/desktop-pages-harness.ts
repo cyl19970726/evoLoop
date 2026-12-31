@@ -146,6 +146,7 @@ const bridge = `function (given) {
     "scene.undo": () => { const was = (given.sceneReads || {}).changes; if (was) { given.before = was; given.sceneReads.changes = { ...was, tree: "after", undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: "u1", at: "2026-01-01T00:00:00Z", files: 1 } } }; } return { undoId: "u1", undone: [], kept: [], tree: "after" }; },
     "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
     "own.pullRequest": () => null,
+    "own.checks": () => null,
     "account.logout": () => window.signOut,
     "chat.media": input => ({ bytes: new Uint8Array((given.media || {})[input.mediaId] || []), mediaType: "image/png" }),
     "picture.copy": nothingBack,

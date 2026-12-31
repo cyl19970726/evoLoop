@@ -718,13 +718,100 @@ test("changes: a press for a pull request that is open already is not taken for 
 });
 
 test("a pull request's state is in the colour it has on the Task's page: open blue, merged green, closed grey", { skip, timeout: 60_000 }, async t => {
-  for (const [state, words, look] of [["open", "开着", "--running"], ["merged", "已合并", "--role-green"], ["closed", "已关闭", "--text-secondary"]] as const) {
+  for (const [state, words, look] of [["open", "开着", "--running"], ["merged", "合了", "--role-green"], ["closed", "关了", "--text-secondary"]] as const) {
     const page = await open(t, scene({ tab: "pr", own: { ...own, pullRequest: { number: 12, url: "https://example.test/pr/12", state } } }));
     const said = page.getByRole("region", { name: "PR" }).getByText(words, { exact: true });
     await said.waitFor();
     assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).color),
       await page.evaluate((name: string) => { const probe = document.createElement("i"); probe.style.color = `var(${name})`; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }, look), words);
   }
+});
+
+test("the PR tab: how far it is, one square for each check, those that failed by name, and nothing said that is not known", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" }, clean = { files: 0, added: 0, removed: 0 };
+  const made = { ...own, title: "登录页修一下", version: 1, activity: "idle", pullRequest: pull, changes: clean };
+  const checks = (statuses: string[], more: Record<string, unknown> = {}) => ({ at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "none",
+    items: statuses.map((status, at) => ({ name: `check (${at + 1})`, status, detailsUrl: at === 1 ? null : `https://example.test/checks/${at + 1}` })), ...more });
+  const page = await open(t, scene({ tab: "pr", own: { ...made, checks: checks(["failure", "cancelled", "pending", "success", "skipped"]) } }));
+  const tab = page.getByRole("region", { name: "PR" }), button = (name: string | RegExp) => tab.getByRole("button", { name });
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, ...more }); };
+  const status = async (words: string) => { await tab.getByRole("status").getByText(words, { exact: true }).waitFor(); };
+  const marks = () => tab.getByRole("list", { name: "走到哪" }).getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")));
+  // Looked at with the pointer elsewhere: under it the button has another colour.
+  const primary = async () => { await page.mouse.move(0, 0); return button("在 GitHub 打开").evaluate((element: Element) => { const probe = document.createElement("i"); probe.style.color = "var(--brand)"; document.body.append(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(element).backgroundColor === ink; }); };
+
+  await status("2 项没过");
+  await tab.getByRole("heading", { name: "登录页修一下" }).waitFor();
+  assert.deepEqual(await marks(), ["做：完", "审：没审", "检查：没过", "合进主线：还没到"]);
+  await tab.getByRole("img", { name: "5 项检查：2 项没过，1 项在跑，2 项过了" }).waitFor();
+  assert.deepEqual(await tab.locator("[data-check]").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("data-check"))), ["failure", "cancelled", "pending", "success", "skipped"]);
+  // Only what failed is listed, one cancelled among them; the rest is one line until it is opened.
+  const bad = tab.getByRole("list", { name: "没过的检查" }).getByRole("listitem");
+  assert.deepEqual((await bad.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)), [["check (1)", "看哪里错"], ["check (2)", "取消了"]]);
+  await button("看哪里错：check (1)").click();
+  await button("过了 2 项").click();
+  assert.deepEqual(await tab.getByRole("list", { name: "过了的检查" }).getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.textContent)), ["check (4)", "check (5)跳过了"]);
+  await button("在 GitHub 打开").click();
+  assert.deepEqual(await calls(page, "openExternal"), [["https://example.test/checks/1"], ["https://example.test/pull/7"]]);
+  await tab.getByText("1 个文件").last().waitFor();
+  assert.equal(await button(/合进主线|自动合|让它/).count(), 0);
+
+  await become({ checks: checks(["pending", "success", "success"]) });
+  await status("在检查");
+  await tab.getByText("2 / 3", { exact: true }).waitFor();
+  // Nothing begun is not all passed.
+  await become({ checks: checks([]) });
+  await tab.getByText("检查还没开始", { exact: true }).waitFor();
+  assert.deepEqual([await tab.getByText(/过了/).count(), await tab.locator("[data-check]").count(), await primary()], [0, 0, false]);
+  // More than are listed: only what is known of them is counted.
+  await become({ checks: checks(["failure", "failure"], { more: 9 }) });
+  await status("至少 2 项没过");
+  await tab.getByText("还有 9 项没列").waitFor();
+  assert.equal(await button(/^过了/).count(), 0);
+  // Whether it conflicts not known yet: neither that it does not, nor that it is the person's turn.
+  await become({ checks: checks(["success", "success"], { conflict: "unknown" }) });
+  await tab.getByText("在看有没有冲突", { exact: true }).waitFor();
+  assert.deepEqual([await tab.getByText(/没冲突|等你/).count(), await primary()], [0, false]);
+  await become({ checks: checks(["success", "success"], { conflict: "conflict" }) });
+  await status("有冲突");
+  assert.deepEqual(await marks(), ["做：完", "审：没审", "检查：完", "合进主线：没过"]);
+  await become({ checks: checks(["success", "success"]) });
+  await status("等你");
+  await until(primary, "the one thing left to do is not the white button");
+  // At work again, it is not yet anybody's to merge.
+  await become({ activity: "working", checks: checks(["success", "success"]) });
+  await status("都过了");
+
+  // Not read: the old stays, with its time, and it can be asked for once more.
+  await become({ checks: checks(["failure", "success"], { unread: true }) });
+  await status("没读到");
+  await tab.getByText(/^看到的是 .*10:19 的$/).waitFor();
+  assert.equal(await tab.locator("[data-check]").count(), 2);
+  await page.evaluate(() => { (window as any).h.holdChecks = true; });
+  await button("重试").click();
+  await button("正在读").click({ force: true });
+  assert.equal((await calls(page, "checks")).length, 1, "a second press");
+  await page.evaluate(() => { (window as any).h.refuseChecks = "现在连不上服务，没有做。"; (window as any).h.answerChecks(); });
+  await tab.getByRole("alert").filter({ hasText: "现在连不上服务" }).waitFor();
+  await button("重试").waitFor();
+  // Just started, or a service from before it said: not read, and never all passed.
+  await become({ checks: checks([], { at: null, conflict: "unknown" }) });
+  await tab.getByText("还没读到检查", { exact: true }).waitFor();
+  await button("重试").waitFor();
+  await become({});
+  await tab.getByText("没读到检查", { exact: true }).waitFor();
+  assert.deepEqual([await button("重试").count(), await tab.getByText(/过了|等你/).count()], [0, 0]);
+
+  // Merged: what is changed since goes into another.
+  await become({ pullRequest: { ...pull, state: "merged" } });
+  await status("合了");
+  assert.equal(await button("提交并创建 PR").count(), 0);
+  await become({ pullRequest: { ...pull, state: "merged" }, changes: { files: 2, added: 1, removed: 1 } });
+  await button("提交并创建 PR").waitFor();
+  assert.deepEqual([await tab.getByText(/个文件/).count(), await primary()], [0, false], "what is not in it is not counted as its own");
+  // Nobody has looked it over: that place leads to the changes.
+  await button(/没审/).click();
+  await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
 });
 
 test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {

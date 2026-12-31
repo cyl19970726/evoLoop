@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { OwnSessionChecks } from "@evoloop/contracts/own-sessions";
+import { counted, prShown } from "../src/renderer/pages/scene/pr-checks";
+
+type Status = OwnSessionChecks["items"][number]["status"];
+const checks = (statuses: Status[], more: Partial<OwnSessionChecks> = {}): OwnSessionChecks =>
+  ({ at: "2026-01-01T00:00:00Z", head: "a".repeat(40), items: statuses.map((status, at) => ({ name: `check ${at}`, status, detailsUrl: null })), more: 0, conflict: "none", ...more });
+const seen = (given: OwnSessionChecks | undefined, settled = true) => { const { words, marks, line, ready } = prShown("open", given, settled); return [words, ...marks, line, ready]; };
+
+test("the numbers beside the checks are only those that are known", () => {
+  assert.deepEqual(counted(checks(["failure", "cancelled", "pending", "success", "skipped"])), { total: 5, failed: 2, pending: 1, atLeast: false, passed: 2 });
+  // The worst are listed first: after one that passed, all that is left out passed too.
+  assert.deepEqual(counted(checks(["failure", "success"], { more: 7 })), { total: 9, failed: 1, pending: 0, atLeast: false, passed: 8 });
+  assert.deepEqual(counted(checks(["failure", "pending"], { more: 7 })), { total: 9, failed: 1, pending: 1, atLeast: false, passed: null });
+  assert.deepEqual(counted(checks(["failure", "cancelled"], { more: 7 })), { total: 9, failed: 2, pending: 0, atLeast: true, passed: null });
+});
+
+test("nothing but every check passed, no conflict and nobody at work on it is the person's to merge", () => {
+  const good = checks(["success", "skipped"]);
+  assert.deepEqual(seen(good), ["等你", "done", "yours", null, true]);
+  assert.deepEqual(seen(good, false), ["都过了", "done", null, null, false]);
+  assert.deepEqual(seen({ ...good, conflict: "unknown" }), ["在看冲突", "done", "now", "conflict_unknown", false]);
+  assert.deepEqual(seen({ ...good, conflict: "conflict" }), ["有冲突", "done", "red", null, false]);
+  assert.deepEqual(seen({ ...good, unread: true }), ["没读到", "done", null, "unread", false]);
+  assert.deepEqual(seen(checks(["pending", "success"])), ["在检查", "now", null, null, false]);
+  assert.deepEqual(seen(checks(["cancelled", "pending", "success"])), ["1 项没过", "red", null, null, false]);
+  assert.deepEqual(seen(checks(["failure"], { more: 3 })), ["至少 1 项没过", "red", null, null, false]);
+  assert.deepEqual(seen(checks([])), ["还没开始", null, null, "none_yet", false]);
+  assert.deepEqual(seen(checks([], { at: null, conflict: "unknown" })), ["开着", null, null, "not_yet", false]);
+  assert.deepEqual(seen(checks([], { at: null, conflict: "unknown", unread: true })), ["开着", null, null, "unread", false]);
+  assert.deepEqual(seen(undefined), ["开着", null, null, "unsaid", false]);
+  assert.deepEqual(["merged", "closed"].map(state => { const { words, marks } = prShown(state as "merged", undefined, true); return [words, ...marks]; }), [["合了", null, "done"], ["关了", null, null]]);
+});
