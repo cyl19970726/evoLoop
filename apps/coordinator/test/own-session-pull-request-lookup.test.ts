@@ -150,8 +150,13 @@ test("of a check that ran again on the same commit only the latest counts; the s
   says({ state: "OPEN", headRefOid: "abc", mergedAt: null, isDraft: false, mergeable: "CONFLICTING", statusCheckRollup: [run("unit", "SUCCESS", "2026-01-01T00:02:00Z"), run("unit", "FAILURE", "2026-01-01T00:01:00Z"),
     run("unit", "FAILURE", "2026-01-01T00:01:00Z", "Nightly"), run("docs", "CANCELLED", "2026-01-01T00:01:00Z"), run("docs", "", "0001-01-01T00:00:00Z"), { __typename: "StatusContext", context: "docs", state: "SUCCESS" }] });
   const now = await pullRequestState(repository, url);
-  assert.deepEqual(now.latest.map(check => [check.name, check.status]), [["unit", "success"], ["unit", "failure"], ["docs", "pending"], ["docs", "success"]]);
+  assert.deepEqual(now.latest!.map(check => [check.name, check.status]), [["unit", "success"], ["unit", "failure"], ["docs", "pending"], ["docs", "success"]]);
   assert.deepEqual([now.checks.length, now.mergeable], [6, false], "what a pull request is handed in by goes on seeing all of them");
+  // Begun by the push and by the pull request, one failed and the other, a second later, did not; a cancelled one gave way; tried again in the same run.
+  const of = (id: number, name: string, conclusion: string, startedAt: string) => ({ ...run(name, conclusion, startedAt), detailsUrl: `https://github.com/acme/app/actions/runs/${id}/job/${startedAt.slice(17, 19)}` });
+  says({ state: "OPEN", headRefOid: "abc", mergedAt: null, isDraft: false, statusCheckRollup: [of(1, "unit", "FAILURE", "2026-01-01T00:01:00Z"), of(2, "unit", "SUCCESS", "2026-01-01T00:01:01Z"),
+    of(1, "docs", "CANCELLED", "2026-01-01T00:01:00Z"), of(2, "docs", "SUCCESS", "2026-01-01T00:01:01Z"), of(1, "e2e", "FAILURE", "2026-01-01T00:01:00Z"), of(1, "e2e", "SUCCESS", "2026-01-01T00:09:00Z")] });
+  assert.deepEqual((await pullRequestState(repository, url)).latest!.map(check => [check.name, check.status]), [["unit", "failure"], ["docs", "success"], ["e2e", "success"]]);
 });
 
 test("the worst checks are listed first and never among those only counted; no address that is none; another pull request starts anew", () => {
@@ -164,4 +169,15 @@ test("the worst checks are listed first and never among those only counted; no a
   const many = checks.shown("one", 7); assert.deepEqual([many.items.length, many.more, many.items[0]!.name, many.conflict], [60, 42, "late", "unknown"]); assert.equal(many.items[1]!.name.length, 200);
   assert.equal(checks.unread("one", 7), true); assert.equal(checks.unread("one", 7), false, "said once"); assert.equal(checks.shown("one", 7).at, "2026-01-01T00:00:00.000Z");
   assert.equal(checks.shown("one", 8).at, null); checks.keepOnly(new Set()); assert.equal(checks.shown("one", 7).at, null);
+});
+
+test("a login that may not see the checks still learns whether it was merged, and says that the checks were not read", async () => {
+  const gh = join(bin, "gh"), before = readFileSync(gh);
+  writeFileSync(gh, `#!/bin/sh\ncase "$*" in *statusCheckRollup*) echo 'GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)' >&2; exit 1;; esac\ncat '${answer}'\n`);
+  try {
+    says({ state: "MERGED", headRefOid: "abc", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
+    const now = await pullRequestState(repository, url), checks = new PullRequestChecks();
+    assert.deepEqual([now.state, now.latest], ["merged", null]);
+    checks.heard("one", 7, now, "2026-01-01T00:00:00.000Z"); assert.deepEqual(checks.shown("one", 7), { at: null, head: null, items: [], more: 0, conflict: "unknown", unread: true });
+  } finally { writeFileSync(gh, before); }
 });

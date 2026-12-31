@@ -191,6 +191,8 @@ export class OwnSessionService {
   private readonly prUnknown = new Set<string>();
   /** Those something was just pushed to: asked about at the next scan, however short ago the last look was. */
   private readonly prPushed = new Set<string>();
+  /** When each was asked about last, whatever for and whatever came back. */
+  private readonly prTried = new Map<string, number>();
   /** A lookup that somebody asked for and that is still going on, by Session. */
   private readonly prPressed = new Map<string, Promise<void>>();
   private readonly checks = new PullRequestChecks();
@@ -910,9 +912,9 @@ export class OwnSessionService {
     this.requireWrite();
     const record = await this.own(principal, projectId, id), key = prKey(record);
     if (!record.repository || record.pullRequest?.state !== "open") fail("INVALID_STATE", "这个会话没有开着的 PR。");
-    const now = (this.deps.pullRequestClock ?? Date.now)(), last = this.checks.shown(key, record.pullRequest!.number);
+    const now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
     // One that is under way may have been asked before the push that this is about: it is asked once more after it.
-    if (!this.prPressed.has(key) && !(last.at && !last.unread && !this.prAsking.has(key) && now - Date.parse(last.at) < PR_PRESS_MS))
+    if (!this.prPressed.has(key) && (this.prAsking.has(key) || tried === undefined || now - tried >= PR_PRESS_MS))
       this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
     await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
     return this.get(principal, projectId, id);
@@ -1131,13 +1133,14 @@ export class OwnSessionService {
         if (this.stopped) break;
         const records = await this.read(projectId, store => store.following()).catch((error: unknown) => {
           console.warn(`Own session pull requests could not be read: ${said(error)}`);
-          for (const key of [...this.prAsked.keys(), ...this.checks.keys()]) if (key.startsWith(`${projectId}\u0000`)) seen.add(key);
+          for (const key of [...this.prAsked.keys(), ...this.prTried.keys(), ...this.checks.keys()]) if (key.startsWith(`${projectId}\u0000`)) seen.add(key);
           return [];
         });
         for (const record of records) {
           const key = prKey(record), last = this.prAsked.get(key);
           seen.add(key);
-          if (!record.repository || !record.pullRequest || this.prAsking.has(key)) continue;
+          // One that is being asked for is looked at once that is over; what is known of it stands until then.
+          if (!record.repository || !record.pullRequest || record.pullRequestMessageId || this.prAsking.has(key)) continue;
           if (last && !this.prPushed.has(key) && now - last.at < Math.max(pullRequestEvery(record, now), last.failed ? PR_RETRY_MS : 0)) continue;
           due.push({ record, key, at: last?.at ?? -Infinity });
         }
@@ -1158,7 +1161,7 @@ export class OwnSessionService {
         }
       }
       this.checks.keepOnly(seen);
-      for (const key of this.prPushed) if (!seen.has(key)) this.prPushed.delete(key);
+      for (const key of [...this.prPushed, ...this.prTried.keys()]) if (!seen.has(key)) { this.prPushed.delete(key); this.prTried.delete(key); }
       for (const key of this.prAsked.keys()) if (!seen.has(key) && !this.prAsking.has(key)) { this.prAsked.delete(key); this.prUnknown.delete(key); }
       due.sort((a, b) => Number(a.record.state === "ended") - Number(b.record.state === "ended") || (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
       this.prStarts = this.prStarts.filter(at => now - at < MINUTE);
@@ -1174,13 +1177,13 @@ export class OwnSessionService {
     await Promise.all(begun);
   }
   /**
-   * `extra`: asked for beside the looks a minute apart. Only what is shown is taken from it then: that checks passed at two looks in a row, a minute
-   * apart, is what a pull request is handed in by (work.ts), and pressing twice is no two looks.
+   * `extra`: asked for beside the looks a minute apart. Of one that is to be tried and still open only what is shown is taken from it, and the looks go
+   * on at their own times: that checks passed at two of them in a row is what it is handed in by (work.ts), and pressing twice is no two looks.
    */
   private async askPullRequest(record: OwnSessionRecord, key: string, now: number, extra = false): Promise<void> {
-    const recorded = record.pullRequest!, last = this.prAsked.get(key), between = extra && !!last && !last.failed && now - last.at < pullRequestEvery(record, now);
-    this.prAsking.add(key);
-    this.prAsked.set(key, { at: now, failed: 0 });
+    const recorded = record.pullRequest!, last = this.prAsked.get(key);
+    this.prAsking.add(key); this.prTried.set(key, now);
+    if (!extra) this.prAsked.set(key, { at: now, failed: 0 });
     try {
       let found: repo.PullRequestNow, details: repo.PullRequestDetails | null = null;
       let project: OwnSessionsProject | null = null;
@@ -1206,9 +1209,11 @@ export class OwnSessionService {
       this.prUnknown.delete(key);
       if (this.stopped) return;
       const { state } = found;
-      if (between) this.prAsked.set(key, last!);
       if (state === "open" && this.checks.heard(key, recorded.number, found, new Date(now).toISOString())) this.untold.add(record.projectId, record.sessionId);
-      if (project && between) return;
+      // What it was read as is written by whoever asked for it, first.
+      if (record.pullRequestMessageId) return;
+      if (extra && project && state === "open") { if (last?.failed) this.prAsked.set(key, { ...last, failed: 0 }); return; }
+      if (extra) this.prAsked.set(key, { at: now, failed: 0 });
       if (project && details) {
         let done = false;
         try { done = await this.deps.work!.look(record, project, details, this.carryOn); }

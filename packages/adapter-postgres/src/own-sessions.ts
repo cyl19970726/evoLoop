@@ -110,7 +110,7 @@ export class PgOwnSessions implements OwnSessionStore {
   }
   async following() {
     const r = await this.client.query(`SELECT * FROM own_session WHERE project_id=$1 AND pull_request_number IS NOT NULL
-      AND pull_request_message_id IS NULL AND (pull_request_state='open' OR pull_request_state='closed' AND state<>'ended')
+      AND (pull_request_state='open' OR pull_request_state='closed' AND state<>'ended')
       ORDER BY own_session_id`, [this.projectId]);
     return r.rows.map(record);
   }

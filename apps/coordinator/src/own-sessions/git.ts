@@ -850,8 +850,8 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
 export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean;
   /** Whether it can be merged with the branch it goes into as it is; null while GitHub has not worked it out. */
   mergeable: boolean | null;
-  /** All that GitHub names, one that ran again as often as it did; `latest` are those that count. */
-  checks: PullRequestCheck[]; latest: PullRequestCheck[] }
+  /** All that GitHub names, one that ran again as often as it did; `latest` are those that count, null when GitHub does not let this login see them. */
+  checks: PullRequestCheck[]; latest: PullRequestCheck[] | null }
 /** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
 export interface PullRequestDetails extends PullRequestNow {
   title: string; body: string; base: string;
@@ -873,7 +873,13 @@ export interface PullRequestDetails extends PullRequestNow {
  * closed least of all.
  */
 export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
-  return pullRequestNow(await askPullRequest(repository, url, "state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup", timeoutMs, signal));
+  const state = "state,headRefOid,mergedAt,isDraft", ask = (fields: string) => askPullRequest(repository, url, fields, timeoutMs, signal);
+  try { return pullRequestNow(await ask(`${state},mergeable,statusCheckRollup`)); }
+  catch (error) {
+    // A login that may read pull requests and no checks is refused all of it: whether it was merged is known all the same.
+    if (!/not accessible|must have .*scope|resource .*permission/i.test(String((error as Error).message))) throw error;
+    return { ...pullRequestNow(await ask(state)), latest: null };
+  }
 }
 export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
   const found = await askPullRequest(repository, url,
@@ -919,17 +925,26 @@ function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true,
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null, checks: rollup.map(checkOf), latest: latestOf(rollup) };
 }
-/** One that ran again on the same commit is named twice; as `gh pr checks` does, only the one that began last counts. The same name in another workflow is another check. */
+/**
+ * One that ran again on the same commit is named twice; as `gh pr checks` does, only the one that began last counts. The same name in another workflow
+ * is another check. Begun by a push and by the pull request, it is two as well, and here nothing says which began it: of two runs the one that did not
+ * pass is kept, for it may be no older try of the other. One that was cancelled gave way to the next.
+ */
 function latestOf(rollup: readonly unknown[]): PullRequestCheck[] {
-  const last = new Map<string, { at: string; check: PullRequestCheck }>();
+  const last = new Map<string, Map<string, { at: string; check: PullRequestCheck }>>();
   for (const value of rollup) {
     const raw = (value ?? {}) as Record<string, unknown>, check = checkOf(raw), key = JSON.stringify([check.name, raw.workflowName ?? null, "context" in raw]);
-    const at = typeof raw.startedAt === "string" ? raw.startedAt : "", before = last.get(key);
+    const run = /\/actions\/runs\/(\d+)/.exec(check.detailsUrl ?? "")?.[1] ?? "", runs = last.get(key) ?? new Map<string, { at: string; check: PullRequestCheck }>();
+    last.set(key, runs);
+    const at = typeof raw.startedAt === "string" ? raw.startedAt : "", before = runs.get(run);
     // One that waits has no start yet, or that of the year 1: it is newer than any that ran.
     const when = !at || at.startsWith("0001") ? check.status === "pending" ? "9" : "" : at;
-    if (!before || when >= before.at) last.set(key, { at: when, check });
+    if (!before || when >= before.at) runs.set(run, { at: when, check });
   }
-  return [...last.values()].map(({ check }) => check);
+  return [...last.values()].map(runs => {
+    const each = [...runs.values()].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).map(({ check }) => check);
+    return each.find(check => check.status === "failure") ?? each.find(check => check.status === "pending") ?? each[0]!;
+  });
 }
 
 /**

@@ -540,7 +540,8 @@ test("what GitHub says of the checks and of a conflict is there for a project th
   // No answer: what was said stands, as of when it was said, and pressing again asks again.
   away = true; later(5_000); const before = await checks(), stale = await press();
   assert.deepEqual(stale, { ...before, unread: true }); assert.equal((await pullRequestOf(view.id))?.state, "open");
-  away = false; await press(); assert.deepEqual([asked, (await checks())?.unread], [5, undefined]);
+  await press(); assert.equal(asked, 4, "just asked, and no answer: pressing on asks no more often");
+  away = false; later(5_000); await press(); assert.deepEqual([asked, (await checks())?.unread], [5, undefined]);
   // Pressing found that it was merged: that is written, and there is nothing to say of checks any more.
   now = answers("merged"); later(5_000); assert.equal(await press(), undefined); assert.equal((await pullRequestOf(view.id))?.state, "merged");
   await assert.rejects(press(), { code: "INVALID_STATE" });
@@ -551,7 +552,7 @@ test("the stand says of the checks what it was told to, for that commit only; pu
   const { view, tree } = await started("试验台的检查"), branch = view.branch!, own = another({ pullRequestState: undefined });
   await onlyThese([]);
   let number = 0;
-  const press = async (then: () => void) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, then); await own.kick(projectId, view.id); };
+  const press = async (then: () => void, meanwhile?: () => Promise<void>) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, then, meanwhile); await own.kick(projectId, view.id); };
   const read = async () => { later(PR_SCAN); await own.followPullRequests(); const { items, conflict } = (await own.get(owner, projectId, view.id)).checks!; return [items.map(item => `${item.name} ${item.status}`), conflict]; };
   await press(() => { push(tree, branch); number = opens(tree, branch); });
   assert.deepEqual(await read(), [[], "none"], "nothing has begun yet");
@@ -561,7 +562,33 @@ test("the stand says of the checks what it was told to, for that commit only; pu
   assert.equal((await stand("passed"))[0]!.length, 7);
   const asked = lookups(number);
   assert.equal((await read())[0]!.length, 7); assert.equal(lookups(number), asked, "no minute went by");
-  await press(() => push(tree, branch));
+  // While it is asked for again it is not looked at, and what is known of it stands.
+  await press(() => push(tree, branch), async () => { assert.equal((await read())[0]!.length, 7); assert.equal(lookups(number), asked); });
   assert.deepEqual([await read(), lookups(number)], [[[], "none"], asked + 1], "another commit: they begin anew");
   await read(); assert.equal(lookups(number), asked + 1, "once for each push");
+});
+
+test("for a project that names who tries it, pressing is no look: neither twice, nor after no answer, nor while it is asked for; that it was merged is taken further at once", async () => {
+  const { view, tree } = await started("按几下都不算数"), branch = view.branch!; await onlyThese([]);
+  const tried = { ...config, projects: config.projects.map(value => ({ ...value, acceptorActorId: "tester" })) };
+  const looks: Array<[number, string]> = [], from = clock; let away = false, state: OwnSessionPullRequest["state"] = "open";
+  const own = another({ configuration: async () => ({ ...await deps.configuration(), ownSessions: tried }),
+    work: { look: async (_, __, pr) => { looks.push([clock - from, pr.state]); return true; }, view: async () => null } as unknown as NonNullable<OwnSessionServiceDeps["work"]>,
+    pullRequestDetails: async () => { if (away) throw new Error("error connecting to api.github.com"); return { ...answers(state), headRefOid: "a".repeat(40), title: "", body: "", base: "main", mergeCommit: null, createdAt: null, files: [], allFiles: true, size: null }; } });
+  let number = 0;
+  await own.pullRequest(owner, projectId, view.id, randomUUID());
+  await turnOver(view.sessionId, () => { push(tree, branch); number = opens(tree, branch); }); await own.kick(projectId, view.id);
+  const scan = async () => { later(PR_SCAN); await own.followPullRequests(); }, press = async (without = false) => { later(5_000); away = without; await own.askChecks(owner, projectId, view.id); away = false; };
+  await scan(); assert.equal(looks.length, 0, "just pushed: the look of its own time comes next");
+  await scan(); assert.equal(looks.length, 1);
+  const first = looks[0]![0];
+  await press(); await press(true); await press(); await scan();
+  assert.equal(looks.length, 1, "no answer in between does not make the next one a look");
+  await own.pullRequest(owner, projectId, view.id, randomUUID());
+  await turnOver(view.sessionId, undefined, async () => { for (let n = 0; n < 15; n++) { await press(); await scan(); } });
+  assert.equal(looks.length, 1, "what is half pushed is not looked at, however long it takes");
+  await own.kick(projectId, view.id); await scan(); await scan();
+  assert.equal(looks.length, 2); assert.ok(looks[1]![0] - first >= MINUTE);
+  state = "merged"; await press();
+  assert.deepEqual([looks.at(-1)![1], (await pullRequestOf(view.id))?.state, looks.length], ["merged", "merged", 3]); assert.ok(number);
 });

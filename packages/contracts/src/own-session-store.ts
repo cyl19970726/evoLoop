@@ -121,7 +121,7 @@ export interface OwnSessionReader {
   list(): Promise<OwnSessionRecord[]>;
   /**
    * Those whose pull request may still change: an open one, also after the Session ended; a closed one while the Session is not
-   * ended, for it can be reopened. A merged one never changes again. Left out while a pull request is being asked for.
+   * ended, for it can be reopened. A merged one never changes again.
    */
   following(): Promise<OwnSessionRecord[]>;
   /**
