@@ -49,8 +49,22 @@ test("on the same code a whole Node test file passing clears a failed selection 
     [selected, 1, [selected, false]],
     [`${node} test/checkout.test.ts`, 0, [selected, false]],
     [whole, 0, [selected, false], null],
+    [whole, 0, [selected, false], "other"],
+    [`${node} --test-only ${file}`, 0, [selected, false]],
+    [`${node} --test-skip-pattern='adds an item' ${file}`, 0, [selected, false]],
+    [`${node} --test-shard=1/2 ${file}`, 0, [selected, false]],
+    [`NODE_OPTIONS=--test-only ${whole}`, 0, [selected, false]],
+    [`node --test ${file}`, 0, [selected, false]],
+    [`${node} "$FILE"`, 0, [selected, false]],
+    [`${whole} | tail`, 0, [selected, false]],
     [whole, 0, [whole, true]],
   ]);
+  const separate = `${node} --test-name-pattern 'adds an item' ./${file}`;
+  await said([[separate, 1, [separate, false], "web"], [`cd web && ${whole}`, 0, [whole, true]]]);
+  const several = `${selected} test/checkout.test.ts`;
+  await said([[several, 1, [several, false]], [whole, 0, [several, false]]]);
+  await said([[`NODE_OPTIONS=--require=other-setup ${selected}`, 1, [selected, false]], [whole, 0, [selected, false]]]);
+  await said([[`${selected} <(cat test/checkout.test.ts)`, 1, [selected, false]], [whole, 0, [selected, false]]]);
 });
 
 test("nor does one that passed stand for one of which it is not known; what is known to have failed comes first", async () => {
