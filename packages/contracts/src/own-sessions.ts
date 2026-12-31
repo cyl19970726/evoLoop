@@ -53,6 +53,8 @@ export interface OwnSessionChecks {
   unread?: true;
   /** The Session's branch, and its working directory, are at that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
   pushed?: true;
+  /** The Session's branch has commits after that one that are not pushed: what GitHub says is of an older state. Left out: there are none, somebody else pushed more, that commit was written anew here (amend, rebase), or that is not known. */
+  unpushed?: true;
 }
 
 /** The last lines of the log of one check, up to where it failed. Read from GitHub each time it is asked for, and kept nowhere. */
