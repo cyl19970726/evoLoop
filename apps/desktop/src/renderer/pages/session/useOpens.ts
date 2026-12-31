@@ -14,7 +14,7 @@ import { fromRoot, linkedFile } from "../agent/files";
 import { addressesWritten, linksIn } from "../agent/Markdown";
 import { stepKind } from "../agent/rows";
 import { filePath, localAddress } from "../scene/address";
-import { firstLook, isWebFile, look, relativeFile, take, webFile, type Address, type Found, type Look, type Watched } from "./opening";
+import { dropped, firstLook, isWebFile, look, relativeFile, take, webFile, type Address, type Found, type Look, type Watched } from "./opening";
 
 /** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. `over`: Turns
  * that have ended and been looked at for a web file, or had ended before the first look. */
@@ -108,6 +108,15 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
     void staysPut().then(stays => { if (!stays && !now.current.gone && now.current.showing && !now.current.held && kept.pending === pending) go(); });
   }, [ready, known, showing, narrow, held, pending, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What was found and not gone to is put away with its server: its mark would lead to a page that says it has stopped.
+  useEffect(() => {
+    const kept = memory.get(key);
+    if (!kept || !pending || pending.port === FILES || !processes || processes.unavailable) return;
+    if (processes.services.some(service => service.port === pending.port)) return;
+    dropped(kept.watched, pending);
+    keep(kept, null);
+  }, [pending, processes, key]);
+
   useEffect(() => {
     if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
     const segments = chat.data.segments, latest = latestTurn(chat.data), replies = repliesIn(chat.data);
@@ -117,7 +126,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
       .filter(entry => all || !entry.truncated)
       .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
         ? addressesIn(entry.body) : [] }));
-    const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
+    const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt, over: !["pending", "running", "unknown"].includes(latest.state) }, services: processes.services };
     if (!kept) {
       memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, asked: new Set(), unbuilt: new Set(),
         over: new Set(chat.data.segments.flatMap(segment => segment.turns).filter(turn => turn.state === "completed").map(turn => turn.id)) });
@@ -164,7 +173,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
 
   const act = async (kept: Kept, found: Found[], turn: string | null) => {
     const chosen = kept.chosen;
-    for (const { from, addresses } of found) {
+    for (const { from, addresses, quiet } of found) {
       for (let tried = 0; ; tried += 1) {
         const page = await firstPage(addresses), stays = !!page && await staysPut();
         // Nothing to show yet: asked again when a Turn that wrote a web file is over. Noted at the first asking, since the next Turn or their own
@@ -177,6 +186,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
         if (page) {
+          if (quiet) { if (!kept.watched.opened.size && !onIt(page)) keep(kept, page); break; }
           const what = take(kept.watched, from, page, busy(stays));
           if (what === "open") { keep(kept, null); now.current.open(page); }
           else if (what === "mark") keep(kept, onIt(page) ? null : page);
