@@ -51,6 +51,8 @@ const io: SceneIO = {
   pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
   // `holdChecks`: answered when the test says so, as one GitHub is slow to answer.
   checks: async () => { note("checks"); if ((window as any).h.holdChecks) await new Promise<void>(done => { (window as any).h.answerChecks = done; }); const refusal = (window as any).h.refuseChecks; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
+  // `holdLog`: answered when the test says so. `log`: what is answered, a refusal as `{ message }`.
+  checkLog: async url => { note("checkLog", url); if ((window as any).h.holdLog) await new Promise<void>(done => { (window as any).h.answerLog = done; }); return (window as any).h.log ?? { message: "读不到。" }; },
   // A test that says nothing of it has a service from before it.
   useReviews: on => { const value = useSyncExternalStore(subscribe, () => reads.get("reviews")); if (on) asked.add("reviews");
     const again = () => note("again", "reviews");

@@ -17,7 +17,8 @@ import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
 import { engineNames } from "../agent/who";
-import { ownState } from "../../shell/state";
+import type { ownState } from "../../shell/state";
+import { useOwnState } from "../../shell/useOwnState";
 import { useChoices, type Body } from "./choices";
 import { Full, What } from "./Full";
 import { justMade, notSent } from "./made";
@@ -281,12 +282,12 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
 function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone(), link = useLink();
   const waiting = sessionsWaitingForYou(decisions.data), offline = link.state === "offline" || link.state === "stopped";
-  const items = list.data?.filter(item => item.state !== "ended") ?? [];
+  const items = list.data?.filter(item => item.state !== "ended") ?? [], stateOf = useOwnState(items);
   if (!items.length) return list.error && !list.data ? <p role="status" className="text-label">会话没读到</p> : null;
   return (
     <section aria-label="接着做" className="rounded-lg border border-border">
       <h2 className="flex h-12 items-center border-b border-border px-3.5 font-semibold">接着做</h2>
-      {items.map(item => <Line key={item.id} item={item} state={ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
+      {items.map(item => <Line key={item.id} item={item} state={stateOf(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
     </section>
   );
 }

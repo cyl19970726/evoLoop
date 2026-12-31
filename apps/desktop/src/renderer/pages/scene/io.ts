@@ -3,6 +3,7 @@
  * (the main process's, or a test's).
  */
 import { createContext, useContext } from "react";
+import type { OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
@@ -87,6 +88,8 @@ export interface SceneIO {
   pullRequest(): Promise<Refused | null>;
   /** Has GitHub asked now about the pull request's checks and conflicts; what it said comes with the Session. */
   checks(): Promise<Refused | null>;
+  /** The last lines of one check's log, up to where it failed; `url` is that check's page. */
+  checkLog(url: string): Promise<OwnSessionCheckLog | Refused>;
   /** What another AI made of what was changed, and who can be asked; read while `on`. */
   useReviews(on: boolean): Read<OwnSessionReviews>;
   /** Each press is answered by how it stands then. */
