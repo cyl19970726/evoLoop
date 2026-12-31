@@ -344,7 +344,8 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     // Not by waiting either: said once, and no longer waited for.
     if (no && over.test(no)) { setWanted(false); putAway(restorable ? null : no); }
   }, [wanted, undo, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
+  // Before the paint: the button that can be pressed again is never on screen beside what was said of the press that came too early.
+  useLayoutEffect(() => {
     if (!asked || busy) return;
     // The list of Sessions can be behind what is read here: a new Turn is taken for one only where the service says so too.
     const gone = undo && undo.turnId !== asked.turnId ? "后来又跑过一轮"

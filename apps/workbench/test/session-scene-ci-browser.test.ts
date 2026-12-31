@@ -933,10 +933,19 @@ test("changes: the open box is not put away when the service offers nothing for 
   assert.equal(await page.getByText(unsure).count(), 1);
   assert.equal(await confirm.isDisabled(), true);
   assert.deepEqual(await listed(page), offered.paths);
-  // It can again: the button lights by itself, and what was unticked stays so.
-  await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  // It can again: the button lights by itself, and what was unticked stays so. Not for a moment is it lit with the old words still there.
+  await page.evaluate((words: string) => {
+    const seen = window as any;
+    seen.h.refuseUndo = null;
+    seen.litWithOldWords = 0;
+    new MutationObserver(() => {
+      const lit = [...document.querySelectorAll("button")].some(button => /撤销这/.test(button.textContent ?? "") && !button.disabled);
+      if (lit && document.body.textContent!.includes(words)) seen.litWithOldWords++;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  }, unsure);
   await changed(page, offered);
   await confirm.and(page.locator(":not([disabled])")).waitFor();
+  assert.equal(await page.evaluate(() => (window as any).litWithOldWords), 0);
   assert.equal(await page.getByText(unsure).count(), 0);
   assert.equal(await asked.getByRole("checkbox", { name: "src/login/login.css" }).isChecked(), false);
   // Back with other files in it: the list is exchanged, and waits to be looked at.
