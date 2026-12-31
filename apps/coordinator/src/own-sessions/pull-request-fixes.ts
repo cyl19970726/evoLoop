@@ -53,7 +53,7 @@ export function verdict(checks: OwnSessionChecks, what: "checks" | "conflict"): 
 const line = (text: string, most: number) => { const one = text.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); return one.length > most ? `${one.slice(0, most).replace(/\p{Surrogate}$/u, "")}…` : one; };
 const BY_BUTTON = (button: string) => `这句话是使用者按了“${button}”，服务写的，他没有另外说话。`;
 /** Whoever reads the pull request goes by its description, and that was written before this change. */
-const BODY = "这次改的跟 PR 正文里写的对不上了，把正文对不上的那几句也改过来；对得上就别动。";
+const BODY = "要是这次改的跟 PR 正文里写的对不上了，把正文对不上的那几句也改过来；对得上就别动。";
 export function checksFixAsked(checks: OwnSessionChecks, logs: ReadonlyMap<string, OwnSessionCheckLog>, branch: string, round: number): string {
   const failed = failedOf(checks), names = failed.slice(0, 20).map((item, n) => `${n + 1}. ${line(item.name, 120)}（${item.status === "cancelled" ? "被取消了" : "没过"}）`);
   if (failed.length > names.length) names.push(`还有 ${failed.length - names.length} 项没列。`);
