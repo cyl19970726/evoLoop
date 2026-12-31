@@ -47,7 +47,7 @@ function session(problem: string | null, pullRequest: ReturnType<typeof pull> | 
     look: async (ms = SCAN) => { clock += ms; await service.followPullRequests(); return row.problem; }, turn: () => { turn++; },
     said: () => row.problem, recorded: () => row.pullRequest && `#${row.pullRequest.number} ${row.pullRequest.state}` };
 }
-const left = "还有没提交的改动。", waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。", unread = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+const left = "还有没提交的改动。", waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。", gone = "还不知道 PR 更新没有：仓库的远端不是 GitHub 上的仓库。会再查。", unread = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
 
 test("once it was merged or closed, nothing is said any more of its not being up to date", async () => {
   for (const state of ["merged", "closed"]) for (const problem of [`PR 没更新成：${left}`, waits, unread, "推上去了，但 PR 可能已经关了或者合了。"]) {
@@ -73,14 +73,14 @@ test("one asked for after the last was merged is still said not to be there", as
   const own = session(`没建成 PR：${left}`, pull(5, "merged")); own.write("没提交"); open();
   assert.equal(await own.look(), `没建成 PR：${left}`);
   own.commit("提交了"); own.push(); own.turn();
-  assert.equal(await own.look(), "没建成 PR：这条分支还没有开着的 PR。", "what is missing now");
+  assert.equal(await own.look(), "没建成 PR：远端 origin 是这台电脑上的文件夹，不是 GitHub。", "what is missing now");
   open(6); own.turn(); await own.look();
   assert.deepEqual([own.recorded(), own.said()], ["#6 open", null]);
 });
 
 test("one that is there is written down also while the remote cannot be asked whether everything is in it", async () => {
   const own = session("没建成 PR：这条分支还没有开着的 PR。", null); open(5); own.away(true);
-  assert.equal(await own.look(), waits); assert.equal(own.recorded(), "#5 open");
+  assert.equal(await own.look(), gone); assert.equal(own.recorded(), "#5 open");
   const before = asked(); for (let i = 0; i < 6; i++) await own.look();
   assert.equal(asked(), before, "not at every look");
   own.away(false); assert.equal(await own.look(10 * MINUTE), null);
