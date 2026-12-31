@@ -91,10 +91,16 @@ function put(/** @type {HTMLElement} */ box, /** @type {() => { x: number, y: nu
   const field = box.querySelector("textarea"); if (field) { grow(field); field.focus({ preventScroll: true }); }
 }
 const grow = (/** @type {HTMLTextAreaElement} */ field) => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; stand(); };
-function writer(/** @type {string} */ key, /** @type {string} */ label, /** @type {(text: string) => Promise<Thread | void>} */ send) {
-  // The hand stays in the field, whatever was pressed to send. Only what was said goes out of it: what was typed on meanwhile, or changed, stays.
-  const go = async () => { const all = field.value, text = all.trim(); if (!text || button.disabled) return; field.focus({ preventScroll: true }); button.disabled = true; try {
-    const made = await send(text), box = /** @type {HTMLTextAreaElement | null | undefined} */ (open?.box.querySelector("textarea")), here = box?.dataset.key === key ? box : null;
+/** What is on its way, by the place it was written at; after Enter was pressed there again meanwhile, what stood there then. @type {Map<string, string | null>} */
+const going = new Map();
+/** Says what stands in a field. Only what was said goes out of it: what was typed on meanwhile, or changed, stays.
+ * @param {string} key @param {string} all @param {(text: string) => Promise<Thread | void>} send @returns {Promise<void>} */
+async function carry(key, all, send) {
+  going.set(key, null);
+  let made, sent = false;
+  try {
+    made = await send(all.trim()); sent = true;
+    const box = /** @type {HTMLTextAreaElement | null | undefined} */ (open?.box.querySelector("textarea")), here = box?.dataset.key === key ? box : null;
     // The box may have been shut meanwhile, or opened anew with the same words in it.
     const now = here ? here.value : drafts.get(key) ?? "", rest = now.startsWith(all) ? now.slice(all.length) : now, to = made ? `thread:${made.id}` : key;
     // Its thread may have been opened by then, for others tell of it too, and be open still or shut: what was typed on goes before what was written there.
@@ -103,9 +109,20 @@ function writer(/** @type {string} */ key, /** @type {string} */ label, /** @typ
     // The box of a new one is gone once it is said: what was typed on is the next word on it. Another box is left alone.
     // The hand may be in the middle of a word there.
     if (made && rest.trim() && box?.dataset.key === to) { if (there.trim()) box.setRangeText(`${rest}\n`, 0, 0, "preserve"); else box.value = both; grow(box); }
-    if (made) { if (here) open = shutWith(); if (!S.threads.some(item => item.id === made.id)) S.threads = [...S.threads, made]; emit("said"); emit("bars"); if (here && rest.trim()) showThread(made.id); }
+    if (made) { const id = made.id; if (here) open = shutWith(); if (!S.threads.some(item => item.id === id)) S.threads = [...S.threads, made]; emit("said"); emit("bars"); if (here && rest.trim()) showThread(id); }
     else if (here) { here.value = rest; grow(here); }
-    shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
+    shelve();
+  } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); }
+  const pressed = going.get(key); going.delete(key);
+  if (!sent || !pressed?.startsWith(all)) return;
+  // Enter was pressed again while this was on its way: what had been typed by then is said next, unless more was typed since, which waits to be sent.
+  const more = pressed.slice(all.length), next = made ? `thread:${made.id}` : key, field = /** @type {HTMLTextAreaElement | null | undefined} */ (open?.box.querySelector("textarea"));
+  const left = field?.dataset.key === next ? field.value : drafts.get(next), id = made?.id;
+  if (more.trim() && left === more) await carry(next, more, id ? async text => { await net.reply(id, text); } : send);
+}
+function writer(/** @type {string} */ key, /** @type {string} */ label, /** @type {(text: string) => Promise<Thread | void>} */ send) {
+  // The hand stays in the field, whatever was pressed to send.
+  const go = async () => { const all = field.value; if (!all.trim()) return; field.focus({ preventScroll: true }); if (going.has(key)) { going.set(key, all); return; } button.disabled = true; await carry(key, all, send); button.disabled = false; };
   const field = /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (h("textarea", { rows: 2, placeholder: label, "aria-label": label, value: drafts.get(key) ?? "", data: { key }, oninput: () => { grow(field); shelve(); }, onkeydown: (/** @type {KeyboardEvent} */ event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void go(); } } })));
   const button = h("button.tb.main", { type: "button", onclick: () => void go() }, icon("send", 15), "说");
   return { field, button };
