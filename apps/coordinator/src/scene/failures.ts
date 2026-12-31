@@ -3,8 +3,8 @@ export interface Failure { file: string; at: string; path: string[]; error: stri
 const SECTION = "✖ failing tests:", MOST = 500, ERROR = 8000, CHARS = 2_000_000, NAME = /^(.+?)(?: \(\d+(?:\.\d+)?ms\))?(?: # .*)?$/;
 /** A line of a stack as node writes it: the same failure goes through other places of the code there than here. */
 const STACK = /^\s+at \S.*(?:<anonymous>\)?|(?:file:\/\/|node:|\/).*:\d+:\d+\)?)( \{)?$/;
-/** Where node itself left something out of what it says. */
-const SHORT = /\.\.\.(?:$| \d+ more|\s*Skipped lines)|\[(?:Object|Array|Circular[^\]]*)\]/m;
+/** Where node itself left something out of what it says: `... 3 more items`, `[Object]`, `[Map]`; `[ERR_ASSERTION]` is none. */
+const SHORT = /\.\.\.(?:$| \d+ more|\s*Skipped lines)|\[(?!ERR_)[A-Z]\w*(?:[: ][^\]\n]*)?\]/m;
 
 /**
  * The tests that failed in the one test run an output tells of. Null where not each of them is named and told from the others: another runner, output that was
@@ -12,7 +12,8 @@ const SHORT = /\.\.\.(?:$| \d+ more|\s*Skipped lines)|\[(?:Object|Array|Circular
  * that one is.
  */
 export function failuresIn(output: string): Failure[] | null {
-  if (output.length > CHARS) return null;
+  // An error node tells of beside the tests: thrown after its test was over, or too little of the code was run. No test is named for it.
+  if (output.length > CHARS || /^ℹ Error\b/m.test(output)) return null;
   const lines = output.split(/\r?\n/), from = lines.indexOf(SECTION);
   const count = (of: string) => { const all = lines.flatMap((line, n) => { const found = /^ℹ (\w+) (\d+)$/.exec(line); return found?.[1] === of ? [{ n, is: Number(found[2]) }] : []; }); return all.length === 1 ? all[0]! : null; };
   const [tests, suites, failed, cancelled] = ["tests", "suites", "fail", "cancelled"].map(count);

@@ -34,6 +34,8 @@ test("which of two is meant, what is left out and what else a test says is never
   assert.notEqual(says('test("s", () => assert.equal(404, 200, "should answer"));'), says('test("s", () => assert.equal(500, 200, "should answer"));'), "what stands after the stack as well");
   assert.notEqual(says('test("s", () => { throw new Error("odd\\n    at x:1:2\\nmore"); });'), says('test("s", () => { throw new Error("odd\\n    at x:1:2\\nless"); });'));
   assert.equal(all('test("s", () => assert.deepEqual(Array(300).fill(1), []));'), null, "node left something out");
+  const deep = (value: string) => all(`test("s", () => { throw Object.assign(new Error("e"), { info: { k: { k: ${value} } } }); });`); assert.equal(deep("new Map([[1, 2]])"), null); assert.ok(all('test("s", () => { throw Object.assign(new Error("e"), { code: "ERR_X" }); });'));
+  assert.equal(all('test("s", () => { throw new Error("no"); });', 'test("late", () => { setTimeout(() => { throw new Error("late"); }, 20); });', 'test("last", () => new Promise(done => setTimeout(done, 60)));'), null, "thrown after its test was over");
   assert.equal(failuresIn(`${"✖ x\n".repeat(600_000)}`), null);
 });
 
@@ -81,7 +83,10 @@ test("only what ran there counts: not a test of another file or group, not besid
   // It passes there by now, told in whatever way; or it is not known what ran.
   w.put("x.txt", "4"); run(now); assert.deepEqual(await check(), both); const forgets = async (command: string, why: string) => { run(command); assert.equal(await check(), undefined, why); run(inOld(now)); assert.deepEqual(await check(), both, why); };
   await forgets(inOld(`${test1} --test-name-pattern=B a.test.js`), "only one of them was seen to fail again"); await forgets(inOld("node --test --test-reporter=tap a.test.js"), "in other words"); await forgets(inOld("npm test --silent"), "behind a script");
-  await forgets(inOld(`node --test-name-pattern=x --test a.test.js`), "none of them ran"); run(inOld(`npm run build --if-present && ${now}`)); assert.deepEqual(await check(), both, "what else is built there is no test");
+  await forgets(inOld(`node --test-name-pattern=x --test a.test.js`), "none of them ran"); await forgets(inOld(`npm run build --if-present && ${now}`), "something is made there first");
+  // Not surely on the code as it is: put away and back in the same line, or what is told is another run's.
+  w.git("add", "-A"); w.git("commit", "-qm", "so far"); w.put("v.txt", "worse"); run(now); assert.equal(await check(), undefined); run(`git stash -q && ${now}; git stash pop -q; false`); assert.equal(await check(), undefined); w.put("v.txt", "bad"); run(now); run(inOld(now)); assert.deepEqual(await check(), both);
+  await forgets(`${inOld(`cp ../../v.txt . && ${now}`)}; git checkout -q . ; false`, "changed for that run only"); run(`${now} > .local/new.log; tail -200 .local/new.log; false`); assert.equal(await check(), undefined); w.put("x.txt", "5"); run(`cd . && ${now} 2>&1 | tail -200`, { exitCode: 1, status: "failed" }); assert.deepEqual(await check(), both);
   // Run again on the same code, beside another.
   run(`${test1} b.test.js; ${now}`); assert.equal(await check(), undefined);
 });
@@ -123,4 +128,9 @@ test("in the service: what failed on the old code too is said beside the failure
   w.put(`${copy}/test/a.test.js`, body('test("fine", () => {});')); run(old); assert.equal(await check(), undefined);
   w.put(`${copy}/test/a.test.js`, first["test/a.test.js"]); w.put(`${copy}/sum.js`, "exports.sum = (a, b) => b - -a;\n"); run(old); assert.equal(await check(), undefined);
   assert.deepEqual(w.notes, []);
+});
+
+test("a test file whose name means something to Git: the check that did not pass is kept all the same", async t => {
+  const { run, check } = await session(t, { ":(x)a.test.js": plain('test("A", () => assert.ok(false, "no"));') });
+  run(`${test1} './:(x)a.test.js'`); assert.equal(await check(), undefined);
 });

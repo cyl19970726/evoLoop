@@ -259,7 +259,8 @@ export class SceneService implements TurnStarts {
     let kept: { tree: string; now: string[]; copies: string[] } | null = null; place.reading++;
     const recorded = place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
-      const { tree, now } = await place.shadow.look(async view => { const { tree } = await view.snapshot(), paths = await this.testFiles(place, cwd, runs); return { tree, now: paths.length ? fields((await view.run(["ls-tree", "-z", "--full-tree", tree, "--", ...paths])).text) : [] }; }), last = await this.checkRecord(place);
+      const { tree, now } = await place.shadow.look(async view => { const { tree } = await view.snapshot(), paths = await this.testFiles(place, cwd, runs).catch(() => []);
+        return { tree, now: paths.length ? await view.run(["--literal-pathspecs", "ls-tree", "-z", "--full-tree", tree, "--", ...paths]).then(({ text }) => fields(text), () => []) : [] }; }), last = await this.checkRecord(place);
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
       // The verdict is tied to its own check before any are dropped: filtering by place must not shift them onto their neighbours.
@@ -335,7 +336,7 @@ export class SceneService implements TurnStarts {
   }
   /** Which of these files the code has as they were in the commit the Session began at. */
   private async sameAsAtFirst(place: Place, first: string, paths: string[], now: string[], timeoutMs: number): Promise<ReadonlySet<string>> {
-    const then = new Set(fields((await place.shadow.theirs(["ls-tree", "-z", "--full-tree", first, "--", ...paths], { timeoutMs })).text));
+    const then = new Set(fields((await place.shadow.theirs(["--literal-pathspecs", "ls-tree", "-z", "--full-tree", first, "--", ...paths], { timeoutMs })).text));
     return new Set(now.filter(line => then.has(line)).map(line => line.slice(line.indexOf("\t") + 1)));
   }
   /**
@@ -379,7 +380,7 @@ export class SceneService implements TurnStarts {
   }
   /** The Session has ended: its copies go at once. */
   async forget(worktree: string): Promise<void> {
-    const place = this.place(worktree); this.places.delete(worktree);
+    const place = this.place(worktree); this.places.delete(worktree); await place.read;
     await place.marks.serial(() => place.shadow.remove()).catch(error => this.deps.note(`copies were not removed: ${words(error)}`));
   }
   /** The latest check of an own Session; null when there is none on record. Throws when there may be one and it cannot be read. */
