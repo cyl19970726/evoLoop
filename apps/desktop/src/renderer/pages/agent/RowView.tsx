@@ -197,8 +197,8 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
         className="group/steps flex min-h-8 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
-        {/* Only the count is red (canvas board 141): the rest of the line stays as quiet as any. */}
-        {failures > 0 && <span className="-ml-1.5 flex-none">，<span className="text-destructive">{failures} 步没成</span></span>}
+        {/* Not red: mostly it only looked for something that is not there. Red is for a Turn that did not get done. */}
+        {failures > 0 && <span className="-ml-1.5 flex-none">，{failures} 步没成</span>}
         <ChevronRight size={16} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
@@ -207,7 +207,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 
 function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
-  if (failed(step)) return { node: <X size={16} className="text-destructive" />, word: "失败" };
+  if (failed(step)) return { node: <X size={16} className="text-text-secondary" />, word: "失败" };
   if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={16} className="text-text-secondary" />, word: "结果未确认" };
   return { node: <Check size={16} className="text-(--role-green)" />, word: "完成" };
 }
