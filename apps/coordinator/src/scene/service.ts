@@ -8,7 +8,7 @@ import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndoDone, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
-import { onlyIn, placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
+import { onlyIn, placed, sameCheck, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
 import { checkOf, copiesIn, innerCommand, shellOf, type SettledIn } from "./checks.js";
 import { failuresIn } from "./failures.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
@@ -311,7 +311,7 @@ export class SceneService implements TurnStarts {
     const all: Array<{ check: CheckKey; old: boolean; one: SettledIn }> = [];
     for (const one of checks) { const check = await placed({ ...one, name: this.deps.redact(one.name) }, cwd, one.passed === true, real); all.push({ check, one, old: await onlyIn(copies, check, one.given ?? null, [root], real) }); }
     if (all.some(({ check }) => !check.whole)) return forget();
-    place.failed.of = place.failed.of.filter(({ check }) => !all.some(({ old, check: { name, dir } }) => !old && check.name === name && check.dir === dir));
+    place.failed.of = place.failed.of.filter(({ check }) => !all.some(other => !other.old && sameCheck(check, other.check)));
     // Of what a line tells it is only known whose it is where one test run stands in it; on the code, where nothing else does.
     const runs = all.filter(({ one }) => one.tests), [run] = runs, old = all.some(one => one.old);
     if (!run || runs.length > 1 || (old ? !run.old : all.length > 1)) { if (old && (run || checks.some(({ name }) => /test/i.test(name)))) place.onOld.clear(); return; }
@@ -357,7 +357,7 @@ export class SceneService implements TurnStarts {
     if (passed !== false || place.reading || place.failed.tree !== tree) return {};
     const all = new Map<string, string>();
     for (const { ran } of open) {
-      const [one] = ran, known = one && ran.length === 1 ? place.failed.of.find(({ check }) => check.name === one.name && one.whole && check.dir === one.dir) : undefined;
+      const [one] = ran, known = one?.whole && ran.length === 1 ? place.failed.of.find(({ check }) => sameCheck(one, check)) : undefined;
       if (!known) return {};
       for (const { file, key, name, error } of known.tests) { if (!file || place.onOld.get(file)?.get(key) !== error) return {}; all.set(`${file} ${key}`, this.deps.redact(name).slice(0, 500)); }
     }
