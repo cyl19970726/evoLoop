@@ -92,6 +92,11 @@ else if (group === "pr" && action === "list") {
   const pr = find(operand);
   if (!pr) fail(`no pull requests found for branch "${operand ?? current()}"`);
   console.log(JSON.stringify(shown(pr)));
+} else if (group === "api" && /^repos\/[\w./-]+\/actions\/jobs\/\d+\/logs$/.test(args.at(-1))) {
+  if (existsSync(at("switch", "gh")) && readFileSync(at("switch", "gh"), "utf8").trim() === "no-logs") fail("gh: Not Found (HTTP 404)");
+  const line = text => `2026-01-01T00:00:00.0000000Z ${text}\n`;
+  process.stdout.write([...Array.from({ length: 140 }, (_, index) => line(`\u001b[32m✔\u001b[0m 第 ${index + 1} 条测试过了`)), line("\u001b[31m✖\u001b[0m 金额是负数的时候，减号放在前面"), line("  AssertionError: ¥-5 !== -¥5"),
+    line("##[error]Process completed with exit code 1."), line("Post job cleanup."), line("Cleaning up orphan processes")].join(""));
 } else if (group === "pr" && action === "create") {
   const head = value("--head") ?? value("-H") ?? current(), base = value("--base") ?? value("-B") ?? "main", list = all();
   if (!git("ls-remote", "origin", `refs/heads/${head}`)) fail(`must first push the current branch ${head} to a remote`);
@@ -105,7 +110,8 @@ else if (group === "pr" && action === "list") {
 else if (group === "stand" && action === "checks") {
   const pr = find(operand), how = args[3];
   if (!pr) fail("no such pull request");
-  const check = (name, status, conclusion = "") => ({ __typename: "CheckRun", workflowName: "CI", name, status, conclusion, startedAt: "2026-01-01T00:00:00Z", detailsUrl: `${pr.url}/checks/${encodeURIComponent(name)}` });
+  let job = 0;
+  const check = (name, status, conclusion = "") => ({ __typename: "CheckRun", workflowName: "CI", name, status, conclusion, startedAt: "2026-01-01T00:00:00Z", detailsUrl: `${pr.url.replace(/\/pull\/\d+$/, "")}/actions/runs/${pr.number}/job/${job += 1}` });
   const passed = ["unit", "build", "docs", "browser (1)", "browser (2)", "integration"].map(name => check(name, "COMPLETED", "SUCCESS")), skipped = check("release", "COMPLETED", "SKIPPED");
   const known = { none: [[]], passed: [[...passed, skipped]], running: [[passed[0], check("build", "IN_PROGRESS"), passed[2], check("browser (1)", "QUEUED"), check("browser (2)", "QUEUED"), passed[5]]],
     failed: [[check("unit", "COMPLETED", "FAILURE"), ...passed.slice(1, 4), check("browser (2)", "COMPLETED", "CANCELLED"), check("integration", "IN_PROGRESS"), skipped]],

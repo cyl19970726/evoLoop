@@ -891,13 +891,26 @@ export async function pullRequestDetails(repository: string, url: string, timeou
     createdAt: text(found.createdAt) || null, mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
     files, allFiles: found.changedFiles === files.length, size: Object.values(size).every(Number.isSafeInteger) ? size as OwnSessionChanges : null };
 }
+/**
+ * What one check of this pull request wrote; null when `checkUrl`, as GitHub gave it, is none of a workflow of the same repository: what others report keeps
+ * its log elsewhere.
+ */
+export async function checkLog(repository: string, url: string, checkUrl: string, timeoutMs = 15_000, signal?: AbortSignal): Promise<string | null> {
+  const [, host, name] = /^https:\/\/([^/]+)\/([\w./-]+)\/pull\/\d+$/.exec(url) ?? [], job = host && checkUrl.startsWith(`https://${host}/${name}/`) ? /^actions\/runs\/\d+\/job\/(\d+)$/.exec(checkUrl.slice(`https://${host}/${name}/`.length))?.[1] : undefined;
+  if (!job) return null;
+  const cwd = await directoryExists(repository) ? repository : tmpdir();
+  const ask = (...more: string[]) => gh(cwd, ["api", ...more, ...host === "github.com" ? [] : [`--hostname=${host}`], `repos/${name}/actions/jobs/${job}/logs`], timeoutMs, signal, 64 * 1024 * 1024);
+  // Newer ones refuse to hand on colours unless they are told to; older ones do not know the word.
+  try { return await ask("--allow-escape-sequences"); }
+  catch (error) { if (/unknown flag/i.test((error as Error).message)) return ask(); throw error; }
+}
 async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
   const cwd = await directoryExists(repository) ? repository : tmpdir();
   return JSON.parse(await gh(cwd, ["pr", "view", url, `--json=${fields}`], timeoutMs, signal)) as Record<string, unknown>;
 }
 /** Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever. */
-const gh = (cwd: string, args: readonly string[], timeoutMs: number, signal: AbortSignal | undefined) => new Promise<string>((resolve, reject) => {
-  execFile("gh", [...args], { cwd, timeout: timeoutMs, signal, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
+const gh = (cwd: string, args: readonly string[], timeoutMs: number, signal: AbortSignal | undefined, maxBuffer = 8 * 1024 * 1024) => new Promise<string>((resolve, reject) => {
+  execFile("gh", [...args], { cwd, timeout: timeoutMs, signal, killSignal: "SIGKILL", maxBuffer, encoding: "utf8",
     env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
   (error, stdout, stderr) => error ? reject(Object.assign(new Error((stderr.trim() || error.message).slice(0, 300)), { code: error.code })) : resolve(stdout));
 });

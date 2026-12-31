@@ -5,7 +5,7 @@ import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthC
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
-  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState, type OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
@@ -21,7 +21,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { PullRequestChecks } from "./checks.js";
+import { endOfLog, PullRequestChecks } from "./checks.js";
 import { GitHubLogins } from "./github-login.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
@@ -918,6 +918,19 @@ export class OwnSessionService {
       this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
     await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
     return this.get(principal, projectId, id);
+  }
+  /** What one of the checks that are shown wrote, up to where it failed. */
+  async checkLog(principal: Principal, projectId: string, id: string, checkUrl: string): Promise<OwnSessionCheckLog> {
+    const record = await this.own(principal, projectId, id), { repository, pullRequest } = record;
+    if (!repository || pullRequest?.state !== "open" || !this.checks.shown(prKey(record), pullRequest.number).items.some(item => item.detailsUrl === checkUrl)) return fail("NOT_FOUND", "这一项检查已经换了，再看一眼。");
+    const text = await repo.checkLog(repository.path, pullRequest.url, checkUrl, undefined, this.halt.signal).catch((error: unknown) => {
+      const why = said(error);
+      if (/HTTP (404|410)/.test(why)) return fail("NOT_FOUND", "GitHub 那边还没有这份日志，或者已经删了。");
+      console.warn(`The log of a check could not be read: ${why}`);
+      return fail("CAPABILITY_UNAVAILABLE", "没取到日志，过一会儿再试。");
+    });
+    if (text === null) return fail("INVALID_STATE", "这一项的日志不在 GitHub 上，点开它自己的网页看。");
+    return endOfLog(text);
   }
   private async askNow(record: OwnSessionRecord, key: string): Promise<void> {
     while (this.prAsking.has(key) && !this.stopped) await delay(50, undefined, { ref: false });
