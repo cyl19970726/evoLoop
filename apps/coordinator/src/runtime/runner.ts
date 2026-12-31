@@ -1305,14 +1305,15 @@ export class RuntimeRunner {
 
   /** For what is said to this Session; null while its engine has not told yet: before it is connected it only says what it may turn out to take. */
   imageInputOf(session: RuntimeSessionRecord): boolean | null {
-    try {
-      const runtime = this.nativeAdapter({ owner: ownerOf(sessionProvider(session)) });
-      return this.takesImages(bindingOf(session)) || (runtime.isReady() ? false : null);
-    } catch { return null; }
+    try { return this.imageInputFor(bindingOf(session)); } catch { return null; }
   }
-  private takesImages(binding: RuntimeBinding): boolean {
+  /** The same for a Session that this engine is only going to have. */
+  imageInputFor(binding: Pick<RuntimeBinding, "owner">): boolean | null {
+    try { return this.takesImages(binding) || (this.nativeAdapter(binding).isReady() ? false : null); } catch { return null; }
+  }
+  private takesImages(binding: Pick<RuntimeBinding, "owner">): boolean {
     try {
-      const runtime = this.runtime as ManagedRuntime & { capabilitiesFor?(binding: RuntimeBinding): RuntimeCapabilities };
+      const runtime = this.runtime as ManagedRuntime & { capabilitiesFor?(binding: Pick<RuntimeBinding, "owner">): RuntimeCapabilities };
       return (runtime.capabilitiesFor?.(binding) ?? runtime.capabilities?.())?.delivery.imageInput === true;
     } catch { return false; }
   }

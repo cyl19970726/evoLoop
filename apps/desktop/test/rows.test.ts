@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { brokeOn, duration, elapsed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, failed, groupSummary, listedFiles, messageFailure, patchTrouble, rowBuilder, stepTarget, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { timeSteps, type PlanStep } from "../src/renderer/pages/agent/plan";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
@@ -532,4 +532,11 @@ test("what passes between it and its helpers is one line for those one after ano
   const helper = (id: string, second: number) => ({ ...common(id, second), kind: "notice", label: "Subagent activity", nativeKind: "subAgentActivity", body: "", state: "unknown" }) as unknown as WorkspaceEntry;
   const rows = rowBuilder()([segment([helper("h1", 1), helper("h2", 2), said("a", 3, "assistant", "派出去了"), helper("h3", 4), helper("h4", 5)])], closed, [], false);
   assert.deepEqual(rows.filter(row => row.kind === "record").map(row => row.id), ["h1", "h3"]);
+});
+
+test("a search that found nothing did not fail, and another 1 did", () => {
+  const command = (id: string, preview: string, exitCode: number) => ran(id, 1, "Command", { nativeKind: "commandExecution", state: "failed", exitCode, preview }) as Step;
+  const looked = command("g", "rg -n 'retry' src", 1);
+  assert.deepEqual([failed(looked), groupSummary([looked], false).failures], [false, 0]);
+  for (const other of [command("h", "rg -n 'retry' src", 2), command("i", "rg -n 'retry' src && npm test", 1), command("j", "npm test", 1)]) assert.equal(failed(other), true, other.id);
 });

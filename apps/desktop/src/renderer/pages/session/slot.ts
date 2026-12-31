@@ -13,6 +13,8 @@ export interface SceneProps {
   wide: boolean;
   onWide(wide: boolean): void;
   close(): void;
+  /** Asks for the Session to be ended, as the button at the head of the page does; missing: it cannot be ended (any more). */
+  end?: (() => void) | undefined;
   /** An address of this machine pressed in the chat, to be shown in the preview; `went` once it has been. `keep`: found by itself, not pressed. */
   address?: { port: number; path: string; keep?: boolean } | null;
   went?(): void;

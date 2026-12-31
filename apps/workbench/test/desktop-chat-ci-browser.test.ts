@@ -337,12 +337,14 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
   });
 
   await t.test("pressed in the conversation, the card folds at once into one line, and opens again if nothing was taken", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
-    const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["放进 `docs/`", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /放进/ });
     await card.waitFor();
     await page.evaluate("window.slow = true");
     await first.click();
-    await card.getByRole("status").filter({ hasText: "正在送出" }).filter({ hasText: "页面顶部" }).waitFor({ timeout: 3_000 });
+    await card.getByRole("status").filter({ hasText: "正在送出" }).filter({ hasText: "放进 docs/" }).waitFor({ timeout: 3_000 });
+    // Said as code is said everywhere, not with its marks.
+    assert.equal(await card.getByText("`").count(), 0);
     assert.equal(await card.getByRole("button").count(), 0);
     await page.waitForFunction(() => document.querySelector('[aria-label="需要你选择"]')!.getBoundingClientRect().height < 48, undefined, { timeout: 3_000 });
     await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "decision request changed" }, currentVersion: null }));
@@ -1095,7 +1097,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
 test("words sent from a question card are said once, and what is said of them is true after leaving and after a restart", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "放到侧栏里";
+  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "把 `README.md` 放到侧栏里";
   const scene = (more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asked], ...more });
   const left = (mark: "going" | "handed", standing: Record<string, unknown>): Scene => scene({ drafts: { [`ask-say:${asked.id}`]: JSON.stringify({ operationId, said: [text, mark] }) }, standings: { [operationId]: standing } });
 
@@ -1108,12 +1110,15 @@ test("words sent from a question card are said once, and what is said of them is
     await card.getByRole("textbox").fill(text);
     await page.evaluate("window.hold = true");
     await card.getByRole("button", { name: "发给它" }).click();
-    await card.getByText("正在发：").waitFor();
+    const sending = card.getByRole("status").filter({ hasText: "正在发：" });
+    await sending.waitFor();
+    assert.deepEqual(await sending.locator("code").allTextContents(), ["README.md"]);
     await toToday(page);
-    await card.getByText("正在发：").waitFor();
+    await sending.waitFor();
+    assert.deepEqual(await sending.locator("code").allTextContents(), ["README.md"]);
     assert.equal(await card.getByRole("button", { name: "发给它" }).count(), 0);
     assert.equal(await card.getByRole("textbox").count(), 0);
-    assert.equal((await sent("chat.send")).length, 1);
+    assert.deepEqual((await sent("chat.send")).map(message => message.content), [`关于“${asked.title}”：${text}`]);
   });
 
   await t.test("opened again after a restart: still on the way, got there, turned down, or not known", async t => {
@@ -1143,7 +1148,10 @@ test("words sent from a question card are said once, and what is said of them is
   await t.test("sent and not confirmed is not said to be still being sent", async t => {
     for (const [standing, line] of [[{ state: "pending" }, "正在发："], [{ state: "pending", unconfirmed: true }, "还没确认它收到："]] as const) {
       const { page } = await open(t, dist, left("handed", standing));
-      await page.getByRole("region", { name: "需要你选择" }).getByText(line).waitFor({ timeout: 5_000 });
+      const status = page.getByRole("region", { name: "需要你选择" }).getByRole("status").filter({ hasText: line });
+      await status.waitFor({ timeout: 5_000 });
+      assert.deepEqual(await status.locator("code").allTextContents(), ["README.md"]);
+      assert.equal(await status.textContent(), `${line}把 README.md 放到侧栏里`);
     }
   });
 

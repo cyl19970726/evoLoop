@@ -56,6 +56,12 @@ export interface Scene { /** With the bars that scroll drawn, as a browser is to
 const bridge = `function (given) {
   const listeners = new Map(), sent = [];
   const keyOf = topic => topic.kind === "resource" ? "resource:" + topic.ref.name + (topic.ref.id ? ":" + topic.ref.id : "") : topic.kind;
+  const goneUp = (input, sessionId) => {
+    const number = window.uploads = (window.uploads || 0) + 1;
+    const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId, kind: input.bytes[0] === 137 ? "image" : "file",
+      name: input.name, byteSize: input.bytes.length, width: 1, height: 1 };
+    return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
+  };
   const drafts = new Map(Object.entries(given.drafts || {}));
   // One answer for each request of the bridge's contract (shared/bridge.ts) that the pages send. A name that is not here fails the test by name.
   const nothingBack = () => null;
@@ -110,12 +116,9 @@ const bridge = `function (given) {
       return { text: back.text, attachments: hung };
     },
     // Numbered as they go up. Held until the test lets the next one through, where it says so.
-    "chat.attach": input => {
-      const number = window.uploads = (window.uploads || 0) + 1;
-      const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200", kind: input.bytes[0] === 137 ? "image" : "file",
-        name: input.name, byteSize: input.bytes.length, width: 1, height: 1 };
-      return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
-    },
+    "chat.attach": input => goneUp(input, window.seatNow || "00000000-0000-4000-8000-000000000200"),
+    // For the first words of a new session, which are in no Session yet.
+    "own.attach": input => goneUp(input, ""),
     // The seat's main Session as the service has it this moment: a test that changes it says which.
     "chat.uploadsTo": () => ({ sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200" }),
     "chat.send": () => {

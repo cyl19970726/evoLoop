@@ -84,6 +84,18 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
   return all;
 }
 
+/** Where to go for the place after `last`, round again from the first: a few lines over it, so that its line is seen. Counted with every file open. */
+function nextPlace(all: readonly Row[], last: string | null): { id: string; key: string; path: string; nth: number; of: number } | null {
+  // `last` is looked for among the ones set aside too: the one gone to last may have been set aside since.
+  const found = all.flatMap((row, at) => row.type === "finding" ? [{ row, at }] : []), places = found.filter(one => !one.row.finding.skipped);
+  if (!places.length) return null;
+  const next = found.slice(found.findIndex(one => one.row.finding.id === last) + 1).find(one => !one.row.finding.skipped) ?? places[0]!, { row, at } = next;
+  let from = at;
+  while (from > 0 && at - from < 4 && all[from - 1]!.type === "line") from--;
+  if (from > 0 && all[from - 1]!.type === "file") from--;
+  return { id: row.finding.id, key: all[from]!.key, path: row.path, nth: places.indexOf(next) + 1, of: places.length };
+}
+
 export function Changes({ props, range, picked, bare, choose, read: fresh, focus, review }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
   /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null; /** Null: nobody can be asked about this Session here. */ review: Reviewing | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
@@ -166,9 +178,24 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const beyond = data && known !== undefined && known > data.files.length ? known - data.files.length : 0;
   const more = !data?.truncated ? null : beyond ? `还有 ${beyond} 个文件` : data.files.length >= TURN_DIFF_LIMITS.files ? "还有" : null;
 
+  // The place last gone to by a press on how many were found, and the one that is lit for a moment.
+  const [gone, setGone] = useState<{ review: string | undefined; id: string; nth: number; of: number } | null>(null), [shown, setShown] = useState<{ id: string } | null>(null);
+  // 600 ms from when it is there: the list takes 300 ms to glide to it, unless less motion is asked for.
+  useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 600 : 900); return () => clearTimeout(later); }, [shown]);
+  const toPlace = () => {
+    const next = nextPlace(rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine), gone?.id ?? null);
+    if (!next) return;
+    setGone({ review: review?.done?.id, id: next.id, nth: next.nth, of: next.of });
+    if (shut.has(next.path)) setShut(new Set([...shut].filter(path => path !== next.path)));
+    byHand.current = false;
+    setHeld(true);
+    setWent({ key: next.key, path: next.path, glide: true });
+    setShown({ id: next.id });
+  };
+
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
   const render = useCallback((row: Row) => {
-    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} skip={skip => review?.skip([row.finding.id], skip)}
+    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} lit={shown?.id === row.finding.id} skip={skip => review?.skip([row.finding.id], skip)}
       fix={review?.done?.fixing === undefined || props.own?.state !== "open" ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
@@ -209,7 +236,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {isCut(`${path}:${at}`, line.text) && <Rest length={line.text.length} show={() => show(`${path}:${at}`)} />}
       </div>
     );
-  }, [props, chosen, whole, review, still]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props, chosen, whole, review, still, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
   const files = useMemo(() => list.flatMap((row): Listed[] => row.type === "file" ? [{ path: row.file.path, added: row.file.added, removed: row.file.removed, unread: row.unread, wrong: findings.some(one => one.file === row.file.path && !one.skipped) }]
@@ -255,7 +282,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
-      {review && props.own && <ReviewBar review={review} own={props.own} something={something} />}
+      {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null} />}
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>
@@ -479,10 +506,10 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
+            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "unpushed" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
           {request && request.at !== "opening" && openPr && <Button variant="secondary" size="compact" onClick={() => props.onTab("pr")}>看 PR #{openPr.number}<ChevronRight aria-hidden="true" /></Button>}
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
-            : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
+            : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : request.at === "unpushed" ? "更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
             : canCommit && pr && <Button variant={white} size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
           {askable && <Ask review={review} own={own!} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
         </span>

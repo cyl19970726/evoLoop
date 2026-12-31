@@ -11,6 +11,7 @@ import type { ChatSegment, ChatTurn, OutgoingMessage } from "../../../shared/bri
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { did } from "../../../shared/did";
 import { isDrawing } from "./drawn";
+import { foundNothing } from "../scene/command-name";
 import { byService } from "./helping";
 import { planOf } from "./plan";
 
@@ -63,7 +64,10 @@ export function stepTarget(step: Step): string {
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
 
-export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
+/** A search that found nothing ends with 1 and did not fail: the same as the list of commands says of it (scene/command-name.ts). */
+export const nothingFound = (step: Step): boolean => step.kind === "tool" && isCommand(step)
+  && foundNothing(step.commandStart?.replaceAll("\n", "\t") ?? step.preview ?? step.summary, step.exitCode);
+export const failed = (step: Step): boolean => step.kind === "tool" && !nothingFound(step) && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
 /** A command with a patch in it that did not go in: it is not told by how the command ended. */
 export const patchTrouble = (step: Step): string | null => step.kind !== "tool" || !step.patch ? null : step.patch === "failed" ? "补丁没打上" : "补丁没全打上";

@@ -164,6 +164,19 @@ test("of a check that ran again on the same commit only the latest counts; the s
   assert.deepEqual((await pullRequestState(repository, url)).latest!.map(check => [check.name, check.status]), [["unit", "failure"], ["docs", "success"], ["e2e", "success"]]);
 });
 
+test("when the checks ended is when the last of them did, and nothing is said while one is not over or GitHub leaves one out", async () => {
+  const run = (name: string, completedAt: string, conclusion = "SUCCESS", startedAt = "2026-01-01T00:01:00Z") => ({ __typename: "CheckRun", name, workflowName: "CI", status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, startedAt, completedAt, detailsUrl: "" });
+  const said = async (...statusCheckRollup: unknown[]) => { says({ state: "OPEN", headRefOid: "abc", mergedAt: null, isDraft: false, mergeable: "MERGEABLE", statusCheckRollup }); return (await pullRequestState(repository, url)).doneAt; };
+  const unit = run("unit", "2026-01-01T00:05:00Z", "FAILURE"), docs = run("docs", "2026-01-01T00:03:00Z", "SKIPPED");
+  assert.equal(await said(unit, docs), "2026-01-01T00:05:00.000Z"); assert.equal(await said(docs, { __typename: "StatusContext", context: "site", state: "SUCCESS", startedAt: "2026-01-01T00:07:00Z" }), "2026-01-01T00:07:00.000Z");
+  assert.equal(await said(run("unit", "2026-01-01T00:09:00Z", "SUCCESS", "2026-01-01T00:06:00Z"), unit, docs), "2026-01-01T00:09:00.000Z", "it ran again");
+  assert.deepEqual([await said(unit, run("web", "0001-01-01T00:00:00Z", "")), await said(unit, run("web", "0001-01-01T00:00:00Z")), await said()], [undefined, undefined, undefined]);
+  const of = (id: number, one: ReturnType<typeof run>) => ({ ...one, detailsUrl: `https://github.com/acme/app/actions/runs/${id}/job/1` });
+  assert.deepEqual([await said(of(1, unit), of(2, run("unit", "0001-01-01T00:00:00Z", ""))), await said(of(1, unit), of(2, run("unit", "2026-01-01T00:04:00Z")))], [undefined, "2026-01-01T00:05:00.000Z"], "begun by the push and by the pull request");
+  const checks = new PullRequestChecks(), heard = (more: { doneAt?: string }) => checks.heard("one", 7, { headRefOid: "abc", mergeable: true, latest: [], ...more }, "2026-01-01T00:00:00.000Z");
+  heard({ doneAt: "2026-01-01T00:05:00.000Z" }); assert.equal(heard({ doneAt: "2026-01-01T00:05:00.000Z" }), false, "nothing new"); checks.unread("one", 7); assert.equal(checks.shown("one", 7).doneAt, "2026-01-01T00:05:00.000Z"); heard({}); assert.equal("doneAt" in checks.shown("one", 7), false);
+});
+
 test("the worst checks are listed first and never among those only counted; no address that is none; another pull request starts anew", () => {
   const checks = new PullRequestChecks(), check = (name: string, status: "success" | "failure" | "pending" | "skipped" | "cancelled", detailsUrl: string | null = null) => ({ name, status, detailsUrl });
   const said = (latest: ReturnType<typeof check>[], mergeable: boolean | null = true) => checks.heard("one", 7, { headRefOid: "abc", mergeable, latest }, "2026-01-01T00:00:00.000Z");

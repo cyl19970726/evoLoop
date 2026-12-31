@@ -1,13 +1,14 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, Paperclip } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { ownSessionsFull, type OwnSession, type OwnSessionBranch, type OwnSessionMode, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
-import { dropped, useHanging } from "../../data/tray";
-import { pasteAttaches } from "../../../shared/attach";
+import { dropped, HangingBox, useHanging } from "../../data/tray";
+import { firstUploads, mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
+import { carriedFirst, keepGoing, stopWhenMade, unsend } from "../agent/useTakeBack";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
@@ -49,15 +50,17 @@ export function NewSessionPage({ onOpenSession }: { onOpenSession: (id: string) 
 function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenSession: (id: string) => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions");
   const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
-  // A first sentence carries nothing yet: what is pasted or dropped here says so, and is not taken.
-  const [hung, refusals] = useHanging(spaceId, draftKey, null), takeOff = useCallback((id: string) => refusals.remove(id), [refusals]);
-  const notYet = { closed: "new-session" as const, takesImages: null };
+  const [hung, hanging] = useHanging(spaceId, draftKey, firstUploads), takeOff = useCallback((id: string) => hanging.remove(id), [hanging]);
+  const chooser = useRef<HTMLInputElement>(null);
+  // "停下", pressed while it is being made: the words are taken back once there is a session to take them from.
+  const [stopping, setStopping] = useState(false), pressedStop = useRef(false);
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
   const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
   const block = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
-  useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
+  // Left, a send that waits for an upload is taken back: it would go with the words as this page last had them.
+  useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; hanging.disarm(); }; }, [hanging]);
 
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
@@ -77,11 +80,19 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const mode: OwnSessionMode = !repository || talk ? "talk" : choices?.mode && choices.mode !== "talk" ? choices.mode : "branch_new";
   const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
   const offline = link.state === "offline" || link.state === "stopped";
+  // A service that knows nothing of it takes words alone: what is pasted or dropped here says so, and is not taken.
+  const takes = !!options.takesAttachments;
+  const gate = { closed: !takes ? "new-session" as const : offline ? "offline" as const : null, takesImages: model?.takesImages };
+  // A picture the chosen model cannot look at stands crossed while that model is chosen.
+  const tiles = model?.takesImages === false ? hung.tiles.map(tile => tile.kind === "image" && !tile.bad ? { ...tile, bad: { said: "它看不了图", why: null, passing: false } } : tile) : hung.tiles;
+  const stuck = tiles.some(tile => tile.bad && !tile.bad.passing);
+  const offer = (files: FileList | File[], pasted: boolean) => void hanging.offer([...files].map(file => ({ file, folder: false })), gate, pasted);
 
   // Sent, not answered, and it is in the list all the same: it was made. Its words are not to be sent again.
   const made = !!sent && !sending && !!list.data?.some(item => item.id === sent.ids.id);
   useEffect(() => {
     if (!made || !sent) return;
+    if (sent.body.attachmentIds) hanging.take(new Set(sent.body.attachmentIds));
     void draftText(spaceId, draftKey).then(kept => {
       // Changed since: they are still to be sent, and sending them as they are would make a second one without a word.
       if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
@@ -100,16 +111,26 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   };
 
   const send = async () => {
+    // Pressed again while it waits for what is going up: it is not sent after all.
+    if (hanging.shown().armed) return hanging.disarm();
     const words = text.trim();
-    if (going.current || !choices || !model || !words || offline) return;
+    if (going.current || !choices || !model || !words || offline || stuck || !hanging.fits()) return;
+    // What is in the box when the last one is up is what goes.
+    if (hanging.waiting()) return hanging.arm(() => void latest.current());
     if (words.length > 16_000) return setTrouble("太长了，删短一点");
     // The button that picks it says so.
     if (mode === "branch_existing" && !branch) return;
-    const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
-    going.current = true; setSending(true); setTrouble(null);
-    const stop = (why: string) => { leaving(null); going.current = false; setSending(false); setTrouble(why); setFull(null); };
-    const open = (session: OwnSession) => {
-      going.current = false; setSending(false);
+    const attachments = takes ? hanging.carried() : [];
+    const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {},
+      ...attachments.length ? { attachmentIds: attachments.map(item => item.mediaId) } : {} };
+    going.current = true; setSending(true); setTrouble(null); pressedStop.current = false;
+    /** It did not go: the words and what hangs stay, and there is nothing to take back. */
+    const settle = () => { leaving(null); going.current = false; setSending(false); setStopping(false); };
+    const stop = (why: string) => { settle(); setTrouble(why); setFull(null); };
+    const open = (session: OwnSession, unwanted = pressedStop.current) => {
+      going.current = false; setSending(false); setStopping(false);
+      // Whether or not this page is still there.
+      if (unwanted) unsend(spaceId, session);
       justMade.set(session.id, session);
       void keep({ sent: null, branch: null });
       // Gone to another page meanwhile: it is in the sidebar, and nobody is pulled away.
@@ -122,29 +143,49 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       const before = await ask("own.find", { spaceId, id: sent.ids.id });
       if (!before.ok) return stop("没发出去，再按一次。");
       if (before.value) {
-        if (sent.body.text !== words) {
+        // What the one that was made does not have: other words, or files hung since.
+        const reworded = sent.body.text !== words, fresh = attachments.filter(item => !sent.body.attachmentIds?.includes(item.mediaId));
+        hanging.take(new Set(sent.body.attachmentIds ?? []));
+        if (reworded || fresh.length) {
           // They go to its own box, after anything already there; one with no box leaves them where they are.
           const box = before.value.state === "open" || before.value.state === "preparing";
           if (box) {
             const key = chatDraftKey({ seatId: before.value.seatId }), there = await draftText(spaceId, key);
-            writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
+            if (reworded) writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
             writeDraft(spaceId, draftKey, "");
+            // In no Session: they go up again, to its own, when they are sent.
+            if (fresh.length) await HangingBox.of(spaceId, key, before.value.seatId).put(hanging.lift(new Set(fresh.map(item => item.mediaId))), "");
           }
           notSent.set(before.value.id, box ? "box" : "new");
         }
-        return open(before.value);
+        // Pressed send again for the words it has: they are to go after all, unless stopped anew.
+        if (!reworded && !fresh.length) keepGoing(sent.ids.id);
+        // Stopped, and these are the words it has: taken back. Other ones are not in it.
+        return open(before.value, !reworded && !fresh.length && pressedStop.current);
       }
     }
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     leaving(block.current);
+    // Sent again as it was: a press that still waits for it is over.
+    if (again) keepGoing(again.id);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
-    if (!reply.ok && reply.error.code === ownSessionsFull) { leaving(null); going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
-    if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
+    if (!reply.ok && reply.error.code === ownSessionsFull) { settle(); return setFull({ said: reply.error.message, words }); }
+    if (!reply.ok) {
+      // It may have been made all the same.
+      if (reply.error.code === "UNREACHABLE" && pressedStop.current) stopWhenMade(spaceId, ids.id, () => { if (here.current) onOpenSession(ids.id); });
+      const back = turnedBack(reply.error, attachments);
+      if (back) void hanging.back([], { said: back.said, why: reply.error.message, ids: back.bad });
+      return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
+    }
     taken(spaceId, words);
+    if (attachments.length) carriedFirst.set(ids.messageId, hanging.lift(new Set(attachments.map(item => item.mediaId))));
     open(reply.value);
   };
+  const latest = useRef(send);
+  latest.current = send;
+  const halt = () => { pressedStop.current = true; setStopping(true); };
   // A place asked for has come free: the words go as they were pressed. Changed since, they wait to be pressed again.
   roomed.current = () => { if (text.trim() === full?.words) return void send(); setFull(null); box.current?.focus(); };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -157,28 +198,35 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   return (
     <form data-chat="" onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
-      onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
-      {trouble && <p role="alert" className="text-label">{trouble}</p>}
+      onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void hanging.offer(dropped(event.dataTransfer), gate, false); } }}>
+      {(hung.over || trouble || hung.trouble) && <p role="alert" className="text-label">{hung.over ? `${mostAtOnce}，拿掉几个` : trouble ?? hung.trouble}</p>}
       {full && <Full said={full.said} most={options.maxOpen} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
       {/* One block of 环环's blue holds it and the box (board 151). */}
       <div ref={block} className="buddy-ground -mx-1.5 -mb-1.5 flex flex-col rounded-lg px-1.5 pb-1.5">
       <div data-dock="" className="buddy-on flex min-h-14 items-center gap-3 pl-3 pr-4">
         <span data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={sending ? "think" : "rest"} still={!sending} /></span>
-        <p role="status" className="text-label font-semibold">{sending ? "正在建" : full ? "开满了，先结束一个" : "等你开口"}</p>
+        <p role="status" className="text-label font-semibold">{stopping ? "正在撤回" : sending ? "正在建" : full ? "开满了，先结束一个" : "等你开口"}</p>
       </div>
       <div className="buddy-box flex flex-col gap-3 rounded-md border p-3 transition-colors duration-150 focus-within:border-figure-rest">
-        <Tray tiles={hung.tiles} remove={takeOff} />
-        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => { setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown}
+        <Tray tiles={tiles} remove={takeOff} />
+        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder={tiles.some(tile => !tile.bad?.passing) ? "说一句要它做什么" : "要做什么"} onChange={event => { setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown}
           onPaste={event => {
             const files = event.clipboardData.files;
             if (!pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
             event.preventDefault();
-            void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
+            offer(files, true);
           }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
         {/* A small window gives way on this row in turn: the repository down to its icon, then 怎么开 down to its least, and only then the model's name. */}
         <div className="flex min-w-0 items-center gap-1">
+          {takes && <>
+            <input ref={chooser} type="file" multiple hidden aria-label="选图或文件" onChange={event => { offer([...event.target.files ?? []], false); event.target.value = ""; }} />
+            <button type="button" aria-label="带图或文件" title={offline ? "现在离线" : "带图或文件"} disabled={offline || sending} onClick={() => chooser.current?.click()}
+              className="flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground disabled:cursor-default disabled:opacity-40">
+              <Paperclip size={16} aria-hidden="true" />
+            </button>
+          </>}
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} 
             // Where even three letters of the name do not fit, it goes under, out of sight, and the icon stands for it.
             shown={<span className="flex h-[1lh] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden">
@@ -191,10 +239,17 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
             <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
-          <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
-            className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
-            {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
-          </button>
+          {/* Where the box's stop stands: from the moment they are sent they can be taken back. */}
+          {sending && <button type="button" onClick={halt} disabled={stopping} {...stopping ? { "aria-label": "正在撤回" } : { "aria-label": "停下", title: "停下" }}
+            className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stopping ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected"}`}>
+            <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
+          </button>}
+          {hung.armed
+            ? <button type="submit" title="再按一次就不发了" className={`${model ? "" : "ml-auto "}flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover`}>传完就发</button>
+            : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
+              className={`${model || sending ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
+              <ArrowUp size={16} aria-hidden="true" />
+            </button>}
         </div>
       </div>
       </div>
@@ -202,7 +257,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   );
 }
 
-const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]);
+const same = (a: Body, b: Body): boolean => (["text", "mode", "model", "effort", "repositoryId", "branch"] as const).every(key => a[key] === b[key]) && String(a.attachmentIds ?? "") === String(b.attachmentIds ?? "");
 
 function Pick({ label, shown, children, align = "start", wide, whole, onClose }: { label: string; shown: ReactNode; children: ReactNode; align?: "start" | "end"; /** The others on its row give way to it, and what it says is never cut to nothing. */ whole?: boolean; /** Holds a row of steps under its list: room for them, and as tall as the window allows. */ wide?: boolean; onClose: (event: Event) => void }) {
   return (
