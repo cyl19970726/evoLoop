@@ -36,3 +36,10 @@ test("nothing but every check passed, no conflict, all of it pushed and nobody a
   assert.deepEqual(seen(undefined), ["开着", null, null, "unsaid"]);
   assert.deepEqual(["merged", "closed"].map(state => { const { words, marks } = prShown(state as "merged", undefined, true); return [words, ...marks]; }), [["合了", null, "done"], ["关了", null, null]]);
 });
+
+test("merged, the step of the checks says how they stood by then, and nothing where that was not settled or not read", () => {
+  const then = (given: OwnSessionChecks) => { const { marks, notes } = prShown("merged", given, true); return [marks[0], notes[0]]; };
+  assert.deepEqual(then(checks(["success", "skipped"])), ["done", "2 项都过了"]);
+  assert.deepEqual(then(checks(["failure", "success", "pending"])), ["red", "3 项，1 项没过"]);
+  for (const given of [checks(["success", "pending"]), checks([]), checks(["success"], { unread: true }), checks([], { at: null })]) assert.deepEqual(then(given), [null, ""]);
+});
