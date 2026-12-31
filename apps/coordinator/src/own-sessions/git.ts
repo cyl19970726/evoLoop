@@ -874,7 +874,7 @@ export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRef
   mergeable: boolean | null;
   /** All that GitHub names, one that ran again as often as it did; `latest` are those that count, null when GitHub does not let this login see them. */
   checks: PullRequestCheck[]; latest: PullRequestCheck[] | null;
-  /** When the last of `latest` ended; left out while one is not over, when there is none, and when GitHub does not say of each. */
+  /** When the last of the checks ended; left out while one is not over, when there is none, and when GitHub does not say of each. */
   doneAt?: string }
 /** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
 export interface PullRequestDetails extends PullRequestNow {
@@ -982,7 +982,8 @@ function latestOf(rollup: readonly unknown[]): { latest: PullRequestCheck[]; don
     const each = [...runs.values()].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
     return each.find(({ check }) => check.status === "failure") ?? each.find(({ check }) => check.status === "pending") ?? each[0]!;
   });
-  const ends = counted.map(({ ended }) => ended);
+  // One that is not over counts here, also when the one of the same name that did not pass is what is shown.
+  const ends = [...last.values()].flatMap(runs => [...runs.values()].map(({ ended }) => ended));
   return { latest: counted.map(({ check }) => check), doneAt: ends.every(at => at !== null) ? ends.sort().at(-1) ?? null : null };
 }
 /** A commit status is said at once, when it is over: GitHub gives it that one time. A time that is not known is the year 1. */
