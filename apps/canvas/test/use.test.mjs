@@ -87,6 +87,8 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await hold("/api/reply"); await type("一"); await key(...Enter); await type("二"); await key(...Enter); await answer(); await till(async () => await texts(0) === "一,二", "both said"); await till(async () => await value() === "", "an empty box");
     // Typed on after that Enter: nothing goes that was not asked to.
     await hold("/api/reply"); await type("三"); await key(...Enter); await type("四"); await key(...Enter); await type("五"); await answer(); await till(async () => await value() === "四五", "the rest to stay"); await pause(300); assert.equal(await texts(0), "一,二,三"); await key(...Esc);
+    // Taken out and written anew meanwhile: the new words go whole, also when they begin like the ones on their way.
+    await press('.pin[data-pin="1"]'); await key(...all); await type("不"); await hold("/api/reply"); await key(...Enter); await key(...all); await type("不对，改回去"); await key(...Enter); await answer(); await till(async () => await texts(0) === "一,二,三,不,不对，改回去", "the whole of it"); await till(async () => await value() === "", "an empty box"); await key(...Esc);
     // A new remark: what follows it is said to it.
     await key(...C); await press('.name[data-file="6.dc.html"] .what'); await rest(); await hold("/api/say"); await type("头一句"); await key(...Enter); await type("第二句"); await key(...Enter); await answer(); await till(async () => await texts(1) === "第二句", "said to it"); assert.equal((await threads())[1].text, "头一句"); await till(async () => await value() === "", "an empty box");
     // Shut and opened anew meanwhile: once each, also when Enter is pressed in the new box.
