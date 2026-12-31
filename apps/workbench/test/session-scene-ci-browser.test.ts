@@ -232,7 +232,7 @@ test("each of the four picks says while its box stands on the tab, and draws non
 
   await tab("终端");
   await left("another tab");
-  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /npm test -- login/ }).click();
+  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /测 login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   const a = await output.getByText("tests/login.test.ts:58").boundingBox(), b = await output.getByText("差 204 像素").boundingBox();
   await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, b.y + b.height / 2, { steps: 5 }); await page.mouse.up();
@@ -989,28 +989,67 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
 test("terminal: a command nobody knows the end of is not said to have failed or to be done, also where an earlier run of it was", { skip, timeout: 60_000 }, async t => {
   const one = (entryId: string, command: string, more: Record<string, unknown>) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: "n1", ...more });
   const page = await open(t, scene({ tab: "terminal" }, { processes: { ...processes, services: [], check: { command: "npm test", passed: null, staleSinceChange: false }, commands: [
-    one("a", "npm test", {}), one("b", "npm run lint", {}), one("c", "npm run build", { state: "failed", exitCode: 2 }), one("d", "npm run dev", { state: "running", exitCode: null }),
-    one("e", "npm test", { state: "failed", exitCode: null, unsure: true })] } }));
+    one("a", "npm test", { check: true }), one("b", "npm run lint", { check: true }), one("c", "npm run build", { state: "failed", exitCode: 2, check: false }), one("d", "npm run dev", { state: "running", exitCode: null }),
+    one("e", "npm test", { state: "failed", exitCode: null, unsure: true, check: null })] } }));
   const left = page.getByRole("navigation", { name: "终端" }), said = async (name: RegExp) => (await left.getByRole("button", { name }).innerText()).split("\n").at(-1);
-  await left.getByRole("button", { name: /npm test/ }).waitFor();
-  assert.deepEqual([await said(/npm test/), await said(/npm run lint/), await said(/npm run build/), await said(/npm run dev/)], ["结果未确认", "跑完了", "没过", "在跑"]);
-  const dot = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => getComputedStyle([...button.querySelectorAll("span")].find(span => getComputedStyle(span).borderRadius !== "0px")!).backgroundColor);
-  assert.equal(new Set([await dot(/npm test/), await dot(/npm run lint/), await dot(/npm run build/), await dot(/npm run dev/)]).size, 4, "each has its own dot");
+  await left.getByRole("button", { name: /全部测试/ }).waitFor();
+  assert.deepEqual([await said(/全部测试/), await said(/查写法/), await said(/打包/), await said(/npm run dev/)], ["结果未确认", "过了", "没过", "在跑"]);
+  const mark = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => button.firstElementChild!.innerHTML);
+  assert.equal(new Set([await mark(/全部测试/), await mark(/查写法/), await mark(/打包/), await mark(/npm run dev/)]).size, 4, "each has its own mark");
   // Opened, its output says nothing of how it came out either.
-  await left.getByRole("button", { name: /npm test/ }).click();
-  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|跑完了/);
+  await left.getByRole("button", { name: /全部测试/ }).click();
+  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|过了/);
+});
+
+test("terminal: three lists, the latest first; the same thing run again is one line, and an earlier run of it can be looked at", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
+  const at = (minute: number, seconds: number) => ({ startedAt: `2026-01-01T06:${minute}:00Z`, endedAt: `2026-01-01T06:${minute}:${seconds}Z` });
+  const others = [1, 2, 3, 4, 5, 6].map(n => one(`o${n}`, `grep -rn word${n} src`));
+  const commands = [...others, one("w", "pg_ctl -D var start", { state: "failed", exitCode: 1 }), one("s1", "cd apps/x && node --test dist/test/scene.test.js", { check: true, ...at(12, 31) }),
+    one("t", "npx tsc -b", { check: true, ...at(14, 41) }), one("s2", "TEST_DB=1 node --test dist/test/scene.test.js 2>&1 | tail -5", { check: false, ...at(29, 34) }), one("r", "npm run dev", { state: "running", exitCode: null, endedAt: null })];
+  const page = await open(t, { ...scene({ tab: "terminal" }, { processes: { ...processes, commands } }), outputs: { s1: { output: "the first run\n", cut: false }, s2: { output: "the second run\n", cut: false } } });
+  const left = page.getByRole("navigation", { name: "终端" }), names = async (list: string) => (await left.getByRole("group", { name: list }).getByRole("button").allInnerTexts()).map(text => text.split("\n")[0]!.trim());
+  await left.getByRole("button", { name: /测 scene/ }).waitFor();
+  assert.deepEqual(await names("在跑"), ["npm run dev", "开发服务"]);
+  assert.deepEqual(await names("检查"), ["测 scene", "查类型"]);
+  assert.deepEqual(await names("别的命令"), ["pg_ctl var", "找“word6”", "找“word5”", "找“word4”", "找“word3”", "还有 2 条"]);
+  assert.match(await left.getByRole("button", { name: /测 scene/ }).innerText(), /没过，34 秒/);
+  assert.equal(await left.getByRole("button", { name: /pg_ctl/ }).locator("svg.lucide-x").count(), 1);
+  assert.match(await left.getByRole("button", { name: /pg_ctl/ }).innerText(), /没成/);
+  await left.getByRole("button", { name: "还有 2 条" }).click();
+  assert.equal((await names("别的命令")).length, 7);
+
+  await left.getByRole("button", { name: /测 scene/ }).click();
+  const output = page.getByRole("region", { name: "命令的输出" });
+  await output.getByText("the second run").waitFor();
+  // The words as typed: one line over the output, the whole of them on a press.
+  const typed = output.getByRole("button", { name: "看全原话" });
+  assert.match(await typed.innerText(), /^TEST_DB=1 node --test/);
+  await typed.click();
+  await output.getByRole("button", { name: "只看一行原话" }).waitFor();
+  await output.getByRole("button", { name: "第 2 遍" }).click();
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map(text => text.replace(/\s+/g, " ").trim().replace(/ \d\d:\d\d$/, "")), ["第 2 遍 没过，34 秒", "第 1 遍 过了，31 秒"]);
+  await page.getByRole("menuitem", { name: /第 1 遍/ }).click();
+  await output.getByText("the first run").waitFor();
+  // Run once: there is nothing to choose between.
+  await left.getByRole("button", { name: /查类型/ }).click();
+  await output.getByRole("button", { name: "重跑" }).waitFor();
+  assert.equal(await output.getByRole("button", { name: /第 \d 遍/ }).count(), 0);
+  // Another run of the one looked at: the latest again, not the earlier one chosen before.
+  await left.getByRole("button", { name: /测 scene/ }).click();
+  await output.getByText("the second run").waitFor();
 });
 
 test("terminal: what the agent ran, its output to point at, 重跑, and one of the person's own that keeps its keys", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal" }));
   const left = page.getByRole("navigation", { name: "终端" });
-  await left.getByRole("button", { name: /npm test -- login.*没过/s }).waitFor();
-  await left.getByRole("button", { name: /开发服务.*:5173/s }).waitFor();
+  await left.getByRole("button", { name: /测 login.*没成/s }).waitFor();
+  await left.getByRole("button", { name: /开发服务.*端口 5173/s }).waitFor();
   assert.equal(await left.getByText("自己起的").count(), 0);
   // More than one line cannot be typed for the person: no 重跑 for it.
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, commands: [...processes.commands, { ...processes.commands[0], entryId: "e2", command: "cat <<'X'\nline\nX", nativeItemId: "n2" }] });
   await page.getByRole("button", { name: "重跑" }).waitFor({ state: "detached" });
-  await left.getByRole("button", { name: /npm test -- login/ }).click();
+  await left.getByRole("button", { name: /测 login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   await output.getByText("✓ 390 宽，按钮不超出").waitFor();
   await page.getByText("只有末尾的部分").waitFor();
