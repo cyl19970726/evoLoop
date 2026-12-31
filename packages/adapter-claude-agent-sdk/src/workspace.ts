@@ -1,5 +1,4 @@
 import { RuntimeProtocolError, type RuntimeBinding, type RuntimeHistoryItem } from "@evoloop/contracts/runtime";
-import { COMMAND_TEXT } from "@evoloop/contracts/session-timeline";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceMessage, WorkspaceState,
   WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { LedgerCommand } from "./command.js";
@@ -77,7 +76,7 @@ export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "tur
         // The same as a Codex command, so that everything that reads those reads these: the page, the terminal's list, the checks.
         const { end } = command, over = end && end.state !== "background" ? end : null, chosen = detailItemId === item.id, startedAt = command.waited ? null : command.startedAt;
         return { ...base, kind: "tool", nativeKind: "commandExecution", name, summary: name, preview: command.preview, ...(command.commandStart ? { commandStart: command.commandStart } : {}),
-          ...(commandTexts ? { commandText: command.text.slice(0, COMMAND_TEXT), ...(command.cut || command.text.length > COMMAND_TEXT ? { commandTextCut: true as const } : {}) } : {}),
+          ...(commandTexts ? { commandText: command.text, ...(command.cut ? { commandTextCut: true as const } : {}) } : {}),
           occurredAt: startedAt, state: over ? over.state as WorkspaceState : state === "running" ? "running" : "unknown", exitCode: over?.exitCode ?? null,
           durationMs: over && startedAt ? Math.max(0, Date.parse(over.at) - Date.parse(startedAt)) : null, detailAvailable: true, detailReason: null,
           ...(chosen ? { truncated: !!command.cut || !!end?.cut, detail: { input: command.text, output: end?.output ?? null, error: end?.error ?? null, resources: [] } } : {}) };

@@ -188,5 +188,11 @@ test("for the terminal's list a command is there as it was written, without the 
   // What is cut was cleaned before: a credential that lies across the cut leaves no half behind.
   const across = `echo ${"a".repeat(1_990)} sk-${"b".repeat(60)}`, [text, cut] = whole(across);
   assert.equal(cut, true); assert.ok((text as string).length <= 2_000 && !(text as string).includes("sk-"), String(text).slice(-40));
+  // However the shell was handed it, it is read as it was written: with a quote quoted, what a credential is would no longer be seen.
+  const line = `export DB_PASSWORD="abc;def ghi" && awk '{print $1}' notes.txt`, clean = "export [redacted] && awk '{print $1}' notes.txt";
+  const handed = [engine(line), `/bin/zsh -lc "${line.replace(/["\\$`]/g, "\\$&")}"`, `/bin/zsh -lc ${line.split("'").map(part => `'${part}'`).join(`"'"`)}`];
+  for (const command of handed) { assert.deepEqual(whole(command), [clean, undefined], command); assert.doesNotMatch(`${preview(command)}${starts(command)}`, /abc|def|ghi/, command); }
+  assert.deepEqual(whole(`/bin/zsh -lc 'DB_PASSWORD='"'"'abc def ghi'"'"' run'`), ["[redacted] run", undefined]);
+  assert.deepEqual(whole(`echo ${"a".repeat(1_994)}😀`), [`echo ${"a".repeat(1_994)}`, true], "no half of a character");
   assert.equal(whole(`echo ${"a".repeat(1_995)}`)[1], undefined); assert.equal(whole(`echo ${"a".repeat(1_996)}`)[1], true);
 });

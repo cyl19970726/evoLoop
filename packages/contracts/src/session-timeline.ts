@@ -126,7 +126,7 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
    * a path by its last name, or the command ran in another directory than the Session's. Tells two such commands apart; never one line, so it is not offered to be run again.
    */
   commandStart?: string;
-  /** The command as it was written, without credentials, at most `COMMAND_TEXT` characters; `commandTextCut`: there was more. Only where it was asked for (`NativeWorkspaceReadOptions.commandTexts`), for the terminal's list (`SceneCommand.text`): no page of a conversation carries it. */
+  /** The command as it was written, without credentials; it may be longer than `COMMAND_TEXT`, and is cut to that where it is listed. `commandTextCut`: there was more already. Only where it was asked for (`NativeWorkspaceReadOptions.commandTexts`), for the terminal's list (`SceneCommand.text`): no page of a conversation carries it. */
   commandText?: string;
   commandTextCut?: true;
   state: WorkspaceState;

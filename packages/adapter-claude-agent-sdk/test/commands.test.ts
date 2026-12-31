@@ -81,7 +81,7 @@ test("a long command and a long output are cut, and it is said that they are", a
     const long = await t.opened("long"), { input, output } = long.detail!;
     assert.deepEqual([t.step("long").preview, t.step("long").commandStart], ["the short line", "cat > a.txt <<'END'\n…"]);
     const asked = (await t.whole()).entries.filter((entry): entry is WorkspaceTool => entry.kind === "tool"), whole = (id: string) => asked.find(step => step.nativeItemId === id)!;
-    assert.deepEqual([whole("long").commandText!.length, whole("long").commandTextCut, whole("passed").commandTextCut, t.step("long").commandText], [2_000, true, undefined, undefined]); assert.ok(input!.startsWith(whole("long").commandText!));
+    assert.deepEqual([whole("long").commandText, whole("long").commandTextCut, whole("passed").commandTextCut, t.step("long").commandText], [input, true, undefined, undefined]);
     assert.ok(Buffer.byteLength(input!) < 9_000 && Buffer.byteLength(output!) < 9_000);
     assert.match(input!, /^cat > a\.txt[\s\S]*没有留下/);
     assert.match(output!, /^first line\n[\s\S]*没有留下[\s\S]*\nlast line$/);

@@ -1,10 +1,10 @@
 import type { Pool } from "pg";
-import { patchesOf, shownText } from "@evoloop/adapter-codex-app-server";
+import { commandText, patchesOf } from "@evoloop/adapter-codex-app-server";
 import { seatMainSession } from "@evoloop/adapter-postgres";
 import type { Principal } from "@evoloop/contracts";
 import type { RuntimeEvent } from "@evoloop/contracts/runtime";
 import type { SceneCommand } from "@evoloop/contracts/scene";
-import { COMMAND_TEXT, type SessionTimelinePage, type WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
+import type { SessionTimelinePage, WorkspaceRuntimeUpdate, WorkspaceTool } from "@evoloop/contracts/session-timeline";
 import type { TurnDiffRead } from "@evoloop/contracts/turn-diffs";
 import { checkOf, innerCommand, readOf } from "./checks.js";
 import { SceneService, type SceneDeps } from "./service.js";
@@ -13,6 +13,11 @@ type Timeline = { page(principal: Principal, projectId: string, key: string, que
 type Diffs = { read(principal: Principal, projectId: string, sessionId: string, turnId: string): Promise<TurnDiffRead> };
 type Rest = Omit<SceneDeps, "session" | "busy" | "others" | "turnDiff" | "commands" | "latestTurn">;
 
+/** What the engine kept of an earlier time may hold a credential in a shape nobody knew then: it is looked for again, before the text is cut. */
+function toRead(entry: Pick<WorkspaceTool, "commandText" | "commandTextCut">): Pick<SceneCommand, "text" | "textCut"> {
+  const { text, cut } = commandText(entry.commandText ?? "");
+  return text ? { text, ...cut || entry.commandTextCut ? { textCut: true as const } : {} } : {};
+}
 /**
  * The commands of the latest part of the record, oldest first. The text is the timeline's: cut, without credentials. Where it leaves out a text given to the command,
  * the command's own start stands here, a tab for each new line: the client makes one line of a new line and would no longer know the command it was given, and takes a
@@ -21,7 +26,7 @@ type Rest = Omit<SceneDeps, "session" | "busy" | "others" | "turnDiff" | "comman
 export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCommand[] {
   return page.entries.flatMap((entry): SceneCommand[] => entry.kind !== "tool" || entry.nativeKind !== "commandExecution" ? [] : [{
     entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart?.replaceAll("\n", "\t") ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
-    ...(entry.commandText ? { text: shownText(entry.commandText, COMMAND_TEXT), ...(entry.commandTextCut ? { textCut: true as const } : {}) } : {}),
+    ...toRead(entry),
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
     endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null,
     // Of a check the exit code may be another command's (`npm test | tail`) or not reported: the run's own tally at the end of its output is read then.

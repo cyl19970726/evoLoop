@@ -23,6 +23,10 @@ test("the command as it was written comes along for reading, and does not change
   const [long, old] = commandsOf({ entries: [{ ...command("a", { preview: "A=1 …", commandStart: "A=1\n…" }), commandText: "A=1 \\\n  npm test", commandTextCut: true } as WorkspaceEntry, command("b", { preview: "npm test" })] });
   assert.deepEqual([long!.command, long!.text, long!.textCut], ["A=1\t…", "A=1 \\\n  npm test", true]);
   assert.ok(!("text" in old!) && !("textCut" in old!));
+  // What an engine kept earlier is cleaned here once more, and only then cut.
+  const kept = (commandText: string) => commandsOf({ entries: [{ ...command("a", { preview: "echo" }), commandText } as WorkspaceEntry] })[0]!;
+  const across = kept(`echo ${"a".repeat(1_970)} ghp_${"b".repeat(40)} ${"c".repeat(90)}`); assert.deepEqual([across.textCut, across.text!.length, across.text!.includes("ghp_")], [true, 2_000, false]);
+  assert.deepEqual([kept("\u200b").text, kept("npm test").textCut], [undefined, undefined]);
 });
 
 test("only a command that is told whole can be run again", () => {
