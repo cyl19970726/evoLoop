@@ -55,7 +55,8 @@
     "./kinds-of-work": "./dist/kinds-of-work.js",
     "./own-sessions": "./dist/own-sessions.js",
     "./own-session-questions": "./dist/own-session-questions.js",
-    "./own-session-reviews": "./dist/own-session-reviews.js"
+    "./own-session-reviews": "./dist/own-session-reviews.js",
+    "./own-session-fixes": "./dist/own-session-fixes.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

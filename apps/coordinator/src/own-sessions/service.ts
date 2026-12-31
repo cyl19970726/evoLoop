@@ -23,6 +23,7 @@ import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { endOfLog, PullRequestChecks } from "./checks.js";
 import type { OwnSessionReviewService } from "./reviews.js";
+import type { PullRequestFixes } from "./pull-request-fixes.js";
 import { GitHubLogins } from "./github-login.js";
 import { helperShown, HelpersDone } from "./helpers-done.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
@@ -104,6 +105,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
   /** Has another AI look at what a Session changed (./reviews.ts); not there, nobody can be asked. */
   reviews?: Pick<OwnSessionReviewService, "brief" | "look" | "stop">;
+  /** Has a Session put right what is wrong with its pull request (./pull-request-fixes.ts). */
+  fixes?: Pick<PullRequestFixes, "brief" | "look" | "stop">;
   /** Gives a Session a short name after its first Turn, or the one asked for in it (./naming.ts); not there, it keeps its first words. */
   names?: Pick<OwnSessionNames, "look" | "stop">;
   /** Looks whether an answer has come to something asked of the team (./questions.ts). */
@@ -231,6 +234,7 @@ export class OwnSessionService {
     // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
+    this.deps.fixes?.stop();
     await Promise.all([this.deps.names?.stop(), this.deps.reviews?.stop()]);
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
     await this.logins.drain();
@@ -336,14 +340,14 @@ export class OwnSessionService {
     const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working);
+    const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, ...facts.first ? { firstWords: cutShort(facts.first.content, FIRST_WORDS) } : {}, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix !== undefined ? { pullRequestFix } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -352,7 +356,7 @@ export class OwnSessionService {
     return record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
   }
   /** The project's entry when it names who tries its pull requests. */
-  private async tried(projectId: string): Promise<OwnSessionsProject | null> {
+  async tried(projectId: string): Promise<OwnSessionsProject | null> {
     const project = this.deps.work ? (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === projectId) : undefined;
     return project?.acceptorActorId ? project : null;
   }
@@ -925,7 +929,7 @@ export class OwnSessionService {
     if (blocked) fail(gitHubNotLoggedIn, `${blocked}什么都没推，改动都还在。`);
   }
 
-  private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
+  async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
     return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)
       ?.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
   }
@@ -939,18 +943,26 @@ export class OwnSessionService {
   /** Asks GitHub now what it says of the open pull request, and answers with that; or with what is known where GitHub takes longer, and it is told once it is here. */
   async askChecks(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
     this.requireWrite();
-    const record = await this.own(principal, projectId, id), key = prKey(record);
+    const record = await this.own(principal, projectId, id);
     if (!record.repository || record.pullRequest?.state !== "open") fail("INVALID_STATE", "这个会话没有开着的 PR。");
-    const now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
+    await this.askChecksOf(record);
+    return this.get(principal, projectId, id);
+  }
+  checksOf(record: OwnSessionRecord) { return this.checks.shown(prKey(record), record.pullRequest!.number); }
+  goesInto(record: OwnSessionRecord): string | null { return this.checks.base(prKey(record), record.pullRequest!.number); }
+  async askChecksOf(record: OwnSessionRecord): Promise<void> {
+    const key = prKey(record), now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
     // One that is under way may have been asked before the push that this is about: it is asked once more after it.
     if (!this.prPressed.has(key) && (this.prAsking.has(key) || tried === undefined || now - tried >= PR_PRESS_MS))
       this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
     await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
-    return this.get(principal, projectId, id);
   }
   /** What one of the checks that are shown wrote, up to where it failed. */
   async checkLog(principal: Principal, projectId: string, id: string, checkUrl: string): Promise<OwnSessionCheckLog> {
-    const record = await this.own(principal, projectId, id), { repository, pullRequest } = record;
+    return this.checkLogOf(await this.own(principal, projectId, id), checkUrl);
+  }
+  async checkLogOf(record: OwnSessionRecord, checkUrl: string): Promise<OwnSessionCheckLog> {
+    const { repository, pullRequest } = record;
     if (!repository || pullRequest?.state !== "open" || !this.checks.shown(prKey(record), pullRequest.number).items.some(item => item.detailsUrl === checkUrl)) return fail("NOT_FOUND", "这一项检查已经换了，再看一眼。");
     const text = await repo.checkLog(repository.path, pullRequest.url, checkUrl, undefined, this.halt.signal).catch((error: unknown) => {
       const why = said(error);
@@ -979,6 +991,7 @@ export class OwnSessionService {
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
     void this.deps.reviews?.look();
+    void this.deps.fixes?.look();
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
