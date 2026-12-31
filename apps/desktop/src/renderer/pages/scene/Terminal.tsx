@@ -9,6 +9,7 @@ import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
 import { CommandList, grouped, Runs, Typed, type Group } from "./Commands";
+import { wordsOf } from "./command-name";
 import { Why } from "../../shell/Why";
 import type { Placed } from "./diff";
 import { refused, useIO, type TerminalInfo, type Terminals } from "./io";
@@ -84,7 +85,7 @@ function Output({ props, command, group, choose, again }: { props: SceneProps; c
         <Runs group={group} run={command} zone={zone} choose={choose} />
         {again && <Button variant="secondary" size="compact" className="ml-auto" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" /><span className="@max-[560px]:sr-only">重跑</span></Button>}
       </div>
-      <Typed key={entryId} command={command.command} />
+      <Typed key={entryId} words={wordsOf(command)} />
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
         : got?.of !== command.entryId ? <div className="px-4 py-3"><Reading what="正在读输出" /></div>
         : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>

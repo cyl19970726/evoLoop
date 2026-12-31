@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apart, foundNothing, namedCommand } from "../src/renderer/pages/scene/command-name";
+import { apart, foundNothing, namedCommand, wordsOf } from "../src/renderer/pages/scene/command-name";
 
 const name = (command: string) => namedCommand(command).name;
 
@@ -26,6 +26,11 @@ test("a command is called by what it does", () => {
     ["grep -rn 'passed' src/scene", "找“passed”"],
     ["rg -n -g '*.ts' \"TOO_MANY\" apps | head", "找“TOO_MANY”"],
     ["ls scripts/ops/", "看文件夹 scripts/ops"],
+    ["rg --files apps/desktop/src | rg 'pages|login'", "看文件夹 apps/desktop/src"],
+    ["rg --files -g '*.ts'", "看当前文件夹"],
+    ["rg --files --sort path --max-depth 2 --iglob '*.ts' apps", "看文件夹 apps"],
+    ["rg --sortr modified --files -d 2", "看当前文件夹"],
+    ["ls -d apps/*(/)", "看文件夹 apps"],
     ["ls -la", "看当前文件夹"],
     ["sed -n '1,80p' apps/coordinator/src/scene/checks.ts", "读 checks.ts"],
     ["cat README.md", "读 README.md"],
@@ -131,4 +136,18 @@ test("a search that found nothing did not fail, where the exit code is surely it
     "v=$(cat nofile) && grep x a", "v=\"$(cat nofile)\" && grep x a", "git push 2>&1 | grep main", `grep ${"x".repeat(130)} a\t…`]) assert.equal(foundNothing(command, 1), false, command);
   assert.equal(foundNothing("grep x a", 2), false);
   assert.equal(foundNothing("grep x a", null), false);
+});
+
+test("where the whole command is given, it is told and named by that", () => {
+  // The short text stops in what is set for the program; the whole one says what is run.
+  const command = "TMPDIR=\"$PWD/.local/tmp-current\" BROWSER_TEST_REQUIRED=1 BROWSER_TEST_PLAYWRIGHT_MODULE=…", text = `${command.slice(0, -1)}"$PWD/x.js" node --test a.test.ts`;
+  assert.equal(namedCommand(wordsOf({ command, text })).name, "测 a");
+  // Real lines and tabs of it stay, and a mark in it is only a mark.
+  const written = "cat <<-END > notes.md\n\tone …\n\tEND\nrg -n '\\basked\\b' src";
+  assert.deepEqual(wordsOf({ command: "cat <<-END > notes.md\t…", text: written }), { text: written, cut: false });
+  assert.equal(namedCommand(wordsOf({ command: "rg x", text: "rg -n '\\basked\\b' src" })).name, "找“\\basked\\b”");
+  // Not all of it was given: it is no other one's run again, and how it ended is not read off it.
+  const part = wordsOf({ command: "grep -rn word src", text: "grep -rn word src", textCut: true });
+  assert.deepEqual([part.cut, namedCommand(part).cut, foundNothing(part, 1)], [true, true, false]);
+  assert.equal(foundNothing(wordsOf({ command: "grep -rn word src …", text: "grep -rn word src" }), 1), true);
 });
