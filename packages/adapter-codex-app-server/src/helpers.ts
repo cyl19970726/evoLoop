@@ -1,5 +1,5 @@
 import { RuntimeServerError, type RuntimeHelper } from "@evoloop/contracts/runtime";
-import { commandPreview, redactSecrets } from "./workspace-map.js";
+import { commandPreview, shownText } from "./workspace-map.js";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
@@ -13,7 +13,7 @@ interface Command { helper: string; id: string; line: string; from: number; to: 
 type Work = Omit<RuntimeHelper, "id" | "runs"> & { turnId: string; endedAs: number; given: boolean };
 /** What a helper was asked, or why it failed, at most and without credentials: it is there to tell one from another. */
 const ASKED = 400;
-const shown = (words: string) => redactSecrets(words).slice(0, ASKED);
+const shown = (words: string) => shownText(words, ASKED);
 /** Whether it is a tool the model used, whose result it is given. The rest is words, and that a helper is over, which is told whatever the model does. */
 const isTool = (item: Record<string, unknown>) => !["agentMessage", "reasoning", "plan", "userMessage"].includes(String(item.type)) && !(item.type === "subAgentActivity" && item.kind === "completed");
 const wordsOf = (item: Record<string, unknown>) => (Array.isArray(item.content) ? item.content : []).map(part => record(part)?.text).filter(text).join("\n").trim();
