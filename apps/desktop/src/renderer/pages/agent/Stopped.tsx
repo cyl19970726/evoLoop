@@ -1,0 +1,42 @@
+/**
+ * A stop on the strip (board 145): what the card of a stop says, on the box. 环环 and the title stay in the row, with the button; where it stopped
+ * and the rest unfold upward, and are open until folded.
+ */
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useSettles } from "./settle";
+import { Dock, SaidLine } from "./PlanBar";
+import { longAgo, StopBody } from "./RowView";
+import type { Row } from "./rows";
+import type { Line } from "./line";
+import { GoButton, Mark, type Latest } from "./StopCard";
+import { unheard } from "./Release";
+
+/** `row` null: it is held, with no stopped Turn to say it on. */
+export function Stopped({ row, latest, said, folded, fold }: { row: Extract<Row, { kind: "failure" }> | null; latest: Latest; said: Line | null; folded: boolean; fold: () => void }) {
+  const { card, go, hold } = latest, settles = useSettles();
+  const still = row ? longAgo(row.turn.completedAt) : longAgo(hold?.since ?? null);
+  // Why it stands is not read yet: the mark that turns, and nothing to unfold.
+  const unfolds = !!row && !!card.title, unfolded = unfolds && !folded;
+  const why: Line | null = said ?? (go?.trouble ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" } : null);
+  const Chevron = unfolded ? ChevronDown : ChevronUp;
+  return (
+    <Dock unfolded={unfolded}>
+      <section ref={settles} aria-label={row ? "这一轮停了" : "停住了"} className="flex min-h-0 flex-col">
+        {unfolded && <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto border-b border-border p-4 *:flex-none" tabIndex={0}>
+          <StopBody row={row} latest={latest} />
+        </div>}
+        <div className="flex min-h-14 flex-none items-center gap-3 py-1 pl-3 pr-4">
+          <span className="flex w-7 flex-none justify-center"><Mark mark={card.mark} title={card.title} now still={still} size={28} /></span>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-label font-semibold" title={card.title || undefined}>{card.title}</h3>
+            {why ? <SaidLine said={why} /> : card.line && <p role={hold?.state === "released" ? "status" : undefined} className="text-caption text-text-secondary">{card.line}</p>}
+          </div>
+          {go && <GoButton go={go} />}
+          {unfolds && <button type="button" aria-expanded={unfolded} aria-label={unfolded ? "收起停在哪" : "展开停在哪"} onClick={fold} className="flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected">
+            <Chevron size={16} aria-hidden="true" />
+          </button>}
+        </div>
+      </section>
+    </Dock>
+  );
+}
