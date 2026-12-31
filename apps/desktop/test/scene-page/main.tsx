@@ -51,6 +51,16 @@ const io: SceneIO = {
   pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
   // `holdChecks`: answered when the test says so, as one GitHub is slow to answer.
   checks: async () => { note("checks"); if ((window as any).h.holdChecks) await new Promise<void>(done => { (window as any).h.answerChecks = done; }); const refusal = (window as any).h.refuseChecks; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
+  // A test that says nothing of it has a service from before it.
+  useReviews: on => { const value = useSyncExternalStore(subscribe, () => reads.get("reviews")); if (on) asked.add("reviews");
+    const again = () => note("again", "reviews");
+    return !on ? none : !value ? { ...none, error: "这个服务还没有这个功能。", code: "HTTP_404", again } : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again }; },
+  useReviewer: () => [useSyncExternalStore(subscribe, () => kept.get("reviewer") ?? given.reviewer ?? null), model => { note("reviewer", model); kept.set("reviewer", model); tell(); }],
+  review: {
+    ask: async (model, after) => { note("review.ask", model, after); return reviewed(); },
+    skip: async (reviewId, finding, skip) => { note("review.skip", reviewId, finding, skip); return reviewed(); },
+    stop: async reviewId => { note("review.stop", reviewId); return reviewed(); },
+  },
   useZone: () => "Asia/Shanghai",
   openExternal: url => note("openExternal", url),
   // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
@@ -97,6 +107,8 @@ const io: SceneIO = {
   },
 };
 
+/** What a press on the review is told: as the test says, else how it stands. */
+const reviewed = async () => { const h = (window as any).h; if (h.holdReview) await new Promise<void>(done => { h.answerReview = done; }); return h.refuseReview ?? h.reviewed ?? reads.get("reviews"); };
 const wrote = () => undefined;
 
 function App() {
