@@ -336,6 +336,19 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.equal((await sent("command.run")).length, 2);
   });
 
+  await t.test("pressed in the conversation, the card folds at once into one line, and opens again if nothing was taken", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+    const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
+    await card.waitFor();
+    await page.evaluate("window.slow = true");
+    await first.click();
+    await card.getByRole("status").filter({ hasText: "正在送出" }).filter({ hasText: "页面顶部" }).waitFor({ timeout: 3_000 });
+    assert.equal(await card.getByRole("button").count(), 0);
+    await page.waitForFunction(() => document.querySelector('[aria-label="需要你选择"]')!.getBoundingClientRect().height < 48, undefined, { timeout: 3_000 });
+    await page.evaluate(() => (window as any).answerCommand({ status: "rejected", operationId: crypto.randomUUID(), error: { code: "VERSION_CONFLICT", message: "decision request changed" }, currentVersion: null }));
+    await first.waitFor({ timeout: 3_000 });
+  });
+
   await t.test("an answer later found to be refused opens the card again and says why, once", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
     const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
@@ -1207,6 +1220,30 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     // It was asked for: it rests, and nothing is said to be wrong with a red dot.
     await page.locator("[data-dock] .buddy[data-mood=rest]").waitFor({ timeout: 3_000 });
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+  });
+
+  await t.test("while it is on its way the conversation does not say ahead of it that it has stopped", async t => {
+    const { page } = await open(t, dist, { chat: working() });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
+    // The Turn and what holds the Session are heard of first; that the Session stands, a moment later.
+    const cut = (session: string) => ({ kind: "snapshot", snapshot: read(chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session })) });
+    await push(page, `resource:recovery:${sessionId}`, read({ gate: gate("blocked"), hold: null, onWords: true }));
+    await push(page, "chat", cut("working"));
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByText("你让它停下了").count(), 0);
+    await push(page, "chat", cut("blocked"));
+    await page.getByText("你让它停下了").first().waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("after an answer the thought is timed from it, not from before the wait", async t => {
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+    const thought = { id: "r1", turnId: "t1", nativeItemId: "r1", kind: "reasoning", readable: false, body: "", state: "running", occurredAt: ago(90), origin: null };
+    const answered = { id: uuid(820), sessionId, version: 2, turnId: "t1", itemId: null, questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: null }],
+      isBlocking: true, state: "answered", source: null, canReply: false, reason: null, response: { savedAt: ago(2), answers: { where: ["页面顶部"] } }, createdAt: at(1), updatedAt: at(1) };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), thought], [turn({ state: "running", completedAt: null })], { session: "working" }),
+      resources: { [`resource:inputs:${sessionId}`]: read([answered]) } });
+    await page.locator("[data-dock]").getByText(/^，[2-9] 秒$/).waitFor({ timeout: 4_000 });
   });
 
   await t.test("a stop that did not go through is said so, and the strip no longer says it is stopping", async t => {

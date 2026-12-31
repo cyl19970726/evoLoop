@@ -29,13 +29,14 @@ function nothingToLose(session: OwnSession, stands: Ending): boolean {
 export function What({ session, className }: { session: OwnSession; className: string }) {
   return (
     <span className={`flex w-[150px] items-center gap-2 text-label text-text-secondary ${className}`}>
-      {session.changes?.files ? <><span>{session.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{session.changes.added}</span><span className="text-destructive">−{session.changes.removed}</span></>
+      {session.changes?.files ? <><span>{session.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{session.changes.added}</span>{session.changes.removed > 0 && <span className="text-destructive">−{session.changes.removed}</span>}</>
         : session.mode === "look" ? "只看代码" : session.mode === "talk" ? "只聊" : ""}
     </span>
   );
 }
 
-export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: string) => void; onRoom: () => void }) {
+/** `most`: how many may be open, where the service says. The sentence is then this page's: the service's also offers to put one aside, and there is no button for that here. */
+export function Full({ said, most, onOpen, onRoom }: { said: string; most?: number | undefined; onOpen: (id: string) => void; onRoom: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone();
   const offline = link.state === "offline" || link.state === "stopped", waiting = sessionsWaitingForYou(decisions.data);
   // The service has taken on ending these and they are not over yet, each by the version it said: one that comes back open with a later one was not ended.
@@ -88,7 +89,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
   const one = boxed ? list.data?.find(item => item.id === asked) : undefined;
   return (
     <section aria-label="开满了" className="rounded-lg border border-border">
-      <p role="alert" className={`px-3.5 py-3 text-label ${items.length ? "border-b border-border" : ""}`}>{said}</p>
+      <p role="alert" className={`px-3.5 py-3 text-label ${items.length ? "border-b border-border" : ""}`}>{most ? `最多同时开 ${most} 个。` : said}</p>
       {trouble && <NotDone unknown={trouble === noAnswer} className="border-b border-border px-3.5 py-2 text-label">{trouble}</NotDone>}
       {/* Five and a half of them are seen at once: that there are more shows. */}
       <ul className="max-h-[286px] overflow-y-auto">
