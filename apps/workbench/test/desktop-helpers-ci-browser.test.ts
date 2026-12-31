@@ -176,6 +176,23 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     assert.equal(await form.getByRole("button", { name: "停下", exact: true }).count(), 0, "nothing is left to stop");
   });
 
+  await t.test("on the card of a stopped Turn, helpers that do not stop in three seconds are said so, and can be stopped again", async t => {
+    const working = helped({ activity: "working" }), { page } = await open(t, dist, given(working, busy()));
+    await enter(page, title);
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
+    await holdClock(page);
+    const form = page.locator("form"), card = page.getByRole("region", { name: "这一轮停了" });
+    await form.getByRole("button", { name: "停下", exact: true }).click();
+    await push(page, "resource:ownSessions", lists(helped({ activity: "blocked" })));
+    await push(page, `resource:recovery:${working.sessionId}`, halted);
+    await says(page, chatOf([words("q", "分给帮手做")], [turn({ state: "interrupted", failure: { category: "interrupted", summary: "stopped", message: null } })], { session: "blocked" }));
+    await card.getByText("正在停", { exact: true }).waitFor({ timeout: 5_000 });
+    await pass(page, 3_000);
+    await card.getByText("帮手还没停下来", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card.getByText("正在停", { exact: true }).count(), 0);
+    await form.getByRole("button", { name: "停下", exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("not looked at: 在做 while they work, 回完了 once they are done", async t => {
     const seen = JSON.stringify({ keptOpen: false, seen: { [mine().id]: at(1), [other.id]: at(1) } });
     const { page } = await open(t, dist, given(helped(), over(), { places: { side: seen } }));
