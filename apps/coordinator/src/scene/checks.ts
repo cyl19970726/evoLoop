@@ -208,7 +208,7 @@ function givenTo({ words }: Simple): Given[] | null {
 /** Whether a program lets all that it gets through, but for its beginning, and says nothing else: `tail -60`, not `tail old.log`. */
 const wholeEnd = ({ words: [program, ...rest] }: Simple) => program === "tee" || program === "tail" && rest.every(word => /^[-+]?[\dnc]*$/.test(word)) || program === "cat" && !rest.length;
 /** What stands beside a test run and neither changes a file it may read nor says what another run said. */
-const asides = new Set(["cd", "pushd", "export", "set", "unset", "ulimit", "echo", "pwd", "date", "mkdir", "exit", "true"]);
+const asides = new Set(["cd", "pushd", "export", "set", "unset", "ulimit", "pwd", "date", "mkdir", "exit", "true"]);
 /**
  * Node's own test run that a line starts by itself, and to files it names: what it says of each test is known to be that run's, on the code as it is found
  * before and after the line. Not one behind a script, where something else may fail as well, nor one whose end another program may cut off, nor beside
