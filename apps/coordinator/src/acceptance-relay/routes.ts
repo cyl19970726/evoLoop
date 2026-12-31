@@ -5,6 +5,7 @@ import { listAcceptanceQueue, changeAcceptance, deliveryAcceptanceTiming, type A
 import { mayAccessSession, hasDecisionAuthority, hasPermission, type AuthConfig } from "@evoloop/contracts";
 import type { WorkflowService } from "@evoloop/core";
 import { DomainError } from "@evoloop/contracts/ports";
+import { refuseSaidForHelpers } from "../own-sessions/helpers-done.js";
 import { z } from "zod";
 import { acceptanceQueueChangeSchema, acceptanceArrangeSchema, acceptanceReleaseSchema, acceptanceObserveSchema, acceptanceReadSchema,
   retirementApprovalSchema } from "@evoloop/contracts/acceptance-relay";
@@ -130,6 +131,7 @@ export function registerAcceptanceRelayRoutes(app: FastifyInstance, workflow: Wo
     if (p.projectId !== input.projectId || p.taskId !== input.taskId)
       throw new DomainError("TARGET_MISMATCH","Route and arrangement target differ");
     if (!request.principal) throw new DomainError("FORBIDDEN","Authentication required");
+    if (input.messageId && input.messageOperationId) refuseSaidForHelpers({ projectId: p.projectId, messageId: input.messageId, operationId: input.messageOperationId });
     await workflow.getProject(request.principal,p.projectId);
     const arranged = await relay.arrange(request.principal,input);
     await relay.tick([p.projectId]);

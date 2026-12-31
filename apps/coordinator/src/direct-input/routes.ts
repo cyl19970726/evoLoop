@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { directInputCommand } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
+import { refuseSaidForHelpers } from "../own-sessions/helpers-done.js";
 import type { DirectInputService } from "./service.js";
 
 /** Register only when the same live capability and native owner are wired by main. */
@@ -11,7 +12,9 @@ export function registerDirectInputRoutes(app:FastifyInstance,service:DirectInpu
   app.post("/api/projects/:projectId/sessions/:sessionId/direct-inputs",async request=>{
     const {projectId,sessionId}=params.parse(request.params);
     if(!request.principal)throw new DomainError("FORBIDDEN","Authentication required");
-    return service.submit(request.principal,projectId,sessionId,directInputCommand.parse(request.body));
+    const input=directInputCommand.parse(request.body);
+    refuseSaidForHelpers({projectId,messageId:input.inputId,operationId:input.operationId});
+    return service.submit(request.principal,projectId,sessionId,input);
   });
   app.get("/api/projects/:projectId/sessions/:sessionId/direct-input-capability",async request=>{
     const {projectId,sessionId}=params.parse(request.params);
