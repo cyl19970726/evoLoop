@@ -33,7 +33,7 @@ import { Troubles } from "./Troubles";
 import { Said } from "./Said";
 import { OpenFile, Changed, ChatContext, type ChatActions } from "./context";
 import { changedIn } from "./files";
-import { saidGoOn } from "./goOn";
+import { writtenFor, saidGoOn } from "./goOn";
 import { planOf, timeSteps, type StepTimes } from "./plan";
 import { PlanBar, type AtWork } from "./PlanBar";
 import { sessionStates, triesAt } from "../../shell/state";
@@ -55,7 +55,7 @@ import { useElsewhere } from "./elsewhere";
 import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
-import { Bubble, RowView } from "./RowView";
+import { Bubble, ButtonSaid, RowView } from "./RowView";
 import { unsaidWait, useLate } from "./late";
 import { doneIn, placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
@@ -528,14 +528,13 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   if (message.other) return (
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={16} aria-hidden="true" />别人发来</header>
-      <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-6">{message.content}</p>
+      {writtenFor(message.content) ? <div className="px-3"><ButtonSaid words={message.content} who="别人" at={message.createdAt} /></div>
+        : <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-6">{message.content}</p>}
       {carriedBy(message)}
       <p role="status" title={hover} className={`px-3 pb-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>{status}{hover && <span className="sr-only">：{hover}</span>}</p>
     </section>
   );
-  return (
-    <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
-      below={<>{carriedBy(message, "end")}
+  const below = <>{carriedBy(message, "end")}
       {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : "text-text-secondary"}`}>
         {inQueue && <WayIcon way="queue" size={16} className="text-text-secondary" />}
         <span title={hover}>{status}{hover && <span className="sr-only">：{hover}</span>}</span>
@@ -551,7 +550,12 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
           return trouble;
         }} />
           : waits && (!("seatId" in target) || message.queued || unsaid) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
-      </p>}</>}>
+      </p>}</>;
+  // What the service wrote at a button is no bubble while it waits either; what became of it stands under its line.
+  if (writtenFor(message.content)) return <><ButtonSaid words={message.content} who="你" at={message.createdAt} />{below}</>;
+  return (
+    <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
+      below={below}>
       <Said text={message.content} />
     </Bubble>
   );
