@@ -128,7 +128,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
         messages: orWithout(() => !!current.sessionMessages?.enabled, false), inputs: orWithout(() => !!current.directInputs?.enabled, false) };
     },
     identities: currentIdentity,
-    execute: (principal, command) => service.execute(principal, command as Parameters<typeof service.execute>[1]),
+    execute: (principal, command, guard) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, guard),
     say: (principal, projectId, seatId, request) => seatService.send(principal, projectId, seatId, request),
     troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
     ...(runner ? { notCreatedYet: (projectId, sessionId) => runner.notCreatedYet(projectId, sessionId), models: provider => runner.listModelsFor(provider),
@@ -145,7 +145,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       openTerminals: async (projectId, sessionId) => terminalManager.openTerminals(projectId, sessionId),
       latestCheck: (projectId, sessionId) => scene.latestCheck(projectId, sessionId), services: (projectId, sessionId) => scene.services(projectId, sessionId),
       ...(runner ? { stopHelpers: async (projectId: string, sessionId: string, besideTurn?: boolean) => { const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId)); return !session || await runner.stopHelpers(session, besideTurn); },
-        helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
+        helpersAtWork: (sessionId: string) => runner.helpersAtWork(sessionId), helpers: (sessionId: string) => runner.helpers(sessionId) } : {}), announce: (projectId, sessionId) => repeatSessionState(pool, projectId, sessionId),
       leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), leftByHelpers: (projectId, sessionId, before) => scene.leftByHelpers(projectId, sessionId, before), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
   if (runner) {

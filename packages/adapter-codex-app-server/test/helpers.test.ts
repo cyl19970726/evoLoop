@@ -105,13 +105,13 @@ test("when the commands of helpers ran is known, also once they are stopped or t
   for (let n = 0; n <= 10_000; n += 1) runs("main", `${n}`); assert.equal(helpers.ran("main").length, 3);
 });
 
-test("a Session is told of once when its first helper is at work, and once when none is any more", () => {
+test("a Session is told of whenever a helper of its own begins or is over, and when the last of all is", () => {
   const { helpers, told, begins, ends, opens, spawns } = engine();
   begins("main", "m1"); assert.deepEqual([told, helpers.busy()], [[], []], "its own Turn is none");
   opens("main", "one"); assert.deepEqual(told, [], "opened, and not at work yet"); begins("one", "h1"); assert.deepEqual(told.splice(0), ["main true"]);
-  // More of them, one that a helper opened, one of the first that is over: nothing new.
+  // Of one that a helper opened only when it is the last at work.
   opens("main", "two"); begins("two", "h2"); opens("one", "nested"); begins("nested", "n1"); ends("one", "h1"); ends("main", "m1"); ends("two", "h2");
-  assert.deepEqual([told, helpers.busy()], [[], ["main"]]); ends("nested", "n1"); assert.deepEqual([told.splice(0), helpers.busy()], [["main false"], []]);
+  assert.deepEqual([told.splice(0), helpers.busy()], [["main true", "main true", "main true"], ["main"]]); ends("nested", "n1"); assert.deepEqual([told.splice(0), helpers.busy()], [["main false"], []]);
   // Whose it is may be told only once it is at work; one that nobody named is nobody's.
   begins("late", "l1"); begins("nobody-knows", "x1"); assert.deepEqual(told, []); spawns("other", "late"); assert.deepEqual(told.splice(0), ["other true"]);
   begins("one", "h3"); assert.deepEqual(told.splice(0), ["main true"]);
@@ -129,4 +129,71 @@ test("stopped by themselves: with no Turn beside them each that gets going later
   ends("main", "m1"); refuses.clear(); asked.length = 0; const all = helpers.stopNow("main"); begins("two", "h5"); await Promise.resolve();
   assert.deepEqual([[...asked].sort(), all(), helpers.busy()], [["one/h3", "three/h4", "two/h5"], true, ["other"]]);
   assert.equal(helpers.stopNow("main")(), true, "none is at work");
+});
+
+test("each helper: what it was given to do, how it went, and whether its Session's model has had that before it", () => {
+  const { helpers, begins, ends, opens, says } = engine(), given = (helper: string, ...words: string[]) => says(helper, { type: "userMessage", content: words.map(text => ({ type: "text", text })) });
+  const seen = (threadId = "main") => helpers.of(threadId).map(one => [one.id, one.asked, one.state, one.unread]);
+  /** The model used a tool, and what it says next it says with the result of that, and with all that ended before it. */
+  const goesOn = (threadId = "main") => { says(threadId, { type: "commandExecution", id: "c" }); says(threadId, { type: "agentMessage", id: "a" }); };
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); given("one", "看小屏", "只看不改"); given("one", "还有一句");
+  opens("main", "two"); begins("two", "h2"); opens("one", "nested"); begins("nested", "n1"); begins("other", "o1");
+  assert.deepEqual([seen(), seen("other")], [[["one", "看小屏\n只看不改", "working", false], ["two", null, "working", false]], []], "its own, not theirs");
+  says("main", { type: "agentMessage", id: "a" }); ends("one", "h1"); says("main", { type: "agentMessage", id: "b" });
+  assert.deepEqual(seen()[0]!.slice(2), ["done", true], "the model spoke on without asking anything");
+  goesOn(); assert.deepEqual(seen()[0]!.slice(2), ["done", false]); assert.equal(seen()[1]![3], false);
+  ends("main", "m1"); helpers.notice("turn/completed", { threadId: "two", turn: { id: "h2", status: "failed", error: { message: "没有额度" } } });
+  assert.deepEqual(helpers.of("main").map(one => [one.state, one.unread, one.problem, one.endedAt! >= one.startedAt]), [["done", false, null, true], ["failed", true, "没有额度", true]]);
+  // Its next Turn has them all before it. With one at work they stay named, else they are gone.
+  begins("two", "h3"); given("two", "再来一次"); begins("main", "m2"); assert.deepEqual(seen(), [["one", "看小屏\n只看不改", "done", false], ["two", "再来一次", "working", false]]);
+  ends("two", "h3"); ends("main", "m2"); assert.equal(seen()[1]![3], true); ends("nested", "n1"); begins("main", "m3"); assert.deepEqual(seen(), []);
+});
+
+test("one told to stop is known by that, also when it would not; one the Session ended itself is not, and with the engine they fail", async () => {
+  const { helpers, refuses, begins, ends, opens } = engine({ refuses: ["two"] }), seen = () => helpers.of("main").map(one => [one.id, one.state, one.rested]);
+  begins("main", "m1"); for (const [index, id] of ["one", "two", "three"].entries()) { opens("main", id); begins(id, `h${index}`); }
+  helpers.notice("turn/completed", { threadId: "three", turn: { id: "h2", status: "interrupted" } });
+  helpers.stopNow("main"); await new Promise(done => setImmediate(done)); ends("two", "h1");
+  assert.deepEqual(seen(), [["one", "stopped", true], ["two", "done", true], ["three", "stopped", false]]);
+  refuses.clear(); ends("main", "m1"); begins("main", "m2"); opens("main", "four"); begins("four", "h9"); helpers.clear(); assert.deepEqual(seen(), [["four", "failed", false]]);
+  assert.equal(helpers.of("main")[0]!.problem, "引擎断了");
+});
+
+test("one its Session waited for is no news to it, also when its end is told after that of the wait; its next piece of work is", () => {
+  const { helpers, begins, ends, opens, says } = engine(), unread = () => helpers.of("main").map(one => [one.id, one.unread]);
+  const waited = (states: Record<string, string>) => says("main", { type: "collabAgentToolCall", tool: "wait", senderThreadId: "main", receiverThreadIds: Object.keys(states), agentsStates: Object.fromEntries(Object.entries(states).map(([id, status]) => [id, { status, message: null }])) });
+  begins("main", "m1"); for (const id of ["one", "two"]) { opens("main", id); begins(id, `${id}-1`); }
+  waited({ one: "completed", two: "running" }); ends("one", "one-1"); says("main", { type: "agentMessage", id: "a" }); ends("two", "two-1");
+  assert.deepEqual(unread(), [["one", false], ["two", true]]);
+  begins("one", "one-2"); ends("one", "one-2"); says("main", { type: "agentMessage", id: "b" }); assert.deepEqual(unread(), [["one", true], ["two", true]]);
+});
+
+test("what its Session's model says once it was asked anew it says with the helpers that ended before that in front of it, whether or not it used a tool", () => {
+  const { helpers, begins, ends, opens, says } = engine(), unread = () => helpers.of("main").map(one => one.unread);
+  /** As the engine tells it: the end of a request, and what the model is heard to do in one. */
+  let used = 0; const told = (threadId = "main") => helpers.notice("thread/tokenUsage/updated", { threadId, turnId: "t", tokenUsage: { total: { totalTokens: used } } }), asked = (threadId?: string) => { used += 1; told(threadId); };
+  const part = (state: "started" | "completed", type: string, phase?: string) => helpers.notice(`item/${state}`, { threadId: "main", turnId: "m1", item: { type, id: type, phase } });
+  told(); begins("main", "m1"); opens("main", "one"); begins("one", "h1"); opens("main", "two"); begins("two", "h2"); asked();
+  // It thinks while the first ends; what it goes on to say then was asked for before.
+  part("started", "reasoning"); ends("one", "h1"); says("main", { type: "subAgentActivity", kind: "completed", agentThreadId: "one", id: "x" }); part("completed", "reasoning");
+  part("started", "agentMessage"); assert.deepEqual(unread(), [true, false]);
+  asked("one"); asked("elsewhere"); part("started", "reasoning"); assert.deepEqual(unread(), [true, false], "that of another Thread says nothing");
+  asked(); ends("two", "h2"); part("started", "reasoning"); assert.deepEqual(unread(), [false, true], "the second ended after it was asked");
+  // Its last words were under way: the Turn ends, and nobody was asked anew.
+  part("started", "agentMessage"); part("completed", "agentMessage"); asked(); ends("main", "m1"); assert.deepEqual(unread(), [false, true]);
+  // Nothing more was used. The engine cut it short after a thought, or a remark on the way, for what a helper had answered: it is in front of it then.
+  for (const [type, phase] of [["reasoning"], ["agentMessage", "commentary"]] as const) {
+    begins("main", "m1"); begins("one", "h3"); asked(); part("started", type, phase); ends("one", "h3"); part("completed", type, phase); told(); assert.equal(unread()[0], true);
+    part("started", "agentMessage", "final_answer"); assert.equal(unread()[0], false, type); ends("main", "m1");
+  }
+  // The connection broke: the same is asked again, and what the helper answered is not in it. Nor does a remark of before that say so.
+  begins("main", "m1"); begins("one", "h4"); asked(); part("started", "agentMessage", "commentary"); part("completed", "agentMessage", "commentary"); ends("one", "h4"); told();
+  part("started", "agentMessage", "final_answer"); assert.equal(unread()[0], true); part("completed", "agentMessage", "final_answer"); told(); ends("main", "m1"); assert.equal(unread()[0], true);
+});
+
+test("neither what it was given nor why it failed is told with a credential in it", () => {
+  const { helpers, begins, opens, says } = engine(), key = `sk-${"a1".repeat(12)}`;
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); says("one", { type: "userMessage", content: [{ type: "text", text: `用 API_KEY=${key} 试一次` }] });
+  helpers.notice("turn/completed", { threadId: "one", turn: { id: "h1", status: "failed", error: { message: `${"长".repeat(390)} Bearer ${key}` } } });
+  const [one] = helpers.of("main"); assert.match(one!.asked!, /试一次/); assert.ok(one!.problem!.length <= 400); assert.doesNotMatch(JSON.stringify(one), /sk-|a1a1|Bearer/);
 });

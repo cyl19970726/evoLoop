@@ -76,7 +76,7 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 | `inspect(binding)` | `thread/read(includeTurns: false)` | 核 Thread ID、`sessionId`、cwd 与绑定一致 |
 | `listTurns`、`listItems` | `thread/turns/list`（现代协议 `itemsView: "notLoaded"`，每页 100，倒序）、`thread/items/list`（每页 100） | Item 页里每项的 `turnId` 必须等于请求的 Turn；游标重复或不合法即报协议错误 |
 | `startTurn(binding, input, operationId, executionProfile)` | `turn/start`；回执里的初始 `turn` | 调用前已持久保存 operationId；带配置修订的绑定要求 Run 携带完全一致的不可变配置快照；同一 operationId 在同一适配器实例里只尝试一次 |
-| `interruptTurn(binding, turnId)` | `turn/interrupt`，之后继续等终态；这个 Thread 开的、正在干活的帮手（各是一个 Thread）也各发一次，不等。帮手停没停不影响这个调用的结果。`stopHelpers` 再发一次，等到都停了才说停了；主的那一轮在跑时它不发，带 `besideTurn` 才发，只给那一刻在干的。`helperCommands` 说它们的命令各是什么时候跑的，`helpersAtWork` 说现在有没有在干的，`onHelpers` 在这件事变了时告诉一声 | 外部调用前先记一条 `unknown` 的中断结果；“请求已收”与“实际停止”分开，仍须核已发生的副作用 |
+| `interruptTurn(binding, turnId)` | `turn/interrupt`，之后继续等终态；这个 Thread 开的、正在干活的帮手（各是一个 Thread）也各发一次，不等。帮手停没停不影响这个调用的结果。`stopHelpers` 再发一次，等到都停了才说停了；主的那一轮在跑时它不发，带 `besideTurn` 才发，只给那一刻在干的。`helperCommands` 说它们的命令各是什么时候跑的，`helpersAtWork` 说现在有没有在干的，`helpers` 列出每个在干什么、成没成、主的看过没有，`onHelpers` 在有一个开工或停了时告诉一声 | 外部调用前先记一条 `unknown` 的中断结果；“请求已收”与“实际停止”分开，仍须核已发生的副作用 |
 | `onEvent`、`onApprovalRequest` | 通知和服务端请求 | 只转发已登记 Thread；审批见[下文](#审批原生提问与动态工具) |
 | `readWorkPage`、`readWorkspaceHistory`、`onWorkspaceUpdate` | `thread/items/list`（工作轨迹每页 50），实验的 `thread/timeline/list`、`thread/items/read` | 见[历史与轨迹](#历史与实时轨迹怎样读取) |
 | `observeTurnEffort` | 该 Turn 是最新一轮时的 `thread/read` | 启动时没读到的实际模型和强度，终态前再读一次 |

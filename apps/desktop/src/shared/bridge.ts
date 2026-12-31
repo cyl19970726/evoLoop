@@ -359,6 +359,8 @@ export const requestSchemas = {
   "terminal.input": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), data: z.string().max(1_000_000) }),
   "terminal.resize": z.strictObject({ spaceId, sessionId: z.uuid(), id: z.uuid(), cols: z.number().int().min(1).max(1000), rows: z.number().int().min(1).max(1000) }),
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  /** GitHub is asked now about the pull request's checks and conflicts. */
+  "own.checks": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** The same request again is answered by what it did the first time: keep it until there is an answer. */
   "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
   /** Another model of the same company, or another step, from the next Turn on. */
@@ -453,6 +455,7 @@ export interface RequestValues {
   "terminal.input": null;
   "terminal.resize": null;
   "own.pullRequest": OwnSession;
+  "own.checks": OwnSession;
   "own.create": OwnSession;
   "own.model": OwnSessionModelReply;
   "own.retry": OwnSession;

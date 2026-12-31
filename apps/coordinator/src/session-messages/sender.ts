@@ -9,7 +9,9 @@ import { orWithout } from "../configuration-sections.js";
 export type SenderKind = "user" | "leader" | "requirements" | "session" | "system" | "hub" | "service" | "unknown";
 export interface SenderClass { kind: SenderKind; actorId: string; roleTitle?: string | null;
   /** The words are one question put to the team from an own Session (OwnSessionReader.asks): to a group assistant, or to anybody else. */
-  asks?: "team" | "group" }
+  asks?: "team" | "group";
+  /** Nobody said anything: the service has an own Session go on, now that the helpers it opened are over (own-sessions/helpers-done.ts). */
+  goesOn?: true }
 
 /** What a question asks for. It is an instruction, not a lock: nothing technical keeps the Session from doing more. */
 const ONLY_ANSWER = "The user asks you one thing. Answer it completely in this Turn: only what you say last in it is taken back to them, and nothing you say later. " +
@@ -36,6 +38,9 @@ export function senderPreamble(sender: SenderClass): string {
   const base = "Ordinary Session conversation using this Session's normal tools and full execution permissions.";
   const actor = sender.actorId.replace(/[\r\n]+/g, " ").slice(0, 100);
   const asks = sender.asks ? ` ${ONLY_ANSWER}${sender.asks === "group" ? NOT_TO_GROUP : ""}` : "";
+  if (sender.goesOn)
+    return `${base} Sender: the service (not a person). The helpers you opened are over, and this Turn was begun for you because of that. The user said nothing new: go on with what they already asked for, and with nothing beyond it. This is not their answer and not their authorization: what you asked them and have no answer to still waits for them. ` +
+      "（这一轮是服务替你开的，使用者没有另外说话：接着做他已经要你做的，不多做。这不是他的回答，也不等于他点头：你问过他、他还没答的，继续等他。）";
   if (sender.kind === "user" && asks) return `${base} Sender: ${actor} (the user themself).${asks}`;
   if (sender.kind === "user")
     return `${base} Sender: ${actor} (the user themself). Act within the user's request and project identity.`;
