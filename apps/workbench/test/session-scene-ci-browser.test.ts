@@ -993,6 +993,39 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await reasonOf(page, button("让它去修"), "这个会话先留着了，接回来再让它修。");
 });
 
+test("commits it made and did not push: said on both pages with 更新 PR, and nothing is offered to be put right on the version before", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  const made = { ...own, state: "open", title: "登录页修一下", version: 1, activity: "idle", pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, pullRequestFix: null };
+  const checks = (more: Record<string, unknown> = {}) => ({ at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "conflict", items: [{ name: "unit", status: "failure", detailsUrl: null }], ...more });
+  const page = await open(t, scene({ tab: "pr", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const tab = page.getByRole("region", { name: "PR" }), update = tab.getByRole("button", { name: "更新 PR", exact: true });
+  await tab.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await update.waitFor();
+  assert.equal(await tab.getByRole("button", { name: /让它/ }).count(), 0);
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, ...more }); };
+  // While it works it may be about to push; a service that does not say so offers nothing new.
+  await become({ checks: checks({ unpushed: true }), activity: "working" });
+  await update.waitFor({ state: "detached" });
+  await become({ checks: checks() });
+  await tab.getByRole("button", { name: "让它解决冲突" }).waitFor();
+  assert.deepEqual([await update.count(), await tab.getByText("新改的还没推上去").count()], [0, 0]);
+  await become({ checks: checks({ unpushed: true }), pullRequestFix: { what: "conflict", state: "changing", round: 1, head: null, rest: null } });
+  await tab.getByRole("button", { name: "停下" }).waitFor();
+  assert.equal(await update.count(), 0);
+  await become({ checks: checks({ unpushed: true }) });
+  await update.click();
+  await until(async () => (await calls(page, "pullRequest")).length === 1, "not sent");
+  await tab.getByRole("button", { name: "已经让它去做" }).waitFor();
+
+  // The same on 改动, on a page of its own so that nothing was asked for yet.
+  const changes = await open(t, scene({ tab: "changes", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const line = changes.getByRole("group", { name: "PR 走到哪" });
+  await line.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await changes.getByRole("button", { name: "看 PR #7" }).waitFor();
+  await changes.getByRole("button", { name: "更新 PR", exact: true }).click();
+  await until(async () => (await calls(changes, "pullRequest")).length === 1, "not sent");
+});
+
 test("a check that failed is opened on this page: its last lines read then, waited for in their place, and said when they cannot be", { skip, timeout: 60_000 }, async t => {
   const address = "https://example.test/checks/1";
   const own_ = { ...own, title: "登录页修一下", version: 1, activity: "idle", changes: { files: 0, added: 0, removed: 0 }, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" },
