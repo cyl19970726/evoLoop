@@ -1301,7 +1301,9 @@ export class OwnSessionService {
       this.prUnknown.delete(key);
       if (this.stopped) return;
       const { state } = found;
-      if (state !== "closed" && this.checks.heard(key, recorded.number, found, new Date(now).toISOString(), state === "merged")) this.untold.add(record.projectId, record.sessionId);
+      const at = new Date(now).toISOString();
+      if (state === "open" && this.checks.heard(key, recorded.number, found, at)) this.untold.add(record.projectId, record.sessionId);
+      if (state === "merged") this.checks.heardMerged(key, recorded.number, found, at);
       // What it was read as is written by whoever asked for it, first.
       if (record.pullRequestMessageId) return;
       if (extra && project && state === "open") { if (last?.failed) this.prAsked.set(key, { ...last, failed: 0 }); return; }
