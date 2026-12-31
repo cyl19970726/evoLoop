@@ -1,8 +1,8 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, LoaderCircle, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
-import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
+import { ownSessionMadeAgain, type OwnSession, type OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { noAnswer, NotDone } from "../../shell/NotDone";
@@ -78,6 +78,9 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
   const blocked = offline ? unreachable : null;
   const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.more ?? 0), partial = gone?.partial ?? [];
   // What was not read is said so: left out, it would be taken for there being none. Only one with code of its own has a copy of it.
+  const pr = session.pullRequest, merged = pr?.state === "merged";
+  // Merged with nothing left beside it, how the checks here stood no longer says whether anything would be lost.
+  const allIn = merged && !!stands?.changes && !stands.changes.files && !stands.unpushed;
   const code = !!session.repository && session.state !== "failed", unread = (what: "checks" | "services" | "terminals") => !!stands?.unread?.includes(what);
   // What is saved before the changes are thrown away does not take in what git is told to ignore.
   const left = [waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount || partial.length ? "被忽略的文件不在存的那份里。" : ""].join("");
@@ -104,6 +107,8 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
         </>}
         {stands && <>
           <ul aria-label="还在的" className="flex flex-col border-t border-border empty:hidden">
+            {pr && <Stands icon={merged ? Check : GitPullRequest} mark={merged ? "text-[var(--role-green)]" : undefined} name={`PR #${pr.number}`}>
+              <span className={merged ? "text-[var(--role-green)]" : ""}>{merged ? "合进主线了" : pr.state === "open" ? "还没合" : "关了，没合"}</span></Stands>}
             {changes && <Stands icon={FileDiff} name={`${changes.files} 个文件，还没提交`}><span className="text-[var(--role-green)]">+{changes.added}</span> <span className="text-destructive">−{changes.removed}</span></Stands>}
             {code && !stands.changes && <Unread icon={FileDiff} name="没提交的改动" />}
             {!!stands.unpushed && session.branch && <Stands icon={GitBranch} name={`${stands.unpushed} 个提交还没推`}>分支留着</Stands>}
@@ -111,7 +116,7 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
             {code && stands.unbranched === undefined && <Unread icon={GitCommitHorizontal} name="不在任何分支上的提交" />}
             {!!waiting && <Stands icon={MessageSquare} name={`还排着 ${waiting} 句话没发出去`}>结束、丢掉就不发了</Stands>}
             {stands.unsent === undefined && <Unread icon={MessageSquare} name="排着没发出去的话" />}
-            {unread("checks") ? <Unread icon={Minus} name="检查" /> : stands.checks && <Stands name="检查"
+            {allIn ? null : unread("checks") ? <Unread icon={Minus} name="检查" /> : stands.checks && <Stands name="检查"
               // The mark says it passed only when it did, and nothing has changed since.
               icon={stands.checks.passed === false ? X : stands.checks.passed === true && !stands.checks.staleSinceChange ? Check : Minus}>
               <span className={stands.checks.passed === true ? "text-[var(--role-green)]" : stands.checks.passed === false ? "text-destructive" : ""}>{stands.checks.passed === true ? "通过" : stands.checks.passed === false ? "没过" : "看不出结果"}</span>
@@ -122,17 +127,7 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
             {code && !gone && <Unread icon={Trash2} name="会删掉的忽略文件" />}
             {!!stands.repositories?.length && <Listed title="里面另有的仓库，删之前整个存一份，留 7 天" label="另有的仓库" names={stands.repositories} more={stands.moreRepositories} />}
             {!!stands.submoduleCommits?.length && <Listed title="子模块里没推的提交，删之前存一份，留 7 天" label="有没推提交的子模块" names={stands.submoduleCommits} />}
-            {!!(goneCount || partial.length) && <li className="flex gap-3 border-b border-border py-2.5 text-small">
-              <Trash2 size={16} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
-              <div className="min-w-0 flex-1">
-                <p>结束会删掉，不留底</p>
-                <ul aria-label="会删掉的文件" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
-                  {gone!.names.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
-                  {partial.map(name => <Why key={`partial:${name}`} words={`${name} ${partly}`}><li tabIndex={0} className="truncate">{name} <span className="font-sans">里面还有别的</span></li></Why>)}
-                </ul>
-                {!!gone!.more && <p className="text-label text-text-secondary">另有 {gone!.more} 个</p>}
-              </div>
-            </li>}
+            {!!(goneCount || partial.length) && <Ignored names={gone!.names} partial={partial} more={gone!.more} />}
           </ul>
           {(trouble || unreadable) && <NotDone unknown={trouble === noAnswer}>{trouble}{unreadable}</NotDone>}
           <div className="flex flex-col gap-2">
@@ -149,12 +144,50 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
   );
 }
 
-function Stands({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
+function Stands({ icon: Icon, mark = "text-text-secondary", name, children }: { icon: LucideIcon; mark?: string | undefined; name: string; children: ReactNode }) {
   return (
     <li className="flex h-12 items-center gap-3 border-b border-border text-small">
-      <Icon size={16} aria-hidden="true" className="flex-none text-text-secondary" />
+      <Icon size={16} aria-hidden="true" className={`flex-none ${mark}`} />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       <span className="flex-none text-text-secondary">{children}</span>
+    </li>
+  );
+}
+
+/** What git was told to ignore and goes with the working directory. What is built or installed again is folded into one line, all its names still
+ * to be had: the rest is what somebody might miss, and would drown among them. Those not listed are not known, so they are not among the folded. */
+function Ignored({ names, partial, more }: { names: string[]; partial: string[]; more: number }) {
+  const [open, setOpen] = useState(false);
+  const made = (all: string[]) => all.filter(name => ownSessionMadeAgain(name)), rest = (all: string[]) => all.filter(name => !ownSessionMadeAgain(name));
+  const count = made(names).length + made(partial).length, alone = !!count && !rest(names).length && !rest(partial).length && !more;
+  const list = (label: string, shown: string[], part: string[], className: string) => <ul aria-label={label} className={`max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary ${className}`}>
+    {shown.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
+    {part.map(name => <Why key={`partial:${name}`} words={`${name} ${partly}`}><li tabIndex={0} className="truncate">{name} <span className="font-sans">里面还有别的</span></li></Why>)}
+  </ul>;
+  const chevron = open ? <ChevronUp size={16} aria-hidden="true" className="flex-none text-text-secondary" /> : <ChevronDown size={16} aria-hidden="true" className="flex-none text-text-secondary" />;
+  const trash = <Trash2 size={16} aria-hidden="true" className="flex-none text-text-secondary" />;
+  if (alone) return (
+    <li className="border-b border-border text-small">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(now => !now)} className="flex min-h-12 w-full items-center gap-3 py-2 text-left">
+        {trash}<span className="min-w-0 flex-1">编译和安装出来的 {count} 项会删掉，一般能重新生成</span>{chevron}
+      </button>
+      {open && list("编译和安装出来的", made(names), made(partial), "pb-2.5 pl-7")}
+    </li>
+  );
+  return (
+    <li className="flex gap-3 border-b border-border py-2.5 text-small">
+      <Trash2 size={16} aria-hidden="true" className="mt-0.5 flex-none text-text-secondary" />
+      <div className="min-w-0 flex-1">
+        <p>结束会删掉，不留底</p>
+        {list("会删掉的文件", rest(names), rest(partial), "mt-1 empty:hidden")}
+        {!!more && <p className="text-label text-text-secondary">另有 {more} 个没列出来</p>}
+        {!!count && <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(now => !now)} className="mt-1 flex min-h-8 w-full items-center gap-3 text-left text-label text-text-secondary">
+            <span className="min-w-0 flex-1">编译和安装出来的 {count} 项，一般能重新生成</span>{chevron}
+          </button>
+          {open && list("编译和安装出来的", made(names), made(partial), "")}
+        </>}
+      </div>
     </li>
   );
 }
