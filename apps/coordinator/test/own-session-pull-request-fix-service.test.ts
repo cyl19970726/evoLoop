@@ -16,7 +16,7 @@ const view = (id: string): Promise<OwnSession> => ok(`/own-sessions/${id}`);
 /** Asked for at once: by itself it is asked once a minute. */
 const seen = (id: string): Promise<OwnSession> => ok(`/own-sessions/${id}/checks`, { operationId: randomUUID() });
 async function opened(number: number) {
-  mkdirSync(at("gh"), { recursive: true }); writeFileSync(at("bin/gh"), `#!/bin/sh\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
+  mkdirSync(at("gh"), { recursive: true }); writeFileSync(at("bin/gh"), `#!/bin/sh\n[ "$1" = api ] && exec /bin/cat '${at("gh/logs.json")}'\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
   writeFileSync(at("gh/logs.json"), "2026-01-01T00:00:00.0Z ✖ 减号在后面\n2026-01-01T00:00:01.0Z ##[error]Process completed with exit code 1.\n收尾\n");
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改一下导出", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" }); await over(id);
