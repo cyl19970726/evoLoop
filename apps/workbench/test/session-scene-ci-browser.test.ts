@@ -1057,6 +1057,14 @@ test("a check that failed is opened on this page: its last lines read then, wait
   assert.deepEqual(await calls(page, "openExternal"), [[address]]);
   await button("收起：unit").click();
   await log.waitFor({ state: "detached" });
+  // Where a line says what failed, it is stood on; a long line is folded, not cut off at the side.
+  await page.evaluate(() => { (window as any).h.holdLog = false; (window as any).h.log = { lines: [...Array.from({ length: 30 }, (_, n) => `line ${n + 1}`), "✖ failing tests:", `  AssertionError: ${"很长的一句".repeat(60)}`, ...Array.from({ length: 50 }, (_, n) => `at ${n + 1}`)], cut: true }; });
+  await button("看哪里错：unit").click();
+  await log.waitFor();
+  const stood = await log.evaluate((element: Element) => ({ over: element.querySelector("span")!.getBoundingClientRect().top - element.getBoundingClientRect().top, wide: element.scrollWidth - element.clientWidth }));
+  assert.ok(stood.over >= 0 && stood.over < 16 && stood.wide <= 0, JSON.stringify(stood));
+  await button("收起：unit").click();
+  await log.waitFor({ state: "detached" });
 
   // Not to be had: the service's words, its own page, and once more.
   await page.evaluate(() => { const h = (window as any).h; h.holdLog = false; h.log = { message: "没取到日志，过一会儿再试。" }; });
@@ -1067,7 +1075,7 @@ test("a check that failed is opened on this page: its last lines read then, wait
   await page.evaluate(() => { const h = (window as any).h; h.holdLog = true; h.log = { lines: ["it failed here"], cut: false }; });
   await button("重试").press("Enter");
   await button("正在取").press("Enter");
-  assert.equal((await calls(page, "checkLog")).length, 3, "a second press");
+  assert.equal((await calls(page, "checkLog")).length, 4, "a second press");
   await page.evaluate(() => (window as any).h.answerLog());
   await log.getByText("it failed here").waitFor();
   await until(async () => await log.evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");

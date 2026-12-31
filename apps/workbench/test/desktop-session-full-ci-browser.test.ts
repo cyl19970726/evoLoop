@@ -81,6 +81,24 @@ test("the desktop pages: no more sessions may be open", { skip, timeout: 120_000
     assert.deepEqual([second.create, more.length], [first.create, 0], "the same request again, once");
   });
 
+  await t.test("where the service says how many may be open, only that is said, the buddy says to end one, and no lines taken away are written as none", async t => {
+    const offers = resources["resource:ownOptions"] as any;
+    const added = session(7, "只加了字的", { changes: { files: 1, added: 21, removed: 0 } });
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": { ...offers, data: { ...offers.data, maxOpen: 5 } }, "resource:ownSessions": read([added]) } });
+    await service(page);
+    await page.keyboard.press("Meta+n");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await box.fill("金额换行了，修一下");
+    await box.press("Enter");
+    const full = page.getByRole("region", { name: "开满了" });
+    await full.waitFor({ timeout: 5_000 });
+    assert.equal(await full.getByRole("alert").innerText(), "最多同时开 5 个。");
+    await page.getByRole("status").filter({ hasText: "开满了，先结束一个" }).waitFor({ timeout: 3_000 });
+    const item = (await full.getByRole("listitem").allInnerTexts())[0]!;
+    assert.match(item, /\+21/);
+    assert.doesNotMatch(item, /−0/);
+  });
+
   await t.test("one that would lose something is asked about, and nothing is sent by the press", async () => {
     const { page, sent, box, end } = await refused({ [dirty.id]: changed });
     await end("改到一半的").click();

@@ -31,12 +31,14 @@ import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
+import { lands } from "./landing";
 import { PrAgain } from "./PrAgain";
 import { useEdited } from "./useEdited";
 import { isWebFile } from "./opening";
 import { filePath } from "../scene/address";
 import { FILES } from "../../../shared/preview-state";
 import { useOpensPreview } from "./useOpens";
+import { useReviewNotes } from "./useReviewNotes";
 import { later } from "../../../shared/replied";
 import { useSeen } from "../../shell/side";
 import { useUndone } from "./Undone";
@@ -65,7 +67,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
   const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
   const [file, setFile] = useState<{ path: string | null; whole?: boolean } | null>(null);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, own: { id: session.id, helpers: !!session.helpersAtWork, ...session.helpers && { list: session.helpers }, prFailed: session.pullRequestFailed } }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork, session.helpers, session.pullRequestFailed]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles, own: { id: session.id, helpers: !!session.helpersAtWork, ...session.helpers && { list: session.helpers }, ...session.review && { review: session.review }, prFailed: session.pullRequestFailed } }), [session.id, session.sessionId, session.activity, session.troubles, session.helpersAtWork, session.helpers, session.pullRequestFailed, session.review]);
   // Its files are being written, by itself or by a helper it opened.
   const writing = session.activity === "working" || !!session.helpersAtWork;
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
@@ -75,6 +77,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const working = chat.data?.session === "working";
   const { edits: edited, turns } = useEdited(session, chat);
   const undone = useUndone(session.sessionId, tabsOf(session).includes("changes"), writing);
+  const reviewed = useReviewNotes(session.sessionId, session.review);
+  const marks = useMemo(() => reviewed ? [...undone.marks ?? [], ...reviewed] : undone.marks, [undone.marks, reviewed]);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
@@ -114,6 +118,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // The preview is put away before the dialog is opened over the page.
   const [ending, setEnding] = useFloating();
   // Come here from a new one that turned out to be made already: the words changed since have not been sent.
+  // Come from a new one as its words were sent: it stands where that box comes down to (landing.ts).
+  const [landed] = useState(lands);
   const [left, setLeft] = useState(() => notSent.get(session.id));
   useEffect(() => { notSent.delete(session.id); }, [session.id]);
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
@@ -168,7 +174,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const taking = useMemo(() => unread && { seatId: session.seatId, sessionId: session.sessionId, messageId: unread.messageId, text: unread.text, files: unread.attachments ?? [] },
     [unread, session.seatId, session.sessionId]);
   return (
-    <div className="appear @container relative flex min-h-0 flex-1">
+    <div className={`${landed ? "" : "appear "}@container relative flex min-h-0 flex-1`}>
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {session.state === "failed" ? <>
           {head}
@@ -178,7 +184,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
           </div>
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} first={taking} making={coming} marks={undone.marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} first={taking} making={coming} marks={marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>

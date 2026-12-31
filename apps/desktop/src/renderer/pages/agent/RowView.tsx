@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from 
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronDown, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -46,7 +46,7 @@ export function RowView({ row, latest, docked = null }: { row: Row; latest: Late
 function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
   const { me, agentName } = useChatActions(), { entry, at } = row, called = useCalled();
   const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
-  const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body));
+  const sent = row.kind === "input" && (writtenFor(entry.body) || (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body)));
   if (!entry.body.trim() || sent) return children;
   const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
@@ -109,6 +109,19 @@ function Sent({ line, at, body, children }: { line: string; at: string | null; b
   );
 }
 
+/** The words the service wrote at a button, as one line: opened, what they list, and then all of them, logs and all, half a screen at most. */
+export function ButtonSaid({ words, who, at }: { words: string; who: string; at: string | null }) {
+  const { line, listed } = atButton(words, who);
+  return (
+    <Sent line={line} at={at}>
+      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6">
+        {listed.length > 0 && <ol className="mb-2.5 border-b border-border pb-2.5">{listed.map((each, index) => <li key={index} className="truncate"><InlineCode source={each} /></li>)}</ol>}
+        <p tabIndex={0} className="max-h-[50vh] select-text overflow-y-auto whitespace-pre-wrap text-label text-text-secondary [overflow-wrap:anywhere]">{words}</p>
+      </div>
+    </Sent>
+  );
+}
+
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone(), called = useCalled();
   const { me, withdraw, held, releasable, ownStop, halting: stopSays, told } = useChatActions();
@@ -153,18 +166,10 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={16} aria-hidden="true" />插进这一轮了</p>}
   </>;
   // Written by the service at a button of a pull request or of a review: not said by anybody, so no bubble (设计, 12-31).
-  if (writtenFor(entry.body)) {
-    const { line, listed } = atButton(entry.body, mine ? "你" : from);
-    return <><Sent line={line} at={entry.occurredAt}>
-      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6">
-        {listed.length > 0 && <ol className="mb-2.5 border-b border-border pb-2.5">{listed.map((each, index) => <li key={index} className="truncate"><InlineCode source={each} /></li>)}</ol>}
-        {/* Logs and all, in as they came; half a screen at most. */}
-        <p tabIndex={0} className="max-h-[50vh] select-text overflow-y-auto whitespace-pre-wrap text-label text-text-secondary [overflow-wrap:anywhere]">{entry.body}</p>
-      </div>
-    </Sent>{below}</>;
-  }
+  if (writtenFor(entry.body)) return <><ButtonSaid words={entry.body} who={mine ? "你" : from} at={entry.occurredAt} />{below}</>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
+  // The service's words for what was found: the first time for a press, and by itself after that, so it is not said whose doing it was.
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
@@ -390,12 +395,12 @@ function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" 
   const { turn } = row, { byYou } = useChatActions(), settles = useSettles();
   const box = "my-2.5 flex flex-col gap-3.5 rounded-lg border border-line-strong p-4";
   if (docked) return docked.title ? <p ref={settles} className="flex min-h-8 items-center text-label text-muted-foreground">{docked.title}</p> : null;
-  // An older one is history: what it was about in one line, and nothing to do or to wait for. What it had listed stands in the conversation again.
-  if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} now={false} /></section>;
+  // An older one is history: what it was about in one grey line, and nothing to do or to wait for.
+  if (!latest) return <section aria-label="这一轮停了" className="flex min-h-8 items-center text-label text-muted-foreground">{cardOf(null, row, byYou.has(turn.id))!.title}</section>;
   const { card, hold } = latest;
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
-      <CardHead card={card} go={latest.go} now still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
+      <CardHead card={card} go={latest.go} still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
       <StopBody row={row} latest={latest} />
     </section>
   );
@@ -410,7 +415,7 @@ export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" 
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <>
-      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at, byYou.has(turn.id)))} />}
+      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, stoppedAt(row.at, byYou.has(turn.id)))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -444,10 +449,10 @@ function Held({ latest }: { latest: Latest }) {
   // Found held, it does not move; when it stopped may be read a moment after that it did.
   const [seen] = useState(() => Date.now()), still = !hold?.since || seen - Date.parse(hold.since) > 10_000;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
-  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} now /></div>;
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 rounded-lg border border-line-strong p-4">
-      <CardHead card={card} go={go} now still={still} told={hold?.state === "released"} />
+      <CardHead card={card} go={go} still={still} told={hold?.state === "released"} />
     </section>
   );
 }
@@ -474,10 +479,24 @@ function StillRunning({ sessionId, last }: { sessionId: string; last: Extract<Ro
   </p>;
 }
 
+/** A line of what became of the work, with when; pressed, the page that says the whole of it. */
+function NotedRow({ noted, at }: { noted: NonNullable<Receipt["noted"]>; at: string }) {
+  const zone = useZone(), open = useContext(OpenFile);
+  const said = <>
+    {noted.found ? <CircleX size={16} aria-hidden="true" className="flex-none text-destructive" /> : <CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" />}
+    <span className="min-w-0 flex-1 truncate">{noted.words}</span>
+    <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>
+  </>;
+  const frame = "my-2 flex min-h-12 w-full items-center gap-3 rounded-lg border border-border px-3.5 py-2 text-left";
+  return open ? <button type="button" className={`${frame} hover:bg-selected`} onClick={() => open(null)}>{said}</button> : <div className={frame}>{said}</div>;
+}
+
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
-  if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
-  const { undone } = receipt;
+  if (receipt.withdrawn) return writtenFor(receipt.question) ? <><ButtonSaid words={receipt.question} who="你" at={receipt.at} /><p className="text-caption text-muted-foreground">已撤回</p></>
+    : <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
+  const { undone, noted } = receipt;
+  if (noted) return <NotedRow noted={noted} at={receipt.at} />;
   if (undone) return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Undo2 size={16} aria-hidden="true" className="flex-none text-text-secondary" />
