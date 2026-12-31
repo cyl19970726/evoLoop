@@ -25,7 +25,7 @@ export function tellingLine(lines: readonly string[]): number {
   const named = lines.findLastIndex(line => /^\W*failing tests:\s*$/i.test(line));
   if (named >= 0) return named;
   // That a step ended with an exit code says nothing of why.
-  return lines.findIndex(line => /\b\w*Error(\s\[\w+\])?:|\berror TS\d+|^\s*(error\b|not ok\b|FAIL\b|[✖✕×]\s)/.test(line) && !line.includes("Process completed with exit code"));
+  return lines.findIndex(line => /\b\w*Error(\s\[\w+\])?:|\berror TS\d+|^\s*(error\b|not ok\b|FAIL\b|red: |[✖✕×]\s)/.test(line) && !line.includes("Process completed with exit code"));
 }
 
 /** How many did not pass, in the words every place says it in. */

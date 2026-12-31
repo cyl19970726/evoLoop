@@ -48,5 +48,7 @@ test("a log is stood on the line that says what failed", () => {
   assert.equal(tellingLine(["TypeError: early", "ok", "✖ failing tests:", "", "  AssertionError [ERR_ASSERTION]: 16", "error: Process completed with exit code 1."]), 2);
   assert.equal(tellingLine(["> tsc", "src/a.ts(3,5): error TS2322: no", "error: Process completed with exit code 2."]), 1);
   assert.equal(tellingLine(["ran", "  AssertionError [ERR_ASSERTION]: 16"]), 1);
+  // Run again and again (scripts/lib/new-tests.mjs): which test it was, not the reason of a later one.
+  assert.equal(tellingLine(["4 runs", "red: test/a.test.ts: opens", "  locator.waitFor: Timeout 5000ms exceeded.", "red: test/b.test.ts: closes", "  AssertionError [ERR_ASSERTION]: 1"]), 1);
   assert.equal(tellingLine(["0 errors", "done", "error: Process completed with exit code 1."]), -1);
 });
