@@ -124,8 +124,6 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {},
       ...attachments.length ? { attachmentIds: attachments.map(item => item.mediaId) } : {} };
     going.current = true; setSending(true); setTrouble(null); pressedStop.current = false;
-    // Pressed send again: it is to go after all.
-    if (sent) keepGoing(sent.ids.id);
     /** It did not go: the words and what hangs stay, and there is nothing to take back. */
     const settle = () => { leaving(null); going.current = false; setSending(false); setStopping(false); };
     const stop = (why: string) => { settle(); setTrouble(why); setFull(null); };
@@ -160,6 +158,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           }
           notSent.set(before.value.id, box ? "box" : "new");
         }
+        // Pressed send again for the words it has: they are to go after all, unless stopped anew.
+        if (!reworded && !fresh.length) keepGoing(sent.ids.id);
         // Stopped, and these are the words it has: taken back. Other ones are not in it.
         return open(before.value, !reworded && !fresh.length && pressedStop.current);
       }
@@ -168,6 +168,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     leaving(strip.current);
+    // Sent again as it was: a press that still waits for it is over.
+    if (again) keepGoing(again.id);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
     if (!reply.ok && reply.error.code === ownSessionsFull) { settle(); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) {

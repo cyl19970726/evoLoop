@@ -122,7 +122,8 @@ export function useTakeBack(sessionId: string | null, first: FirstWords | null, 
     if (busy === null) return;
     const before = was.current;
     was.current = busy;
-    if (sessionId && at?.why && !first && !busy && before !== false) set(sessionId, { is: "stopped" });
+    // The words are dropped and not what became of the press: one that failed can be pressed again.
+    if (sessionId && at?.why && !first && !busy && before !== false) set(sessionId, { is: at.is });
   }, [busy, first, sessionId]);
   return { offered: !!first && (!at || at.is === "failed"), going: at?.is === "back" || at?.is === "stop" ? at.is : null, trouble: at?.why ?? null,
     gone: at?.is === "gone", press: () => { if (first) void takeBack(spaceId, first); } };

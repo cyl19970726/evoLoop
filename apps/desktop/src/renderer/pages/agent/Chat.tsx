@@ -186,7 +186,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.own);
   const openChanges = useContext(OpenFile);
   // One of one's own is known by its page: while it is being made the conversation has not said which Session it reaches.
-  const taking = useTakeBack(who.own ? who.sessionIds[0] ?? null : sessionId, first, view ? busy : null);
+  const taking = useTakeBack(who.own ? who.sessionIds[0] ?? null : sessionId, first, view && !offline ? busy : null);
   // Helpers it opened go on after its Turn. Until the conversation is read it is not known whether that is over.
   const helped = !!who.own?.helpers && !!view && !offline;
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
