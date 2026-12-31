@@ -157,8 +157,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
       <div data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
-        <Buddy mood="rest" still />
-        <p role="status" className="text-label font-semibold">等你开口</p>
+        <Buddy mood={sending ? "think" : "rest"} still={!sending} />
+        <p role="status" className="text-label font-semibold">{sending ? "正在建" : "等你开口"}</p>
       </div>
       <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />

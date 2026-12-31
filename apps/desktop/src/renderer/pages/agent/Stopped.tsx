@@ -14,14 +14,17 @@ import { GoButton, Mark, type Latest } from "./StopCard";
 import { unheard } from "./Release";
 
 /** `row` null: it is held, with no stopped Turn to say it on. */
-export function Stopped({ row, latest, said, folded, fold }: { row: Extract<Row, { kind: "failure" }> | null; latest: Latest; said: Line | null; folded: boolean; fold: () => void }) {
+/** `note`: what stands under the title when nothing else does. */
+export function Stopped({ row, latest, said, note, folded, fold }: { row: Extract<Row, { kind: "failure" }> | null; latest: Latest; said: Line | null; note: string | null; folded: boolean; fold: () => void }) {
   const { card, go, hold } = latest, settles = useSettles();
   const still = row ? longAgo(row.turn.completedAt) : longAgo(hold?.since ?? null);
   // Why it stands is not read yet: the mark that turns, and nothing to unfold.
   const unfolds = !!row && !!card.title && (hold?.state !== "resuming" && stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at)).length > 0
     || !!latest.another || row.changed > 0 || !!row.turn.failure || row.turn.state === "interrupted"), unfolded = unfolds && !folded;
-  // What did not go through comes before what is only not known.
-  const why: Line | null = said?.tone === "bad" ? said : go?.trouble ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" } : said;
+  // What did not go through comes before what is only not known, and why this button's press did not before what the box last could not do.
+  const pressed: Line | null = go?.trouble ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" } : null;
+  const why: Line | null = pressed?.tone === "bad" ? pressed : said?.tone === "bad" ? said : pressed ?? said;
+  const under = card.line ?? note;
   const Chevron = unfolded ? ChevronDown : ChevronUp;
   return (
     <Dock unfolded={unfolded}>
@@ -36,7 +39,7 @@ export function Stopped({ row, latest, said, folded, fold }: { row: Extract<Row,
           </span>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-label font-semibold" title={card.title || undefined}>{card.title}</h3>
-            {why ? <SaidLine said={why} /> : card.line && <p role={hold?.state === "released" ? "status" : undefined} className="text-caption text-text-secondary">{card.line}</p>}
+            {why ? <SaidLine said={why} /> : under && <p role={hold?.state === "released" || !card.line ? "status" : undefined} className="text-caption text-text-secondary">{under}</p>}
           </div>
           {go && <GoButton go={go} />}
           {unfolds && <button type="button" aria-expanded={unfolded} aria-label={unfolded ? "收起停在哪" : "展开停在哪"} onClick={fold} className="flex size-8 flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected">

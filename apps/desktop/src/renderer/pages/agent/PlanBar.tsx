@@ -46,7 +46,7 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
   const seen = useRef<string | null>(null);
   if (at.state !== "thinking") seen.current = null; else seen.current ??= new Date().toISOString();
   const thought = useElapsed(at.state === "thinking" ? at.since ?? seen.current : null);
-  const activity = at.target ? `${at.doing} ${at.target}` : thought ? `${at.doing}，${thought}` : at.doing;
+  const activity = at.target ? `${at.doing} ${at.target}` : at.doing;
   const step = done || over || on < 0 ? undefined : steps[on];
   const first = done ? all ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
   const second = done ? note ?? "" : waiting ? asked ? `等你答：${asked}` : step ? at.doing : "" : step ? activity : "";
@@ -61,6 +61,8 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green)"
     : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const Chevron = unfolded ? ChevronDown : ChevronUp;
+  // The seconds are drawn and not told: a reader of the screen would hear the words again at each.
+  const timed = (words: string) => thought && words === activity ? <>{words}<span aria-hidden="true">，{thought}</span></> : words;
   return (
     <Dock unfolded={unfolded}>
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
@@ -82,8 +84,8 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
           <Buddy mood={moods[at.state]} still={!worked.current} />
           <div className="min-w-0 flex-1 py-1">
             <p role="status">
-              <span className={`block truncate text-label font-semibold ${unfolded && waiting && second ? "text-warning" : ""}`}>{title}</span>
-              {!said && below && <span className={`block truncate text-caption ${waiting ? "text-warning" : "text-text-secondary"}`}>{below}</span>}
+              <span className={`block truncate text-label font-semibold ${unfolded && waiting && second ? "text-warning" : ""}`}>{timed(title)}</span>
+              {!said && below && <span className={`block truncate text-caption ${waiting ? "text-warning" : "text-text-secondary"}`}>{timed(below)}</span>}
             </p>
             {said && <SaidLine said={said} />}
           </div>
