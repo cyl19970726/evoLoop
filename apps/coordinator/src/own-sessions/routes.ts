@@ -12,6 +12,7 @@ import type { OwnSessionService } from "./service.js";
 const project = z.object({ projectId: z.uuid() });
 const one = project.extend({ id: z.uuid() });
 const state = z.enum(["preparing", "open", "kept", "ending", "ended", "failed"]);
+const checkLogQuery = z.strictObject({ url: z.url().max(500) });
 const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new DomainError("INVALID_REQUEST", parsed.error.issues[0]?.message ?? "请求不完整。");
@@ -57,6 +58,10 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   app.post(`${base}/:id/checks`, async request => {
     const t = target(request); parse(ownSessionActionRequest, request.body);
     return service.askChecks(t.principal, t.projectId, t.id);
+  });
+  app.get(`${base}/:id/checks/log`, async request => {
+    const t = target(request);
+    return service.checkLog(t.principal, t.projectId, t.id, parse(checkLogQuery, request.query).url);
   });
   if (reviews) {
     app.get(`${base}/:id/review`, async request => { const t = target(request); return reviews.list(t.principal, t.projectId, t.id); });

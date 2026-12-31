@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { openPullRequest, pullRequestDetails, pullRequestFacts, pullRequestState } from "../src/own-sessions/git.js";
-import { PullRequestChecks } from "../src/own-sessions/checks.js";
+import { checkLog, openPullRequest, pullRequestDetails, pullRequestFacts, pullRequestState } from "../src/own-sessions/git.js";
+import { endOfLog, PullRequestChecks } from "../src/own-sessions/checks.js";
 import { PullRequestWork, workOf, type PullRequestWorkDeps } from "../src/own-sessions/work.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-pr-lookup-")));
@@ -180,4 +180,26 @@ test("a login that may not see the checks still learns whether it was merged, an
     assert.deepEqual([now.state, now.latest], ["merged", null]);
     checks.heard("one", 7, now, "2026-01-01T00:00:00.000Z"); assert.deepEqual(checks.shown("one", 7), { at: null, head: null, items: [], more: 0, conflict: "unknown", unread: true });
   } finally { writeFileSync(gh, before); }
+});
+
+test("the log of a check is asked of its own repository alone, and by an older `gh` as well", async () => {
+  says("line"); const job = "https://example.invalid/acme/app/actions/runs/5/job/42";
+  assert.equal(await checkLog(repository, url, job), "line"); assert.deepEqual(asked(), { args: "api --allow-escape-sequences --hostname=example.invalid repos/acme/app/actions/jobs/42/logs", cwd: repository });
+  says("untouched"); rmSync(called);
+  for (const other of ["https://example.invalid/acme/other/actions/runs/5/job/42", "https://ci.invalid/acme/app/actions/runs/5/job/42", `${job}/../43`, `${job}?x=1`, "https://example.invalid/acme/app/pull/7/checks"]) assert.equal(await checkLog(repository, url, other), null, other);
+  assert.throws(asked, "nobody was asked");
+  const now = readFileSync(join(bin, "gh"), "utf8"); writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$*" in *--allow*) echo 'unknown flag: --allow-escape-sequences' >&2; exit 1;; esac\necho old\n`);
+  try { assert.equal(await checkLog(repository, url, job), "old\n"); } finally { writeFileSync(join(bin, "gh"), now); }
+});
+
+test("of a log the lines before it failed are shown, not the cleaning up after it", () => {
+  const at = "2026-12-31T02:42:52.3687295Z ", line = (text: string) => `${at}${text}`, after = Array.from({ length: 120 }, () => line("Post job cleanup."));
+  const long = endOfLog(`\uFEFF${[...Array.from({ length: 150 }, (_, index) => line(`步骤 ${index}`)), line("\u001b[31m✖\u001b[0m 减号\u0007"), line("##[error]Process completed with exit code 1."), ...after].join("\r\n")}\n`);
+  assert.deepEqual([long.lines.length, long.cut, long.lines[0], ...long.lines.slice(-2)], [100, true, "步骤 52", "✖ 减号", "error: Process completed with exit code 1."]);
+  assert.deepEqual(endOfLog([line("##[group]装"), line("##[error]src/a.ts(3,1): 错了"), line("##[error]Process completed with exit code 2."), line("##[error]收尾也报了一句")].join("\n")), { cut: false, lines: ["装", "error: src/a.ts(3,1): 错了", "error: Process completed with exit code 2."] });
+  // Named far above the end, by a run that went on after them.
+  const buried = endOfLog([...after, line("\u001b[31m✖\u001b[0m failing tests:"), line("✖ 减号"), line("  Error: ¥-5"), ...Array.from({ length: 1400 }, (_, n) => line(`别的 ${n}`)), line("##[error]Process completed with exit code 1."), ...after].join("\n"));
+  assert.deepEqual([buried.lines.length, buried.cut, ...buried.lines.slice(0, 4)], [100, true, "✖ failing tests:", "✖ 减号", "  Error: ¥-5", "别的 0"]);
+  assert.deepEqual(endOfLog([line("一"), line("二"), ""].join("\n")), { cut: false, lines: ["一", "二"] }); assert.deepEqual(endOfLog(""), { cut: false, lines: [] });
+  const [key, wide] = endOfLog([line("GH_TOKEN=abcdefg npm test"), line("x".repeat(100_000))].join("\n")).lines; assert.equal(key, "[redacted] npm test"); assert.equal(wide!.length, 501);
 });
