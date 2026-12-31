@@ -872,6 +872,9 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ pullRequest: { ...pull, state: "merged" } });
   await status("合了");
   assert.equal(await button("提交并创建 PR").count(), 0);
+  await become({ pullRequest: { ...pull, state: "merged" }, checks: checks(["success", "skipped"]) });
+  await tab.getByText("2 项都过了").waitFor();
+  assert.equal(await tab.getByRole("list", { name: "没过的检查" }).count(), 0);
   await become({ pullRequest: { ...pull, state: "merged" }, changes: { files: 2, added: 1, removed: 1 } });
   await button("提交并创建 PR").waitFor();
   assert.deepEqual([await tab.getByText(/个文件/).count(), await primary()], [0, false], "what is not in it is not counted as its own");

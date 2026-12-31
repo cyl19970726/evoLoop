@@ -230,7 +230,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在修", tone: "running" as const }
     : fix?.yours ? { words: "等你", tone: "yours" as const } : view;
   // Which run of the checks these are, where they are the ones of what it pushed.
-  const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
+  const run = open && put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
   return (
     <section ref={whole} tabIndex={-1} aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 @min-[480px]:px-6">
