@@ -61,7 +61,8 @@ test("developing by talking: the round's changes, its pull request, the images i
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const uploads: Array<Record<string, unknown>> = [];
   const inputs: Array<Record<string, unknown>> = [];
-  let prReads = 0, brokenReads = 0;
+  // The checks end when the test says so: the card reads again by itself every 15 s, and a slow machine takes longer than that to come to it.
+  let checksEnded = false, brokenReads = 0;
   let starting = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -94,7 +95,7 @@ test("developing by talking: the round's changes, its pull request, the images i
         value = { projectId, sessionId, inputId: command.inputId, operationId: command.operationId, actorId: "reader", mode: "start", source: { kind: "message", id: id(50), processingId: null },
           expectedTurnId: null, actualTurnId: "turn-3", nativeItemId: "n-1", state: "accepted", reason: null, version: 1, createdAt: stamp, updatedAt: stamp };
       } else if (url.pathname === `${sroot}/turns/turn-2/diff`) value = diff;
-      else if (url.pathname === `${root}/pull-requests/742`) { prReads++; value = pull(prReads < 2); }
+      else if (url.pathname === `${root}/pull-requests/742`) value = pull(!checksEnded);
       else if (url.pathname === `${root}/pull-requests/741`) { brokenReads++; status = 502; value = { message: "代码托管没响应" }; }
       else if (url.pathname.startsWith(`${root}/pull-requests/`)) { status = 404; value = { message: "没有这条交付" }; }
       else if (url.pathname === `${sroot}/pages/${id(60)}/link` && req.method === "POST") value = { pageId: id(60), path: "/p/x", url: `http://${req.headers.host}/pagehost/figure.html`, expiresAt: new Date(Date.now() + 900_000).toISOString() };
@@ -142,7 +143,7 @@ test("developing by talking: the round's changes, its pull request, the images i
   t.after(() => browser.close());
 
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    uploads.length = 0; inputs.length = 0; prReads = 0;
+    uploads.length = 0; inputs.length = 0; checksEnded = false;
     const context = await browser.newContext({ viewport });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
     const page = await context.newPage();
@@ -288,6 +289,7 @@ test("developing by talking: the round's changes, its pull request, the images i
     await broken.getByRole("button", { name: "重试" }).waitFor();
     assert.ok(brokenReads > before, "重试 reads it again");
     await pr.getByRole("button", { name: /#742/ }).click();
+    checksEnded = true;
     await pr.getByRole("button", { name: "现在读一次" }).click();
     await page.waitForFunction(() => /1 项没过/.test(document.querySelector("[data-pr-verdict]")?.textContent ?? ""));
     // This step failed once in CI (#763, the log never showed; a rerun passed) and the cause is not known. Each stage is waited for on its own
