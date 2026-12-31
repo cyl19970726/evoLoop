@@ -35,7 +35,7 @@ export class PullRequestChecks {
   /** GitHub says that it was merged: what it was merged with. Not where this login may not see the checks. */
   heardMerged(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt">, at: string): void {
     if (!now.latest) return;
-    this.mergedWith.delete(key); this.mergedWith.set(key, { number, checks: read({ ...now, latest: now.latest }, at) });
+    this.mergedWith.delete(key); this.mergedWith.set(key, { number, checks: read({ ...now, latest: now.latest, isDraft: false }, at) });
     if (this.mergedWith.size > MERGED) this.mergedWith.delete(this.mergedWith.keys().next().value!);
   }
   /** What it was merged with. Null where that was not read, or was read by a service that ran before this one. */
