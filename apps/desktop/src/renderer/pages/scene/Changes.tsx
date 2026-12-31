@@ -13,6 +13,7 @@ import { Counts, FileButton, FileColumn, type Listed } from "./FileList";
 import { lastOf } from "./names";
 import { refused, useIO, type Read } from "./io";
 import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
+import { oldToo } from "./old-too";
 import { RequestLine } from "./RequestLine";
 import { useLines, within, type Range } from "./lines";
 import { lineLimit, Rest, useWhole } from "./long";
@@ -443,6 +444,7 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
   const ran = check && !check.staleSinceChange ? check : null;
   const verdict = !check ? null : !ran ? "改过以后还没重跑检查" : ran.passed === true ? "检查通过" : ran.passed === false ? "检查没过" : "看不出过没过";
   const said = restorable && !ran ? null : verdict;
+  const before = oldToo(check);
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
   // Not run since the files changed is a ring with nothing in it: a dash is for one that ran and does not tell.
   const sign = !ran ? <span aria-hidden="true" data-not-run="" className="size-4 flex-none rounded-full border-[1.5px] border-idle" />
@@ -500,8 +502,8 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
       {!request && said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
       <div className="flex min-h-12 flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
-        {request ? <RequestLine request={request} own={own!} /> : said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
-            {sign}{said}{shown === check.command ? <ChevronDown size={16} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={16} aria-hidden="true" className="text-text-secondary" />}
+        {request ? <RequestLine request={request} own={own!} /> : said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className={`flex items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline ${before ? "min-w-48 grow basis-0" : "flex-none"}`}>
+            {sign}{said}{before && <span title={before} className="min-w-0 truncate text-text-secondary">{before}</span>}{shown === check.command ? <ChevronDown size={16} aria-hidden="true" className="flex-none text-text-secondary" /> : <ChevronRight size={16} aria-hidden="true" className="flex-none text-text-secondary" />}
           </button>}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
