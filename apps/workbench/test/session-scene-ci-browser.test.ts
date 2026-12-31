@@ -628,13 +628,19 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: { at: "2020-01-01T00:00:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true, items: [{ name: "unit", status: "success", detailsUrl: null }] } });
   await line.getByText("都在 PR 里了", { exact: true }).waitFor();
   await line.getByText("检查过了 1 / 1", { exact: true }).waitFor();
-  const green = () => line.locator("svg.lucide-circle-check").count();
+  const green = () => line.locator('svg[class*="--role-green"]').count(), red = () => line.locator("svg.text-destructive").count();
   assert.equal(await green(), 1);
-  // One that did not pass: all in it, and no green ring. Read a while ago: neither is said.
+  // One that did not pass, or a conflict: red, and said as the PR tab says it, whether all is in it or not. Read a while ago: nothing is said.
   const shown = (more: Record<string, unknown>) => ({ at: "2020-01-01T00:00:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true, items: [{ name: "unit", status: "failure", detailsUrl: null }], ...more });
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({}) });
-  await line.getByText("检查过了 0 / 1", { exact: true }).waitFor();
-  assert.deepEqual([await line.getByText("都在 PR 里了").count(), await green()], [1, 0]);
+  await line.getByText("1 项没过", { exact: true }).waitFor();
+  assert.deepEqual([await line.getByText("都在 PR 里了").count(), await green(), await red()], [1, 0, 1]);
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({ pushed: undefined, more: 3 }) });
+  await line.getByText("至少 1 项没过", { exact: true }).waitFor();
+  assert.deepEqual([await line.getByText("都在 PR 里了").count(), await green(), await red()], [0, 0, 1]);
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({ conflict: "conflict", items: [{ name: "unit", status: "success", detailsUrl: null }] }) });
+  await line.getByText("有冲突", { exact: true }).waitFor();
+  assert.deepEqual([await green(), await red()], [0, 1]);
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: shown({ unread: true }) });
   await line.waitFor({ state: "detached" });
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } });

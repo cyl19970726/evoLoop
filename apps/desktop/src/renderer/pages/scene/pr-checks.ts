@@ -20,6 +20,9 @@ export function counted({ items, more }: Pick<OwnSessionChecks, "items" | "more"
     atLeast: rest && items.every(failed), passed: rest ? null : good + more };
 }
 
+/** How many did not pass, in the words every place says it in. */
+export const wrongWords = (n: Counted): string => `${n.atLeast ? "至少 " : ""}${n.failed} 项没过`;
+
 /** null: not come to, or not known. */
 export type Mark = "done" | "now" | "red" | "yours" | null;
 export type Tone = "running" | "yours" | "done" | "failed" | "quiet";
@@ -44,7 +47,7 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   if (!checks) return shown("开着", "running", [null, null], ["没读到", ""], "unsaid");
   if (!checks.at) return shown("开着", "running", [null, null], ["没读到", ""], checks.unread ? "unread" : "not_yet");
   const n = counted(checks), conflict = checks.conflict === "conflict";
-  const wrong = `${n.atLeast ? "至少 " : ""}${n.failed} 项没过`;
+  const wrong = wrongWords(n);
   const mark: Mark = n.failed ? "red" : !n.total ? null : n.pending ? "now" : n.passed === n.total ? "done" : null;
   const note = n.failed ? `${n.total} 项，${wrong}` : !n.total ? "" : n.pending ? "在跑" : mark ? `${n.total} 项都过了` : `${n.total} 项`;
   const say = (words: string, tone: Tone, merge: Mark = null, mergeNote = "", line: PrShown["line"] = null) =>
