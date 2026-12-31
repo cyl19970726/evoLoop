@@ -162,7 +162,8 @@ export function Finding({ finding, where, still, busy, skip, fix, fixing, tall }
             {fix && (finding.sent ? <span className="text-caption text-text-secondary">{fixing && !still ? "在改" : "让它改了"}</span>
               : !fixing && <Why words={still}><Button variant="secondary" size="compact" className={dimmed} aria-disabled={off} onClick={() => pressed("fix", fix)}>让它改</Button></Why>)}
             {/* What is being changed is waited for, not set aside (board 146). */}
-            {!(fixing && finding.sent) && <Why words={still}><Button variant="ghost" size="compact" className={dimmed} aria-disabled={off} onClick={() => press(true)}>不用改</Button></Why>}
+            {/* Alone in its row, its words line up with the ones over it. */}
+            {!(fixing && finding.sent) && <Why words={still}><Button variant="ghost" size="compact" className={!fix || fixing && !finding.sent ? `-ml-3 ${dimmed}` : dimmed} aria-disabled={off} onClick={() => press(true)}>不用改</Button></Why>}
           </div>
         </div>
       )}

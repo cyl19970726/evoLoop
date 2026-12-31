@@ -3039,6 +3039,9 @@ test("each place found stands on its line, or at the top of its file, or over th
   await card("别处").getByText("server/api.ts，第 7 行", { exact: true }).waitFor();
   // What cannot be done from here is not offered.
   assert.equal(await button(/让它改/).count(), 0);
+  // Alone under them, the words of 不用改 begin where theirs do.
+  const left = (of: ReturnType<typeof card>) => of.evaluate((element: Element) => { const range = document.createRange(); range.selectNodeContents(element); return Math.round(range.getBoundingClientRect().left); });
+  assert.ok(Math.abs(await left(card("行").getByRole("button", { name: "不用改" })) - await left(card("行").getByText("毛病 行", { exact: true }))) <= 2);
   const list = page.getByRole("navigation", { name: "改了哪些文件" }), crossed = (name: RegExp) => list.getByRole("button", { name }).getByRole("img", { name: "有挑出来的" }).count();
   assert.deepEqual([await crossed(/login\.css/), await crossed(/LoginPage/)], [1, 0]);
   // Nothing lies on what comes after it, whatever room the words take.
