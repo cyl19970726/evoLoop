@@ -29,7 +29,9 @@ export interface WorkspaceHistoryOwner {
 }
 
 type Query = {cursor?:string|undefined; messagesCursor?:string|undefined; limit:number;
-  turnId?:string|undefined; itemId?:string|undefined; source?:'native'|'messages'|'both'|undefined};
+  turnId?:string|undefined; itemId?:string|undefined; source?:'native'|'messages'|'both'|undefined;
+  /** The commands as they were written as well: asked for by the terminal's list only, never by a request. */
+  commandTexts?:true};
 type Scope = {projectId:string; key:string; sessionId:string|null; threadId:string|null;
   nativeSessionId:string|null;target:SessionTarget; title:string; binding:RuntimeBinding|null;
   /** The Session's work directory no longer exists, so its native record cannot be opened; saved messages and replies still can. */
@@ -182,7 +184,7 @@ const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDeta
     // owner-approved 2026-12-15): everyone else sees only that a search happened.
     const generic=entry.search?(entry.search.action==='open_page'?'Open page':entry.search.action==='find_in_page'?'Find in page':'Web search'):null;
     const summary=bounded(!allowPreview&&generic?generic:entry.summary,300).replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[redacted]');
-    const {detail:originalDetail,preview,commandStart,outputTail,outputTruncated,files,search,...publicTool}=entry;
+    const {detail:originalDetail,preview,commandStart,commandText:_text,commandTextCut:_cut,outputTail,outputTruncated,files,search,...publicTool}=entry;
     // The unified diff of a file change is original tool evidence; the live end of a command's output is shown like the preview.
     const publicFiles=files?.map(file=>{const {diff,diffTruncated,...counts}=file;
       return allowDetail&&diff!==undefined?file:counts;});
@@ -204,11 +206,11 @@ const safeEntry=(entry:WorkspaceEntry,allowDetail:boolean,allowPreview=allowDeta
     ...(allowPreview&&imageName?{imageName}:{}),
     truncated:entry.truncated||entry.kind==='plan'&&entry.body.length>16000};
 };
-export const publicEntry=(entry:WorkspaceEntry,principal:Principal,projectId:string,sessionId:string):WorkspaceEntry=>{
+export const publicEntry=(entry:WorkspaceEntry,principal:Principal,projectId:string,sessionId:string,commandTexts=false):WorkspaceEntry=>{
   const authorized=mayReadNative(principal,projectId,sessionId);
   const projected=safeEntry(entry,false,authorized);
   if(entry.kind!=='tool'||projected.kind!=='tool')return projected;
-  return {...projected,detailAvailable:authorized&&entry.detailAvailable,
+  return {...projected,...(commandTexts&&authorized&&entry.commandText?{commandText:entry.commandText,...(entry.commandTextCut?{commandTextCut:true}:{})}:{}),detailAvailable:authorized&&entry.detailAvailable,
     detailReason:authorized?entry.detailReason:toolDetailDenied};
 };
 const bufferEntry=(entry:WorkspaceEntry):WorkspaceEntry=>{
@@ -546,7 +548,7 @@ export class SessionTimelineService {
     else if(scope.sessionId&&scope.threadId&&this.deps.runner){
       try {native=await this.deps.runner.workspaceHistory(principal,projectId,scope.sessionId,{
         ...(nativeCursor?{cursor:nativeCursor}:{}),limit,...(query.turnId?{turnId:query.turnId}:{}),
-        ...(query.itemId?{itemId:query.itemId}:{})});
+        ...(query.itemId?{itemId:query.itemId}:{}),...(query.commandTexts?{commandTexts:true}:{})});
         if(historyKey)this.historyAvailability.set(historyKey,true);
       }
       catch(error){if(error instanceof DomainError&&error.code==='FORBIDDEN')throw error;
@@ -586,7 +588,7 @@ export class SessionTimelineService {
           if(projected.kind==='message'&&source?.kind==='message'){displayed.add(source.messageId);said.set(projected.id,source.messageId)}
           return [projected];
         }
-        const entry=publicEntry(raw,principal,scope.projectId,scope.sessionId!);
+        const entry=publicEntry(raw,principal,scope.projectId,scope.sessionId!,query.commandTexts);
         return [{...entry,
           origin,...(entry.kind==='message'&&entry.role==='assistant'?{
             author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})}];

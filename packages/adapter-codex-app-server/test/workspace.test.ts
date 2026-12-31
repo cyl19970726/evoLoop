@@ -42,6 +42,8 @@ test('one native list page supplies safe command, file, tool and image previews'
   assert.equal(tool.preview,'fixture/lookup');
   assert.equal(image.imageName,'compare-390.png');
   assert.doesNotMatch(JSON.stringify(page),/\/example\/private|private path|aggregatedOutput|fixture output/);
+  const asked=(await reader.read(binding,{commandTexts:true})).entries[0];
+  assert.equal(asked?.kind==='tool'&&asked.commandText,`/example/fixture/private/bin/evoloop work list --project DEMO && cat "/example/private path/file.txt"`,'only when it is asked for');
   const selected=await reader.read(binding,{turnId:'turn',itemId:'command',detail:true});
   const original=selected.entries[0];
   if(original?.kind!=='tool')assert.fail('expected detail');

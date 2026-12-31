@@ -884,7 +884,9 @@ export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRef
   /** Whether it can be merged with the branch it goes into as it is; null while GitHub has not worked it out. */
   mergeable: boolean | null;
   /** All that GitHub names, one that ran again as often as it did; `latest` are those that count, null when GitHub does not let this login see them. */
-  checks: PullRequestCheck[]; latest: PullRequestCheck[] | null }
+  checks: PullRequestCheck[]; latest: PullRequestCheck[] | null;
+  /** When the last of the checks ended; left out while one is not over, when there is none, and when GitHub does not say of each. */
+  doneAt?: string }
 /** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
 export interface PullRequestDetails extends Omit<PullRequestNow, "base"> {
   title: string; body: string; base: string;
@@ -967,30 +969,38 @@ function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
   if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
-  const rollup = Array.isArray(found.statusCheckRollup) ? found.statusCheckRollup as unknown[] : [];
+  const rollup = Array.isArray(found.statusCheckRollup) ? found.statusCheckRollup as unknown[] : [], { latest, doneAt } = latestOf(rollup);
   return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true, base: typeof found.baseRefName === "string" && found.baseRefName ? found.baseRefName : null,
-    mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null, checks: rollup.map(checkOf), latest: latestOf(rollup) };
+    mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null, checks: rollup.map(checkOf), latest, ...doneAt ? { doneAt } : {} };
 }
 /**
  * One that ran again on the same commit is named twice; as `gh pr checks` does, only the one that began last counts. The same name in another workflow
  * is another check. Begun by a push and by the pull request, it is two as well, and here nothing says which began it: of two runs the one that did not
  * pass is kept, for it may be no older try of the other. One that was cancelled gave way to the next.
  */
-function latestOf(rollup: readonly unknown[]): PullRequestCheck[] {
-  const last = new Map<string, Map<string, { at: string; check: PullRequestCheck }>>();
+function latestOf(rollup: readonly unknown[]): { latest: PullRequestCheck[]; doneAt: string | null } {
+  const last = new Map<string, Map<string, { at: string; ended: string | null; check: PullRequestCheck }>>();
   for (const value of rollup) {
     const raw = (value ?? {}) as Record<string, unknown>, check = checkOf(raw), key = JSON.stringify([check.name, raw.workflowName ?? null, "context" in raw]);
-    const run = /\/actions\/runs\/(\d+)/.exec(check.detailsUrl ?? "")?.[1] ?? "", runs = last.get(key) ?? new Map<string, { at: string; check: PullRequestCheck }>();
+    const run = /\/actions\/runs\/(\d+)/.exec(check.detailsUrl ?? "")?.[1] ?? "", runs = last.get(key) ?? new Map<string, { at: string; ended: string | null; check: PullRequestCheck }>();
     last.set(key, runs);
     const at = typeof raw.startedAt === "string" ? raw.startedAt : "", before = runs.get(run);
     // One that waits has no start yet, or that of the year 1: it is newer than any that ran.
     const when = !at || at.startsWith("0001") ? check.status === "pending" ? "9" : "" : at;
-    if (!before || when >= before.at) runs.set(run, { at: when, check });
+    if (!before || when >= before.at) runs.set(run, { at: when, ended: check.status === "pending" ? null : endedAt(raw), check });
   }
-  return [...last.values()].map(runs => {
-    const each = [...runs.values()].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0).map(({ check }) => check);
-    return each.find(check => check.status === "failure") ?? each.find(check => check.status === "pending") ?? each[0]!;
+  const counted = [...last.values()].map(runs => {
+    const each = [...runs.values()].sort((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+    return each.find(({ check }) => check.status === "failure") ?? each.find(({ check }) => check.status === "pending") ?? each[0]!;
   });
+  // One that is not over counts here, also when the one of the same name that did not pass is what is shown.
+  const ends = [...last.values()].flatMap(runs => [...runs.values()].map(({ ended }) => ended));
+  return { latest: counted.map(({ check }) => check), doneAt: ends.every(at => at !== null) ? ends.sort().at(-1) ?? null : null };
+}
+/** A commit status is said at once, when it is over: GitHub gives it that one time. A time that is not known is the year 1. */
+function endedAt(raw: Record<string, unknown>): string | null {
+  const at = "context" in raw ? raw.startedAt : raw.completedAt, ms = typeof at === "string" ? Date.parse(at) : NaN;
+  return ms > 0 ? new Date(ms).toISOString() : null;
 }
 
 /**

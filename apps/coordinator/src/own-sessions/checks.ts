@@ -11,10 +11,10 @@ const LISTED = 60, NAMED = 200, ADDRESS = 500;
 const MERGED = 500;
 const none: OwnSessionChecks = { at: null, head: null, items: [], more: 0, conflict: "unknown" };
 
-const read = (now: Pick<PullRequestNow, "headRefOid" | "mergeable"> & { latest: NonNullable<PullRequestNow["latest"]> }, at: string): OwnSessionChecks => {
+const read = (now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "doneAt"> & { latest: NonNullable<PullRequestNow["latest"]> }, at: string): OwnSessionChecks => {
   const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
     .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
-  return { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED), conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict" };
+  return { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED), conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} };
 };
 
 /** What GitHub says of the open pull requests of own Sessions, and said of the merged ones (docs/architecture/own-sessions.md, 检查和冲突), as it was told last, by Session. */
@@ -28,12 +28,12 @@ export class PullRequestChecks {
   /** The branch it goes into; null until GitHub said so. */
   base(key: string, number: number): string | null { const known = this.told.get(key); return known?.number === number ? known.base : null; }
   /** Says whether anything but the time is new. No checks because this login may not see them is no answer to what they say. */
-  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "base">, at: string): boolean {
+  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt" | "base">, at: string): boolean {
     if (!now.latest) return this.unread(key, number);
     return this.put(key, number, read({ ...now, latest: now.latest }, at), now.base || null);
   }
   /** GitHub says that it was merged: what it was merged with. Not where this login may not see the checks. */
-  heardMerged(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest">, at: string): void {
+  heardMerged(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt">, at: string): void {
     if (!now.latest) return;
     this.mergedWith.delete(key); this.mergedWith.set(key, { number, checks: read({ ...now, latest: now.latest }, at) });
     if (this.mergedWith.size > MERGED) this.mergedWith.delete(this.mergedWith.keys().next().value!);
