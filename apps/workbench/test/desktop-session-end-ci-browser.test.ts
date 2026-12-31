@@ -403,7 +403,7 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     const dialog = page.getByRole("dialog"), list = dialog.getByRole("list", { name: "还在的" });
     await list.waitFor({ timeout: 5_000 });
     const rows = async () => (await list.innerText()).replace(/\s+/g, " ").trim();
-    assert.equal(await rows(), "PR #7 合进主线了 结束会删掉，不留底 .env .local/shot.png 编译和安装出来的 14 项，一般能重新生成");
+    assert.equal(await rows(), "PR #7 合了 结束会删掉，不留底 .env .local/shot.png 编译和安装出来的 14 项，一般能重新生成");
     const fold = dialog.getByRole("button", { name: /编译和安装出来的 14 项/ });
     assert.equal(await dialog.getByText("packages/p13/dist/").count(), 0);
     await fold.click();
@@ -414,15 +414,28 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     await ends(page, { ...stands, ignored: { names: built, partial: [], more: 0 } });
     await page.getByRole("button", { name: "结束会话" }).first().click();
     await list.waitFor({ timeout: 5_000 });
-    assert.equal(await rows(), "PR #7 合进主线了 编译和安装出来的 14 项会删掉，一般能重新生成");
+    assert.equal(await rows(), "PR #7 合了 编译和安装出来的 14 项会删掉，一般能重新生成");
     assert.deepEqual((await list.getByRole("listitem").evaluateAll((items: Element[]) => items.map(item => Math.round(item.getBoundingClientRect().height)))), [48, 49]);
     await dialog.getByRole("button", { name: "关闭" }).click();
-    // Not merged, and with something beside it: said so, and the checks stay.
-    await push(page, "resource:ownSessions", read([session(5, "核对口径", { pullRequest: { ...merged.pullRequest, state: "open" }, version: 2 })]));
-    await ends(page, { ...stands, ignored: { names: [], partial: [], more: 0 } });
-    await page.getByRole("button", { name: "结束会话" }).first().click();
-    await list.waitFor({ timeout: 5_000 });
-    assert.equal(await rows(), "PR #7 还没合 检查 没过");
+    // What was not listed is not counted as made again, so the two are not one line.
+    const none = { names: [], partial: [], more: 0 };
+    const shows = async (given: unknown, expected: string) => {
+      await ends(page, given);
+      await page.getByRole("button", { name: "结束会话" }).first().click();
+      await list.waitFor({ timeout: 5_000 });
+      assert.equal(await rows(), expected);
+      await dialog.getByRole("button", { name: "关闭" }).click();
+    };
+    await shows({ ...stands, ignored: { names: built, partial: [], more: 3 } }, "PR #7 合了 结束会删掉，不留底 另有 3 个没列出来 编译和安装出来的 14 项，一般能重新生成");
+    // Merged with something left, or not known to be without: the checks stay.
+    await shows({ ...stands, changes: { files: 2, added: 1, removed: 1 }, ignored: none }, "PR #7 合了 2 个文件，还没提交 +1 −1 检查 没过");
+    await shows({ ...stands, unpushed: 1, ignored: none }, "PR #7 合了 1 个提交还没推 分支留着 检查 没过");
+    await shows({ ...stands, changes: null, ignored: none }, "PR #7 合了 没提交的改动 没读到 检查 没过");
+    // Not merged: said so, and the checks stay.
+    for (const [version, state, said] of [[2, "closed", "关了，没合"], [3, "open", "还没合"]] as const) {
+      await push(page, "resource:ownSessions", read([session(5, "核对口径", { pullRequest: { ...merged.pullRequest, state }, version })]));
+      await shows({ ...stands, ignored: none }, `PR #7 ${said} 检查 没过`);
+    }
   });
 
   await t.test("where what stands cannot be read, it is read again when asked, or put aside without", async t => {
