@@ -3,7 +3,6 @@ import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
 import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
-import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
@@ -24,6 +23,7 @@ import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
 import type { Card } from "./stop";
 import { byService } from "./helping";
+import { atButton, writtenFor } from "./goOn";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -46,7 +46,7 @@ export function RowView({ row, latest, docked = null }: { row: Row; latest: Late
 function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
   const { me, agentName } = useChatActions(), { entry, at } = row, called = useCalled();
   const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
-  const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) || ownSessionReviewFixPlaces(entry.body) !== null : !!dispatch.exec(entry.body));
+  const sent = row.kind === "input" && (writtenFor(entry.body) || (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body)));
   if (!entry.body.trim() || sent) return children;
   const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
@@ -94,7 +94,7 @@ const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 const dispatch = /^Session 队伍(?:轮到任务|排到了：[^\n「]*?执行)「([^\n]*?)」（/;
 
 /** Words made by the system or by a button: one line that says what they were, and they are there for whoever opens it. */
-function Sent({ line, at, body }: { line: string; at: string | null; body: string }) {
+function Sent({ line, at, body, children }: { line: string; at: string | null; body?: string; /** In place of the words as they are. */ children?: ReactNode }) {
   const zone = useZone();
   return (
     <details className="group/sent py-1">
@@ -104,8 +104,21 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
         {at && <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>}
         <ChevronRight size={16} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
       </summary>
-      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6"><Markdown source={body} /></div>
+      {children ?? <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6"><Markdown source={body ?? ""} /></div>}
     </details>
+  );
+}
+
+/** The words the service wrote at a button, as one line: opened, what they list, and then all of them, logs and all, half a screen at most. */
+export function ButtonSaid({ words, who, at }: { words: string; who: string; at: string | null }) {
+  const { line, listed } = atButton(words, who);
+  return (
+    <Sent line={line} at={at}>
+      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6">
+        {listed.length > 0 && <ol className="mb-2.5 border-b border-border pb-2.5">{listed.map((each, index) => <li key={index} className="truncate"><InlineCode source={each} /></li>)}</ol>}
+        <p tabIndex={0} className="max-h-[50vh] select-text overflow-y-auto whitespace-pre-wrap text-label text-text-secondary [overflow-wrap:anywhere]">{words}</p>
+      </div>
+    </Sent>
   );
 }
 
@@ -129,7 +142,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     : <p className="py-1 text-label text-text-secondary">帮手都停下来了{!pending ? "，它接着做" : waiting ? `，还没接着做：${waiting}` : ""}</p>;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
-  if (!mine) return (
+  if (!mine && !writtenFor(entry.body)) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
         <CornerDownRight size={16} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
@@ -152,11 +165,11 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
     {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={16} aria-hidden="true" />插进这一轮了</p>}
   </>;
+  // Written by the service at a button of a pull request or of a review: not said by anybody, so no bubble (设计, 12-31).
+  if (writtenFor(entry.body)) return <><ButtonSaid words={entry.body} who={mine ? "你" : from} at={entry.occurredAt} />{below}</>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   // The service's words for what was found: the first time for a press, and by itself after that, so it is not said whose doing it was.
-  const back = ownSessionReviewFixPlaces(entry.body);
-  if (back !== null) return <><Sent line={`审出来的 ${back} 处，发回去让它改`} at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
@@ -480,7 +493,8 @@ function NotedRow({ noted, at }: { noted: NonNullable<Receipt["noted"]>; at: str
 
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
-  if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
+  if (receipt.withdrawn) return writtenFor(receipt.question) ? <><ButtonSaid words={receipt.question} who="你" at={receipt.at} /><p className="text-caption text-muted-foreground">已撤回</p></>
+    : <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
   const { undone, noted } = receipt;
   if (noted) return <NotedRow noted={noted} at={receipt.at} />;
   if (undone) return (
