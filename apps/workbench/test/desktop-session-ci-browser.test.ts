@@ -184,7 +184,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await button.waitFor({ timeout: 5_000 });
     await stood(page);
     await button.click();
-    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "正在开 PR" }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("own.pullRequest")).length, 1);
     await push(page, "resource:ownSessions", read([{ ...work, changes: { files: 0, added: 0, removed: 0 }, version: 2 }]));
     await pass(page, 31_000);
@@ -234,12 +234,12 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
     await enter(page, "核对口径");
     const panel = page.getByRole("region", { name: "现场" }), line = page.getByRole("status").filter({ hasText: "推送被拒绝" }).locator("..");
-    await panel.getByRole("button", { name: "再试" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "去结束" }).count(), 0, "nothing was being ended");
     await stood(page);
     await line.getByRole("button", { name: "再试" }).click();
     await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
-    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "正在开 PR" }).waitFor({ timeout: 5_000 });
     assert.ok(await line.getByRole("button", { name: "已经让它去做" }).isDisabled());
     assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
     assert.equal(await page.getByRole("dialog").count(), 0);
