@@ -159,10 +159,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   </>;
   // One's own session begins with words: it never asks for the first ones.
   // As wide as the conversation's rows, so that the words stay where they are when the conversation comes.
-  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && !gone && <>
-    {first.attachments && <Media sessionKey={firstUploads} media={first.attachments.map(item => ({ ...item, sessionKey: mediaFrom(item.sessionId) }))} words={first.text} align="end" />}
-    <Bubble><Said text={first.text} /></Bubble>
-  </>}</div>;
+  // Pictures go under the words, as in the conversation that takes this one's place.
+  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && !gone &&
+    <Bubble below={first.attachments && <Media sessionKey={firstUploads} media={first.attachments.map(item => ({ ...item, sessionKey: mediaFrom(item.sessionId) }))} words={first.text} align="end" />}><Said text={first.text} /></Bubble>}</div>;
   // Until a Turn takes them they can be taken back.
   const unread = session.firstMessage && (session.state === "preparing" || session.activity === "starting") && !offline ? session.firstMessage : null;
   const taking = useMemo(() => unread && { seatId: session.seatId, sessionId: session.sessionId, messageId: unread.messageId, text: unread.text, files: unread.attachments ?? [] },
