@@ -1,5 +1,6 @@
 import type { Pool, QueryResultRow } from "pg";
 import type { OwnSessionReviewRecord } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionReviewPast } from "@evoloop/contracts/own-session-review";
 import { ownSessionWrittenFor } from "@evoloop/contracts/own-session-fix";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 
@@ -23,6 +24,16 @@ export async function reviewBefore(db: Db, projectId: string, id: string, review
   const { rows } = await db.query(`SELECT * FROM own_session_review WHERE project_id=$1 AND own_session_id=$2 AND review_id<>$3 AND state='done'
     ORDER BY created_at DESC,review_id LIMIT 1`, [projectId, id, reviewId]);
   return rows[0] ? record(rows[0]) : null;
+}
+/** Without what they found, only how much each found itself: what needs no change is taken along by the next with the ID it has. */
+export async function reviewsDone(db: Db, projectId: string, id: string): Promise<OwnSessionReviewPast[]> {
+  const { rows } = await db.query(`SELECT review_id,model,model_name,ended_at,ARRAY(SELECT f->>'id' FROM jsonb_array_elements(findings) f) AS places,round FROM own_session_review
+    WHERE project_id=$1 AND own_session_id=$2 AND state='done' ORDER BY created_at DESC,review_id LIMIT 100`, [projectId, id]);
+  const known = new Set<string>();
+  return rows.reverse().map(r => {
+    const own = (r.places as string[]).filter(place => !known.has(place)); for (const place of own) known.add(place);
+    return { id: r.review_id, by: { model: r.model, name: r.model_name }, endedAt: iso(r.ended_at), found: own.length, round: r.round };
+  });
 }
 /** Those that are not over, or after which something still comes, in all projects, first come first. */
 export async function reviewsUnderWay(db: Db): Promise<OwnSessionReviewRecord[]> {

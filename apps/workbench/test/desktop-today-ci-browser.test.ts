@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass, inHand, openWork } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass, inHand, openWork } from "./desktop-pages-harness";
 import { longerThan, rowsAt } from "./helpers/text-rows";
 
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
@@ -33,6 +33,43 @@ async function onGoals(t: TestContext, dist: string, width: number, height: numb
 }
 
 const zoomOf = async (page: any) => Number(/(\d+)%/.exec(await page.getByRole("toolbar", { name: "缩放" }).innerText())![1]);
+
+test("today: question code spans survive the small row, the card and both receipts", { skip, timeout: 30_000 }, async t => {
+  assert.ok(modulePath);
+  const dist = await pages();
+  const title = "要改 `docs/` 吗？", detail = "先看 `README.md`。字面量 \\`保留\\`，标记 **照写**。", answer = "改 `index.md`";
+  const asked = { ...request([answer, "暂缓"]), id: uuid(403), title, detail, at: at(5) };
+  const others = [request(["要", "不要"]), { ...request(["要", "不要"]), id: uuid(402), at: at(4) }];
+  const { page, sent } = await open(t, dist, { clock: now(), chat: chatOf([], []), decisions: [...others, asked] });
+  await toToday(page);
+  const small = page.getByRole("list", { name: "还在等的" }).getByRole("button", { name: /要改 docs\/ 吗？/ });
+  await small.waitFor({ timeout: 3_000 });
+  assert.deepEqual(await small.locator("code").allTextContents(), ["docs/"]);
+  await small.press("Enter");
+  const card = page.getByRole("region", { name: "需要你选择" }).filter({ has: page.getByRole("heading", { name: "要改 docs/ 吗？", exact: true }) });
+  const option = card.getByRole("button", { name: "改 index.md", exact: true });
+  await option.waitFor({ timeout: 3_000 });
+  assert.deepEqual(await card.locator("code").allTextContents(), ["docs/", "README.md", "index.md"]);
+  assert.match(await card.innerText(), /字面量 `保留`，标记 \*\*照写\*\*。/);
+  await option.press("Enter");
+  const kept = page.getByRole("region", { name: "等你" }).getByRole("status").filter({ hasText: "要改 docs/ 吗？：改 index.md" });
+  await kept.waitFor({ timeout: 3_000 });
+  assert.deepEqual(await kept.locator("code").allTextContents(), ["docs/", "index.md"]);
+  assert.equal((await sent("command.run"))[0].command.answer, answer);
+  await push(page, "resource:decisions", decided(others));
+  await page.getByRole("heading", { name: "今天", exact: true }).click();
+  await page.mouse.move(5, 5);
+  const done = page.getByRole("region", { name: "今天定过的" }).getByRole("listitem").filter({ hasText: "要改 docs/ 吗？" });
+  await done.waitFor({ timeout: 5_000 });
+  assert.deepEqual(await done.locator("code").allTextContents(), ["docs/", "index.md"]);
+  assert.doesNotMatch(await done.innerText(), /`/);
+
+  await push(page, "resource:decisions", decided([{ kind: "task_question", id: uuid(404), title: "确认 `config.ts`", detail: "看 `src/`。",
+    proposedBy: uuid(101), at: at(6), taskId, discussionId: uuid(405), eventId: uuid(406) }]));
+  const elsewhere = page.getByRole("region", { name: "确认 config.ts", exact: true });
+  await elsewhere.waitFor({ timeout: 3_000 });
+  assert.deepEqual(await elsewhere.locator("code").allTextContents(), ["config.ts", "src/"]);
+});
 
 const focused = (page: any): Promise<{ tag: string; words: string; task: boolean; canvas: boolean }> => page.evaluate(() => {
   const on = document.activeElement as HTMLElement;
@@ -199,14 +236,16 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
   });
 
   await t.test("today: a release nobody confirmed says went on only when it is read to be so", async t => {
+    const name = "开发甲 `值班`", member = { id: "m1", name, roleId: uuid(100), chat: { sessionKey }, sessionId, sessionIds: [sessionId] };
     for (const [members, line] of [
       [[], "已经不在了"],
-      [[{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }], "开发甲接着做了"],
+      [[{ ...member, state: "working" }], `${name}接着做了`],
     ] as const) {
-      const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
-        "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
+      const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), clock: now(), resources: { "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+        "resource:team": read({ members: [{ ...member, name: "开发甲", state: "blocked" }] }) } });
       await toToday(page);
-      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "接着做", exact: true });
+      await push(page, "resource:team", read({ members: [{ ...member, state: "blocked" }] }));
+      const release = page.getByRole("region", { name: `${name}停住了` }).getByRole("button", { name: "接着做", exact: true });
       await release.waitFor();
       await stood(page);
       await page.evaluate("window.lost = true");
@@ -214,6 +253,13 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
       await push(page, "resource:team", read({ members }));
       await page.locator("[data-kept]").filter({ hasText: line }).waitFor({ timeout: 3_000 });
       if (line === "已经不在了") assert.doesNotMatch(await text(page), /接着做了/);
+      else {
+        await page.getByRole("heading", { name: "今天", exact: true }).click();
+        await page.mouse.move(5, 5);
+        const receipt = page.getByRole("region", { name: "今天定过的" }).getByRole("listitem").filter({ hasText: name });
+        await receipt.waitFor({ timeout: 5_000 });
+        assert.equal(await receipt.locator("code").count(), 0);
+      }
     }
   });
 

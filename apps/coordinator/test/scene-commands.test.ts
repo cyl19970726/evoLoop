@@ -19,6 +19,16 @@ test("a command whose preview leaves a text out is listed as it was written, and
   assert.ok(listed.every(text => !text.includes("\n")), "the client makes one line of it, and what was picked of its output would no longer be known as this command's");
 });
 
+test("the command as it was written comes along for reading, and does not change what tells it apart", () => {
+  const [long, old] = commandsOf({ entries: [{ ...command("a", { preview: "A=1 …", commandStart: "A=1\n…" }), commandText: "A=1 \\\n  npm test", commandTextCut: true } as WorkspaceEntry, command("b", { preview: "npm test" })] });
+  assert.deepEqual([long!.command, long!.text, long!.textCut], ["A=1\t…", "A=1 \\\n  npm test", true]);
+  assert.ok(!("text" in old!) && !("textCut" in old!));
+  // What an engine kept earlier is cleaned here once more, and only then cut.
+  const kept = (commandText: string) => commandsOf({ entries: [{ ...command("a", { preview: "echo" }), commandText } as WorkspaceEntry] })[0]!;
+  const across = kept(`echo ${"a".repeat(1_970)} ghp_${"b".repeat(40)} ${"c".repeat(90)}`); assert.deepEqual([across.textCut, across.text!.length, across.text!.includes("ghp_")], [true, 2_000, false]);
+  assert.deepEqual([kept("\u200b").text, kept("npm test").textCut], [undefined, undefined]);
+});
+
 test("only a command that is told whole can be run again", () => {
   const listed = commandsOf({ entries: ["npm test", "rm -rf dist\nnpm run build", "cat /example/private/notes.md", `rm -rf ${"a".repeat(200)}`].map((line, n) => command(String(n), commandPreview(`/bin/zsh -lc '${line}'`))) }).map(item => item.command);
   assert.deepEqual(listed.slice(0, 3), ["npm test", "rm -rf dist\tnpm run build", "cat notes.md\t…"]);

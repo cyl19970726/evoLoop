@@ -138,6 +138,28 @@ function Code({ words }: { words: string }) {
 }
 const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 
+// Question fields only format code spans. Options can sit inside buttons, so code here cannot open files.
+const codeSpans = new MarkdownIt("zero").enable("backticks");
+const slashesBeforeBacktick = /\\+(?=`)/y;
+codeSpans.inline.ruler.before("backticks", "escape_backtick", (state, silent) => {
+  if (state.src[state.pos] !== "\\") return false;
+  slashesBeforeBacktick.lastIndex = state.pos;
+  const slashes = slashesBeforeBacktick.exec(state.src)?.[0].length;
+  if (!slashes) return false;
+  const escaped = slashes % 2 === 1;
+  if (!silent) state.pending += "\\".repeat(Math.floor(slashes / 2)) + (escaped ? "`" : "");
+  state.pos += slashes + Number(escaped);
+  return true;
+});
+const codeTokens = (source: string) => codeSpans.parseInline(source, {})[0]?.children ?? [];
+
+export function InlineCode({ source }: { source: string }) {
+  return <>{codeTokens(source).map((token, index) => token.type === "code_inline"
+    ? <code key={index} className={codeClass}>{token.content}</code> : token.content)}</>;
+}
+
+export const plainCodeText = (source: string): string => codeTokens(source).map(token => token.content).join("");
+
 function CodeBlock({ code, language }: { code: string; language: string }) {
   const [copied, copy] = useCopied();
   return (

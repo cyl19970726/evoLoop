@@ -30,8 +30,8 @@ test("whether the leaders hear of anything first is asked only where a squad has
 
 test("the first line of a message, and none of the rest of it; one that is gone says so", async t => {
   const from = await service(t), app = client(t, tempDir(t), testCipher, patient);
-  from.routes = (method, path) => method === "GET" && path === `/session-messages/${message}` ? { status: 200, body: { message: { id: message, content: "## 接口改好了\n字段多一个备注。" } } } : null;
+  from.routes = (method, path) => method === "GET" && path === `/session-messages/${message}` ? { status: 200, body: { message: { id: message, content: "## `API` 改好了\n字段多一个备注。" } } } : null;
   const spaceId = await signedIn(app, from), ref = { name: "messageWords", id: message } as const, read = see<{ words: string }>(app, spaceId, ref);
-  assert.deepEqual((await read.until(item => item.freshness === "current")).data, { words: "接口改好了" }); read.leave(); from.routes = null;
+  assert.deepEqual((await read.until(item => item.freshness === "current")).data, { words: "API 改好了" }); read.leave(); from.routes = null;
   assert.equal((await see<{ words: string }>(app, spaceId, { name: "messageWords", id: session }).until(item => item.error?.code === "HTTP_404")).data, null);
 });

@@ -113,6 +113,8 @@ export interface WorkspaceWebSearch {
   url?: string | null;
   pattern?: string | null;
 }
+/** How much of a command the terminal's list shows. */
+export const COMMAND_TEXT = 2_000;
 export interface WorkspaceTool extends WorkspaceEntryBase {
   kind: 'tool';
   name: string;
@@ -124,6 +126,9 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
    * a path by its last name, or the command ran in another directory than the Session's. Tells two such commands apart; never one line, so it is not offered to be run again.
    */
   commandStart?: string;
+  /** The command as it was written, without credentials; it may be longer than `COMMAND_TEXT`, and is cut to that where it is listed. `commandTextCut`: there was more already. Only where it was asked for (`NativeWorkspaceReadOptions.commandTexts`), for the terminal's list (`SceneCommand.text`): no page of a conversation carries it. */
+  commandText?: string;
+  commandTextCut?: true;
   state: WorkspaceState;
   durationMs: number | null;
   exitCode: number | null;
@@ -260,6 +265,8 @@ export interface NativeWorkspaceReadOptions {
   itemId?: string;
   /** The coordinator must separately authorize original tool evidence. */
   detail?: boolean;
+  /** The commands as they were written come along (`WorkspaceTool.commandText`). */
+  commandTexts?: true;
 }
 export type WorkspaceRuntimeUpdate = {
   projectId: string;

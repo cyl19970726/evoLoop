@@ -33,12 +33,12 @@ export class WorkspaceHistoryReader{
       itemEnumerationComplete:!nextCursor&&enumerationAvailable&&unsupportedKinds.length===0,
       partial:!!nextCursor||limitations.length>0||unsupportedKinds.length>0||data.some(e=>e.truncated),limitations,unsupportedKinds};
   }
-  private entries(raw:unknown[],binding:RuntimeBinding,observedAt:string,expectedTurn?:string,detail=false,fullPublic=false):WorkspaceEntry[]{
+  private entries(raw:unknown[],binding:RuntimeBinding,observedAt:string,expectedTurn?:string,detail=false,fullPublic=false,commandTexts=false):WorkspaceEntry[]{
     const mapped:WorkspaceEntry[]=[];
     for(const value of raw){
       const wrapper=obj(value),item=obj(wrapper?.item),turnId=str(wrapper?.turnId);
       if(!wrapper||!item||!str(item.id)||!str(item.type)||!turnId||expectedTurn&&turnId!==expectedTurn)throw new Error('workspace history: invalid item entry');
-      const entry=mapWorkspaceItem(item,turnId,binding,observedAt,wrapper.startedAtMs??wrapper.completedAtMs,detail||fullPublic&&item.type==='agentMessage',wrapper);
+      const entry=mapWorkspaceItem(item,turnId,binding,observedAt,wrapper.startedAtMs??wrapper.completedAtMs,detail||fullPublic&&item.type==='agentMessage',wrapper,commandTexts);
       if(entry)mapped.push(entry);
     }
     return mapped;
@@ -77,7 +77,7 @@ export class WorkspaceHistoryReader{
       previousPosition=row.position;
       if(row.type==='item'){
         if(!str(row.turnId)||!obj(row.item)||!str(obj(row.item)?.id)||!str(obj(row.item)?.type))throw new Error('workspace history: invalid timeline item');
-        const entry=mapWorkspaceItem(row.item,row.turnId as string,binding,observedAt);
+        const entry=mapWorkspaceItem(row.item,row.turnId as string,binding,observedAt,undefined,false,undefined,options.commandTexts);
         if(entry){entry.order={kind:'timeline-position',key:entry.id,position:row.position,generation:null};entries.push(entry);}
       }else if(row.type==='turnStarted'||row.type==='turnCompleted'){
         if(row.turn_id!=null&&row.turnId!=null&&row.turn_id!==row.turnId||
@@ -116,7 +116,7 @@ export class WorkspaceHistoryReader{
     if(result===null)return this.legacy(binding,options,null,observedAt,historyMode,limit);
     if(!Array.isArray(result.data)||result.data.length>limit||result.nextCursor!==null&&!str(result.nextCursor)||
       result.nextCursor!=null&&(result.nextCursor===cursor?.native||result.data.length===0))throw new Error('workspace history: invalid items page');
-    const entries=this.entries(result.data,binding,observedAt,options.turnId).reverse();
+    const entries=this.entries(result.data,binding,observedAt,options.turnId,false,false,options.commandTexts).reverse();
     const ids=options.turnId?[options.turnId]:[...new Set(result.data.map(x=>str(obj(x)?.turnId)).filter((x):x is string=>!!x))];
     const {turns,limitations}=await this.turnMetadata(binding,ids,!!options.turnId);
     const next=str(result.nextCursor);
@@ -165,7 +165,7 @@ export class WorkspaceHistoryReader{
     const items=turn.items.slice(Math.max(0,turn.items.length-offset-limit),turn.items.length-offset).map(item=>({turnId:turn.id,item}));
     // Full Turn items are already in canonical ascending order. Pages walk backward,
     // but entries within each page retain their original order.
-    const entries=this.entries(items,binding,observedAt,turn.id as string);
+    const entries=this.entries(items,binding,observedAt,turn.id as string,false,false,options.commandTexts);
     const nextOffset=offset+items.length;const next=nextOffset<turn.items.length?
       this.encode(binding,options,{mode:'legacy',native:cursor?.native??null,offset:nextOffset}):
       str(result.nextCursor)?this.encode(binding,options,{mode:'legacy',native:str(result.nextCursor),offset:0}):null;

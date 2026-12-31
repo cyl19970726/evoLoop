@@ -1136,6 +1136,22 @@ test("terminal: a command nobody knows the end of is not said to have failed or 
   assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|过了/);
 });
 
+test("terminal: a command is named and shown by its whole words where they are given, and one not given whole stands alone", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
+  const long = "TMPDIR=\"$PWD/.local/tmp-current\" BROWSER_TEST_REQUIRED=1 BROWSER_TEST_PLAYWRIGHT_MODULE=…";
+  const commands = [one("a", long, { check: true, text: `${long.slice(0, -1)}"$PWD/x.js" node --test login.test.ts` }),
+    ...["b", "c"].map(id => one(id, "python3 -\t…", { text: "python3 - <<'PY'\nprint(1)", textCut: true }))];
+  const page = await open(t, { ...scene({ tab: "terminal" }, { processes: { ...processes, commands, services: [] } }), outputs: { a: { output: "done\n", cut: false }, b: { output: "", cut: false }, c: { output: "", cut: false } } });
+  const left = page.getByRole("navigation", { name: "终端" }), output = page.getByRole("region", { name: "命令的输出" });
+  await left.getByRole("button", { name: /测 login/ }).click();
+  assert.match(await output.getByRole("button", { name: "看全原话" }).innerText(), /node --test login\.test\.ts$/);
+  const python = left.getByRole("button", { name: /跑一段 Python/ });
+  assert.equal(await python.count(), 2);
+  await python.first().click();
+  await output.getByRole("button", { name: "看全原话" }).click();
+  assert.equal(await output.getByRole("button", { name: "只看一行原话" }).innerText(), "python3 - <<'PY'\nprint(1)…");
+});
+
 test("terminal: three lists, the latest first; the same thing run again is one line, and an earlier run of it can be looked at", { skip, timeout: 60_000 }, async t => {
   const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
   const at = (minute: number, seconds: number) => ({ startedAt: `2026-01-01T06:${minute}:00Z`, endedAt: `2026-01-01T06:${minute}:${seconds}Z` });

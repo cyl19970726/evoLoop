@@ -107,12 +107,15 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
   });
 
   await t.test("one waits for the person: since it asked, and what", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...aDay() });
+    const day = aDay();
+    const decisions = day.decisions.map(item => ({ ...item as object, title: "`退款`几天到账" }));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, decisions });
     await toTeam(page);
     const waits = bars(page, "B 群助手").last();
     await waits.waitFor({ timeout: 5_000 });
     assert.equal(await waits.getAttribute("aria-label"), "等你，13:50 到 现在"); assert.equal(await colour(waits), await token(page, "--warning"));
     assert.match(await row(page, "B 群助手").innerText(), /等你定：退款几天到账/);
+    assert.equal(await row(page, "B 群助手").getByRole("button", { name: "等你定：退款几天到账" }).getAttribute("title"), "等你定：退款几天到账");
     // The decision, and the stop that the person can end: as many as beside 今天, and it is on 今天 that they are seen to.
     assert.match(await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).innerText(), /2$/);
     await page.getByRole("button", { name: "2 件在今天等你" }).click();

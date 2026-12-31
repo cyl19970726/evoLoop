@@ -63,7 +63,7 @@ test("every own Session is told to ask with the tool that asks; one that is not 
   const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
   const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", renames = "他让你给这个会话改名字，左边列表里的名字会照他的话换", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
   await snapshot.refresh();
-  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, renames]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
+  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, "别用 `request_user_input_async`", renames]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
   // The tool for a list of steps is Codex's, and a list is of use where something is done.
   assert.deepEqual(["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"].filter(id => told(id).split("动手前先用 `update_plan` 工具列出步骤").length === 2), ["session-talk", "session-free"]);
   for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);
