@@ -119,6 +119,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "own.askReview": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnReview(`/own-sessions/${id}/review`, body)),
     "own.skipReview": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnReview(`/own-sessions/${id}/review/skip`, body)),
     "own.stopReview": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnReview(`/own-sessions/${id}/review/stop`, body)),
+    "own.fixReview": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnReview(`/own-sessions/${id}/review/fix`, body)),
     "own.create": input => flat(input.spaceId, space => space.engine.actOnSession("/own-sessions", input.create)),
     "own.model": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSessionModelReply>(`/own-sessions/${id}/model`, body)),
     "own.retry": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/retry`, body)),

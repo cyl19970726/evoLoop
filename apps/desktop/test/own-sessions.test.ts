@@ -223,9 +223,12 @@ test("another AI is asked to look: each request goes where the service takes it,
   await list.until(item => item.freshness === "current" && !!(item.data as Array<{ review?: unknown }>)[0]!.review);
   assert.deepEqual(await ask("own.skipReview", { spaceId, id, operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }), well);
   assert.deepEqual(await ask("own.stopReview", { spaceId, id, operationId: uuid(4) }), well);
-  assert.deepEqual(sent.map(one => (one as unknown[])[0]), ["GET", "POST", "POST", "POST"]);
+  assert.deepEqual(await ask("own.fixReview", { spaceId, id, operationId: uuid(5), reviewId: uuid(1), findings: [uuid(3)] }), well);
+  assert.deepEqual(await ask("own.fixReview", { spaceId, id, operationId: uuid(6), reviewId: uuid(1) }), well);
+  assert.deepEqual(sent.map(one => (one as unknown[])[0]), ["GET", "POST", "POST", "POST", "POST", "POST"]);
   assert.deepEqual(sent.slice(1).map(one => (one as unknown[]).slice(1)), [["/review", { operationId: uuid(1), model: "m" }],
-    ["/review/skip", { operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }], ["/review/stop", { operationId: uuid(4) }]]);
+    ["/review/skip", { operationId: uuid(2), reviewId: uuid(1), findings: [uuid(3)], skip: true }], ["/review/stop", { operationId: uuid(4) }],
+    ["/review/fix", { operationId: uuid(5), reviewId: uuid(1), findings: [uuid(3)] }], ["/review/fix", { operationId: uuid(6), reviewId: uuid(1) }]]);
   // Not put together as the contract says: not read, rather than taken for nothing found.
   shape = { review: { id: uuid(1) }, reviewers: [] };
   assert.equal((await ask("own.review", { spaceId, id }) as { ok: boolean }).ok, false);

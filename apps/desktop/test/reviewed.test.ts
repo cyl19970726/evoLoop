@@ -79,3 +79,9 @@ test("what it did is only what its engine said", () => {
   assert.equal(lookedAt({ files: null, commands: null }), "");
   assert.deepEqual([30_000, 130_000, -5000].map(ms => spent("2026-01-01T00:00:00Z", Date.parse("2026-01-01T00:00:00Z") + ms)), ["不到 1 分钟", "2 分钟", "不到 1 分钟"]);
 });
+
+test("what has gone back to the Session is said to be being changed, not to have been changed since", () => {
+  const review = { id: "r", state: "done" as const, by: { model: "m", name: "GPT" }, startedAt: "", endedAt: null, found: 2, open: 2, changedSince: 3, round: 1, rest: null };
+  assert.deepEqual(prReview({ ...review, fixing: true }), { mark: "now", note: "在改，改完再审" });
+  assert.equal(prReview({ ...review, fixing: false }).note, "审过以后，又改了 3 个文件");
+});

@@ -163,9 +163,14 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
           const done = await write(["review", ownId, model, after], operationId => ask("own.askReview", { spaceId, id: ownId, operationId, model }));
           return done.ok ? done.value : done.refused;
         },
-        skip: async (reviewId, finding, skip) => {
+        skip: async (reviewId, findings, skip) => {
           if (!ownId) return { message: missing };
-          const done = await write(["skip", reviewId, finding, skip], operationId => ask("own.skipReview", { spaceId, id: ownId, operationId, reviewId, findings: [finding], skip }));
+          const done = await write(["skip", reviewId, findings, skip], operationId => ask("own.skipReview", { spaceId, id: ownId, operationId, reviewId, findings, skip }));
+          return done.ok ? done.value : done.refused;
+        },
+        fix: async (reviewId, findings) => {
+          if (!ownId) return { message: missing };
+          const done = await write(["fix", reviewId, findings ?? null], operationId => ask("own.fixReview", { spaceId, id: ownId, operationId, reviewId, ...findings ? { findings } : {} }));
           return done.ok ? done.value : done.refused;
         },
         stop: async reviewId => {
