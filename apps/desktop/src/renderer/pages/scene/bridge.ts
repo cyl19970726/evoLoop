@@ -155,6 +155,11 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         const reply = await ask("own.checks", { spaceId, id: ownId, operationId: crypto.randomUUID() });
         return reply.ok ? null : { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} };
       },
+      checkLog: async url => {
+        if (!ownId) return { message: missing };
+        const reply = await ask("own.checkLog", { spaceId, id: ownId, url });
+        return reply.ok ? reply.value : { message: reply.error.message };
+      },
       useReviews: on => useReviews(spaceId, ownId, on),
       useReviewer: () => useReviewer(spaceId),
       review: {
