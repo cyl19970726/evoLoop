@@ -8,7 +8,8 @@ import { LoaderCircle, Plus, RotateCw, X } from "lucide-react";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
-import { CommandList, grouped, Runs, Typed, type Group } from "./Commands";
+import { CommandList, grouped, OldToo, Runs, Typed, type Group } from "./Commands";
+import { checkedRun, oldToo } from "./old-too";
 import { wordsOf } from "./command-name";
 import { Why } from "../../shell/Why";
 import type { Placed } from "./diff";
@@ -33,7 +34,8 @@ const height = () => 24, key = (line: Line) => String(line.at), place = (line: L
 /** As long as the main process refuses typing after a loss. */
 const quietMs = 1000;
 
-function Output({ props, command, group, choose, again }: { props: SceneProps; command: SceneCommand; group: Group; choose(entry: string): void; again: (() => void) | null }) {
+function Output({ props, command, group, choose, again, old }: { props: SceneProps; command: SceneCommand; group: Group; choose(entry: string): void; again: (() => void) | null
+  old: { words: string; names: string[]; count: number } | null }) {
   const io = useIO(), zone = io.useZone();
   const [got, setGot] = useState<{ of: string; lines: Line[]; cut: boolean; trouble: string | null } | null>(null);
   const [pick, setPick] = useState<{ range: Range; lines: Line[]; pointed: ReturnType<typeof pointedFromTerminal>; focus: boolean } | null>(null);
@@ -86,6 +88,7 @@ function Output({ props, command, group, choose, again }: { props: SceneProps; c
         {again && <Button variant="secondary" size="compact" className="ml-auto" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" /><span className="@max-[560px]:sr-only">重跑</span></Button>}
       </div>
       <Typed key={entryId} words={wordsOf(command)} />
+      {old && <OldToo key={entryId} {...old} />}
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
         : got?.of !== command.entryId ? <div className="px-4 py-3"><Reading what="正在读输出" /></div>
         : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>
@@ -277,6 +280,8 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
   const group = groups.find(item => item.key === shown.command) ?? groups[0];
   // An earlier run stays the one looked at while it is listed; else the latest, also as more of them come.
   const command = group && (group.runs.find(run => run.entryId === shown.run) ?? group.runs.at(-1)!);
+  const check = read.data?.check ?? null, words = oldToo(check), tried = words ? checkedRun(read.data?.commands ?? [], check!) : null;
+  const old = tried ? { entryId: tried.entryId, words: words!, ...check!.failedOnOldToo! } : null;
   const terminal = mine.find(item => item.id === shown.terminal) ?? mine[0];
   const [held, setHeld] = useState<Held | null>(null);
   // One taken elsewhere is watched afresh, as turning away from it and back would.
@@ -317,7 +322,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
     <div className="@container flex min-h-0 flex-1">
       <nav aria-label="终端" className="flex w-[248px] flex-none flex-col border-r border-border @max-[560px]:w-[176px]">
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          <CommandList groups={groups} services={services} chosen={group?.key} zone={zone} open={port}
+          <CommandList groups={groups} services={services} chosen={group?.key} zone={zone} open={port} old={old}
             choose={key => setShown(now => ({ ...now, command: key, run: null }))} />
           {nothing && (read.data || read.error ? <p className="px-2 pt-3 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2 pt-3" />)}
         </div>
@@ -335,7 +340,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
       <div className="relative flex min-w-0 flex-1 flex-col">
         {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
         {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run: run === group!.runs.at(-1)!.entryId ? null : run }))}
-          again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
+          again={can && rerunnable(command.command) ? () => void open(command.command) : null} old={old?.entryId === command.entryId ? old : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-12 flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
