@@ -244,10 +244,11 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (work) return work;
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
-    // Words of theirs that wait. Let go with nothing waiting and no Turn to go on with, it is theirs to speak: nothing is sent for them.
-    const own = view.outgoing.filter(item => !item.other), released = hold?.state === "released";
-    const queued = own.some(item => item.state === "waiting") || !!last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending");
-    if (going.length || released && queued) return idle("writing", "等它接手");
+    // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
+    // no Turn to go on with, it is theirs to speak: nothing is sent for them.
+    const own = view.outgoing.filter(item => !item.other), released = hold?.state === "released", queued = own.some(item => item.state === "waiting");
+    const saved = !!last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending");
+    if (going.length || saved || released && queued) return idle("writing", "等它接手");
     // In the head's words. When it tries again is said there, and only on the way over it.
     if (comesBack) return idle("writing", "正在接上");
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
