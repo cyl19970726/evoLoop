@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -9,10 +9,13 @@ import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
 import { onlyIn, placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
-import { checkOf, copiesIn, innerCommand, shellOf } from "./checks.js";
+import { checkOf, copiesIn, innerCommand, shellOf, type SettledIn } from "./checks.js";
+import { failuresIn, tellsOfTests } from "./failures.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
 import { TOLD_LATE_MS, Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
+import { fields } from "./git.js";
 import { diffFiles, listTree } from "./read.js";
+import { readPlain } from "./plain-files.js";
 import { unlistedWords } from "./walk.js";
 import { Whereabouts } from "./where.js";
 import type { TurnStarts } from "./runtime.js";
@@ -56,7 +59,9 @@ const madeAs = (dir: string) => stat(dir, { bigint: true }).then(at => at.isDire
 /** Where a line began, null when that is not known, and whether `set -e` holds there. */
 interface RanIn { cwd: string | null; errexit: boolean }
 const NOT_TOLD: RanIn = { cwd: null, errexit: true };
-interface Place { /** Where the Session put another state of the code, inside the working tree but none of it, or beside it. Not known of before the service was started. `made`: which directory it is, for another one may stand there later. */ copies: Array<{ dir: string; made: string }>; worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
+interface Place { /** Where the Session put another state of the code, inside the working tree but none of it, or beside it. Not known of before the service was started. `made`: which directory it is, for another one may stand there later. */ copies: Array<{ dir: string; made: string }>;
+  /** Which tests failed on such a copy, and with which words; and those that failed on the code, of the latest tree a check ran on. Not known of before the service was started either. */
+  onOld: Map<string, string>; failed: { tree: string; of: Array<{ check: CheckKey; tests: Array<{ key: string; name: string; error: string }> }> }; worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
   /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
   stuck: { since: number; times: number; why: string } | null;
   /** Why it could not be told last time whether something of the agent's still runs. */
@@ -76,6 +81,8 @@ const FINISH_MS = 4_000, STUCK_MS = 30_000, STUCK_TIMES = 3;
 const LINES_KEPT = 50;
 /** `since` of a process is told in whole seconds: it began at most this much later. */
 const STARTED_WITHIN_MS = 1_000;
+/** What a test run wrote to a file is read up to this size. */
+const REPORT_BYTES = 8 * 1024 * 1024;
 /** After this long somebody who was told "not known" is told to look again. */
 const AGAIN_MS = 2_500;
 const NO_REPOSITORY = "这个会话的工作目录不是一个 Git 工作树，看不了改动";
@@ -199,11 +206,11 @@ export class SceneService implements TurnStarts {
    * The checks that run, by their item, in the order they began: Codex does not tell the end of one that ran as its Turn was stopped. `passedBy`: one that
    * began later has ended. That is the latest then: `npm run build && npm run preview`, left running, says nothing of the `npm test` after it.
    */
-  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; ran: RanIn; passedBy: boolean }>();
+  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; ran: RanIn; passedBy: boolean; begun: number }>();
   /** How each command's line came out as it ended, by item within a Session; the oldest go once there are more than the list shows. */
   private readonly linesDone = new Map<string, Map<string, boolean | null>>();
   onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string, ran: RanIn = NOT_TOLD): void {
-    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, ran, passedBy: false });
+    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, ran, passedBy: false, begun: Date.now() });
   }
   onCommandEnded(projectId: string, sessionId: string, itemId: string): void { this.checksOpen.delete(`${sessionId}:${itemId}`); this.emit(projectId, sessionId, ["processes"]); }
   /**
@@ -221,7 +228,7 @@ export class SceneService implements TurnStarts {
       this.linesDone.set(key, lines);
     }
     if (exitCode === 0) this.keepCopies(projectId, sessionId, command, ran.cwd);
-    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output))
+    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output, own?.begun ?? null))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
@@ -239,8 +246,8 @@ export class SceneService implements TurnStarts {
     }).catch(error => this.deps.note(`a copy of the code was not noticed: ${words(error)}`));
   }
   /** A check is kept with the working tree it ran on, and with those before it on the same one that did not pass. One known to have run elsewhere tells nothing of it. */
-  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null): boolean {
-    const place = this.ownPlace(projectId, sessionId), shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.passed ?? null;
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null, { cwd, errexit }: RanIn, output: string | null = null, begun: number | null = null): boolean {
+    const place = this.ownPlace(projectId, sessionId), base = this.deps.own(projectId, sessionId)?.base ?? null, shell = shellOf(command), check = checkOf(innerCommand(command), exitCode ?? 0, errexit, shell, output, exitCode !== null), told = check?.passed ?? null;
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
@@ -259,6 +266,7 @@ export class SceneService implements TurnStarts {
         return left;
       };
       const others = await ours(check.others); open = 0; const ran = await ours(check.ran);
+      await this.keepFailures(place, { base, tree, copies, cwd, output, begun, checks: [...check.ran, ...check.others] }).catch(error => this.deps.note(`which tests failed was not kept: ${words(error)}`));
       if (!ran.length && !others.length) return;
       // It may be the one elsewhere that did not pass.
       const unclear = told === false && open > 0, passed = unclear ? null : told;
@@ -269,6 +277,66 @@ export class SceneService implements TurnStarts {
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
     return true;
+  }
+  /**
+   * Which tests failed, on the code or on a copy of what the Session began with, for what is said of both (`alsoOnOld`). Only of a line with one check in it,
+   * and of tests whose own file is as it was then: a new or changed one has to fail there.
+   */
+  private async keepFailures(place: Place, { base, tree, copies, cwd, output, begun, checks }: { base: string | null; tree: string; copies: readonly string[]; cwd: string | null; output: string | null; begun: number | null; checks: SettledIn[] }): Promise<void> {
+    if (place.failed.tree !== tree) place.failed = { tree, of: [] };
+    const [one] = checks, real = (path: string) => realpath(path).catch(() => null), root = await real(place.worktree);
+    if (!one || checks.length > 1 || !base || !root) return;
+    const check = await placed({ ...one, name: this.deps.redact(one.name) }, cwd, one.passed === true, real), old = await onlyIn(copies, check, one.given ?? null, [root], real);
+    if (!check.whole) return;
+    const text = one.report === undefined ? output : await this.reportOf(root, resolve(check.dir, one.report), begun);
+    if (!old) place.failed.of = place.failed.of.filter(other => other.check.name !== check.name || other.check.dir !== check.dir);
+    // It may be one of those that failed there before.
+    if (old && one.passed === true && text && tellsOfTests(text)) place.onOld.clear();
+    const failures = one.passed === false && text ? failuresIn(text) : null; if (!failures) return;
+    const top = async (file: string) => { const at = await real(resolve(check.dir, file)), from = at && (old ? copies.filter(dir => at.startsWith(`${dir}/`)).sort((a, b) => b.length - a.length)[0] : !copies.some(dir => at.startsWith(`${dir}/`)) && at.startsWith(`${root}/`) ? root : undefined); return from ? { from, path: relative(from, at) } : null; };
+    // Where its branch comes from, as `range=branch` has it.
+    const first = (await place.shadow.theirs(["merge-base", "HEAD", base], { answers: [0, 1, 128] })).text.trim(); if (!first) return;
+    const files = new Map<string, string>(), found = await Promise.all([...new Set(failures.map(failure => failure.file))].map(async file => ({ file, it: await top(file) })));
+    for (const from of new Set(found.flatMap(({ it }) => it?.from ?? []))) {
+      const here = found.flatMap(({ file, it }) => it?.from === from ? [{ file, path: it.path }] : []), same = await this.asAtFirst(place, first, tree, here.map(({ path }) => path), old ? from : null);
+      for (const { file, path } of here) if (same.has(path)) files.set(file, path);
+    }
+    const tests = failures.map(({ file, at, name, error }) => ({ key: files.get(file) ? JSON.stringify([files.get(file), at, name]) : "", name, error }));
+    if (!old) { place.failed.of = [...place.failed.of, { check, tests }].slice(-100); return; }
+    for (const { key, error } of tests) if (key) { place.onOld.delete(key); place.onOld.set(key, error); }
+    while (place.onOld.size > 2000) place.onOld.delete(place.onOld.keys().next().value!);
+  }
+  /** What a run wrote to a file instead of telling it: only one inside the Session's directory, and written since that run began. */
+  private async reportOf(root: string, path: string, begun: number | null): Promise<string | null> {
+    const at = await realpath(path).catch(() => null), info = at && at.startsWith(`${root}/`) ? await stat(at) : null;
+    return at && begun !== null && info?.isFile() && info.mtimeMs >= begun && info.size <= REPORT_BYTES ? (await readPlain(at)).bytes.toString("utf8") : null;
+  }
+  /** Which of these files are as they were in the commit the Session began at: in the code while it is this `tree`, or in a copy, of which nothing else may have been changed either. */
+  private async asAtFirst(place: Place, first: string, tree: string, paths: string[], copy: string | null): Promise<ReadonlySet<string>> {
+    const only = paths.map(path => `:(top,literal)${path}`);
+    return new Set(await place.shadow.look(async view => {
+      if (!copy) {
+        if ((await view.snapshot()).tree !== tree) return [];
+        const [then, now] = await Promise.all([first, tree].map(async of => fields((await view.run(["ls-tree", "-z", of, "--", ...paths])).text))); return paths.filter(path => { const at = (all: string[]) => all.find(line => line.endsWith(`\t${path}`)); return !!at(then!) && at(then!) === at(now!); });
+      }
+      const file = join(this.deps.root, `copy-${randomUUID()}`), options = { cwd: copy, env: { GIT_WORK_TREE: copy, GIT_INDEX_FILE: file } };
+      try {
+        await view.plain(["read-tree", first], options); await view.plain(["update-index", "-q", "--refresh"], { ...options, answers: [0, 1] });
+        if ((await view.plain(["diff-files", "-z", "--name-only", "--diff-filter=MT", "--ignore-submodules=all"], options)).text) return [];
+        return fields((await view.plain(["ls-files", "-z", "--", ...only], options)).text);
+      } finally { await rm(file, { force: true }); }
+    }));
+  }
+  /** Of a check that did not pass: that all of the tests that failed fail on the old code too. */
+  private alsoOnOld(place: Place, { tree, passed, open }: { tree: string; passed: boolean | null; open: OpenCheck[] }): Pick<SceneCheck, "failedOnOldToo"> {
+    if (passed !== false || place.failed.tree !== tree) return {};
+    const all = new Map<string, string>();
+    for (const { ran } of open) {
+      const [one] = ran, known = one && ran.length === 1 ? place.failed.of.find(({ check }) => check.name === one.name && one.whole && check.dir === one.dir) : undefined;
+      if (!known) return {};
+      for (const { key, name, error } of known.tests) { if (!key || place.onOld.get(key) !== error) return {}; all.set(key, this.deps.redact(name).slice(0, 500)); }
+    }
+    return all.size ? { failedOnOldToo: { count: all.size, names: [...all.values()].slice(0, 20) } } : {};
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
   async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> {
@@ -297,7 +365,7 @@ export class SceneService implements TurnStarts {
     const kept = await this.checkRecord(place);
     if (!kept) return null;
     const now = await place.shadow.look(view => view.snapshot());
-    return { command: kept.command, passed: kept.passed, staleSinceChange: now.tree !== kept.tree };
+    return { command: kept.command, passed: kept.passed, staleSinceChange: now.tree !== kept.tree, ...now.tree === kept.tree ? this.alsoOnOld(place, kept) : {} };
   }
   /** How the listed command's line came out as it ended; null where the service began after it ended: the list says then what the page says. */
   lineDone(projectId: string, sessionId: string, itemId: string | null): boolean | null {
@@ -580,7 +648,7 @@ export class SceneService implements TurnStarts {
     let place = this.places.get(worktree);
     if (!place) {
       const dir = join(this.deps.root, createHash("sha256").update(worktree).digest("hex").slice(0, 32)), shadow = new Shadow(worktree, dir);
-      place = { worktree, dir, shadow, marks: new TurnMarks(shadow, { now: this.deps.now, note: this.deps.note }), journal: new UndoJournal(shadow), copies: [], stuck: null, unclear: null, untold: null };
+      place = { worktree, dir, shadow, marks: new TurnMarks(shadow, { now: this.deps.now, note: this.deps.note }), journal: new UndoJournal(shadow), copies: [], onOld: new Map(), failed: { tree: "", of: [] }, stuck: null, unclear: null, untold: null };
       this.places.set(worktree, place);
     }
     return place;
