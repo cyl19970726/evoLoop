@@ -14,11 +14,11 @@ import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/wait
 import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
 import { readWebdoc, type WebdocRead } from "./webdoc-source";
-import { branchesFit, endingFits, resourceFits, sceneFits, reviewsFit, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, checkLogFits, reviewsFit, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import { stopCurrent, stopTurn, type Stopped } from "./stop";
 import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
-import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionBranch, OwnSessionCheckLog, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
@@ -678,6 +678,7 @@ export class Space {
     const reply = await this.act<OwnSession>(path, body);
     return !reply.ok || sessionFits(reply.value) ? reply : { ok: false, error: this.unfit("ownSession").failure };
   }
+  checkLog(id: string, url: string): Promise<Reply<OwnSessionCheckLog>> { return this.ask("ownCheckLog", `/own-sessions/${id}/checks/log?${new URLSearchParams({ url })}`, checkLogFits); }
   /** What another AI made of its changes; every press on that is answered by how it stands then. */
   reviews(id: string): Promise<Reply<OwnSessionReviews>> { return this.ask("ownReviews", `/own-sessions/${id}/review`, reviewsFit); }
   async actOnReview(path: string, body: unknown): Promise<Reply<OwnSessionReviews>> {

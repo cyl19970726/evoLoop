@@ -624,6 +624,12 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await button("看 PR #7").waitFor();
   await line.waitFor({ state: "detached" });
   assert.equal(await page.getByText("都在 PR 里了").count(), 0);
+  // Where the service says that all of it was pushed, it is said.
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, checks: { at: "2020-01-01T00:00:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true, items: [{ name: "unit", status: "success", detailsUrl: null }] } });
+  await line.getByText("都在 PR 里了", { exact: true }).waitFor();
+  await line.getByText("检查过了 1 / 1", { exact: true }).waitFor();
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } });
+  await line.waitFor({ state: "detached" });
   assert.equal(await button(/提交并|正在开/).count(), 0);
   // What it does afterwards is not the pull request being opened again.
   await become({ activity: "working", pullRequest: pull, changes: { files: 2, added: 1, removed: 1 } });
@@ -752,11 +758,13 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   // Only what failed is listed, one cancelled among them; the rest is one line until it is opened.
   const bad = tab.getByRole("list", { name: "没过的检查" }).getByRole("listitem");
   assert.deepEqual((await bad.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)), [["check (1)", "看哪里错"], ["check (2)", "取消了"]]);
-  await button("看哪里错：check (1)").click();
   await button("过了 2 项").click();
   assert.deepEqual(await tab.getByRole("list", { name: "过了的检查" }).getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.textContent)), ["check (4)", "check (5)跳过了"]);
   await button("在 GitHub 打开").click();
-  assert.deepEqual(await calls(page, "openExternal"), [["https://example.test/checks/1"], ["https://example.test/pull/7"]]);
+  assert.deepEqual(await calls(page, "openExternal"), [["https://example.test/pull/7"]]);
+  // Not said to be all pushed: what this machine counts may hold more than the pull request does.
+  assert.equal(await tab.getByText(/个文件/).count(), 0);
+  await become({ checks: checks(["failure", "success"], { pushed: true }) });
   await tab.getByText("1 个文件").last().waitFor();
   assert.equal(await button(/合进主线|自动合|让它/).count(), 0);
 
@@ -780,10 +788,27 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ checks: checks(["success", "success"], { conflict: "conflict" }) });
   await status("有冲突");
   assert.deepEqual(await marks(), ["做：完", "检查：完", "合进主线：没过"]);
-  // All passed is not said to be the person's turn: whether all was pushed is not known.
+  // All passed is not said to be the person's turn while the service does not say that all was pushed.
   await become({ checks: checks(["success", "success"]) });
   await status("都过了");
-  assert.deepEqual([await tab.getByText(/等你/).count(), await primary()], [0, false]);
+  assert.deepEqual([await tab.getByText(/等你/).count(), await primary(), await tab.getByText(/个文件/).count()], [0, false, 0]);
+  // All pushed and nobody at work: the person's turn. Nobody else has looked, so the button is not the white one.
+  const pushed = checks(["success", "success"], { pushed: true });
+  await become({ checks: pushed });
+  await status("等你");
+  assert.deepEqual(await marks(), ["做：完", "检查：完", "合进主线：等你"]);
+  assert.equal(await primary(), false);
+  await tab.getByText("1 个文件").last().waitFor();
+  const lookedOver = { id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: "2020-01-01T00:00:00Z", endedAt: null, found: 0, open: 0, changedSince: 0 };
+  await become({ checks: pushed, review: lookedOver });
+  await until(primary, "looked over and all passed, the one thing left to do is not the white button");
+  // Left to do here, or somebody still at it: not yet.
+  for (const more of [{ activity: "working" }, { activity: "unknown" }, { activity: "blocked" }, { helpersAtWork: true }, { changes: { files: 1, added: 1, removed: 0 } }]) {
+    await become({ checks: pushed, review: lookedOver, ...more });
+    await status("都过了");
+    // A button's colour changes over a moment.
+    await until(async () => !await primary(), `still the white button with ${JSON.stringify(more)}`);
+  }
   // Said not to have got there: what this machine counts is not the pull request's.
   await become({ problem: "PR 没更新成：推送被拒绝了。", checks: checks(["success", "success"]) });
   await tab.getByText("改动", { exact: true }).waitFor();
@@ -848,6 +873,41 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   // The branch is read anew with the tab, and until then there is nothing to count either way.
   await sending.waitForTimeout(500);
   assert.equal(await region.getByText(/个文件/).count(), 0);
+});
+
+test("a check that failed is opened on this page: its last lines read then, waited for in their place, and said when they cannot be", { skip, timeout: 60_000 }, async t => {
+  const address = "https://example.test/checks/1";
+  const own_ = { ...own, title: "登录页修一下", version: 1, activity: "idle", changes: { files: 0, added: 0, removed: 0 }, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" },
+    checks: { at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "unit", status: "failure", detailsUrl: address }, { name: "lint", status: "success", detailsUrl: null }] } };
+  const page = await open(t, scene({ tab: "pr", own: own_ }));
+  const tab = page.getByRole("region", { name: "PR" }), button = (name: string) => tab.getByRole("button", { name, exact: true }), log = tab.getByLabel("日志", { exact: true });
+  await button("看哪里错：unit").waitFor();
+  assert.deepEqual(await calls(page, "checkLog"), [], "asked for before it was opened");
+
+  await page.evaluate(() => { const h = (window as any).h; h.holdLog = true; h.log = { lines: Array.from({ length: 80 }, (_, n) => `line ${n + 1}`), cut: true }; });
+  await button("看哪里错：unit").click();
+  await tab.getByText("在取", { exact: true }).waitFor();
+  assert.deepEqual(await calls(page, "checkLog"), [[address]]);
+  await page.evaluate(() => (window as any).h.answerLog());
+  await log.waitFor();
+  assert.ok((await log.innerText()).includes("line 80"));
+  // Where it failed is at the end, and that is what is in sight.
+  assert.ok(await log.evaluate((element: Element) => element.scrollHeight > element.clientHeight && element.scrollHeight - element.clientHeight - element.scrollTop < 2), "not at its end");
+  await button("在 GitHub 看").click();
+  assert.deepEqual(await calls(page, "openExternal"), [[address]]);
+  await button("收起：unit").click();
+  await log.waitFor({ state: "detached" });
+
+  // Not to be had: the service's words, its own page, and once more.
+  await page.evaluate(() => { const h = (window as any).h; h.holdLog = false; h.log = { message: "没取到日志，过一会儿再试。" }; });
+  await button("看哪里错：unit").click();
+  await tab.getByRole("alert").filter({ hasText: "没取到日志，过一会儿再试。" }).waitFor();
+  assert.equal(await log.count(), 0);
+  await button("在 GitHub 看").waitFor();
+  await page.evaluate(() => { (window as any).h.log = { lines: ["it failed here"], cut: false }; });
+  await button("重试").click();
+  await log.getByText("it failed here").waitFor();
+  assert.equal((await calls(page, "checkLog")).length, 3);
 });
 
 test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {

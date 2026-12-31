@@ -21,8 +21,8 @@ export function counted({ items, more }: Pick<OwnSessionChecks, "items" | "more"
 }
 
 /** null: not come to, or not known. */
-export type Mark = "done" | "now" | "red" | null;
-export type Tone = "running" | "done" | "failed" | "quiet";
+export type Mark = "done" | "now" | "red" | "yours" | null;
+export type Tone = "running" | "yours" | "done" | "failed" | "quiet";
 export interface PrShown {
   words: string; tone: Tone;
   /** 检查, 合进主线. */
@@ -33,10 +33,11 @@ export interface PrShown {
 }
 
 /**
- * All passed with no conflict is said as just that, not as the person's turn: the service does not say whether all
- * the branch has committed was pushed, and what was not pushed would be left behind by a merge.
+ * `settled`: all that was committed is on the pull request, nothing is left uncommitted and nobody is at work on it.
+ * Without that, all passed with no conflict is said as just that, not as the person's turn: a merge would leave
+ * something behind.
  */
-export function prShown(state: "open" | "merged" | "closed", checks: OwnSession["checks"]): PrShown {
+export function prShown(state: "open" | "merged" | "closed", checks: OwnSession["checks"], settled: boolean): PrShown {
   const shown = (words: string, tone: Tone, marks: PrShown["marks"] = [null, null], notes: PrShown["notes"] = ["", ""], line: PrShown["line"] = null): PrShown => ({ words, tone, marks, notes, line });
   if (state === "merged") return shown("合了", "done", [null, "done"]);
   if (state === "closed") return shown("关了", "quiet");
@@ -56,5 +57,5 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   if (n.pending) return say("在检查", "running");
   if (mark !== "done") return say("开着", "running");
   if (checks.conflict !== "none") return say("在看冲突", "running", "now", "", "conflict_unknown");
-  return say("都过了", "done");
+  return settled && checks.pushed ? say("等你", "yours", "yours", "等你") : say("都过了", "done");
 }
