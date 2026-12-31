@@ -170,7 +170,8 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const next = [{ ...words("q2", "接着改", "t2"), occurredAt: at(6) }, { ...command, id: "s9", nativeItemId: "n9", turnId: "t2", occurredAt: at(7) }];
     await push(page, "chat", says(chatOf([...(failedChat() as any).segments[0].entries, ...next], [...(failedChat() as any).segments[0].turns, turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })));
     await is(page, "work", "after-stop");
-    assert.equal(await page.getByRole("region", { name: "这一轮停了" }).count(), 0);
+    assert.equal(await page.locator("[data-dock]").getByRole("region", { name: "这一轮停了" }).count(), 0);
+    assert.equal(await talk.getByRole("region", { name: "这一轮停了" }).locator(".buddy").count(), 0);
   });
 
   await t.test("done long before: found at rest. No connection: it rests and says so", async t => {

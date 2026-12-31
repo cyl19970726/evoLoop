@@ -34,7 +34,9 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     // A thought that begins while the command runs does not hide it.
     await next(/正在运行\s*npm test/, busy(tool("c", "npm test"), thought("r2")));
     await next(/正在回答/, busy(tool("c", "npm test", done), answer("测试过了", "running")));
-    await next(/正在想\s*先看日志/, busy(tool("c", "npm test", done), thought("r3", { readable: true, body: "先看日志" })));
+    // The words it thinks in are not written on the strip (board 145).
+    await next(/正在想/, busy(tool("c", "npm test", done), thought("r3", { readable: true, body: "先看日志" })));
+    assert.equal(await strip.getByText("先看日志").count(), 0);
     await next(/正在改\s*cat\.css/, busy(tool("p", "apply_patch <<'EOF' *** Begin Patch *** Update File: web/cat.css @@ -a +b *** End Patch EOF")));
     // The fold above it says the same kind of thing, and draws no line of its own.
     await talk.getByRole("button", { name: /改了 1 个文件/ }).waitFor({ timeout: 3_000 });

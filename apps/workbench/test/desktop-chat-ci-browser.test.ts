@@ -1026,7 +1026,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
     // Asked how only once something is typed: the choice stands where who answers does, and the box keeps its height (board 145).
     const box = page.locator("form"), answers = box.getByRole("group", { name: "谁在答" }), height = async () => (await box.boundingBox())!.height;
-    await answers.waitFor({ timeout: 5_000 });
+    // Nobody to name on this one: its place is there all the same.
+    await answers.waitFor({ state: "attached", timeout: 5_000 });
     const before = await height();
     await page.getByRole("textbox", { name: /发消息/ }).fill("先等一下");
     const ways = page.getByRole("radiogroup", { name: "怎么发" });

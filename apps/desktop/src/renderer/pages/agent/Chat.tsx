@@ -248,7 +248,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     const own = view.outgoing.filter(item => !item.other), released = hold?.state === "released";
     const queued = own.some(item => item.state === "waiting") || !!last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending");
     if (going.length || released && queued) return idle("writing", "等它接手");
-    if (comesBack) return idle("writing", hold?.state === "resuming" ? "正在接上" : "等一会儿，它自己再试");
+    // In the head's words. When it tries again is said there, and only on the way over it.
+    if (comesBack) return idle("writing", "正在接上");
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
     if (queued) return idle("done", "话排着");
     if (released) return idle("done", "等你开口");
