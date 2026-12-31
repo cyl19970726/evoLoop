@@ -184,7 +184,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-3.5">
       {/* The lower half of 环环's block: the strip above is the upper (PlanBar.tsx). */}
-      <div className="buddy-ground -mx-1.5 rounded-b-lg p-1.5">
+      <div className="buddy-ground -mx-1.5 rounded-b-lg px-1.5 pb-1.5">
       <div className={`@container flex flex-col gap-2.5 rounded-md border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "buddy-box focus-within:border-figure-rest"}`}>
         {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}

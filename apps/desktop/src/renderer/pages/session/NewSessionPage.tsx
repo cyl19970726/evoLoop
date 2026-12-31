@@ -162,7 +162,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       {full && <Full said={full.said} most={options.maxOpen} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
       {/* One block of 环环's blue holds it and the box (board 151). */}
-      <div ref={block} className="buddy-ground -mx-1.5 -mb-1.5 flex flex-col gap-2 rounded-lg p-1.5">
+      <div ref={block} className="buddy-ground -mx-1.5 -mb-1.5 flex flex-col rounded-lg px-1.5 pb-1.5">
       <div data-dock="" className="buddy-on flex min-h-14 items-center gap-3 pl-3 pr-4">
         <span data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={sending ? "think" : "rest"} still={!sending} /></span>
         <p role="status" className="text-label font-semibold">{sending ? "正在建" : full ? "开满了，先结束一个" : "等你开口"}</p>
