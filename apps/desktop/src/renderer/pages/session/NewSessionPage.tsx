@@ -6,9 +6,9 @@ import { ownSessionsFull, type OwnSession, type OwnSessionBranch, type OwnSessio
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
-import { dropped, useHanging } from "../../data/tray";
+import { dropped, HangingBox, useHanging } from "../../data/tray";
 import { firstUploads, mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
-import { carriedFirst, wantedBack } from "../agent/useTakeBack";
+import { carriedFirst, stopWanted, unsend } from "../agent/useTakeBack";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
@@ -52,14 +52,15 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
   const [hung, hanging] = useHanging(spaceId, draftKey, firstUploads), takeOff = useCallback((id: string) => hanging.remove(id), [hanging]);
   const chooser = useRef<HTMLInputElement>(null);
-  // Set by "停下" while it is being made: what the words are to be once there is a session is not to be taken by it.
-  const [stopping, setStopping] = useState(false), unsaid = useRef<string | null>(null);
+  // "停下", pressed while it is being made: the words are taken back once there is a session to take them from.
+  const [stopping, setStopping] = useState(false), pressedStop = useRef(false);
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
   const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
   const strip = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
-  useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
+  // Left, a send that waits for an upload is taken back: it would go with the words as this page last had them.
+  useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; hanging.disarm(); }; }, [hanging]);
 
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
@@ -92,6 +93,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   useEffect(() => {
     if (!made || !sent) return;
     if (sent.body.attachmentIds) hanging.take(new Set(sent.body.attachmentIds));
+    const stood = stopWanted.delete(sent.ids.id) && list.data?.find(item => item.id === sent.ids.id);
+    if (stood) { unsend(spaceId, stood); onOpenSession(stood.id); }
     void draftText(spaceId, draftKey).then(kept => {
       // Changed since: they are still to be sent, and sending them as they are would make a second one without a word.
       if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
@@ -122,12 +125,16 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     const attachments = takes ? hanging.carried() : [];
     const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {},
       ...attachments.length ? { attachmentIds: attachments.map(item => item.mediaId) } : {} };
-    going.current = true; setSending(true); setTrouble(null); unsaid.current = null; pressedStop.current = false;
+    going.current = true; setSending(true); setTrouble(null); pressedStop.current = false;
+    // Pressed send again: it is to go after all.
+    if (sent) stopWanted.delete(sent.ids.id);
     /** It did not go: the words and what hangs stay, and there is nothing to take back. */
-    const settle = () => { leaving(null); going.current = false; setSending(false); setStopping(false); if (unsaid.current) wantedBack.delete(unsaid.current); };
+    const settle = () => { leaving(null); going.current = false; setSending(false); setStopping(false); };
     const stop = (why: string) => { settle(); setTrouble(why); setFull(null); };
-    const open = (session: OwnSession) => {
+    const open = (session: OwnSession, unwanted = pressedStop.current) => {
       going.current = false; setSending(false); setStopping(false);
+      // Whether or not this page is still there.
+      if (unwanted) unsend(spaceId, session);
       justMade.set(session.id, session);
       void keep({ sent: null, branch: null });
       // Gone to another page meanwhile: it is in the sidebar, and nobody is pulled away.
@@ -140,28 +147,34 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       const before = await ask("own.find", { spaceId, id: sent.ids.id });
       if (!before.ok) return stop("没发出去，再按一次。");
       if (before.value) {
-        if (sent.body.text !== words) {
+        // What the one that was made does not have: other words, or files hung since.
+        const reworded = sent.body.text !== words, fresh = attachments.filter(item => !sent.body.attachmentIds?.includes(item.mediaId));
+        hanging.take(new Set(sent.body.attachmentIds ?? []));
+        if (reworded || fresh.length) {
           // They go to its own box, after anything already there; one with no box leaves them where they are.
           const box = before.value.state === "open" || before.value.state === "preparing";
           if (box) {
             const key = chatDraftKey({ seatId: before.value.seatId }), there = await draftText(spaceId, key);
-            writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
+            if (reworded) writeDraft(spaceId, key, there ? `${there}\n${words}` : words);
             writeDraft(spaceId, draftKey, "");
+            // In no Session: they go up again, to its own, when they are sent.
+            if (fresh.length) await HangingBox.of(spaceId, key, before.value.seatId).put(hanging.lift(new Set(fresh.map(item => item.mediaId))), "");
           }
           notSent.set(before.value.id, box ? "box" : "new");
         }
-        return open(before.value);
+        // Not the words this press was for.
+        return open(before.value, false);
       }
     }
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     leaving(strip.current);
-    unsaid.current = ids.messageId;
-    if (pressedStop.current) wantedBack.add(ids.messageId);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
     if (!reply.ok && reply.error.code === ownSessionsFull) { settle(); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) {
+      // It may have been made all the same.
+      if (reply.error.code === "UNREACHABLE" && pressedStop.current) stopWanted.add(ids.id);
       const back = turnedBack(reply.error, attachments);
       if (back) void hanging.back([], { said: back.said, why: reply.error.message, ids: back.bad });
       return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
@@ -172,8 +185,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   };
   const latest = useRef(send);
   latest.current = send;
-  const pressedStop = useRef(false);
-  const takeBack = () => { pressedStop.current = true; setStopping(true); if (unsaid.current) wantedBack.add(unsaid.current); };
+  const halt = () => { pressedStop.current = true; setStopping(true); };
   // A place asked for has come free: the words go as they were pressed. Changed since, they wait to be pressed again.
   roomed.current = () => { if (text.trim() === full?.words) return void send(); setFull(null); box.current?.focus(); };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -226,7 +238,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
             <Depth efforts={efforts} chosen={effort} onSelect={next => { back.chosen(); void keep({ effort: next }); }} />
           </Pick>}
           {/* Where the box's stop stands: from the moment they are sent they can be taken back. */}
-          {sending && <button type="button" onClick={takeBack} disabled={stopping} {...stopping ? { "aria-label": "正在撤回" } : { "aria-label": "停下", title: "停下" }}
+          {sending && <button type="button" onClick={halt} disabled={stopping} {...stopping ? { "aria-label": "正在撤回" } : { "aria-label": "停下", title: "停下" }}
             className={`${model ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stopping ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected"}`}>
             <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
           </button>}

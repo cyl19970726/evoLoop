@@ -13,7 +13,7 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Media } from "../agent/Media";
-import { letGoFirst, takenBack } from "../agent/useTakeBack";
+import { letGoFirst, useGone } from "../agent/useTakeBack";
 import { firstUploads, mediaFrom } from "../../../shared/attach";
 import { Bubble } from "../agent/RowView";
 import { OpenFile, OpenLinked } from "../agent/context";
@@ -122,6 +122,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const [first, setFirst] = useState(session.firstMessage);
   if (session.firstMessage && session.firstMessage.messageId !== first?.messageId) setFirst(session.firstMessage);
   useEffect(() => { if (first && !session.firstMessage) letGoFirst(first.messageId); }, [first, session.firstMessage]);
+  const gone = useGone(session.sessionId);
   const say = async (words: string) => {
     const said = words.trim();
     if (blocked) return blocked;
@@ -158,7 +159,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   </>;
   // One's own session begins with words: it never asks for the first ones.
   // As wide as the conversation's rows, so that the words stay where they are when the conversation comes.
-  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && !takenBack.has(first.messageId) && <>
+  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && !gone && <>
     {first.attachments && <Media sessionKey={firstUploads} media={first.attachments.map(item => ({ ...item, sessionKey: mediaFrom(item.sessionId) }))} words={first.text} align="end" />}
     <Bubble><Said text={first.text} /></Bubble>
   </>}</div>;

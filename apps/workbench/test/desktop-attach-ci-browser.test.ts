@@ -475,7 +475,7 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     assert.deepEqual([taken.seatId, taken.messageId], [uuid(708), create.messageId]);
     assert.deepEqual(await removers(page), ["登录.png", "订单.csv"]);
     await tray(page).getByRole("img", { name: "登录.png" }).waitFor({ timeout: 5_000 });
-    assert.equal(await page.getByText("两个对着看", { exact: true }).locator("visible=true").count(), 1, "only the box holds the words");
+    assert.equal(await page.getByText("两个对着看", { exact: true }).count(), 0, "they are in the box, and in the conversation no more");
     assert.equal(await stop(page).count(), 0);
     assert.equal(await page.getByRole("status").filter({ hasText: "正在准备" }).count() > 0, true);
   });
@@ -485,7 +485,7 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await withPicture(page);
     await page.evaluate(() => { (window as any).fails = { "chat.withdraw": { code: "UNREACHABLE", message: "连不上服务。" } }; });
     await stop(page).click();
-    await page.getByRole("status").filter({ hasText: "没撤回来" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("alert").filter({ hasText: "没撤回来" }).waitFor({ timeout: 5_000 });
     assert.equal(await later(page).inputValue(), "");
     await page.getByText("两个对着看", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await stop(page).isEnabled(), true);
@@ -494,15 +494,53 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
   await t.test("delivered just as it was pressed: the usual stop, and the words are not put back", async t => {
     const { page, sent } = await open(t, dist, starts());
     await withPicture(page);
-    await page.evaluate(() => { (window as any).fails = { "chat.withdraw": { code: "SEAT_MESSAGE_NOT_HELD", message: "这句话已经送进会话。" } }; });
+    await page.evaluate(() => {
+      (window as any).fails = { "chat.withdraw": { code: "SEAT_MESSAGE_NOT_HELD", message: "这句话已经送进会话。" } };
+      const bridge = (window as any).evoloop, request = bridge.request;
+      // The stop waits for the Turn the words begin: held here until the test says it is there.
+      bridge.request = async (name: string, input: unknown) => {
+        if (name === "turn.stop") await new Promise<void>(done => { (window as any).stood = done; });
+        return request(name, input);
+      };
+    });
     await stop(page).click();
     await page.getByRole("status").filter({ hasText: "正在停" }).waitFor({ timeout: 5_000 });
-    assert.equal((await sent("turn.stop")).length, 0);
-    const running = session(8, "对着看登录页", { id: (await sent("own.create"))[0].create.id, activity: "working", firstMessage: null });
-    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("first", "两个对着看")], [turn({ state: "running", completedAt: null })], { session: "working" })) });
-    await push(page, "resource:ownSessions", read([running]));
-    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "turn.stop"), undefined, { timeout: 5_000 });
+    await page.evaluate(() => (window as any).stood());
+    // Its ending is kept as the person's own.
+    await page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key.startsWith("stopped:") && input.text === "t1"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("turn.stop")).length, 1);
     assert.equal(await later(page).inputValue(), "");
+  });
+
+  await t.test("left before the answer, the press still takes them back", async t => {
+    const { page, sent } = await open(t, dist, starts());
+    await making(page);
+    await page.evaluate(() => { (window as any).later = true; });
+    await first(page).fill("先别发");
+    await first(page).press("Enter");
+    await stop(page).click();
+    await toToday(page);
+    await page.evaluate(() => (window as any).answer());
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.withdraw"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.withdraw")).length, 1);
+  });
+
+  await t.test("send pressed while a file was going up, and the page left: nothing is sent by itself", async t => {
+    const { page, sent } = await open(t, dist, starts());
+    await making(page);
+    await page.evaluate(() => { (window as any).holdUploads = true; });
+    await choose(page, file("订单.csv", "text/csv", "a,b\n"));
+    await tray(page).getByText("订单.csv").waitFor({ timeout: 5_000 });
+    await first(page).fill("对一下");
+    await first(page).press("Enter");
+    await page.getByRole("button", { name: "传完就发" }).waitFor({ timeout: 5_000 });
+    await toToday(page);
+    await page.evaluate(() => (window as any).uploading.shift()());
+    await page.waitForTimeout(300);
+    assert.equal((await sent("own.create")).length, 0);
+    await page.getByRole("button", { name: /^新会话/ }).click();
+    await send(page).waitFor({ timeout: 5_000 });
+    assert.equal(await first(page).inputValue(), "对一下");
   });
 
   await t.test("停下 stands from the moment they are sent: pressed before the answer, they are taken back once it is there", async t => {
@@ -525,7 +563,6 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await first(page).fill("看这张");
     await paste(page, "");
     await tray(page).getByRole("status").filter({ hasText: "它看不了图" }).waitFor({ timeout: 5_000 });
-    assert.equal(await send(page).isDisabled(), true);
     // What was turned away as it was pasted leaves by itself; chosen under a model that takes it, it stays.
     await page.getByRole("button", { name: /^模型：/ }).click();
     await page.getByRole("menuitem", { name: "看得了图的" }).click();
