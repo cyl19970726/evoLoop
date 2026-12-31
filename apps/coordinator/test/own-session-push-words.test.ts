@@ -40,7 +40,7 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   assert.equal(await said(), theirs);
   git(app, "remote", "set-url", "origin", join(home, "nowhere.git"));
   assert.equal(await said(), "仓库的远端不是 GitHub 上的仓库。");
-  assert.equal((await pullRequestFacts(app, "work/money")).known, false, "nothing is known to be missing");
+  assert.equal((await pullRequestFacts(app, "work/money")).known, true, "there can be no pull request there, so there is nothing to wait for");
 });
 
 test("what was written then, said of the working directory as it is now", async () => {

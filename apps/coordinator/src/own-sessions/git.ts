@@ -843,7 +843,8 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   let unreached = "";
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, (error: Error & { stderr?: string }) => { unreached = whyServiceFailed(error.stderr ?? "", "git")?.says ?? UNREACHED; return null; });
-  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing(unreached, null, false) : nothing(NO_REMOTE);
+  // Where the remote is no repository of GitHub's there can be no pull request, whoever asks; one that was found before may be on another remote.
+  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing(unreached, null, unreached === NOT_GITHUB && recorded === null) : nothing(NO_REMOTE);
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
