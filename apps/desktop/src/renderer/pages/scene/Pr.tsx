@@ -4,12 +4,13 @@ import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
 import type { OwnSession, OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
+import type { SceneProps } from "../session/slot";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { offersPr, prButton, requestAt, useAskedForPr, unpushedOf } from "./asked";
 import { refused, useIO, type Refused } from "./io";
-import { counted, failed, fixShown, passed, prShown, type Mark, type Tone } from "./pr-checks";
+import { counted, failed, fixShown, passed, prShown, tellingLine, type Mark, type Tone } from "./pr-checks";
 import { oldToo } from "./old-too";
 import { prReview, stageOf } from "./reviewed";
 import { Ring } from "./Ring";
@@ -62,7 +63,8 @@ const hostOf = (url: string): string => URL.canParse(url) ? new URL(url).host : 
 /** What one that failed wrote, up to where it failed: asked for when it is opened, and not before. `github`: its page is on GitHub, where the log is. */
 function Log({ url, github }: { url: string; github: boolean }) {
   const io = useIO(), [got, setGot] = useState<OwnSessionCheckLog | Refused | null>(null), [again, setAgain] = useState(0), [busy, setBusy] = useState(true);
-  const whole = useRef<HTMLDivElement>(null), box = useRef<HTMLPreElement>(null), pressed = useRef(false);
+  const whole = useRef<HTMLDivElement>(null), box = useRef<HTMLPreElement>(null), telling = useRef<HTMLSpanElement>(null), pressed = useRef(false);
+  const lines = got && !refused(got) ? got.lines : [], told = tellingLine(lines);
   useEffect(() => {
     let gone = false;
     setBusy(true);
@@ -71,8 +73,9 @@ function Log({ url, github }: { url: string; github: boolean }) {
   }, [url, again]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     if (!box.current) return;
-    // Where it failed is at the end.
-    box.current.scrollTop = box.current.scrollHeight;
+    // It stands on the line that says what failed; where none does, on the end, which is where it failed.
+    const line = telling.current;
+    box.current.scrollTop = line ? box.current.scrollTop + line.getBoundingClientRect().top - box.current.getBoundingClientRect().top - 8 : box.current.scrollHeight;
     // 重试 goes away with what it brought: the keyboard goes to that, unless it has gone elsewhere meanwhile.
     const at = document.activeElement;
     if (pressed.current && (at === document.body || whole.current!.contains(at))) box.current.focus();
@@ -87,7 +90,9 @@ function Log({ url, github }: { url: string; github: boolean }) {
           {github && <Button variant="secondary" size="compact" className="flex-none" aria-disabled={busy || undefined} onClick={() => { if (busy) return; pressed.current = true; setAgain(times => times + 1); }}>
             {busy && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{busy ? "正在取" : "重试"}</Button>}{out}</div>
         : <>
-          <pre ref={box} role="region" tabIndex={0} aria-label="日志" className="max-h-64 select-text overflow-auto rounded-md border border-border bg-raised px-3 py-2 font-mono text-caption">{got.lines.join("\n") || "日志是空的"}</pre>
+          <pre ref={box} role="region" tabIndex={0} aria-label="日志" className="max-h-64 select-text overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border border-border bg-raised px-3 py-2 font-mono text-caption">
+            {told < 0 ? lines.join("\n") || "日志是空的" : <>{lines.slice(0, told).map(line => `${line}\n`).join("")}<span ref={telling}>{lines[told]}</span>{lines.slice(told + 1).map(line => `\n${line}`).join("")}</>}
+          </pre>
           <div className="flex justify-end">{out}</div>
         </>}
     </div>
@@ -148,7 +153,7 @@ function Checks({ checks, pr }: { checks: NonNullable<OwnSession["checks"]>; pr:
   );
 }
 
-export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void }) {
+export function Pr({ sessionId, own, reviewed, toChanges, end }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void; end?: SceneProps["end"] }) {
   const io = useIO(), zone = io.useZone();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [asking, setAsking] = useState(false), [unasked, setUnasked] = useState<Refused | null>(null);
@@ -233,7 +238,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在修", tone: "running" as const }
     : fix?.yours ? { words: "等你", tone: "yours" as const } : view;
   // Which run of the checks these are, where they are the ones of what it pushed.
-  const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
+  const run = open && put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
   return (
     <section ref={whole} tabIndex={-1} aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 @min-[480px]:px-6">
@@ -274,6 +279,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         <div className="flex flex-wrap justify-end gap-2">
           {/* White only when another has looked and there is nothing left to see to. */}
           <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered && !behind ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          {/* Merged, what is left to do is to end the Session. */}
+          {pr.state === "merged" && end && <Button variant={offered ? "secondary" : "primary"} size="compact" onClick={end}>结束会话</Button>}
           {offered && press}
           {behind && <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.off ? button.words : "更新 PR"}</Button>}
           {/* One white button: a pull request still to be asked for has it. */}

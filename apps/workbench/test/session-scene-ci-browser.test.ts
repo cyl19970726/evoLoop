@@ -905,6 +905,15 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ pullRequest: { ...pull, state: "merged" } });
   await status("合了");
   assert.equal(await button("提交并创建 PR").count(), 0);
+  // Nobody to ask to end it: no button. With somebody, it is the one thing left.
+  assert.equal(await button("结束会话").count(), 0);
+  // As a string: a function written here would be given a name by the compiler that the page does not know.
+  await page.evaluate("window.h.setProps({ end: () => { window.h.ended = (window.h.ended ?? 0) + 1; } })");
+  await button("结束会话").click();
+  assert.equal(await page.evaluate(() => (window as any).h.ended), 1);
+  await become({ pullRequest: { ...pull, state: "merged" }, checks: checks(["success", "skipped"]) });
+  await tab.getByText("2 项都过了").waitFor();
+  assert.equal(await tab.getByRole("list", { name: "没过的检查" }).count(), 0);
   await become({ pullRequest: { ...pull, state: "merged" }, changes: { files: 2, added: 1, removed: 1 } });
   await button("提交并创建 PR").waitFor();
   assert.deepEqual([await tab.getByText(/个文件/).count(), await primary()], [0, false], "what is not in it is not counted as its own");
@@ -1081,6 +1090,14 @@ test("a check that failed is opened on this page: its last lines read then, wait
   assert.deepEqual(await calls(page, "openExternal"), [[address]]);
   await button("收起：unit").click();
   await log.waitFor({ state: "detached" });
+  // Where a line says what failed, it is stood on; a long line is folded, not cut off at the side.
+  await page.evaluate(() => { (window as any).h.holdLog = false; (window as any).h.log = { lines: [...Array.from({ length: 30 }, (_, n) => `line ${n + 1}`), "✖ failing tests:", `  AssertionError: ${"很长的一句".repeat(60)}`, ...Array.from({ length: 50 }, (_, n) => `at ${n + 1}`)], cut: true }; });
+  await button("看哪里错：unit").click();
+  await log.waitFor();
+  const stood = await log.evaluate((element: Element) => ({ over: element.querySelector("span")!.getBoundingClientRect().top - element.getBoundingClientRect().top, wide: element.scrollWidth - element.clientWidth }));
+  assert.ok(stood.over >= 0 && stood.over < 16 && stood.wide <= 0, JSON.stringify(stood));
+  await button("收起：unit").click();
+  await log.waitFor({ state: "detached" });
 
   // Not to be had: the service's words, its own page, and once more.
   await page.evaluate(() => { const h = (window as any).h; h.holdLog = false; h.log = { message: "没取到日志，过一会儿再试。" }; });
@@ -1091,7 +1108,7 @@ test("a check that failed is opened on this page: its last lines read then, wait
   await page.evaluate(() => { const h = (window as any).h; h.holdLog = true; h.log = { lines: ["it failed here"], cut: false }; });
   await button("重试").press("Enter");
   await button("正在取").press("Enter");
-  assert.equal((await calls(page, "checkLog")).length, 3, "a second press");
+  assert.equal((await calls(page, "checkLog")).length, 4, "a second press");
   await page.evaluate(() => (window as any).h.answerLog());
   await log.getByText("it failed here").waitFor();
   await until(async () => await log.evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
@@ -3083,6 +3100,50 @@ test("what was found can be had changed, one place or all; while that goes on it
   assert.deepEqual([await bar.getByText(/你来定|让它改了/).count(), await button(/让它改|照 GPT|不改了/).count()], [0, 0]);
 });
 
+test("how many were found is pressed to go to the places one after another, round again, each lit for a moment; a shut file is opened for it", { skip, timeout: 60_000 }, async t => {
+  const all = [place("行"), place("别处", { file: "server/api.ts", line: 7 }), place("不提", { skipped: true })];
+  const { page, bar } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: "GPT 审完，还有 2 处" }), lit = page.locator("[data-lit]");
+  await count.waitFor();
+  await page.setViewportSize({ width: 420 + 700, height: 360 });
+  // Shut by hand: it is opened again when one of its places is gone to.
+  const file = page.getByRole("region", { name: "改了哪些行" }).getByRole("button", { name: /login\.css/ });
+  await file.click();
+  await page.getByRole("group", { name: "毛病 行" }).waitFor({ state: "detached" });
+  const at = async () => { await until(async () => await lit.count() === 1, "none is lit"); return lit.getAttribute("aria-label"); };
+  // Which of how many is said once one was gone to.
+  assert.doesNotMatch(await count.innerText(), /\d\/\d/);
+  await count.click();
+  assert.equal(await at(), "毛病 别处");
+  assert.match(await count.innerText(), /1\/2/);
+  await count.click();
+  await until(async () => await at() === "毛病 行", "not the next");
+  // It is in sight, under its line.
+  await until(async () => { const box = await lit.boundingBox(), list = await page.getByRole("region", { name: "改了哪些行" }).boundingBox(); return box && list && box.y >= list.y && box.y < list.y + list.height; }, "out of sight");
+  assert.equal(await file.getAttribute("aria-expanded"), "true");
+  // Round again, by the keyboard; the one set aside is passed over.
+  await count.press("Enter");
+  await until(async () => await at() === "毛病 别处", "not round again");
+  assert.match(await count.innerText(), /1\/2/);
+  await lit.waitFor({ state: "detached" });
+});
+
+test("set aside the place gone to last, the next press goes on to the one after it, not back to the first", { skip, timeout: 60_000 }, async t => {
+  const all = [place("别处", { file: "server/api.ts", line: 7 }), place("行"), place("尾", { file: "src/login/LoginPage.tsx", line: 3 })];
+  const { page, stand, bar } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: /GPT 审完/ }), lit = page.locator("[data-lit]");
+  const at = async (name: string) => until(async () => await lit.count() === 1 && await lit.getAttribute("aria-label") === name, `not at ${name}`);
+  await count.click();
+  await at("毛病 别处");
+  await count.click();
+  await at("毛病 行");
+  await stand(asReviews(looked({}, [all[0], { ...all[1], skipped: true }, all[2]])));
+  await bar.getByText("GPT 审完，还有 2 处", { exact: true }).waitFor();
+  await count.click();
+  await at("毛病 尾");
+  assert.match(await count.innerText(), /2\/2/);
+});
+
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
   const all = [place("行"), place("只读", { how: null, line: null }), place("改过", { changed: true }), place("远", { line: 400 }), place("别处", { file: "server/api.ts", line: 7 }), place("说不上", { file: null, line: null })];
   const { page, stand, bar, button } = await reviewing(t, asReviews(looked({}, all)));
@@ -3102,6 +3163,9 @@ test("each place found stands on its line, or at the top of its file, or over th
   await card("别处").getByText("server/api.ts，第 7 行", { exact: true }).waitFor();
   // What cannot be done from here is not offered.
   assert.equal(await button(/让它改/).count(), 0);
+  // Alone under them, the words of 不用改 begin where theirs do.
+  const left = (of: ReturnType<typeof card>) => of.evaluate((element: Element) => { const range = document.createRange(); range.selectNodeContents(element); return Math.round(range.getBoundingClientRect().left); });
+  assert.ok(Math.abs(await left(card("行").getByRole("button", { name: "不用改" })) - await left(card("行").getByText("毛病 行", { exact: true }))) <= 2);
   const list = page.getByRole("navigation", { name: "改了哪些文件" }), crossed = (name: RegExp) => list.getByRole("button", { name }).getByRole("img", { name: "有挑出来的" }).count();
   assert.deepEqual([await crossed(/login\.css/), await crossed(/LoginPage/)], [1, 0]);
   // Nothing lies on what comes after it, whatever room the words take.

@@ -19,7 +19,7 @@ test("the file the reply links to is shown; with no link the one written last, a
 });
 
 test("a page shown from the files is not in the way of a server that appears, nor is a server gone to earlier in the way of a file", () => {
-  const begun = () => firstLook({ turn: { id: "t1", startedAt: "2026-01-01T00:00:00Z" }, services: [], replies: [] });
+  const begun = () => firstLook({ turn: { id: "t1", startedAt: "2026-01-01T00:00:00Z", over: false }, services: [], replies: [] });
   const page = { port: FILES, path: "/index.html" }, server = { port: 3000, path: "/" };
   const watched = begun();
   assert.equal(take(watched, "file", page, false), "open");
@@ -33,7 +33,7 @@ test("a page shown from the files is not in the way of a server that appears, no
   }
   assert.equal(take(begun(), "file", page, true), "mark", "somebody is at something else");
   const turned = begun();
-  look(turned, { turn: { id: "t2", startedAt: "2026-01-01T00:01:00Z" }, services: [], replies: [] });
+  look(turned, { turn: { id: "t2", startedAt: "2026-01-01T00:01:00Z", over: false }, services: [], replies: [] });
   assert.equal(take(turned, "file", page, false), "open", "a new Turn begins afresh");
 });
 

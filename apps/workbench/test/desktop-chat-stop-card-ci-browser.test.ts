@@ -129,8 +129,8 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     assert.deepEqual(await lines(page), [["做完了", "纸面排成 A4 横版"], ["停在这里", "加打印按钮", "停在改 orders.html，可能只改了一半"], ["还没做", "核对打印出来的样子"]]);
     assert.equal(await card(page).getByText(/cat notes|shop\/|先把纸面/).count(), 0, "no command, no path, and not again what stands above");
     const conversation = page.getByRole("region", { name: "对话" }), listed = conversation.getByRole("region", { name: "计划" });
-    assert.equal(await listed.getByRole("listitem").count(), 0, "its list is on the card only");
-    assert.equal((await listed.innerText()).replace(/\s+/g, " ").trim(), "计划 先只改样式，不动数据", "what it wrote beside its steps stays where it was");
+    assert.equal(await listed.getByRole("listitem").count(), 0, "its line stays where it was said, folded");
+    assert.equal((await listed.innerText()).replace(/\s+/g, " ").trim(), "列了计划，3 步 先只改样式，不动数据", "the words above do not move as the card comes");
     // In the folded line a step that did not come off is of the colour of the words beside it.
     const folded = page.getByRole("button", { name: /1 步没成/ });
     assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 1);
@@ -144,7 +144,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
     assert.deepEqual((await sent("chat.send")).map(said => said.content), [goOn]);
     assert.equal((await sent("command.run")).length, 0, "nothing is released");
-    // It goes on: that card is history, one line, and the list stands in the conversation again, as a line that unfolds.
+    // It goes on: that card is history, one line, and the list stays in the conversation, as a line that unfolds.
     const next = [{ ...words("q2", goOn, "t2"), occurredAt: at(6) }, { ...step(8, "t2"), state: "running", exitCode: null, occurredAt: at(7) }];
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([...entries, ...next], [turn({ state: "interrupted" }), turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })) });
     await listed.getByRole("button", { name: "列了计划，3 步" }).click();
@@ -152,11 +152,11 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     assert.equal((await card(page).innerText()).trim(), "这一轮没做完就中断了");
   });
 
-  await t.test("one's own stop with nothing listed: the last it said and where it stopped, and nothing made up of what is left", async t => {
+  await t.test("one's own stop with nothing listed: only where it stopped, the command by what it does; what it wrote is not copied", async t => {
     const chat = chatOf([words("q", "贺卡上的字太浅了，换深一点"), { ...words("a", "看过了。\n\n颜色换成**深绿**了，正在看印出来清不清楚。"), ...theirs }, edit(2, ["shop/card.css"]), { ...step(3), nativeKind: "commandExecution", preview: "node print.mjs", state: "failed", exitCode: -1 }], [turn({ state: "interrupted" })], { session: "blocked" });
     const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
     await card(page).getByRole("heading", { name: "你让它停下了", exact: true }).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await lines(page), [["停在这里", "颜色换成深绿了，正在看印出来清不清楚。", "停在跑一条命令，没跑完"]]);
+    assert.deepEqual(await lines(page), [["停在这里", "停在跑 node print.mjs，没跑完"]]);
     assert.equal(await page.getByText(/没成/).count(), 0, "the command it was stopped at did not fail");
     await card(page).getByRole("button", { name: "改了 1 个文件" }).waitFor({ timeout: 3_000 });
     await shot(page, "own-stop-no-list");
