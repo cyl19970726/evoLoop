@@ -88,6 +88,9 @@ export interface SceneIO {
   pullRequest(): Promise<Refused | null>;
   /** Has GitHub asked now about the pull request's checks and conflicts; what it said comes with the Session. */
   checks(): Promise<Refused | null>;
+  /** The Session is asked to put right what is wrong with its pull request; and nothing more of it goes back by itself. */
+  fixPullRequest(what: "checks" | "conflict"): Promise<Refused | null>;
+  stopPullRequestFix(): Promise<Refused | null>;
   /** The last lines of one check's log, up to where it failed; `url` is that check's page. */
   checkLog(url: string): Promise<OwnSessionCheckLog | Refused>;
   /** What another AI made of what was changed, and who can be asked; read while `on`. */

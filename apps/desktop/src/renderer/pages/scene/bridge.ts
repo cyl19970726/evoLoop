@@ -155,6 +155,16 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         const reply = await ask("own.checks", { spaceId, id: ownId, operationId: crypto.randomUUID() });
         return reply.ok ? null : { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} };
       },
+      fixPullRequest: async what => {
+        if (!ownId) return { message: missing };
+        const done = await write(["fixPullRequest", ownId, what], operationId => ask("own.fixPullRequest", { spaceId, id: ownId, operationId, what }));
+        return done.ok ? null : done.refused;
+      },
+      stopPullRequestFix: async () => {
+        if (!ownId) return { message: missing };
+        const done = await write(["stopPullRequestFix", ownId], operationId => ask("own.stopPullRequestFix", { spaceId, id: ownId, operationId }));
+        return done.ok ? null : done.refused;
+      },
       checkLog: async url => {
         if (!ownId) return { message: missing };
         const reply = await ask("own.checkLog", { spaceId, id: ownId, url });

@@ -62,3 +62,27 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   if (checks.conflict !== "none") return say("在看冲突", "running", "now", "", "conflict_unknown");
   return settled && checks.pushed ? say("等你", "yours", "yours", "等你") : say("都过了", "done");
 }
+
+/** Why a Session asked to put its pull request right goes no further by itself, in the words said of it. */
+const fixRest = { unchanged: "它没推新的", stopped: "停下了，没再往下修", failed: "改到一半断了", limit: "检查跑了三遍还没过，你来定", gone: "没再往下修",
+  unseen: "推上去 15 分钟了，检查没开始" } as const;
+
+/** What was asked of the Session about what is wrong with its pull request, and what can be asked now (board 146). */
+export interface FixShown {
+  /** Said on a line of its own, with what goes with it; `going`: something still comes by itself, and can be stopped. */
+  words: string | null; under: string | null; going: boolean;
+  /** What can be had put right, and why not now. */
+  offer: "checks" | "conflict" | null; still: string | null;
+}
+/** Null: nothing of it here, which is also so with a service that cannot do it: it gives no such field. */
+export function fixShown(own: OwnSession): FixShown | null {
+  const fix = own.pullRequestFix, checks = own.checks;
+  if (fix === undefined || own.pullRequest?.state !== "open" || own.state === "ended") return null;
+  const conflict = checks?.conflict === "conflict", wrong = checks?.at ? counted(checks).failed : 0, going = !!fix && fix.state !== "over";
+  const words = going ? fix.what === "conflict" ? fix.state === "changing" ? "在解决冲突" : "推上去了，在看还有没有冲突" : fix.state === "changing" ? "在修，改完推上去再检查" : "推上去了，在等检查"
+    // Why it stopped is said while what it was about is still so.
+    : fix?.rest && (fix.rest === "unseen" || (fix.what === "conflict" ? conflict : wrong > 0)) ? fixRest[fix.rest] : null;
+  return { words, going, under: going && fix.what === "checks" ? `检查第 ${fix.round} 遍，最多 3 遍` : null,
+    offer: going || !checks?.at || checks.unread ? null : conflict ? "conflict" : wrong ? "checks" : null,
+    still: own.state === "kept" ? "这个会话先留着了，接回来再让它修。" : own.state !== "open" ? "这个会话现在不能接着干。" : own.activity === "working" ? "它还在干活，停下来再让它修。" : null };
+}

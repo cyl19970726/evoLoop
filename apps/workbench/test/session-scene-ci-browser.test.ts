@@ -891,6 +891,75 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   assert.equal(await region.getByText(/个文件/).count(), 0);
 });
 
+test("what is wrong with a pull request can be had put right from the PR tab; while that goes on it is said and can be stopped, and why it stopped is said", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  const made = { ...own, state: "open", title: "登录页修一下", version: 1, activity: "idle", pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } };
+  const checks = (statuses: string[], more: Record<string, unknown> = {}) => ({ at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "none", pushed: true,
+    items: statuses.map((status, at) => ({ name: `check (${at + 1})`, status, detailsUrl: null })), ...more });
+  const fix = (more: Record<string, unknown> = {}) => ({ what: "checks", state: "changing", round: 2, head: null, rest: null, ...more });
+  // A service from before this gives no `pullRequestFix`: nothing is offered.
+  const page = await open(t, scene({ tab: "pr", own: { ...made, checks: checks(["failure", "success"]) } }));
+  const tab = page.getByRole("region", { name: "PR" }), button = (name: string | RegExp) => tab.getByRole("button", { name });
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, ...more }); };
+  const status = async (words: string) => { await tab.getByRole("status").getByText(words, { exact: true }).waitFor(); };
+  const white = async (name: string) => { await page.mouse.move(0, 0); await page.waitForTimeout(250); return button(name).evaluate((element: Element) => { const probe = document.createElement("i"); probe.style.color = "var(--brand)"; document.body.append(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(element).backgroundColor === ink; }); };
+  const fixes = () => calls(page, "fixPullRequest");
+  await status("1 项没过");
+  assert.equal(await button(/让它/).count(), 0);
+
+  // Not while the Session works.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: null, activity: "working" });
+  await reasonOf(page, button("让它去修"), "它还在干活，停下来再让它修。");
+  await button("让它去修").click({ force: true });
+  assert.equal((await fixes()).length, 0);
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: null });
+  assert.deepEqual([await white("让它去修"), await white("在 GitHub 打开")], [true, false]);
+  // Refused: the service's words. Taken: not taken twice.
+  await page.evaluate(() => { (window as any).h.refuseFix = "它停住了，先放行，再让它修。"; });
+  await button("让它去修").click();
+  await tab.getByText("它停住了，先放行，再让它修。", { exact: true }).waitFor();
+  await page.evaluate(() => { (window as any).h.refuseFix = undefined; });
+  await button("让它去修").click();
+  await until(async () => (await fixes()).length === 2, "not sent");
+  assert.deepEqual((await fixes()).at(-1), ["checks"]);
+  await button("让它去修").click({ force: true });
+  assert.equal((await fixes()).length, 2);
+
+  // At it: said so whatever GitHub still says of the commit before.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix(), activity: "working" });
+  await status("在改");
+  await tab.getByText("在修，改完推上去再检查", { exact: true }).waitFor();
+  await tab.getByText("检查第 2 遍，最多 3 遍", { exact: true }).waitFor();
+  assert.equal(await button(/让它/).count(), 0);
+  await button("别接着修").click();
+  assert.equal((await calls(page, "stopPullRequestFix")).length, 1);
+  // Pushed: which run of the checks these are.
+  await become({ checks: checks(["pending", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ state: "checking", head: "b".repeat(40) }) });
+  await status("在检查");
+  await tab.getByText("第 2 遍，在跑", { exact: true }).waitFor();
+  await tab.getByText("推上去了，在等检查", { exact: true }).waitFor();
+
+  // Why it goes no further is said while what it was about is still so; it can be asked again.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", round: 3, rest: "limit" }) });
+  await tab.getByText("检查跑了三遍还没过，你来定", { exact: true }).waitFor();
+  await button("让它去修").waitFor();
+  assert.equal(await button("别接着修").count(), 0);
+  await become({ checks: checks(["success", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }) });
+  await status("等你");
+  assert.deepEqual([await tab.getByText(/停下了/).count(), await button(/让它/).count()], [0, 0]);
+
+  // A conflict is asked for in its own words, and comes before what failed.
+  await become({ checks: checks(["failure"], { conflict: "conflict" }), pullRequestFix: null });
+  await button("让它解决冲突").click();
+  await until(async () => (await fixes()).length === 3, "not sent");
+  assert.deepEqual((await fixes()).at(-1), ["conflict"]);
+  await become({ checks: checks(["success"], { conflict: "conflict" }), pullRequestFix: fix({ what: "conflict" }), activity: "working" });
+  await status("在解决冲突");
+  // Put aside: offered, and says why not.
+  await become({ state: "kept", checks: checks(["failure"]), pullRequestFix: null });
+  await reasonOf(page, button("让它去修"), "这个会话先留着了，接回来再让它修。");
+});
+
 test("a check that failed is opened on this page: its last lines read then, waited for in their place, and said when they cannot be", { skip, timeout: 60_000 }, async t => {
   const address = "https://example.test/checks/1";
   const own_ = { ...own, title: "登录页修一下", version: 1, activity: "idle", changes: { files: 0, added: 0, removed: 0 }, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" },

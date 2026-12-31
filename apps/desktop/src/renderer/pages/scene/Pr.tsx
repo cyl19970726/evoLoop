@@ -6,9 +6,10 @@ import type { OwnSession, OwnSessionCheckLog } from "@evoloop/contracts/own-sess
 import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
+import { dimmed, Why } from "../../shell/Why";
 import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
 import { refused, useIO, type Refused } from "./io";
-import { counted, failed, passed, prShown, type Mark, type Tone } from "./pr-checks";
+import { counted, failed, fixShown, passed, prShown, type Mark, type Tone } from "./pr-checks";
 import { prReview, stageOf } from "./reviewed";
 import { Ring } from "./Ring";
 import { useSteadyRead } from "./steady";
@@ -156,8 +157,11 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const { checks } = own, request = pr ? requestAt(own, sent, button.again) : null;
   // Nothing of it is left on this machine, as far as that is known, and nobody is at it, another AI looking it over included.
-  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && (!request || request.at === "in");
-  const view = pr ? prShown(pr.state, checks, settled) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
+  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && !reviewed?.fixing && (!request || request.at === "in");
+  const fix = fixShown(own), put = own.pullRequestFix;
+  // What was pressed goes on its way: not taken again until the Session says something of it.
+  const [fixSent, setFixSent] = useState<OwnSession | "sending" | null>(null), whole = useRef<HTMLElement>(null);
+  const view = pr ? prShown(pr.state, checks, settled && !fix?.going) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
   // A refusal that arrives after that read is over too.
   useEffect(() => { if (!retriable && unasked) setUnasked(null); }, [retriable, unasked]);
@@ -172,6 +176,15 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
     setUnasked(await io.checks());
     setAsking(false);
   };
+  const putRight = async (what: "checks" | "conflict") => {
+    setFixSent("sending"); setTrouble(null);
+    const result = await io.fixPullRequest(what);
+    if (result) { setFixSent(null); setTrouble(result); return; }
+    setFixSent(own);
+    // The button pressed goes away with what comes of it: the keyboard stays in the page.
+    whole.current?.focus();
+  };
+  const noMore = async () => { setTrouble(null); setTrouble(await io.stopPullRequestFix()); };
   const press = <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button>;
   if (!pr || !view) {
     // Not read is said as such: it is not "no files".
@@ -195,19 +208,27 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const offered = !ended && offersPr(own, sent, pressed !== undefined, button.again);
   const retry = <Button variant="secondary" size="compact" className="flex-none" aria-disabled={asking || undefined} onClick={() => { if (!asking) void again(); }}>
     {asking && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{asking ? "正在读" : "重试"}</Button>;
+  // While it is at it that is how the pull request stands, whatever GitHub still says of the commit before.
+  const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在改", tone: "running" as const } : view;
+  // Which run of the checks these are, where they are the ones of what it pushed.
+  const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
+  const waiting = fixSent === "sending" || fixSent === own;
   return (
-    <section aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
+    <section ref={whole} tabIndex={-1} aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 @min-[480px]:px-6">
         <header className="pb-4">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="min-w-0 select-text text-heading font-semibold wrap-anywhere">{own.title || own.branch}</h2>
             <span className="flex-none font-mono text-caption text-text-secondary">PR #{pr.number}</span>
-            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words === "都过了" && reviewed?.open ? "检查都过了" : view.words}</span></p>
+            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={now!.tone} /><span className={tones[now!.tone][0]}>{now!.words === "都过了" && reviewed?.open ? "检查都过了" : now!.words}</span></p>
           </div>
           <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", ...prReview(reviewed), press: ended ? undefined : toChanges },
-            { name: "检查", mark: view.marks[0], note: view.notes[0] }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
+            { name: "检查", mark: view.marks[0], note: [run, view.notes[0]].filter(Boolean).join("，") }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}
+        {fix?.words && <Line sign={<Dot tone={fix.going ? "running" : "yours"} />} words={fix.words} under={fix.under}>
+          {fix.going && <Button variant="secondary" size="compact" className="flex-none" onClick={() => void noMore()}>别接着修</Button>}
+        </Line>}
         {view.line === "none_yet" && <Line sign={<Ring mark={null} />} words="检查还没开始" />}
         {view.line === "conflict_unknown" && <Line sign={<Dot tone="running" />} words="在看有没有冲突" under={`${counted(checks!).total} 项都过了`} />}
         {view.line === "unsaid" && <Line sign={<Dot tone="quiet" />} words="没读到检查" />}
@@ -228,6 +249,9 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
           {/* White only when another has looked and there is nothing left to see to. */}
           <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
           {offered && press}
+          {/* One white button: a pull request still to be asked for has it. */}
+          {fix?.offer && <Why words={fix.still}><Button variant={offered ? "secondary" : "primary"} size="compact" className={dimmed} aria-disabled={!!fix.still || waiting || undefined}
+            onClick={() => { if (!fix.still && !waiting) void putRight(fix.offer!); }}>{fix.offer === "conflict" ? "让它解决冲突" : "让它去修"}</Button></Why>}
         </div>
       </div>
     </section>

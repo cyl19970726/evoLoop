@@ -115,6 +115,8 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
     "own.pullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSession>(`/own-sessions/${id}/pull-request`, body)),
     "own.checks": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/checks`, body)),
+    "own.fixPullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/checks/fix`, body)),
+    "own.stopPullRequestFix": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/checks/fix/stop`, body)),
     "own.checkLog": input => flat(input.spaceId, space => space.engine.checkLog(input.id, input.url)),
     "own.review": input => flat(input.spaceId, space => space.engine.reviews(input.id)),
     "own.askReview": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnReview(`/own-sessions/${id}/review`, body)),
