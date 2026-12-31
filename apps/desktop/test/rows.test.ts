@@ -501,3 +501,9 @@ test("a step is timed only when it was seen to begin and to end: nothing is made
   // The one under way said in other words did not begin now.
   assert.deepEqual(timeSteps(first, list(">细读", " 改", " 查"), 3000).from, [null, null, null]);
 });
+
+test("words the service wrote and took back are not drawn", () => {
+  const taken = { ...said("s", 3, "input", "接着做"), said: "helpers_done", outcome: "cancelled" } as unknown as WorkspaceEntry;
+  const sent = { ...taken, id: "s2", outcome: "replied" } as unknown as WorkspaceEntry;
+  assert.deepEqual(ids(rowBuilder()([segment([said("q", 0, "input", "看一下"), taken, sent])], closed, [], false)), ["q", "s2"]);
+});

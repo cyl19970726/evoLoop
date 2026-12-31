@@ -22,6 +22,7 @@ import { Withdraw } from "./Withdraw";
 import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
 import type { Card } from "./stop";
+import { byService } from "./helping";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -122,6 +123,9 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
+  // Written by the service for the model, to have it go on: said in a line of its own, and not as anybody's words.
+  if (byService(entry)) return broke && !stopped ? <p role="alert" className="py-1 text-label text-destructive">帮手都停下来了，没能让它接着做{wrong ? `：${wrong}` : ""}</p>
+    : <p className="py-1 text-label text-text-secondary">帮手都停下来了{!pending ? "，它接着做" : waiting ? `，还没接着做：${waiting}` : ""}</p>;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
   if (!mine) return (
