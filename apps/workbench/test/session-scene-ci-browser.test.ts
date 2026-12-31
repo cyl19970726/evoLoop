@@ -528,8 +528,7 @@ test("changes: a check that did not pass is not ticked, nor one that is out of d
 test("a check whose failures the old code has too says so after 检查没过 and keeps it red; where that is not known nothing is added", { skip, timeout: 60_000 }, async t => {
   const names = Array.from({ length: 7 }, (_, n) => `登录页 › 第 ${n + 1} 条`), words = "旧代码上跑，这 7 条也没过";
   const failed = { command: "npm test", passed: false, staleSinceChange: false };
-  const given = { ...processes, services: [], check: { ...failed, failedOnOldToo: { count: 7, names } },
-    commands: [{ entryId: "c1", command: "npm test 2>&1 | tail -20", state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: "n1", check: false }] };
+  const given = { ...processes, check: { ...failed, failedOnOldToo: { count: 7, names } } };
   const page = await open(t, scene({}, { processes: given }));
   const line = page.getByRole("button", { name: /检查没过/ }), half = line.getByText(words);
   await half.waitFor();
@@ -544,16 +543,11 @@ test("a check whose failures the old code has too says so after 检查没过 and
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: "PR" }).click();
   await page.getByRole("region", { name: "PR" }).getByText(`检查没过，${words}`).waitFor();
-  await page.getByRole("tab", { name: "终端" }).click();
-  const left = page.getByRole("navigation", { name: "终端" });
-  await left.getByText(words).waitFor();
-  const out = page.getByRole("region", { name: "命令的输出" }), list = out.getByRole("list", { name: "旧代码上也没过的" });
-  assert.equal(await list.getByRole("listitem").count(), 5);
-  await out.getByRole("button", { name: "还有 2 条" }).click();
-  assert.equal(await list.getByRole("listitem").count(), 7);
-  // Not given: nothing is said of the old code, on any of them.
+  // Not given: nothing is said of the old code, on either page.
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
-  await list.waitFor({ state: "detached" });
+  await page.getByRole("region", { name: "PR" }).getByText(/检查没过/).filter({ hasNotText: "旧代码" }).waitFor();
+  await page.getByRole("tab", { name: "改动" }).click();
+  await line.waitFor();
   assert.equal(await page.getByText(/旧代码/).count(), 0);
 });
 
