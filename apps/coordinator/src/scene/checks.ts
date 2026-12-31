@@ -205,6 +205,23 @@ function givenTo({ words }: Simple): Given[] | null {
   }
   return given;
 }
+/** Whether a program lets all that it gets through, but for its beginning, and says nothing else: `tail -60`, not `tail old.log`. */
+const wholeEnd = ({ words: [program, ...rest] }: Simple) => program === "tee" || program === "tail" && rest.every(word => /^[-+]?[\dnc]*$/.test(word)) || program === "cat" && !rest.length;
+/** What stands beside a test run and neither changes a file it may read nor says what another run said. */
+const asides = new Set(["cd", "pushd", "export", "set", "unset", "ulimit", "pwd", "date", "mkdir", "exit", "true"]);
+/**
+ * Node's own test run that a line starts by itself, and to files it names: what it says of each test is known to be that run's, on the code as it is found
+ * before and after the line. Not one behind a script, where something else may fail as well, nor one whose end another program may cut off, nor beside
+ * anything that may put the code away and back (`git stash; node --test …; git stash pop`).
+ */
+function testRunOf({ all, broken }: Line, i: number, given: readonly Given[] | null): { tests?: TestRun } {
+  let end = i; while (all[end]!.then === "|") if (all[end + 1] && wholeEnd(all[end + 1]!)) end++; else return {};
+  if (broken || all.some(({ words }, n) => words.some(word => /\$\(|`|[<>]\(/.test(word)) || (n < i || n > end) && !asides.has(words[0]!) && !(words.length === 1 && /^\w+=/.test(words[0]!)))) return {};
+  const { words } = all[i]!, from = start(words), args = words.slice(from + 1), first = args.findIndex(word => !word.startsWith("-") && word === given?.find(({ as }) => as === "aimed")?.path);
+  if (!given || !/^(?:node|tsx)$/.test(words[from]!.split("/").at(-1)!) || first < 0 || !args.slice(0, first).includes("--test")) return {};
+  const to = words.flatMap((word, n) => word === "--test-reporter-destination" ? words[n + 1] ?? [] : word.startsWith("--test-reporter-destination=") ? word.slice(28) : []).filter(to => to !== "stdout" && to !== "stderr");
+  return to.length > 1 || to.some(path => !path || /^~|[$`\0]/.test(path)) ? {} : { tests: { files: given.flatMap(({ path, as }) => as === "aimed" ? [path] : []), ...to.length ? { report: to[0]! } : {} } };
+}
 /**
  * The directories a line that ended well put another state of the code into: `git archive HEAD | tar -x -C dir`, `git worktree add dir`, `git clone . dir`.
  * As they are written; `to` as for a check. Only what is surely one: whatever else is done there is work on the code.
@@ -231,7 +248,9 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
   });
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
-export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null }
+export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null; tests?: TestRun }
+/** `report`: the one file node was told to write what it says to. */
+export interface TestRun { files: string[]; report?: string }
 /** `aimed`: the check looks at it. `other`: it may, or writes there, or it is no path at all. `perhaps`: only worth a thought where it stands in the code. */
 export interface Given { path: string; as: "aimed" | "other" | "perhaps" }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
@@ -248,7 +267,7 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell), given: givenTo(all[i]!) });
+  const one = (i: number): CheckIn => { const given = givenTo(all[i]!); return { name: nameOf(all[i]!), ...wentTo(all, i, shell), given, ...testRunOf(line, i, given) }; };
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, line: null, ran: [{ ...one(at), passed: null }], others: [] };
   const { names, passed: came } = cameOut(line, at, exitCode), sure = new Set(names);
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);

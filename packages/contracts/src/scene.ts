@@ -105,6 +105,11 @@ export interface SceneCheck {
   passed: boolean | null;
   /** The working tree differs from what it was when the check ended. */
   staleSinceChange: boolean;
+  /**
+   * Every test that failed also failed, with the same words, where the Session ran it on a copy of the code it began with. `passed` is false all the same,
+   * and nothing is let through by this: such a copy may still have used what the Session changed. Left out: not known, or not of every one. At most 20 names.
+   */
+  failedOnOldToo?: { count: number; names: string[] };
 }
 export interface SceneProcesses {
   commands: SceneCommand[];
