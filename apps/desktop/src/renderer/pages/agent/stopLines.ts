@@ -19,8 +19,9 @@ function fileOf(step: Step, kind: StepKind): { name: string; count: number } {
   return { name: paths.map(nameOf).find(Boolean) ?? "", count: Math.max(paths.length, kind === "edit" ? step.changeTotals?.files ?? 0 : 0) };
 }
 
-/** `entry`: what it was at when it stopped. No command is written: it says nothing to the person, and stands in the steps above. */
-export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
+/** `entry`: what it was at when it stopped. No command is written: it says nothing to the person, and stands in the steps above. `byYou`: they
+ * pressed "停下", and a command that ran is not said here to have failed; the line of its steps still counts it. */
+export function stoppedAt(entry: WorkspaceEntry | null, byYou = false): Place | null {
   if (!entry) return null;
   if (entry.kind === "message") return { before: "停在写回答", file: null, after: "" };
   if (isDrawing(entry)) return { before: entry.state === "failed" ? "停在画图，没成" : entry.state === "completed" || entry.media?.length ? "停在画完一张图以后" : entry.state === "running" ? "停在画图，没画完" : "停在画图", file: null, after: "" };
@@ -28,8 +29,10 @@ export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
   const kind = stepKind(entry), [verb, what] = verbs[kind], { name, count } = fileOf(entry, kind);
   // Stopped while the change was still being written: nothing of it went in.
   if (entry.onlyWritten) return { before: `停在${verb}${name ? "" : what}`, file: name || null, after: `${name && count > 1 ? ` 等 ${count} 个` : ""}，还没改上` };
-  const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !failed(entry) && !unfinished(entry);
-  const tail = failed(entry) && !killed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
+  // A command of its own that did not succeed was over all the same: after their own stop it is only said to be over.
+  const bad = failed(entry) && !(byYou && kind === "command" && entry.state !== "declined" && !killed(entry));
+  const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !bad && !unfinished(entry);
+  const tail = bad && !killed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
   return { before: `停在${verb}${over ? "完" : ""}${name ? "" : what}`, file: name || null, after: more + (name ? tail : tail.trimStart()) };
 }
 

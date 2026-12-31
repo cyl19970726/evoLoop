@@ -19,6 +19,26 @@ const segment = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")
 const closed = { open: new Set<string>(), details: new Map() };
 const ids = (rows: { id: string }[]) => rows.map(row => row.id);
 
+test("an answer is being written only while its own Turn is still running", () => {
+  const answer = { ...said("a", 1, "assistant", "先看一下。"), state: "running" } as WorkspaceEntry;
+  const build = rowBuilder(), active = turn("t1", { state: "running" });
+  const shown = (turns: WorkspaceTurn[], working = true, builder = build) => {
+    const row = builder([segment([answer], turns)], closed, [], working).find(row => row.kind === "answer");
+    assert.ok(row);
+    assert.equal(row.entry, answer);
+    return row.running;
+  };
+  assert.equal(shown([active]), true);
+  assert.equal(shown([active], false), false, "nothing is known to be working now");
+  assert.equal(shown([]), false, "the Turn is missing");
+  for (const state of ["interrupted", "failed", "completed", "unknown"] as const) {
+    const turns = [turn("t1", { state }), turn("t2", { state: "running" })];
+    assert.equal(shown(turns), false, state);
+    assert.equal(shown(turns, true, rowBuilder()), false, `read back ${state}`);
+  }
+  assert.equal(shown([active]), true);
+});
+
 test("the steps of a turn are one line, and become rows of their own when opened", () => {
   const entries = [said("q", 0, "input", "看一下"), ran("a", 1, "Read file"), ran("b", 2, "Read file"), ran("c", 3), said("r", 5, "assistant", "好了")];
   const build = rowBuilder();
@@ -506,4 +526,10 @@ test("words the service wrote and took back are not drawn", () => {
   const taken = { ...said("s", 3, "input", "接着做"), said: "helpers_done", outcome: "cancelled" } as unknown as WorkspaceEntry;
   const sent = { ...taken, id: "s2", outcome: "replied" } as unknown as WorkspaceEntry;
   assert.deepEqual(ids(rowBuilder()([segment([said("q", 0, "input", "看一下"), taken, sent])], closed, [], false)), ["q", "s2"]);
+});
+
+test("what passes between it and its helpers is one line for those one after another", () => {
+  const helper = (id: string, second: number) => ({ ...common(id, second), kind: "notice", label: "Subagent activity", nativeKind: "subAgentActivity", body: "", state: "unknown" }) as unknown as WorkspaceEntry;
+  const rows = rowBuilder()([segment([helper("h1", 1), helper("h2", 2), said("a", 3, "assistant", "派出去了"), helper("h3", 4), helper("h4", 5)])], closed, [], false);
+  assert.deepEqual(rows.filter(row => row.kind === "record").map(row => row.id), ["h1", "h3"]);
 });

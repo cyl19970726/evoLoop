@@ -6,15 +6,16 @@ import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
-import { comingBack, sinceStop } from "../../shared/waiting";
+import { sinceStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
 import { unreadReply } from "../../shared/replied";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
-import { stoppedByYou, useStops } from "../pages/today/useStops";
+import { useStops } from "../pages/today/useStops";
 import { useForYou } from "../pages/today/useForYou";
-import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
+import { memberNow, triesAt, waitingForYou } from "./state";
+import { returns, useOwnState } from "./useOwnState";
 import { useUntil } from "./useUntil";
 import { useCounting, useSide } from "./side";
 import { Divider } from "./Divider";
@@ -45,8 +46,6 @@ function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: {
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
-/** The service says it is coming back by itself, as the head of its page says it. Not read is not "will not". */
-const returns = (known: ReturnType<typeof sinceStop>): boolean => !!known && comingBack(known.gate?.phase, known.gate?.phase === "blocked", known.hold?.recovers);
 /** Of those the team says are stopped, the Sessions that are coming back. */
 function useReturning(members: readonly TeamMember[]): ReadonlySet<string> {
   const held = members.flatMap(member => member.state === "blocked" && member.sessionId ? [member.sessionId] : []), reads = useResources("recovery", held);
@@ -104,13 +103,9 @@ function OwnSessions({ room, at, waiting, offline, onNew, onOpen }: { room: numb
   const shownRows = keptOpen ? [...going, ...putAside] : going, told = toldApart(shownRows), short = shortened(shownRows);
   // Those behind the row, as they were when it was opened: nothing changes places while they are on show.
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
-  // One that reads as stuck may only be waiting for the words of who stopped it.
-  const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
+  const stateOf = useOwnState(going);
   const rows = going.map(item => {
-    const stopped = stoppedByYou(item.activity, reads.get(item.sessionId));
-    const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone),
-      !!seen && unreadReply(item.repliedAt, seen[item.id]));
-    const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
+    const state = stateOf(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone), !!seen && unreadReply(item.repliedAt, seen[item.id]));
     const here = samePlace(at, { kind: "session", id: item.id, from: at });
     return { item, state, here, stays: here || state.side === waitingForYou.word };
   });
