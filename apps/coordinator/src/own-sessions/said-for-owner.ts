@@ -32,3 +32,10 @@ export async function endOf(reader: Reader, { sessionId }: OwnSessionRecord, mes
   if (words?.state !== "sent" || turn?.stopped || turns.some(one => one.stopped && one.messageId === words.sessionMessageId) || (await reader.sessionMessages?.getSessionMessage(words.sessionMessageId!))?.state === "cancelled") return "stopped";
   return turn?.state === "failed" ? "failed" : "done";
 }
+/** What the Session answered to words it had a Turn of its own for, and after that: a helper may have been waited for. Oldest first. */
+export async function answersSince(reader: Reader, { sessionId }: OwnSessionRecord, messageId: string, since: string): Promise<string[]> {
+  const words = await reader.seats?.message(messageId), turns = await store(reader).turnsSince(sessionId, since);
+  const own = words?.sessionMessageId ? turns.findIndex(one => one.messageId === words.sessionMessageId) : -1, said: string[] = [];
+  for (const turn of turns.slice(0, own + 1).reverse()) { const { response } = await reader.sessionMessages?.getSessionMessageProcessing(turn.messageId) ?? { response: null }; if (response) said.push(response); }
+  return said;
+}
