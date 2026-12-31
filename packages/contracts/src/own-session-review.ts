@@ -55,6 +55,8 @@ export interface OwnSessionReviewFinding {
   skipped: boolean;
   /** It has gone back to the Session to be changed. */
   sent?: boolean;
+  /** Why the Session left it as it is, one line in its own words, when it was asked to change all that was found; for one the next review found again as well. Left out: it did not say, or was asked once more since. */
+  left?: string;
 }
 /** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {

@@ -31,7 +31,7 @@ export const SCENES = {
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
   "自己提交": "改完自己提交了（不推送）",
   "指向外面": "在工作树里放两个指向工作树外面的链接",
-  "照审的改": "客户端“让它改”“都让它改”发的那句话：改 src/money.js 一处。试场里有 switch/review-fix 这个文件，就什么都没改却说改好了；里面写着“没做成”，那一轮就断掉；写着“一直改”，要按停才停",
+  "照审的改": "客户端“让它改”“都让它改”发的那句话：改 src/money.js 一处。试场里有 switch/review-fix 这个文件，就什么都没改却说改好了；里面写着“没做成”，那一轮就断掉；里面的“没改 …”几行带在回话最后，第一行就是它的照样改；写着“一直改”，要按停才停",
   "修 PR": "客户端“让它去修”“让它解决冲突”发的那句话：改 src/money.js 一处，提交，推上去。有 switch/pr-fix 这个文件就只改、不提交",
   "创建 PR": "提交、推送、开 PR（客户端“提交并创建 PR”发的那句话也认）。`stand.ts set <目录> push=fail` 时远端拒绝；`push=lie` 时什么都没做却说做好了；`login=off` 时推得上去，会话里没登录 GitHub，PR 开不成",
 };
@@ -118,10 +118,10 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
   if (name === "照审的改") {
     const other = join(root, "switch", "review-fix"), instead = existsSync(other) ? readFileSync(other, "utf8").trim() : null;
     await pause(500);
-    if (instead === null || instead === "一直改") await change([{ path: "src/money.js", content: `${read("src/money.js")}// 照审的改了第 ${stamp()} 次\n` }]);
+    if (instead === null || instead === "一直改" || instead.startsWith("没改")) await change([{ path: "src/money.js", content: `${read("src/money.js")}// 照审的改了第 ${stamp()} 次\n` }]);
     while (instead === "一直改" && !stopped()) await pause(50);
     if (instead === "没做成") return done("", { message: "the model gave up", codexErrorInfo: "other" });
-    return done(stopped() ? "" : "照审的改好了。");
+    return done(stopped() ? "" : ["照审的改好了。", ...(instead ?? "").split("\n").filter(line => line.startsWith("没改"))].join("\n\n"));
   }
   if (name === "改一大批") {
     const items = readdirSync(at("src/items")).filter(file => /^item-\d+\.js$/.test(file)).sort(), edits = [];

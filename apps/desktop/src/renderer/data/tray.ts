@@ -6,7 +6,7 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { MEDIA_LIMITS } from "@evoloop/contracts/session-media";
 import type { LinkView } from "../../shared/bridge";
-import { cleared, fitName, goUpAgain, hangingKey, imageTypeOf, pastedName, readHanging, refused, writeHanging, type Attached, type Hanging } from "../../shared/attach";
+import { cleared, firstUploads, fitName, goUpAgain, hangingKey, imageTypeOf, pastedName, readHanging, refused, writeHanging, type Attached, type Hanging } from "../../shared/attach";
 import type { Pointed } from "../../shared/pointed";
 import { ask, topicValue, watchTopic } from "./store";
 
@@ -66,11 +66,11 @@ export function markOld(spaceId: string): void {
 }
 
 const kept = (item: Hanging): Tile => ({ id: item.mediaId, name: item.name, kind: item.kind, byteSize: item.byteSize, file: null, mediaType: null, url: null, sent: item,
-  bad: cleared(item.uploadedAt, Date.now()) ? gone : null });
+  bad: cleared(item.uploadedAt, Date.now(), item.sessionId ? 7 : 1) ? gone : null });
 
 export class HangingBox {
   private static readonly all = new Map<string, HangingBox>();
-  /** `seatId` null: a box nothing can go on yet, which only says so. */
+  /** `seatId` null: a box nothing can go on, which only says so. `firstUploads`: the new-session page's, whose things go up before there is a seat. */
   static of(spaceId: string, draftKey: string, seatId: string | null): HangingBox {
     const name = `${spaceId}:${draftKey}:${seatId}`;
     let box = HangingBox.all.get(name);
@@ -173,7 +173,8 @@ export class HangingBox {
     for (;;) {
       const next = this.value.tiles.find(tile => !tile.sent && !tile.bad);
       if (!next?.file) break;
-      const reply = await ask("chat.attach", { spaceId: this.spaceId, seatId: this.seatId, name: next.name, ...next.mediaType ? { mediaType: next.mediaType } : {}, bytes: next.file });
+      const file = { spaceId: this.spaceId, name: next.name, ...next.mediaType ? { mediaType: next.mediaType } : {}, bytes: next.file };
+      const reply = this.seatId === firstUploads ? await ask("own.attach", file) : await ask("chat.attach", { ...file, seatId: this.seatId });
       // Taken off meanwhile: what went up is left for the service to clear.
       if (!this.has(next.id)) continue;
       if (reply.ok) this.change(next.id, { sent: { ...reply.value, uploadedAt: new Date().toISOString() } });
@@ -195,6 +196,8 @@ export class HangingBox {
   private async due(): Promise<void> {
     const run = this.after;
     if (!run || this.waiting()) return;
+    // What goes with first words is in no Session, so there is none to ask about.
+    if (this.seatId === firstUploads) { this.disarm(); return run(); }
     const reply = await ask("chat.uploadsTo", { spaceId: this.spaceId, seatId: this.seatId! });
     // Taken back meanwhile, or something is on its way again: whatever ends that comes here.
     if (this.after !== run || this.waiting()) return;
@@ -219,6 +222,20 @@ export class HangingBox {
   take(mediaIds: ReadonlySet<string>): void {
     for (const tile of this.value.tiles) if (tile.url && tile.sent && mediaIds.has(tile.sent.mediaId)) URL.revokeObjectURL(tile.url);
     this.set({ tiles: this.value.tiles.filter(tile => !tile.sent || !mediaIds.has(tile.sent.mediaId)) });
+    this.persist();
+  }
+
+  /** These went with the first words of a new session: handed out as they are, their bytes with them, for where those words may be taken back to. */
+  lift(mediaIds: ReadonlySet<string>): Tile[] {
+    const lifted = this.value.tiles.filter(tile => tile.sent && mediaIds.has(tile.sent.mediaId));
+    this.set({ tiles: this.value.tiles.filter(tile => !lifted.includes(tile)) });
+    this.persist();
+    return lifted;
+  }
+  /** Lifted ones hang here, ahead of what does already, now in `sessionId`, under the IDs they had. */
+  async put(lifted: readonly Tile[], sessionId: string): Promise<void> {
+    await this.read;
+    this.set({ tiles: [...lifted.map(tile => ({ ...tile, sent: { ...tile.sent!, sessionId } })), ...this.value.tiles] });
     this.persist();
   }
 

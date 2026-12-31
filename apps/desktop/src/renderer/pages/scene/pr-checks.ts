@@ -20,6 +20,14 @@ export function counted({ items, more }: Pick<OwnSessionChecks, "items" | "more"
     atLeast: rest && items.every(failed), passed: rest ? null : good + more };
 }
 
+/** The line of a log that says what failed, where one stands out: the list of the failed tests, else the first that reads as an error. -1: none does, and the end of it is what there is to see. */
+export function tellingLine(lines: readonly string[]): number {
+  const named = lines.findLastIndex(line => /^\W*failing tests:\s*$/i.test(line));
+  if (named >= 0) return named;
+  // That a step ended with an exit code says nothing of why.
+  return lines.findIndex(line => /\b\w*Error(\s\[\w+\])?:|\berror TS\d+|^\s*(error\b|not ok\b|FAIL\b|red: |[✖✕×]\s)/.test(line) && !line.includes("Process completed with exit code"));
+}
+
 /** How many did not pass, in the words every place says it in. */
 export const wrongWords = (n: Counted): string => `${n.atLeast ? "至少 " : ""}${n.failed} 项没过`;
 
@@ -42,7 +50,12 @@ export interface PrShown {
  */
 export function prShown(state: "open" | "merged" | "closed", checks: OwnSession["checks"], settled: boolean): PrShown {
   const shown = (words: string, tone: Tone, marks: PrShown["marks"] = [null, null], notes: PrShown["notes"] = ["", ""], line: PrShown["line"] = null): PrShown => ({ words, tone, marks, notes, line });
-  if (state === "merged") return shown("合了", "done", [null, "done"]);
+  if (state === "merged") {
+    // As read when it was found merged, and nothing is asked after that: said only of what was settled by then.
+    const n = checks?.at && !checks.unread ? counted(checks) : null;
+    const mark: Mark = !n ? null : n.failed ? "red" : n.total && n.passed === n.total ? "done" : null;
+    return shown("合了", "done", [mark, "done"], [!mark ? "" : mark === "red" ? `${n!.total} 项，${wrongWords(n!)}` : `${n!.total} 项都过了`, ""]);
+  }
   if (state === "closed") return shown("关了", "quiet");
   if (!checks) return shown("开着", "running", [null, null], ["没读到", ""], "unsaid");
   if (!checks.at) return shown("开着", "running", [null, null], ["没读到", ""], checks.unread ? "unread" : "not_yet");

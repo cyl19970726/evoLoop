@@ -146,7 +146,7 @@ function Side(props: Props) {
           {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: toBranch, open: url => io.openExternal(url) })
-            : <Pr sessionId={props.sessionId} own={props.own} reviewed={(review ? review.brief : props.own.review) ?? undefined} toChanges={toBranch} />)}
+            : <Pr sessionId={props.sessionId} own={props.own} reviewed={(review ? review.brief : props.own.review) ?? undefined} toChanges={toBranch} end={props.end} />)}
         </>}
       </div>}
     </section>
