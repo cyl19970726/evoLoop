@@ -943,6 +943,7 @@ export class OwnSessionService {
     return this.get(principal, projectId, id);
   }
   checksOf(record: OwnSessionRecord) { return this.checks.shown(prKey(record), record.pullRequest!.number); }
+  goesInto(record: OwnSessionRecord): string | null { return this.checks.base(prKey(record), record.pullRequest!.number); }
   async askChecksOf(record: OwnSessionRecord): Promise<void> {
     const key = prKey(record), now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
     // One that is under way may have been asked before the push that this is about: it is asked once more after it.

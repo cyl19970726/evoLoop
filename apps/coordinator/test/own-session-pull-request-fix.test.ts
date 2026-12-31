@@ -2,8 +2,9 @@
 // own-session-pull-request-fix-service.test.ts.
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { OwnSessionPullRequestFixRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionChecks } from "@evoloop/contracts/own-sessions";
-import { checksFixAsked, conflictFixAsked, verdict } from "../src/own-sessions/pull-request-fixes.js";
+import { checksFixAsked, conflictFixAsked, PullRequestFixes, verdict, type PullRequestFixesDeps } from "../src/own-sessions/pull-request-fixes.js";
 
 type Item = OwnSessionChecks["items"][number];
 const item = (name: string, status: Item["status"], n = 1): Item => ({ name, status, detailsUrl: `https://github.com/a/b/actions/runs/1/job/${n}` });
@@ -23,5 +24,50 @@ test("the words name what failed with the end of its log, line by line, and stay
   assert.doesNotMatch(checksFixAsked(all, new Map(), "own/a", 2), /日志里的字/);
   const many = Array.from({ length: 60 }, (_, n) => item(`${"很长的名字".repeat(40)}${n}`, "failure", n)), logs = new Map(many.slice(0, 4).map(one => [one.detailsUrl!, { lines: Array.from({ length: 100 }, (_, n) => `${n} ${"字".repeat(500)}`), cut: true }]));
   const long = checksFixAsked(checks(many), logs, "own/a", 3); assert.ok(long.length < 15_000, `${long.length}`); assert.match(long, /还有 40 项没列/); assert.equal(long.match(/> 99 字/g)!.length, 4, "the end of each");
-  assert.match(conflictFixAsked("main", "own/a"), /^这个 PR 和主线冲突了，请你解决。\n这句话是使用者按了“让它解决冲突”.*把主线 `main`/);
+  assert.match(conflictFixAsked("main", "own/a"), /^这个 PR 和主线冲突了，请你解决。\n这句话是使用者按了“让它解决冲突”.*把 `main`/);
+});
+
+/** One Session that was told once, on a clock a test sets, looked at every four seconds. What GitHub says of it is `checks`; `answers`: whether it says anything. */
+function oneTold(t: { mock: typeof test.mock }, state: "changing" | "checking") {
+  const start = Date.parse("2026-12-31T00:00:00.000Z"), iso = () => new Date().toISOString(); t.mock.timers.enable({ apis: ["Date"], now: start });
+  const known = { projectId: "p", id: "s", sessionId: "s1", state: "open", branch: "own/a", pullRequest: { number: 7, state: "open", url: "u" }, repository: {} };
+  const row = { projectId: "p", id: "f1", ownSessionId: "s", number: 7, what: "checks", round: 2, state, fromHead: "1", head: state === "checking" ? "2" : null, rest: null, createdAt: iso(), updatedAt: iso() } as OwnSessionPullRequestFixRecord;
+  const it = { fixes: [row], checks: { ...checks([]), head: "1" } as OwnSessionChecks, answers: true, asked: 0, said: [] as string[], turns: [] as { messageId: string; stopped: boolean; state: string }[], logs: async () => ({ lines: ["坏了"], cut: false }), pass: async (seconds: number) => {
+    for (let n = 0; n < seconds; n += 4) { t.mock.timers.setTime(Date.now() + 4_000); if (n % 60 === 56 && it.answers) it.checks = { ...it.checks, at: iso() }; await one.look(); } return it.fixes.at(-1)!; } };
+  const reader = { ownSessions: { get: async () => known, activity: async () => "idle", turnsSince: async () => it.turns, pullRequestFix: async () => it.fixes.at(-1), addPullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => !!it.fixes.push(fix),
+    updatePullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => { it.fixes = it.fixes.map(one => one.id === fix.id ? fix : one); return true; } }, seats: { message: async () => ({ state: "sent", sessionMessageId: "m1" }) }, sessionMessages: { getSessionMessage: async () => ({ state: "delivered" }) } };
+  const one: PullRequestFixes = new PullRequestFixes({ uow: { read: async (_: string, run: (r: typeof reader) => unknown) => run(reader), transaction: async (_: string, run: (r: typeof reader) => unknown) => run(reader) }, now: iso, newId: () => `f${it.fixes.length + 1}`, canWrite: () => true,
+    principal: async () => ({}), say: async (_p: unknown, _r: unknown, _id: string, text: string, along: { write(tx: typeof reader): Promise<void> }) => { await along.write(reader); it.said.push(text); }, asked: async () => "over", rests: async () => true, checks: () => it.checks,
+    askChecks: async () => { it.asked += 1; it.checks = it.answers ? { ...it.checks, at: iso(), unread: undefined } : { ...it.checks, unread: true }; }, log: () => it.logs(), goesInto: async () => "main", tried: async () => false, again: async () => undefined, underWay: async () => it.fixes.filter(fix => fix.state !== "over") } as unknown as PullRequestFixesDeps);
+  return Object.assign(it, { one });
+}
+
+test("GitHub is asked now and then what came of its words, and where it gives no answer hardly ever, for others wait for the same", async t => {
+  const it = oneTold(t, "changing"); it.answers = false; assert.equal((await it.pass(1_800)).state, "changing"); assert.ok(it.asked <= 7, `${it.asked} times in half an hour`);
+  it.answers = true; it.checks = { ...it.checks, head: "2" }; assert.equal((await it.pass(320)).state, "checking");
+});
+
+test("a push that is not seen for twenty seconds was none", async t => { const it = oneTold(t, "changing"), last = await it.pass(40); assert.deepEqual([last.state, last.rest, it.asked <= 4], ["over", "unchanged", true]); });
+
+test("what passed is looked at once more after a while: a check that begins only then still counts", async t => {
+  const it = oneTold(t, "checking"); it.checks = { ...checks([item("quick", "success")]), head: "2", at: new Date().toISOString() }; assert.equal((await it.pass(20)).state, "checking");
+  it.checks = { ...it.checks, items: [item("quick", "success"), item("unit", "pending", 2)] }; assert.equal((await it.pass(120)).state, "checking");
+  it.checks = { ...it.checks, items: [item("quick", "success"), item("unit", "success", 2)] }; const last = await it.pass(180); assert.deepEqual([last.state, last.rest, it.said], ["over", null, []]);
+});
+
+test("before it is told again GitHub is asked once more: of a commit it has pushed another after it is told nothing", async t => {
+  const it = oneTold(t, "checking"); it.checks = { ...checks([item("unit", "failure")]), head: "2", at: new Date().toISOString() };
+  const ask = it.checks; it.logs = async () => { throw new Error("none"); };
+  Object.defineProperty(it, "checks", { configurable: true, get: () => it.asked ? { ...checks([item("unit", "pending")]), head: "3", at: new Date().toISOString() } : ask, set: () => undefined });
+  const last = await it.pass(60); assert.deepEqual([last.state, last.round, last.head, it.said], ["checking", 2, "3", []]);
+});
+
+test("one that is stopped while the logs are read says nothing: it does after the next start, with them", async t => {
+  const it = oneTold(t, "checking"); it.checks = { ...checks([item("unit", "failure")]), head: "2", at: new Date().toISOString() };
+  it.logs = async () => { it.one.stop(); throw new Error("stopped"); }; assert.deepEqual([(await it.pass(8)).round, it.said], [2, []]);
+});
+
+test("its owner stopped what it did for them and said something else at once: it is told nothing more", async t => {
+  const it = oneTold(t, "changing"); it.turns = [{ messageId: "m2", stopped: false, state: "completed" }, { messageId: "m1", stopped: true, state: "failed" }];
+  const last = await it.pass(8); assert.deepEqual([last.state, last.rest], ["over", "stopped"]);
 });

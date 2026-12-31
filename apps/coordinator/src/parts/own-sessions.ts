@@ -128,7 +128,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
     project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
   const pullRequestFixes = databaseIsNewer ? null : new PullRequestFixes({ uow, ...forOwner, underWay: () => fixesUnderWay(pool),
     checks: record => ownSessions.checksOf(record), askChecks: record => ownSessions.askChecksOf(record), log: (record, url) => ownSessions.checkLogOf(record, url),
-    mainLine: async record => await ownSessions.mainLine(record) ?? "main", tried: async projectId => !!await ownSessions.tried(projectId), again: async (records, record) => { await ownSessionReviews?.again(records, record); } });
+    goesInto: async record => ownSessions.goesInto(record) ?? await ownSessions.mainLine(record) ?? "main", tried: async projectId => !!await ownSessions.tried(projectId), again: async (records, record) => { await ownSessionReviews?.again(records, record); } });
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
   const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), ...(pullRequestFixes ? { fixes: pullRequestFixes } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {

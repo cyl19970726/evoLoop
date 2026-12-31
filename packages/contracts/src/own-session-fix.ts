@@ -6,8 +6,9 @@ export const ownSessionPullRequestFixRequest = /* @__PURE__ */ z.strictObject({ 
 export type OwnSessionPullRequestFixRequest = z.infer<typeof ownSessionPullRequestFixRequest>;
 /** `changing`: the Session is at it; `checking`: it pushed, and GitHub looks at that; `over`: nothing more comes by itself. */
 export type OwnSessionPullRequestFixState = "changing" | "checking" | "over";
-/** Why it goes no further by itself: nothing new was pushed; the owner stopped it; its Turn broke off; three runs of the checks and something is still wrong. */
-export type OwnSessionPullRequestFixRest = "unchanged" | "stopped" | "failed" | "limit";
+/** Why it goes no further by itself: nothing new was pushed; the owner stopped it; its Turn broke off; three runs of the checks and something is still wrong;
+ * the Session was put aside or ended, or somebody else tells it by now; no check began a quarter of an hour after the push. */
+export type OwnSessionPullRequestFixRest = "unchanged" | "stopped" | "failed" | "limit" | "gone" | "unseen";
 export interface OwnSessionPullRequestFix {
   what: "checks" | "conflict";
   state: OwnSessionPullRequestFixState;

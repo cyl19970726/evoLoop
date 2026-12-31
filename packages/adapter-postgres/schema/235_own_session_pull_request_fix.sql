@@ -14,7 +14,7 @@ CREATE TABLE own_session_pull_request_fix (
   from_head text NOT NULL,
   head text,
   -- Why it went no further by itself.
-  rest text CHECK (rest IN ('unchanged','stopped','failed','limit')),
+  rest text CHECK (rest IN ('unchanged','stopped','failed','limit','gone','unseen')),
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (project_id, fix_id),

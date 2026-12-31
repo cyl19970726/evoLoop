@@ -69,7 +69,7 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   await until("it was looked at", async () => calls(), value => value.some(line => line.startsWith("pr view")));
   await wait(2000);
   // The other one is whether it is logged in at all.
-  assert.deepEqual([...new Set(calls())].sort(), ["pr list --json=number", "pr view --json=state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup"], "one question, and nothing beside it");
+  assert.deepEqual([...new Set(calls())].sort(), ["pr list --json=number", "pr view --json=state,headRefOid,baseRefName,mergedAt,isDraft,mergeable,statusCheckRollup"], "one question, and nothing beside it");
   const view = await ok(`/own-sessions/${one.id}`);
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
   const { at: when, ...checks } = view.checks;

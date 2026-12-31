@@ -9,7 +9,7 @@ import { releasedByWords } from "@evoloop/core";
  */
 const store = (reader: Reader) => reader.ownSessions as OwnSessionStore;
 
-/** What is said along with the words: written with them, or neither is. `later` than the press: they release no stop. */
+/** What is said along with the words: written with them, or neither is. `later` than the press: they release no stop, and take up no Session that was put aside. */
 export interface Along { write(tx: Transaction): Promise<void>; later: boolean }
 
 /** Whatever is said to one that stopped by itself waits until its owner lets it go on; one they stopped goes on with their next words. */
@@ -27,7 +27,8 @@ export async function mayStillSay(reader: Reader, { id, sessionId }: OwnSessionR
 }
 /** How the Turn of words that are over ended, and what its owner said since. Whoever stops it, or takes the words back, wants no more of it. */
 export async function endOf(reader: Reader, { sessionId }: OwnSessionRecord, messageId: string, since: string): Promise<"stopped" | "failed" | "done"> {
-  const words = await reader.seats?.message(messageId), [turn] = await store(reader).turnsSince(sessionId, since);
-  if (words?.state !== "sent" || turn?.stopped || (await reader.sessionMessages?.getSessionMessage(words.sessionMessageId!))?.state === "cancelled") return "stopped";
+  const words = await reader.seats?.message(messageId), turns = await store(reader).turnsSince(sessionId, since), [turn] = turns;
+  // Also where they said something else right after it, and that Turn is the last by now.
+  if (words?.state !== "sent" || turn?.stopped || turns.some(one => one.stopped && one.messageId === words.sessionMessageId) || (await reader.sessionMessages?.getSessionMessage(words.sessionMessageId!))?.state === "cancelled") return "stopped";
   return turn?.state === "failed" ? "failed" : "done";
 }
