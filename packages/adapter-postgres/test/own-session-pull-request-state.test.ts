@@ -214,7 +214,7 @@ test("the Session is ended with its pull request, then merged: the lookup keeps 
   // One call says the head, the merge time and the draft flag too, for what comes next.
   const head = git(repository, "ls-remote", "origin", `refs/heads/${view.branch}`).split("\t")[0];
   const told = await pullRequestState(repository, standUrl(number));
-  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false, mergeable: true, checks: [], latest: [] });
+  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false, base: "main", mergeable: true, checks: [], latest: [] });
   assert.ok(!Number.isNaN(Date.parse(told.mergedAt!)), `mergedAt: ${told.mergedAt}`);
   const asked = lookups(number);
   later(HOUR);

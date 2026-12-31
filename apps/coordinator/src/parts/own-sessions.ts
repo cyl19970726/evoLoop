@@ -24,7 +24,9 @@ import { fixedId } from "../task-attention/recheck.js";
 import type { mergeAcceptanceRoutes } from "../acceptance-relay/flow-routes.js";
 import type { FlowRecipient } from "@evoloop/adapter-postgres/acceptance-queue";
 import { reviewsUnderWay } from "@evoloop/adapter-postgres/own-session-reviews";
+import { fixesUnderWay } from "@evoloop/adapter-postgres/own-session-fixes";
 import { OwnSessionReviewService } from "../own-sessions/reviews.js";
+import { PullRequestFixes, type PullRequestFixesDeps } from "../own-sessions/pull-request-fixes.js";
 import { reviewEngine } from "./review-engine.js";
 import type { groupPumps } from "./groups.js";
 import type { ServerOptions, Shared } from "./shared.js";
@@ -117,12 +119,18 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       const session = await uow.read(record.projectId, reader => reader.getRuntimeSession(record.sessionId));
       return session ? runner.lastSaidIn(session, nativeTurnId) : "";
     } });
-  const ownSessionReviews = runner && !databaseIsNewer ? new OwnSessionReviewService({ uow, ...reviewEngine(() => integrations.runtime, drivenRuntimeProviders), underWay: () => reviewsUnderWay(pool), root: reviewRoot,
+  /** What the service says for the owner of an own Session who pressed a button for it. */
+  const forOwner: Pick<PullRequestFixesDeps, "own" | "principal" | "asked" | "rests" | "say" | "canWrite" | "now" | "newId"> = {
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), principal: record => ownSessions.principal(record), asked: (record, messageId) => ownSessions.asked(record, messageId), rests: record => ownSessions.rests(record),
-    say: async (principal, record, messageId, content, along) => { await seatService.send(principal, record.projectId, record.seatId, { messageId, operationId: messageId, content, whenBusy: "queue" }, undefined, along); seatPump.nudge(); messagePump?.nudge(); }, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+    say: async (principal, record, messageId, content, along) => { await seatService.send(principal, record.projectId, record.seatId, { messageId, operationId: messageId, content, whenBusy: "queue" }, undefined, along); seatPump.nudge(); messagePump?.nudge(); }, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next() };
+  const ownSessionReviews = runner && !databaseIsNewer ? new OwnSessionReviewService({ uow, ...reviewEngine(() => integrations.runtime, drivenRuntimeProviders), underWay: () => reviewsUnderWay(pool), root: reviewRoot,
+    ...forOwner,
     project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
+  const pullRequestFixes = databaseIsNewer ? null : new PullRequestFixes({ uow, ...forOwner, underWay: () => fixesUnderWay(pool),
+    checks: record => ownSessions.checksOf(record), askChecks: record => ownSessions.askChecksOf(record), log: (record, url) => ownSessions.checkLogOf(record, url),
+    goesInto: async record => ownSessions.goesInto(record) ?? await ownSessions.mainLine(record) ?? "main", tried: async projectId => !!await ownSessions.tried(projectId), again: async (records, record) => { await ownSessionReviews?.again(records, record); } });
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
-  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+  const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), ...(pullRequestFixes ? { fixes: pullRequestFixes } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     configuration: async () => {
       const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
       return { ownSessions: current.ownSessions, ownSessionsError: current.ownSessionsError, projectOwners: current.projectOwners,
@@ -160,5 +168,5 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
   const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record), maxOpen: projectId => ownSessions.maxOpen(projectId),
     now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });
-  return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, ...(ownSessionReviews ? { ownSessionReviews } : {}), messageSendAuthority } satisfies Partial<ServerOptions> };
+  return { seatPump, ownSessions, ownSessionRoutes: { seats: seatService, ownSessions, ownSessionQuestions, ...(ownSessionReviews ? { ownSessionReviews } : {}), ...(pullRequestFixes ? { pullRequestFixes } : {}), messageSendAuthority } satisfies Partial<ServerOptions> };
 }

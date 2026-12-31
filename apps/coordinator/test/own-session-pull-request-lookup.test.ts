@@ -30,8 +30,8 @@ const asked = () => { const [args, cwd] = readFileSync(called, "utf8").trim().sp
 
 test("it is asked by the recorded address, in the repository, and all of it comes back", async () => {
   says({ state: "OPEN", headRefOid: "abc123", mergedAt: null, isDraft: true });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true, mergeable: null, checks: [], latest: [] });
-  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,mergedAt,isDraft,mergeable,statusCheckRollup`, cwd: repository });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "open", headRefOid: "abc123", mergedAt: null, isDraft: true, base: null, mergeable: null, checks: [], latest: [] });
+  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,baseRefName,mergedAt,isDraft,mergeable,statusCheckRollup`, cwd: repository });
 });
 
 test("how much is on the pull request is asked in the same call, and is what the owner is shown of it", async () => {
@@ -92,7 +92,7 @@ test("a repository that was moved or deleted still gets an answer, asked from th
 
 test("a merge time alone says merged", async () => {
   says({ headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false });
-  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false, mergeable: null, checks: [], latest: [] });
+  assert.deepEqual(await pullRequestState(repository, url), { state: "merged", headRefOid: "abc123", mergedAt: "2026-01-02T03:04:05Z", isDraft: false, base: null, mergeable: null, checks: [], latest: [] });
 });
 
 test("a state it does not know is not taken for any state", async () => {
