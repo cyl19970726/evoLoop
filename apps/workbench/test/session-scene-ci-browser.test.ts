@@ -232,7 +232,7 @@ test("each of the four picks says while its box stands on the tab, and draws non
 
   await tab("终端");
   await left("another tab");
-  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /npm test -- login/ }).click();
+  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /测 login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   const a = await output.getByText("tests/login.test.ts:58").boundingBox(), b = await output.getByText("差 204 像素").boundingBox();
   await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, b.y + b.height / 2, { steps: 5 }); await page.mouse.up();

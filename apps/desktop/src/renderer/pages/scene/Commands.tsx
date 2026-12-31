@@ -2,12 +2,12 @@
  * The terminal's list of what the agent ran and what it serves (board 148): what is running, the checks, the other commands. The same thing run
  * again is one line, the latest run; the earlier ones are chosen over the output.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { ChevronDown, X } from "lucide-react";
 import type { SceneCommand, SceneService } from "@evoloop/contracts/scene";
 import { clockTime, type Zone } from "../../../shared/day";
-import { apart, namedCommand, type Named } from "./command-name";
+import { apart, namedCommand, typedAs, type Named } from "./command-name";
 import { Ring } from "./Ring";
 
 export interface Group extends Named { runs: SceneCommand[] /* the earliest first */ }
@@ -16,10 +16,11 @@ export interface Group extends Named { runs: SceneCommand[] /* the earliest firs
 export function grouped(commands: readonly SceneCommand[]): Group[] {
   const by = new Map<string, Group>();
   for (const command of commands) {
-    const named = namedCommand(command.command), runs = by.get(named.key)?.runs ?? [];
+    // One of which only the start is known is no other one's run again.
+    const named = namedCommand(command.command), key = named.cut ? command.entryId : named.key, runs = by.get(key)?.runs ?? [];
     // Taken out and put back: the map's order is that of the latest runs.
-    by.delete(named.key);
-    by.set(named.key, { ...named, runs: [...runs, command] });
+    by.delete(key);
+    by.set(key, { ...named, key, runs: [...runs, command] });
   }
   return apart([...by.values()].reverse());
 }
@@ -64,7 +65,7 @@ const hollow = <Dot tone="border-[1.5px] border-idle" />;
 function Mark({ run, check }: { run: SceneCommand; check: boolean }) {
   const how = outcome(run);
   const sign: ReactNode = how === "running" ? <Dot tone="bg-running" /> : how === "unknown" ? hollow
-    : check ? <Ring mark={how === "passed" ? "done" : "red"} size={16} /> : how === "failed" ? <X size={12} className="text-muted-foreground" /> : null;
+    : check ? <Ring mark={how === "passed" ? "done" : "red"} size={16} /> : how === "failed" ? <X size={16} className="text-muted-foreground" /> : null;
   return <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center">{sign}</span>;
 }
 
@@ -165,12 +166,12 @@ export function Runs({ group, run, zone, choose }: { group: Group; run: SceneCom
 
 /** The words as typed: one line, the whole of it on a press. Words marked in it are only marked. */
 export function Typed({ command }: { command: string }) {
-  const [whole, setWhole] = useState(false);
+  const [whole, setWhole] = useState(false), words = useId(), { text, cut } = typedAs(command);
   return (
-    <button type="button" aria-expanded={whole} aria-label={whole ? "只看一行原话" : "看全原话"} onClick={() => { if (!window.getSelection()?.toString()) setWhole(!whole); }}
+    <button type="button" aria-expanded={whole} aria-label={whole ? "只看一行原话" : "看全原话"} aria-describedby={words} onClick={() => { if (!window.getSelection()?.toString()) setWhole(!whole); }}
       className="flex w-full flex-none items-start gap-2 border-b border-border px-4 py-1.5 text-left text-text-secondary hover:text-foreground">
-      <span className={`min-w-0 flex-1 select-text font-mono text-caption leading-5 ${whole ? "max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}>{command}</span>
-      <span className="flex h-5 flex-none items-center"><ChevronDown size={16} aria-hidden="true" className={whole ? "rotate-180" : ""} /></span>
+      <span id={words} className={`min-w-0 flex-1 select-text font-mono text-caption leading-6 ${whole ? "max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}>{text}{cut ? "…" : ""}</span>
+      <span className="flex h-6 flex-none items-center"><ChevronDown size={16} aria-hidden="true" className={whole ? "rotate-180" : ""} /></span>
     </button>
   );
 }

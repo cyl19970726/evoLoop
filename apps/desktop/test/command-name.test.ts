@@ -69,3 +69,54 @@ test("two under one name say which folder", () => {
   // The same folder tells nothing apart: not written.
   assert.deepEqual(called(["node --test t/a.test.js", "node --test --test-timeout=9 t/a.test.js"]), ["测 a", "测 a"]);
 });
+
+// The list's command is the service's short one: a tab for each new line, `…` on a line of its own where it is not the line to run, 110 characters.
+const short = (text: string) => { const lines = text.split("\n").join("\t"), most = Array.from(lines).slice(0, 110).join(""); return most.length < lines.length || !text.includes("\n") ? `${most}\t…` : most; };
+
+test("the service's short command is read by its lines", () => {
+  for (const [command, called] of [
+    ["cd apps/coordinator\nnpm test", "全部测试"],
+    ["node --test dist/test/a.test.js\t…", "测 a"],
+    ["cat > src/room.ts <<'EOF'\none\nEOF", "写 room.ts"],
+    ["python3 - <<'PY'\np = \"a.ts\"\nopen(p, \"w\").write(1)\nPY", "Python 改 a.ts"],
+  ] as const) assert.equal(name(command.endsWith("\t…") ? command : command.split("\n").join("\t")), called, command);
+});
+
+test("of one that was cut, only what does not hang on the rest is said, and it is no other one's run again", () => {
+  const folder = "a-folder-with-a-long-name/".repeat(5);
+  for (const [command, called] of [
+    [`node --test ${folder}one.test.js`, "node"],
+    [`cat ${folder}room.ts`, "cat"],
+    [`npm test -- ${folder}login`, "npm test"],
+    [`npx tsc -p ${folder}tsconfig.json`, "查类型"],
+    [`node --test a.test.js 2>&1 | grep -v ${"x".repeat(120)}`, "测 a"],
+    [`cat > src/room.ts <<'EOF'\n${"x".repeat(200)}\nEOF`, "写 room.ts"],
+    [`python3 -c '${"x = 1; ".repeat(30)}'`, "跑一段 Python"],
+  ] as const) {
+    assert.equal(name(short(command)), called, command);
+    assert.equal(namedCommand(short(command)).cut, true, command);
+  }
+  assert.equal(namedCommand(short("ls")).cut, false);
+});
+
+test("what a line gets fed, and what it is piped through, makes it another", () => {
+  const key = (command: string) => namedCommand(command).key;
+  for (const [one, other] of [
+    ["psql < a.sql", "psql < b.sql"], ["psql <<< 'select 1'", "psql <<< 'select 2'"],
+    ["curl -s x | python3 a.py", "curl -s x | python3 b.py"], ["cat <<EOF | psql\none\nEOF", "cat <<EOF | psql\ntwo\nEOF"],
+    ["npm test", "npm test | grep fail"],
+  ] as const) assert.notEqual(key(one), key(other), one);
+  assert.equal(key("npm test | tee /tmp/a.log | tail -5"), key("npm test"));
+});
+
+test("some of the tests are not all of them, and asking about a program is no check", () => {
+  for (const [command, called] of [
+    ["pytest -k login", "测“login”"], ["npm test -- -t login", "测“login”"], ["jest --testNamePattern=login", "测“login”"],
+    ["node --test --test-name-pattern=login", "测“login”"], ["go test ./pkg/room", "测 room"], ["go test ./...", "全部测试"], ["go test ./pkg/...", "测 pkg"],
+    ["bun test ./src/a.test.ts", "测 a"], ["pnpm test login", "测 login"], ["yarn run test:unit login", "测 login"], ["pytest -k login tests/test_room.py", "测 test_room"],
+    ["tsc --version", "tsc --version"], ["jest --init", "jest --init"], ["pytest --collect-only", "pytest --collect-only"],
+    ["ls -t scripts", "看文件夹 scripts"], ["env -u NODE_OPTIONS npm test", "全部测试"], ["nice -n 10 npm test", "全部测试"], ["pnpm -w test", "全部测试"],
+    ["zsh -lc 'npm run build' | head", "打包"], ["git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\" && npm test", "全部测试"],
+  ] as const) assert.equal(name(command), called, command);
+  assert.equal(namedCommand("zsh -lc 'cat a.log' | python3 x.py").name, "python3 x.py");
+});

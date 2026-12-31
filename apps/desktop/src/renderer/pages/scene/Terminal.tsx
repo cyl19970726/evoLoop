@@ -322,7 +322,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
         </div>
         {/* The person's own stay at the foot, whatever the list above has scrolled to. */}
         {(off || can) && <div role="group" aria-label="你开的" className="flex max-h-[40%] flex-none flex-col border-t border-border px-2 pb-2">
-          <div className="flex h-9 flex-none items-center gap-2 pl-2">
+          <div className="flex h-8 flex-none items-center gap-2 pl-2">
             <h3 className="min-w-0 flex-1 text-label text-text-secondary">你开的</h3>
             {can && <IconButton compact label="开一个" icon={<Plus aria-hidden="true" />} onClick={event => { if (event.detail < 2) void open(); }} />}
           </div>
@@ -333,7 +333,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
-        {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run }))}
+        {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run: run === group!.runs.at(-1)!.entryId ? null : run }))}
           again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>

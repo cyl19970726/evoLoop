@@ -11,25 +11,42 @@ export interface Named {
   mono: boolean;
   /** The file the name tells, as written, for two names that come out the same. */
   file: string | null;
+  /** Only its start is known: two that start alike need not be the same. */
+  cut: boolean;
 }
 
-/** One command of a line: its words as the program gets them, where its output goes, the text fed to it, and whether it is piped into the next. */
-interface Part { words: string[]; to: string | null; fed: string | null; piped: boolean }
+/**
+ * The list is told of a command by a short text of it: a tab for each new line, `…` on a line of its own where it is not the line to run, and no more than
+ * its first 110 characters. Back to its lines, and whether there was more.
+ */
+export function typedAs(command: string): { text: string; cut: boolean } {
+  const marked = command.endsWith("\t…"), body = marked ? command.slice(0, -2) : command, long = Array.from(body).length;
+  const cut = marked ? long >= 110 : body.endsWith("…") && long > 110;
+  return { text: body.replaceAll("\t", "\n"), cut };
+}
+
+/** One command of a line: its words as the program gets them, where its output goes and its input comes from, the text fed to it, and whether it is piped
+ * into the next. `open`: the text ended in the middle of it. */
+interface Part { words: string[]; to: string | null; from: string | null; fed: string | null; piped: boolean; open?: true }
+
+/** `<<END`, `<<-'END'`: a text of its own follows, up to a line that says so. */
+const heredoc = /^<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/;
 
 /** Reads just enough of the shell to see where a command ends: quotes, `$(…)`, redirections and here-documents. */
 function parts(line: string): Part[] {
   const all: Part[] = [];
-  let part: Part = { words: [], to: null, fed: null, piped: false }, word: string | null = null, arrow: "out" | "other" | null = null;
+  const fresh = (): Part => ({ words: [], to: null, from: null, fed: null, piped: false });
+  let part = fresh(), word: string | null = null, arrow: "out" | "in" | "other" | null = null;
   const texts: { part: Part; end: string; tabs: boolean }[] = [];
   const push = () => {
     if (word === null) return;
-    if (arrow === "out") part.to = word; else if (!arrow) part.words.push(word);
+    if (arrow === "out") part.to = word; else if (arrow === "in") part.from = word; else if (!arrow) part.words.push(word);
     word = null; arrow = null;
   };
   const close = (piped: boolean) => {
     push();
     arrow = null;
-    if (part.words.length || part.to !== null) { part.piped = piped; all.push(part); part = { words: [], to: null, fed: null, piped: false }; }
+    if (part.words.length || part.to !== null) { part.piped = piped; all.push(part); part = fresh(); }
   };
   const add = (text: string) => { word = (word ?? "") + text; };
   /** Past the bracket that closes the one opened before `at`. */
@@ -38,6 +55,14 @@ function parts(line: string): Part[] {
       const c = line[at];
       if (c === "\\") at++; else if (c === "'" || c === '"') { const end = line.indexOf(c, at + 1); at = end < 0 ? line.length : end; }
       else if (c === "(") depth++; else if (c === ")" && !--depth) return at + 1;
+      else if (c === "<" && line[at + 1] === "<" && line[at + 2] !== "<") {
+        // What is fed is prose as often as not: its quotes and brackets are not the shell's.
+        const found = heredoc.exec(line.slice(at));
+        if (!found) continue;
+        const end = new RegExp(`\\n\\t*${found[2]!.replace(/['"\\]/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\n|\\)|$)`, "g");
+        end.lastIndex = at + found[0].length;
+        at = (end.exec(line) ? end.lastIndex : line.length) - 1;
+      }
     }
     return line.length;
   };
@@ -56,10 +81,10 @@ function parts(line: string): Part[] {
     } else if (c === "$" && next === "(") { const end = bracket(i + 2); add(line.slice(i, end)); i = end; }
     else if (c === "`") { const end = line.indexOf("`", i + 1); add(line.slice(i, end < 0 ? undefined : end + 1)); i = end < 0 ? line.length : end + 1; }
     else if (c === "<" && next === "<" && line[i + 2] !== "<") {
-      const found = /^<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/.exec(line.slice(i));
+      const found = heredoc.exec(line.slice(i));
       push();
       if (found) { texts.push({ part, tabs: found[1] === "-", end: found[2]!.replace(/['"\\]/g, "") }); i += found[0].length; } else i += 2;
-    } else if (c === "<") { push(); arrow = "other"; i += next === "<" ? 3 : 1; }
+    } else if (c === "<") { push(); arrow = "in"; i += next === "<" ? 3 : 1; }
     else if (c === ">" || c === "&" && next === ">") {
       // `2>file` says where trouble goes, not where the output does; `>&2` goes to no file.
       const other = word !== null && /^\d+$/.test(word) && word !== "1";
@@ -86,6 +111,8 @@ function parts(line: string): Part[] {
     else if (/\s/.test(c)) { push(); i++; }
     else { add(c); i++; }
   }
+  push();
+  if (part.words.length) part.open = true;
   close(false);
   return all;
 }
@@ -99,6 +126,8 @@ function bare(words: string[]): string[] {
     const word = words[i];
     if (word === undefined) return [];
     if (/^[A-Za-z_]\w*\+?=/.test(word) || /^(?:!|\{|\}|do|then|else|elif|if|env|time|nice|caffeinate|command|builtin|exec|nohup|npx|bunx)$/.test(word) || i > 0 && word.startsWith("-")) continue;
+    // `env -u NAME`, `nice -n 10`: the option's own word.
+    if (i > 1 && /^(?:env -u|nice -n)$/.test(`${words[i - 2]} ${words[i - 1]}`)) continue;
     if (/^g?timeout$/.test(word)) { while (words[i + 1]?.startsWith("-")) i += /^(?:-[ks]|--signal|--kill-after)$/.test(words[i + 1]!) ? 2 : 1; i++; continue; }
     return words.slice(i);
   }
@@ -108,37 +137,67 @@ const quiet = /^(?:cd|pushd|popd|export|set|unset|source|\.|ulimit|sleep|true|ex
 /** What only picks from or passes on what it is piped. */
 const filters = /^(?:tail|head|grep|egrep|rg|tee|sort|uniq|wc|cat|less|more|awk|sed|cut|tr|column|jq)$/;
 
-/** The commands of a line that tell what it is for, the whole line's if none does. */
-function telling(command: string, depth = 0): Part[] {
-  const read = parts(command).flatMap((part): Part[] => {
+/** Every command of a line, what a shell was given to run in its place. */
+function stages(command: string, depth = 0): Part[] {
+  return parts(command).flatMap((part): Part[] => {
     const words = bare(part.words), inner = shelled(words);
-    return inner !== null && depth < 3 ? telling(inner, depth + 1) : [{ ...part, words }];
+    if (inner === null || depth >= 3) return [{ ...part, words }];
+    const within = stages(inner, depth + 1), last = within.at(-1);
+    // `zsh -lc '…' | head`: what is piped is the last of them.
+    if (last && part.piped) last.piped = true;
+    return within;
   }).filter(part => part.words.length);
-  const first: Part[] = [];
+}
+
+/** One of the things a line does: the command that tells it, and all that makes it this one and no other. */
+interface Item { part: Part; run: Part[] }
+
+/** The things a line does that tell what it is for, the whole line's if none does. A pipe is one thing. */
+function telling(command: string): Item[] {
+  const read = stages(command), items: Item[] = [];
   for (let i = 0; i < read.length; i++) {
-    let at = i;
-    while (read[i]!.piped && i + 1 < read.length) i++;
+    const chain = [read[i]!];
+    while (read[i]!.piped && i + 1 < read.length) chain.push(read[++i]!);
+    const source = /^(?:cat|echo|printf)$/.test(base(chain[0]!.words[0]!));
     // `cat x | python3 -` is told by what it is fed to.
-    if (at < i && /^(?:cat|echo|printf)$/.test(base(read[at]!.words[0]!)) && !filters.test(base(read[at + 1]!.words[0]!))) at++;
-    first.push(read[at]!);
+    const part = chain.length > 1 && source && !filters.test(base(chain[1]!.words[0]!)) ? chain[1]! : chain[0]!;
+    // What only shortens or keeps what comes out does not make it another.
+    let end = chain.length;
+    while (!source && end > 1 && /^(?:tail|head|tee)$/.test(base(chain[end - 1]!.words[0]!))) end--;
+    items.push({ part, run: chain.slice(0, end) });
   }
-  const kept = first.filter(part => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!));
-  return kept.length ? kept : first;
+  const kept = items.filter(({ part }) => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!));
+  return kept.length ? kept : items;
 }
 
 /** A test file's name is what it tests. */
 const tested = (path: string): string => base(path).replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/, "").replace(/\.py$/, "");
 const isTest = (path: string): boolean => /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go)$/.test(path);
 /** An option of the test programs whose value is the next word. */
-const valued = /^(?:--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination|test-concurrency|test-timeout|config|project|reporter|root|dir|prefix)|-[rckt])$/;
+const valued = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination|test-concurrency|test-timeout|config|project|reporter|root|dir|prefix)$/;
+/** The same written short: theirs only, `-r` and `-t` of `cp` or `ls` take nothing. */
+const shortly = /^-[rckt]$/;
 /** The words that are neither options nor their values. */
-const given = (words: string[]): string[] => words.filter((word, i) => !word.startsWith("-") && !valued.test(words[i - 1] ?? ""));
+const given = (words: string[], testing = false): string[] =>
+  words.filter((word, i) => !word.startsWith("-") && !valued.test(words[i - 1] ?? "") && !(testing && shortly.test(words[i - 1] ?? "")));
+/** Which tests of all are picked by name, when the options say so. */
+function picked(words: string[]): string | null {
+  for (const [i, word] of words.entries()) {
+    const [, joined] = /^(?:--testNamePattern|--test-name-pattern|--testPathPattern|--grep|--tests|--filter|-run|-Dtest)=(.+)$/.exec(word) ?? [];
+    if (joined) return joined;
+    if (/^(?:--testNamePattern|--test-name-pattern|--testPathPattern|--grep|--tests|--filter|-run|-k|-t|-g|-m)$/.test(word) && words[i + 1] && !words[i + 1]!.startsWith("-")) return words[i + 1]!;
+  }
+  return null;
+}
+/** Asked about itself, a program checks nothing. */
+const asking = /^--(?:version|help|init|collect-only|co|listTests|list-tests|showConfig|list)$/;
 
-const placed = /^(?:-C|--prefix|--cwd|--dir|-F|--filter|-w|--workspace)$/;
+const placed = /^(?:-C|--prefix|--cwd|--dir|-F|--filter|--workspace)$/;
 
 interface Told { name: string; check?: true; mono?: true; file?: string }
 
-function tests(named: string[]): Told {
+function tests(named: string[], pick: string | null = null): Told {
+  if (pick !== null && !named.length) return { name: `测“${pick}”`, check: true };
   if (!named.length || named.some(word => word.includes("*"))) return { name: "全部测试", check: true };
   return { name: `测 ${tested(named[0]!)}${named.length > 1 ? ` 等 ${named.length} 个` : ""}`, check: true, file: named[0]! };
 }
@@ -157,34 +216,46 @@ function patched(text: string): Told | null {
 }
 
 function told({ words, to, fed }: Part): Told {
-  const program = base(words[0]!), rest = words.slice(1), plain = given(rest), [first = ""] = plain;
+  const program = base(words[0]!), rest = words.slice(1), plain = given(rest), [first = ""] = plain, pick = picked(rest);
   const writes = to !== null && to !== "/dev/null" && /^(?:cat|echo|printf)$/.test(program) ? to : program === "tee" ? plain[0] ?? null : null;
   if (writes) return { name: `${isTest(writes) ? "写测试" : "写"} ${isTest(writes) ? tested(writes) : base(writes)}`, file: writes };
   if (program === "apply_patch") { const patch = patched(fed ?? rest.join("\n")); if (patch) return patch; }
-  if (/^(?:npm|pnpm|yarn|bun)$/.test(program)) {
-    // Where it runs, or for which package, is told with a word of its own.
-    const [first = "", second = ""] = given(rest.filter((word, i) => !placed.test(word) && !placed.test(rest[i - 1] ?? "")));
+  const about = rest.find(word => asking.test(word));
+  if (about) return { name: [program, ...given(rest), about].join(" "), mono: true };
+  // `bun test` is bun's own runner, not a script of the package.
+  if (/^(?:npm|pnpm|yarn|bun)$/.test(program) && !(program === "bun" && first === "test")) {
+    // Where it runs, or for which package, is told with a word of its own. `-w` takes one with npm only: with pnpm it says the root.
+    const where = (word: string) => placed.test(word) || program === "npm" && word === "-w";
+    const [first = "", second = ""] = given(rest.filter((word, i) => !where(word) && !where(rest[i - 1] ?? "")));
     const run = /^(?:run|run-script)$/.test(first), script = run ? second : first === "t" ? "test" : first;
     // `npm test -- login`: what stands after `--` picks the tests.
-    if (/^test(?::|$)/.test(script)) return tests(rest.includes("--") ? given(rest.slice(rest.indexOf("--") + 1)) : []);
+    if (/^test(?::|$)/.test(script)) {
+      // npm hands on only what stands after `--`; the others also what stands after the script's name.
+      const passed = rest.includes("--") ? rest.slice(rest.indexOf("--") + 1) : program === "npm" ? [] : rest.slice(rest.indexOf(run ? second : first) + 1);
+      return tests(given(passed, true), picked(passed));
+    }
     if (/^(?:type-?check|tsc)(?::|$)/.test(script)) return typed;
     if (/^lint(?::|$)/.test(script)) return linted;
     if (/^build(?::|$)/.test(script)) return built;
-    if (!run && /^(?:tsc|vue-tsc|eslint|oxlint|biome|prettier|jest|vitest|playwright|vite|next|node|tsx)$/.test(script)) return told({ words: rest.slice(rest.indexOf(script)), to, fed, piped: false });
+    if (!run && /^(?:tsc|vue-tsc|eslint|oxlint|biome|prettier|jest|vitest|playwright|vite|next|node|tsx)$/.test(script)) return told({ words: rest.slice(rest.indexOf(script)), to, from: null, fed, piped: false });
     return { name: [program, first, run ? second : ""].filter(Boolean).join(" "), mono: true };
   }
   const tester = /^(?:jest|vitest|mocha|ava|pytest|rspec)$/.test(program);
-  if (tester || program === "playwright" && first === "test") return tests(plain.filter(word => !/^(?:run|watch|test)$/.test(word)));
-  if (/^(?:node|tsx)$/.test(program) && rest.includes("--test")) return tests(plain);
+  if (tester || program === "playwright" && first === "test") return tests(given(rest, true).filter(word => !/^(?:run|watch|test)$/.test(word)), pick);
+  if (/^(?:node|tsx)$/.test(program) && rest.includes("--test")) return tests(plain, pick);
   if (/^(?:node|tsx)$/.test(program) && isTest(first)) return tests([first]);
   if (/^(?:tsc|vue-tsc|pyright|mypy)$/.test(program)) return typed;
   if (/^(?:eslint|oxlint|rubocop|flake8)$/.test(program) || program === "biome" && /^(?:check|lint|ci)$/.test(first) || program === "ruff" && first === "check"
     || program === "prettier" && rest.some(word => /^(?:-c|--check|-l|--list-different)$/.test(word)) || program === "cargo" && first === "clippy" || program === "go" && first === "vet") return linted;
   if (/^(?:vite|next|cargo|go|swift)$/.test(program) && first === "build" || program === "xcodebuild" && !plain.includes("test") || program === "make" && (!first || first === "build")) return built;
-  if (/^(?:cargo|go|swift|deno|bun|make|gradle|gradlew|mvn)$/.test(program) && plain.includes("test")) return tests(plain.slice(plain.indexOf("test") + 1).filter(word => !word.startsWith(".")));
+  if (/^(?:cargo|go|swift|deno|bun|make|gradle|gradlew|mvn)$/.test(program) && plain.includes("test")) {
+    const after = rest.slice(rest.indexOf("test") + 1);
+    // `./...` and `.` are all of them; `./pkg/...` is that package.
+    return tests(given(after, true).map(word => word.replace(/\/?\.\.\.$/, "")).filter(word => word && word !== "." && !(pick === word)), pick);
+  }
   if (/^python3?$/.test(program)) {
     const module = rest.indexOf("-m");
-    if (module >= 0 && /^(?:pytest|unittest)$/.test(rest[module + 1] ?? "")) return tests(given(rest.slice(module + 2)));
+    if (module >= 0 && /^(?:pytest|unittest)$/.test(rest[module + 1] ?? "")) return tests(given(rest.slice(module + 2), true), picked(rest.slice(module + 2)));
     if (module >= 0 && rest[module + 1] === "mypy") return typed;
     const at = rest.indexOf("-c"), script = at >= 0 ? rest[at + 1] : fed;
     if (script != null) { const file = written(script); return file ? { name: `Python 改 ${base(file)}`, file } : { name: "跑一段 Python" }; }
@@ -208,20 +279,33 @@ function told({ words, to, fed }: Part): Told {
     const files = program === "sed" ? plain.slice(1) : plain.filter(word => !/^\d+$/.test(word));
     if (files.length === 1 && !files[0]!.startsWith("$")) return { name: `读 ${base(files[0]!)}`, file: files[0]! };
   }
-  // Not sure: as typed. Options of the program that take a value are not the word to it.
-  const spoken = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) : plain;
+  return asTyped(words);
+}
+
+/** Not sure: as typed. Options of the program that take a value are not the word to it. */
+function asTyped(words: string[]): Told {
+  const program = base(words[0]!), rest = words.slice(1);
+  const spoken = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) : given(rest);
   const script = /^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program) && spoken[0] !== undefined;
   return { name: [program, script ? base(spoken[0]!) : spoken[0], script ? spoken[1] : ""].filter(Boolean).join(" "), mono: true };
 }
 
+/** Of one the text ended in: its last word may be half a word, and what it was given may go on. Only what does not hang on that is said. */
+function started(part: Part): Told {
+  const whole = told(part);
+  if (whole === typed || whole === linted || whole === built || whole.name === "跑一段 Python") return whole;
+  const words = part.words.slice(0, Math.max(1, part.words.length - 1)), one = told({ ...part, words });
+  return one === typed || one === linted || one === built || one.name.startsWith("找“") ? one : asTyped(words);
+}
+
 export function namedCommand(command: string): Named {
-  const kept = telling(command);
-  if (!kept.length) return { name: command.trim(), key: command.trim(), mono: true, file: null };
-  const all = kept.map(told);
+  const { text, cut } = typedAs(command), kept = telling(text);
+  if (!kept.length) return { name: text.trim(), key: text.trim(), mono: true, file: null, cut };
+  const all = kept.map(({ part }) => cut && part.open ? started(part) : told(part));
   // Of several things on one line the check is what it is told by, else the last.
   const one = all.findLast(each => each.check) ?? all.at(-1)!;
-  const key = JSON.stringify(kept.map(({ words, to, fed }, i) => [words, all[i]!.file === to ? to : null, fed]));
-  return { name: one.name, key, mono: !!one.mono, file: one.file ?? null };
+  const key = JSON.stringify(kept.map(({ run }, i) => run.map(({ words, to, from, fed }) => [words, all[i]!.file === to ? to : null, from, fed])));
+  return { name: one.name, key, mono: !!one.mono, file: one.file ?? null, cut };
 }
 
 const folderOf = (file: string | null): string => { const folder = file?.split("/").at(-2) ?? ""; return folder === "." ? "" : folder; };
