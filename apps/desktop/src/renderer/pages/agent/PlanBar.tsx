@@ -47,9 +47,9 @@ function useStays(given: AtWork, now: boolean): AtWork {
 export function Dock({ unfolded, children }: { unfolded: boolean; children: ReactNode }) {
   return (
     // The upper half of the block; the lower is round the box (Composer.tsx). 6 beyond the box at the sides and below; the row of 56 is all there
-    // is between the top of the blue and the box.
+    // is between the top of the blue and the box. What unfolds over the row brings its own 6, so that nothing is added where it shows nothing.
     <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
-      <div className={`buddy-ground buddy-on -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5 ${unfolded ? "pt-1.5" : ""}`}>{children}</div>
+      <div className="buddy-ground buddy-on -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5">{children}</div>
     </div>
   );
 }
@@ -124,7 +124,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const timed = (words: string) => long && words === activity ? <span className="flex min-w-0"><span className="truncate">{words}</span><span aria-hidden="true" className="flex-none tabular-nums">，{spell}</span></span> : words;
   return (
     <Dock unfolded={unfolded}>
-        {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
+        {unfolded && <div className="grid min-h-0 grid-rows-[1fr] pt-1.5 border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
           {count === 0 ? <div tabIndex={0} className="min-h-0 overflow-y-auto py-2"><Helpers list={helpers!} unlisted={unlisted} /></div>
           : <ol aria-label="计划的步子" tabIndex={0} className="min-h-0 overflow-y-auto py-2">
             {steps.map((each, index) => {
