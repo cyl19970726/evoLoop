@@ -54,8 +54,8 @@ export function look(watched: Watched, { turn, services, replies }: Look): Found
     if (still.length) found.push({ from: "service", addresses: still.map(service => ({ port: service.port, path: "/" })), ...quiet && { quiet: true as const } });
   };
   if ((turn?.id ?? null) !== watched.turn) {
-    // The next one has begun, so the one before it is over.
-    due(watched.touched || watched.left);
+    // The next one has begun, so the one before it is over. Only marked: turned to, it would take the new Turn's one.
+    due(true);
     Object.assign(watched, fresh(turn?.id ?? null));
   }
   for (const service of mine) {
@@ -80,7 +80,8 @@ export function look(watched: Watched, { turn, services, replies }: Look): Found
 /** The server of an address marked and not gone to has stopped: one that comes in its place is found afresh. */
 export function dropped(watched: Watched, address: Address): void {
   watched.opened.delete(`${address.port}${address.path}`);
-  watched.byService = watched.byReply = false;
+  // With nothing else gone to in this Turn, a later one may be.
+  if (!watched.opened.size) watched.byService = watched.byReply = false;
 }
 
 /** A link that names a file from the working directory's top, as that path; null for an address, a full path, and one that leads out. */
