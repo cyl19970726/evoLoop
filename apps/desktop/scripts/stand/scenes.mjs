@@ -197,6 +197,8 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
         child.unref(); writeDown(root, child.pid, "长命令");
         child.on("exit", code => ran("item/completed", id, { status: code ? "failed" : "completed", exitCode: code ?? 137, durationMs: Date.now() - began }));
         while (!working.stop && child.exitCode === null && child.signalCode === null) await pause(50);
+        // It thinks about what came of that, for as long as nobody stops it.
+        while (!working.stop && child.exitCode === 8) await pause(50);
       }
       const failed = !working.stop && child?.exitCode === 7;
       working.over = true; told("turn/completed", working.stop ? "interrupted" : failed ? "failed" : "completed", failed ? { error: { message: "模型那边没有额度了" } } : {});

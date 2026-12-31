@@ -137,6 +137,8 @@ const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
  * whatever could still come up has.
  */
 const COMMAND_AGAIN_MS = 5_000, COMMAND_RETRY_MS = 1_000;
+/** What a helper runs is told no more often than this. */
+const HELPER_COMMAND_MS = 4_000;
 /** Whoever has the helpers stopped is answered after this long, whether they have stopped or not. */
 const HELPERS_ANSWER_MS = 1_500;
 /**
@@ -211,6 +213,8 @@ export class OwnSessionService {
   private readonly models: OwnSessionModelWork;
   private readonly logins: GitHubLogins;
   private readonly helpersDone: HelpersDone;
+  /** What the helpers of each Session were running when it was last told, and when that was. In memory, as they are. */
+  private readonly helpersRan = new Map<string, { what: string; at: number }>();
   constructor(private readonly deps: OwnSessionServiceDeps) { this.startedAt = deps.now(); this.models = new OwnSessionModelWork(deps);
     this.untold = new Untold({ canWrite: () => deps.canWrite(), announce: async (projectId, sessionId) => { await deps.hooks?.announce?.(projectId, sessionId); } });
     this.helpersDone = new HelpersDone({ uow: deps.uow, helpers: sessionId => deps.hooks?.helpers?.(sessionId) ?? [], atWork: sessionId => this.resting.has(sessionId) || !!deps.hooks?.helpersAtWork?.(sessionId),
@@ -640,6 +644,14 @@ export class OwnSessionService {
   }
   /** A helper of a Session began or is over. */
   helpersChanged(projectId: string, sessionId: string): void { this.untold.add(projectId, sessionId); }
+  /** Told apart from that, and seldom: one may run a command after the other, and each time it is told a row is written. */
+  private lookAtHelpers(record: OwnSessionRecord): void {
+    const { projectId, sessionId } = record, now = this.deps.hooks?.helpers?.(sessionId).filter(one => one.state === "working") ?? [], before = this.helpersRan.get(sessionId);
+    if (!now.length) { this.helpersRan.delete(sessionId); return; }
+    const what = JSON.stringify(now.map(one => one.runs)), none = now.every(one => !one.runs);
+    if (what === before?.what || !before && none || Date.now() - (before?.at ?? 0) < HELPER_COMMAND_MS) return;
+    this.helpersRan.set(sessionId, { what, at: Date.now() }); this.untold.add(projectId, sessionId);
+  }
 
   /** The worktree is there and whole, so it can be read. */
   private async readable(record: OwnSessionRecord): Promise<boolean> {
@@ -973,6 +985,7 @@ export class OwnSessionService {
       const changed = this.logins.takeChanged();
       for (const record of records) if (record.repository && changed.has(record.repository.path)) this.untold.add(record.projectId, record.sessionId);
       this.logins.look(records);
+      for (const record of records) this.lookAtHelpers(record);
       for (const record of records) if (record.state === "open" || record.pullRequestMessageId)
         void this.heldByCommands(record.projectId, record.sessionId).catch(error => { console.warn(`The commands of a stopped Turn could not be looked at: ${said(error)}`); });
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)

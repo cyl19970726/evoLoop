@@ -252,3 +252,91 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await foot.waitFor({ timeout: 5_000 });
   });
 });
+
+test("the desktop pages: the strip says how many helpers there are and how far they are, and lists them", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const first = { id: "h1", asked: "数一遍文件", state: "working", startedAt: at(1), endedAt: null }, second = { id: "h2", asked: "核对一遍数字", state: "done", startedAt: at(1), endedAt: at(3) };
+  const counted = { ...first, state: "done", endedAt: at(3) };
+  const served = (more: Record<string, unknown> = {}) => ({ ...words("s", "你开的帮手都停下来了", "t2"), turnId: null, state: "pending", said: "helpers_done", occurredAt: at(3), author: { kind: "system", id: "service", label: "服务" }, ...more });
+  const then = (entries: unknown[], turns: unknown[], more: Record<string, unknown> = {}) => chatOf([words("q", "分给帮手做"), answer, ...entries], turns, more);
+  /** The clock stands a few seconds after the last of them ended. */
+  const scene = (item: any, chat: unknown) => ({ ...given(item, chat), clock: at(3).replace(":00.000Z", ":02.000Z") });
+  const strip = (page: any) => page.locator("[data-dock]"), has = (page: any, words: string) => strip(page).getByText(words, { exact: true }).waitFor({ timeout: 5_000 });
+  const its = (page: any) => page.getByRole("list", { name: "帮手" }).getByRole("listitem");
+
+  await t.test("at work, over, going on with what they answered, and done", async t => {
+    const { page } = await open(t, dist, scene(helped({ helpers: [first, second] }), over()));
+    await enter(page, title);
+    await has(page, "等 2 个帮手");
+    await has(page, "交了 1 个");
+    await strip(page).getByRole("button", { name: "展开帮手" }).click();
+    assert.deepEqual((await its(page).allInnerTexts()).map(text => text.split("\n").slice(0, 2)), [["数一遍文件", "在干"], ["核对一遍数字", "交了"]]);
+    assert.match(await its(page).nth(1).innerText(), /2 分钟/);
+    // With no list of steps the row goes on saying what is waited for.
+    await has(page, "等 2 个帮手");
+    await shot(page, "helpers-listed");
+
+    // All over: not said to be done for the moment before it goes on.
+    await push(page, "resource:ownSessions", lists(mine({ helpers: [counted, second] })));
+    await has(page, "帮手都交了，在接着做");
+    assert.equal(await page.getByText("做完了").count(), 0);
+    // The service's words are on their way: a line of its own, not anybody's bubble, and nothing to take back.
+    await says(page, then([served()], [turn()]));
+    await page.getByRole("region", { name: "对话" }).getByText("帮手都停下来了", { exact: true }).waitFor({ timeout: 5_000 });
+    await has(page, "帮手都交了，在接着做");
+    assert.equal(await page.getByText("你开的帮手都停下来了").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
+    // It is at it: the service lists them no more, and their lines are kept until that is over.
+    await push(page, "resource:ownSessions", lists(mine({ activity: "working", helpers: undefined })));
+    const went = served({ turnId: "t2", state: "completed" });
+    await says(page, then([went], [turn(), turn({ id: "t2", state: "running", startedAt: at(3), completedAt: null })], { session: "working" }));
+    // Its seconds stand after it.
+    await strip(page).getByRole("status").filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
+    assert.equal(await its(page).count(), 2);
+    await says(page, then([went, { ...words("a2", "两个都看了。", "t2"), role: "assistant", occurredAt: at(3) }], [turn(), turn({ id: "t2", startedAt: at(3), completedAt: at(3) })], { session: "idle" }));
+    await push(page, "resource:ownSessions", lists(mine({ helpers: undefined })));
+    await has(page, "做完了");
+    assert.equal(await page.getByRole("list", { name: "帮手" }).count(), 0);
+  });
+
+  await t.test("after as often as it goes on by itself, it waits, and a button says go on", async t => {
+    const five = [1, 2, 3, 4, 5].map(n => served({ id: `s${n}`, turnId: "t1", state: "completed", occurredAt: at(1) }));
+    const { page, sent } = await open(t, dist, scene(mine({ helpers: [counted, second] }), then(five, [turn()])));
+    await enter(page, title);
+    await has(page, "帮手都交了，等你说一句");
+    await shot(page, "helpers-yours");
+    await strip(page).getByRole("button", { name: "接着做", exact: true }).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send"))[0].content, "接着刚才停下的地方做完。");
+  });
+
+  await t.test("one not last seen over is not said at work once it is listed no longer, and not every one of them is said to have handed in", async t => {
+    const failed = { ...second, state: "failed", problem: "没跑起来" };
+    const { page } = await open(t, dist, scene(helped({ helpers: [first, failed] }), over()));
+    await enter(page, title);
+    await strip(page).getByRole("button", { name: "展开帮手" }).click();
+    await has(page, "在干");
+    // It goes on before the list that says all are over was read.
+    await push(page, "resource:ownSessions", lists(mine({ activity: "working", helpers: undefined })));
+    await says(page, then([served({ turnId: "t2", state: "completed" })], [turn(), turn({ id: "t2", state: "running", startedAt: at(3), completedAt: null })], { session: "working" }));
+    await has(page, "结束了");
+    assert.equal(await page.getByText("在干").count(), 0);
+  });
+
+  await t.test("words something holds back: it is not said to be going on, and why is", async t => {
+    const { page } = await open(t, dist, scene(mine({ helpers: [counted, { ...second, state: "failed", problem: "没跑起来" }] }), over()));
+    await enter(page, title);
+    await has(page, "帮手都停下来了，在接着做");
+    await says(page, then([served({ blockedCode: "RUNTIME_NOT_READY" })], [turn()]));
+    await page.getByRole("region", { name: "对话" }).getByText("帮手都停下来了，还没接着做：对方的运行环境还没准备好", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("在接着做", { exact: false }).count(), 0);
+  });
+
+  await t.test("one that was stopped: nobody is said to go on", async t => {
+    const { page } = await open(t, dist, scene(mine({ helpers: [{ ...counted, state: "stopped" }, second] }), over()));
+    await enter(page, title);
+    await has(page, "做完了");
+    assert.equal(await page.getByText("帮手都交了").count(), 0);
+  });
+});

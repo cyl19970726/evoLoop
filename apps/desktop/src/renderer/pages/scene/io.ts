@@ -4,6 +4,7 @@
  */
 import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
+import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { Zone } from "../../../shared/day";
@@ -86,6 +87,17 @@ export interface SceneIO {
   pullRequest(): Promise<Refused | null>;
   /** Has GitHub asked now about the pull request's checks and conflicts; what it said comes with the Session. */
   checks(): Promise<Refused | null>;
+  /** What another AI made of what was changed, and who can be asked; read while `on`. */
+  useReviews(on: boolean): Read<OwnSessionReviews>;
+  /** Each press is answered by how it stands then. */
+  review: {
+    /** `after`: the last one there was, so that a press nobody answered is told from one made since. */
+    ask(model: string, after: string | null): Promise<OwnSessionReviews | Refused>;
+    skip(reviewId: string, finding: string, skip: boolean): Promise<OwnSessionReviews | Refused>;
+    stop(reviewId: string): Promise<OwnSessionReviews | Refused>;
+  };
+  /** The model last picked to look, kept on this computer. */
+  useReviewer(): [string | null, (model: string) => void];
   /** The zone times are written in. */
   useZone(): Zone;
   openExternal(url: string): void;

@@ -1,5 +1,5 @@
 import { RuntimeServerError, type RuntimeHelper } from "@evoloop/contracts/runtime";
-import { shownText } from "./workspace-map.js";
+import { commandPreview, shownText } from "./workspace-map.js";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" ? value as Record<string, unknown> : null;
@@ -7,9 +7,10 @@ const record = (value: unknown): Record<string, unknown> | null => value !== nul
 const SHOWS_MS = 2_000;
 /** How many commands, and how many helpers, are remembered. */
 const KEPT = 10_000;
-interface Command { helper: string; id: string; from: number; to: number | null }
+/** `line`: as a page may show it. */
+interface Command { helper: string; id: string; line: string; from: number; to: number | null }
 /** `endedAs`: which of all that was heard its end was. `given`: its Session waited for it and was given what it answered, though its end was not told yet. */
-type Work = Omit<RuntimeHelper, "id"> & { turnId: string; endedAs: number; given: boolean };
+type Work = Omit<RuntimeHelper, "id" | "runs"> & { turnId: string; endedAs: number; given: boolean };
 /** What a helper was asked, or why it failed, at most and without credentials: it is there to tell one from another. */
 const ASKED = 400;
 const shown = (words: string) => shownText(words, ASKED);
@@ -58,7 +59,7 @@ export class Helpers {
     if (!text(threadId)) return;
     this.heard += 1;
     if (item) for (const helper of namedIn(item)) this.named(helper, threadId);
-    if (item?.type === "commandExecution" && text(item.id) && !this.session(threadId)) this.command(threadId, item.id, method === "item/completed", item.durationMs);
+    if (item?.type === "commandExecution" && text(item.id) && !this.session(threadId)) this.command(threadId, item.id, item.command, method === "item/completed", item.durationMs);
     if (method === "thread/tokenUsage/updated" && this.session(threadId)) this.requestOver(threadId, JSON.stringify(record(params.tokenUsage)?.total ?? null));
     if (item && this.session(threadId)) this.read(threadId, method, item);
     if (item?.type === "userMessage") { const work = this.works.get(threadId); if (work && work.asked === null) work.asked = shown(wordsOf(item)) || null; }
@@ -74,11 +75,21 @@ export class Helpers {
    * The engine puts what a helper answered into the Thread that opened it and begins no Turn for it (seen on 0.170.0), so one may be `unread`.
    */
   of(threadId: string): RuntimeHelper[] {
-    return [...this.works].filter(([helper]) => this.openedBy.get(helper) === threadId && !this.session(helper)).map(([id, { asked, state, startedAt, endedAt, problem, unread, rested }]) => ({ id, asked, state, startedAt, endedAt, problem, unread, rested }));
+    return [...this.works].filter(([helper]) => this.openedBy.get(helper) === threadId && !this.session(helper)).map(([id, { asked, state, startedAt, endedAt, problem, unread, rested }]) => ({ id, asked, state, startedAt, endedAt, problem, unread, rested, runs: state === "working" ? this.runs(id) : null }));
   }
 
-  /** Asks every helper at work to stop, and each that gets going before the Thread's next Turn. */
-  stop(threadId: string): void { this.stopped.add(threadId); for (const helper of this.atWork(threadId)) this.ask(helper); }
+  /** The command it began last of those that still run; null while it thinks, or writes. */
+  private runs(helper: string): RuntimeHelper["runs"] { const one = this.commands.findLast(one => one.helper === helper && one.to === null); return one?.line ? { command: one.line, startedAt: one.from } : null; }
+
+  /**
+   * Asks every helper at work to stop, and each that gets going before the Thread's next Turn. Those already over are `rested` with them: the one at work
+   * may be a helper's own, which its Session never hears of.
+   */
+  stop(threadId: string): void {
+    this.stopped.add(threadId);
+    for (const [helper, work] of this.works) if (work.endedAt !== null && this.openers(helper).includes(threadId)) work.rested = true;
+    for (const helper of this.atWork(threadId)) this.ask(helper);
+  }
   /** The same after its Turn: were another at work by now, the helpers would be that one's. */
   stopAfter(threadId: string): void { if (!this.running.has(threadId)) this.stop(threadId); }
   /**
@@ -177,12 +188,12 @@ export class Helpers {
     for (const one of this.commands) if (one.helper === threadId) one.to ??= Date.now() + SHOWS_MS;
     this.look(threadId);
   }
-  private command(helper: string, id: string, over: boolean, durationMs: unknown): void {
+  private command(helper: string, id: string, command: unknown, over: boolean, durationMs: unknown): void {
     const now = Date.now(), from = over && typeof durationMs === "number" ? now - durationMs : now;
     const known = this.commands.findLast(one => one.helper === helper && one.id === id);
     if (known) { known.from = Math.min(known.from, from); if (over) known.to ??= now; return; }
     // Told after its Turn was over: it is cut off as that was.
-    this.commands.push({ helper, id, from, to: over ? now : this.running.has(helper) ? null : now + SHOWS_MS });
+    this.commands.push({ helper, id, line: commandPreview(command).preview, from, to: over ? now : this.running.has(helper) ? null : now + SHOWS_MS });
     if (this.commands.length > KEPT) this.commands.shift();
   }
 }

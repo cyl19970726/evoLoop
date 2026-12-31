@@ -13,6 +13,7 @@ import { CloseReadyPump } from "../completion/close-ready-pump.js";
 import { closeReadyCandidates, onlyClosingLeft, recordCloseReady } from "@evoloop/adapter-postgres/close-ready";
 import { loadIntegrations } from "../configuration.js";
 import { DomainError } from "@evoloop/contracts/ports";
+import { refuseSaidForHelpers } from "../own-sessions/helpers-done.js";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
 import { pgLeaderPacketPorts } from "../leader-results/packet-ports.js";
 import { readDecisionRequest, readDecisionRequestsWaitingAt, readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
@@ -315,6 +316,7 @@ export const noticeRoutes = ({ pool, uow, service }: Pick<Shared, "pool" | "uow"
       records: (projectId, query) => listLeaderEventRecords(pool, projectId, query),
       get: (projectId, noticeId) => getLeaderNotice(pool, projectId, noticeId),
       recover: async (projectId, noticeId, input, actorId) => {
+        refuseSaidForHelpers({ projectId, messageId: input.newMessageId, operationId: input.newOperationId });
         const recovered=await recoverRejectedLeaderNotice(pool, projectId, noticeId,
           input.expectedOperationId, input.newNoticeId, input.newMessageId, input.newOperationId,
           actorId, input.reason);

@@ -12,6 +12,7 @@ import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { did } from "../../../shared/did";
 import { lastWords } from "../../../shared/docs";
 import { isDrawing } from "./drawn";
+import { byService } from "./helping";
 import { planOf } from "./plan";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
@@ -256,6 +257,8 @@ const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.fa
 const silent = (entry: WorkspaceEntry): boolean =>
   entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
   entry.kind === "reasoning" && (!entry.readable || entry.body.trim() === "") ||
+  // Words the service wrote and then took back, for the person had spoken meanwhile.
+  byService(entry) && entry.outcome === "cancelled" ||
   entry.kind === "message" && entry.role === "assistant" && entry.state !== "running" && entry.body === "" && !entry.media?.length;
 
 /**
