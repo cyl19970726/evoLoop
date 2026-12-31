@@ -9,6 +9,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, ChatTurn, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { did } from "../../../shared/did";
 import { lastWords } from "../../../shared/docs";
 import { isDrawing } from "./drawn";
 import { planOf } from "./plan";
@@ -242,8 +243,6 @@ export type Row =
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
-/** What an agent does: a step, a thought, words of its own, a picture. */
-const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant" || isDrawing(entry);
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on

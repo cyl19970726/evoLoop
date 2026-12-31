@@ -1,6 +1,7 @@
 import type { ChatDeltaEvent } from "@evoloop/contracts/project-events";
 import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceState, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatTurn } from "../shared/bridge";
+import { did } from "../shared/did";
 
 /** The identity of a record. A native item keeps its own when the service later finds out who sent it, although `id` changes then. */
 export const entryKey = (entry: WorkspaceEntry): string => entry.nativeItemId && entry.turnId ? `${entry.turnId}\n${entry.nativeItemId}` : entry.id;
@@ -111,7 +112,7 @@ export class ChatLog {
     entries = entries.filter(entry => !this.givenUp(entry)).map(entry => this.honest(entry));
     if (!entries.length) return;
     // What comes in while a change is still being written was read after it, wherever it is placed: it went on. What goes on top is older.
-    if (at > 0) for (const held of this.native) if (held.kind === "tool" && held.onlyWritten && entries.some(entry => entry.turnId === held.turnId && entry.kind !== "plan" && entryKey(entry) !== entryKey(held))) this.passed.add(entryKey(held));
+    if (at > 0) for (const held of this.native) if (held.kind === "tool" && held.onlyWritten && entries.some(entry => entry.turnId === held.turnId && did(entry) && entryKey(entry) !== entryKey(held))) this.passed.add(entryKey(held));
     this.native.splice(at, 0, ...entries);
     for (const entry of entries) { const key = entryKey(entry); this.byKey.set(key, entry); this.dirty.add(key); this.removed.delete(key); }
     this.version += 1;
@@ -126,7 +127,7 @@ export class ChatLog {
     for (const entry of gone) { const passed = this.passed.delete(entryKey(entry)); if (entry.turnId) { this.gave.set(entry.turnId, { entry, after: passed ? undefined : this.lastOf(entry.turnId) }); this.cutShort(entry.turnId); } }
   }
   private lastOf(turnId: string): string | null {
-    const last = this.native.findLast(entry => entry.turnId === turnId && entry.kind !== "plan");
+    const last = this.native.findLast(entry => entry.turnId === turnId && did(entry));
     return last ? entryKey(last) : null;
   }
   /** A change given up is not among the steps. Where the person stopped the Turn on it, with nothing since, it is kept with the Turn: that is where it stopped. */

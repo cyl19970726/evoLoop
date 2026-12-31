@@ -248,6 +248,10 @@ test("a change it was still writing when the person stopped it is kept with the 
   const back = missed(); dropped(back);
   assert.deepEqual(stopped(back), [null, "a,r"]);
   assert.deepEqual(stopped(missed()), [null, "a,r"]);
+  // The record read again after the stop says that the Turn was interrupted: that is not going on.
+  const told = began();
+  stopped(told); told.merge([step("a", "t"), { ...(step("m", "t") as object), kind: "notice", nativeKind: "turnCompleted", label: "Turn interrupted", nativeItemId: undefined } as never], "end");
+  assert.equal((told.turns.get("t") as ChatTurn).cutAt?.nativeItemId, "w");
   // Read after the stop, more of the Turn takes back where it was said to stop.
   const late = began();
   stopped(late); late.merge([step("a", "t"), step("r", "t")], "end");
