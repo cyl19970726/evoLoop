@@ -26,7 +26,7 @@ import { byService } from "./helping";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
-import { FileButton, Markdown } from "./Markdown";
+import { FileButton, InlineCode, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
@@ -475,8 +475,8 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />
-      <span className="min-w-0 flex-1 truncate text-text-secondary">{receipt.question}</span>
-      <span className="flex-none font-semibold">{receipt.answer}</span>
+      <span className="min-w-0 flex-1 truncate text-text-secondary"><InlineCode source={receipt.question} /></span>
+      <span className="flex-none font-semibold"><InlineCode source={receipt.answer} /></span>
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
     </div>
   );
