@@ -90,9 +90,10 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   const came = brief!.found ? `${name} 审完，${cameTo(brief!)}` : `${name} ${cameTo(brief!)}`;
   // What is still to be had changed or left: not set aside, and where the service tells, not yet handed back.
   const places = review.done?.findings.filter(one => !one.skipped) ?? [], unsent = places.filter(one => !one.sent).map(one => one.id);
-  // All of it handed back: the limit is decided then, and nothing is asked again unless that came to nothing.
-  const handed = !!places.length && !unsent.length && (!brief!.rest || brief!.rest === "limit");
-  const rest = !brief!.open ? null : handed ? "让它改了" : brief!.rest ? restSaid[brief!.rest] : null;
+  // All of it handed back after the third look: that was the owner's decision, and it is made. Before the third, one handed back can have come to nothing
+  // without a word of it (only all of them are looked at again), so they can be asked again.
+  const decided = brief!.rest === "limit" && !!places.length && !unsent.length;
+  const rest = !brief!.open ? null : decided ? "让它改了" : brief!.rest ? restSaid[brief!.rest] : null;
   if (stage === "changed" || stage === "unsure") {
     const who = over ? review.pick : data?.reviewers.find(one => one.model === last?.by.model) ?? review.pick;
     const again = (words: string) => last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" choice={false} /> : retry;
@@ -100,7 +101,7 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
       : line(<Dot look="bg-idle" />, came, [last && lookedAt(last), "审过以后改没改，现在比不出"].filter(Boolean).join("；"), false, again("再审一次"), missed);
   }
   // To have it changed: only by a service that can, which tells of that on what it found.
-  const can = stage === "found" && review.done?.fixing !== undefined && !!places.length && !handed;
+  const can = stage === "found" && review.done?.fixing !== undefined && !!places.length && !decided;
   const why = own.state !== "open" ? own.state === "kept" ? "这个会话先留着了，接回来再让它改。" : "这个会话现在不能接着干。" : own.activity === "working" ? "它还在干活，停下来再让它改。" : null;
   const limit = brief!.rest === "limit" && unsent.length > 0;
   const press = (words: string, white: boolean, act: () => void, still: string | null) => (

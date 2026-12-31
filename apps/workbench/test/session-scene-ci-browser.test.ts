@@ -2711,6 +2711,11 @@ test("what was found can be had changed, one place or all; while that goes on it
   assert.equal(await card("二").getByRole("button", { name: "让它改" }).count(), 0);
   await stand(asReviews(found()));
 
+  // Every one handed back one by one, and nothing came of it, which the service does not tell: all of them can still go back.
+  await stand(asReviews(found({}, two({ sent: true }))));
+  await button("都让它改").waitFor();
+  await stand(asReviews(found({}, [place("行", { sent: true }), place("二", { line: null, sent: false })])));
+
   // All of them: it is being changed, and the files changing is not a thing to ask about.
   const going = found({ fixing: true, changedSince: 2 }, two({ sent: true }));
   await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(going));
