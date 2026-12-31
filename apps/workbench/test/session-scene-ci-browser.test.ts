@@ -817,6 +817,27 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   const lookedOver = { id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: "2020-01-01T00:00:00Z", endedAt: null, found: 0, open: 0, changedSince: 0 };
   await become({ checks: pushed, review: lookedOver });
   await until(primary, "looked over and all passed, the one thing left to do is not the white button");
+  // Still a draft: not to be merged, so never the person's turn, and said so where the merge would be.
+  const draftNote = () => tab.getByText("还是草稿", { exact: true }).count();
+  await become({ checks: { ...pushed, draft: true }, review: lookedOver });
+  await status("草稿");
+  assert.deepEqual(await marks(), ["做：完", "审：GPT，没挑出毛病", "检查：完"]);
+  assert.deepEqual([await draftNote(), await tab.getByText(/等你|都过了/).count() - await tab.getByText("2 项都过了", { exact: true }).count()], [1, 0]);
+  await until(async () => !await primary(), "a draft has the white button");
+  await become({ checks: checks(["pending", "success"], { draft: true }) });
+  await status("草稿");
+  assert.deepEqual([await marks(), await draftNote()], [["做：完", "检查：在跑"], 1]);
+  // What is wrong is said first; a conflict is what 合进主线 then tells of.
+  await become({ checks: checks(["failure", "success"], { draft: true }) });
+  await status("1 项没过");
+  assert.equal(await draftNote(), 1);
+  await become({ checks: checks(["success"], { draft: true, conflict: "conflict" }) });
+  await status("有冲突");
+  assert.deepEqual([await marks(), await draftNote()], [["做：完", "检查：完", "合进主线：没过"], 0]);
+  // Not read this time: said as that, and what was read of it stays.
+  await become({ checks: checks(["success"], { draft: true, unread: true }) });
+  await status("没读到");
+  assert.equal(await draftNote(), 1);
   // Left to do here, or somebody still at it: not yet.
   for (const more of [{ activity: "working" }, { activity: "unknown" }, { activity: "blocked" }, { helpersAtWork: true }, { changes: { files: 1, added: 1, removed: 0 } }, { changes: null },
     { review: { ...lookedOver, state: "looking" } }, { problem: "PR 没更新成：推送被拒绝了。" }]) {
