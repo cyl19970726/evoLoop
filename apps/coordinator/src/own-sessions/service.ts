@@ -5,7 +5,7 @@ import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthC
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
-  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState } from "@evoloop/contracts/own-sessions";
+  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState, type OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeHelper, RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
@@ -21,7 +21,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { PullRequestChecks } from "./checks.js";
+import { endOfLog, PullRequestChecks } from "./checks.js";
 import type { OwnSessionReviewService } from "./reviews.js";
 import { GitHubLogins } from "./github-login.js";
 import { helperShown, HelpersDone } from "./helpers-done.js";
@@ -324,6 +324,8 @@ export class OwnSessionService {
     // Not written on the record: it is over by itself once the engine will do.
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
+    const checks = record.repository && record.pullRequest?.state === "open" ? this.checks.shown(prKey(record), record.pullRequest.number) : null;
+    const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working);
@@ -333,7 +335,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...record.repository && record.pullRequest?.state === "open" ? { checks: this.checks.shown(prKey(record), record.pullRequest.number) } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {}, ...review ? { review } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {}, ...review ? { review } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -929,6 +931,21 @@ export class OwnSessionService {
       this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
     await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
     return this.get(principal, projectId, id);
+  }
+  /** What one of the checks that are shown wrote, up to where it failed. */
+  async checkLog(principal: Principal, projectId: string, id: string, checkUrl: string): Promise<OwnSessionCheckLog> {
+    const record = await this.own(principal, projectId, id), { repository, pullRequest } = record;
+    if (!repository || pullRequest?.state !== "open" || !this.checks.shown(prKey(record), pullRequest.number).items.some(item => item.detailsUrl === checkUrl)) return fail("NOT_FOUND", "这一项检查已经换了，再看一眼。");
+    const text = await repo.checkLog(repository.path, pullRequest.url, checkUrl, undefined, this.halt.signal).catch((error: unknown) => {
+      const why = said(error);
+      if (/HTTP (404|410)/.test(why)) return fail("NOT_FOUND", "GitHub 那边还没有这份日志，或者已经删了。");
+      console.warn(`The log of a check could not be read: ${why}`);
+      if ((error as { code?: unknown }).code === 4 || /HTTP 401/.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录失效了，要重新登录才看得到日志。");
+      if (/HTTP 403/.test(why) && !/rate limit/i.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录看不了这份日志。");
+      return fail("CAPABILITY_UNAVAILABLE", "没取到日志，过一会儿再试。");
+    });
+    if (text === null) return fail("INVALID_STATE", "这一项的日志不在 GitHub 上，点开它自己的网页看。");
+    return endOfLog(text);
   }
   private async askNow(record: OwnSessionRecord, key: string): Promise<void> {
     while (this.prAsking.has(key) && !this.stopped) await delay(50, undefined, { ref: false });
