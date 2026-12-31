@@ -527,3 +527,9 @@ test("words the service wrote and took back are not drawn", () => {
   const sent = { ...taken, id: "s2", outcome: "replied" } as unknown as WorkspaceEntry;
   assert.deepEqual(ids(rowBuilder()([segment([said("q", 0, "input", "看一下"), taken, sent])], closed, [], false)), ["q", "s2"]);
 });
+
+test("what passes between it and its helpers is one line for those one after another", () => {
+  const helper = (id: string, second: number) => ({ ...common(id, second), kind: "notice", label: "Subagent activity", nativeKind: "subAgentActivity", body: "", state: "unknown" }) as unknown as WorkspaceEntry;
+  const rows = rowBuilder()([segment([helper("h1", 1), helper("h2", 2), said("a", 3, "assistant", "派出去了"), helper("h3", 4), helper("h4", 5)])], closed, [], false);
+  assert.deepEqual(rows.filter(row => row.kind === "record").map(row => row.id), ["h1", "h3"]);
+});
