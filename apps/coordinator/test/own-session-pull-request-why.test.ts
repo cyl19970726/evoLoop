@@ -28,11 +28,16 @@ test("what git and gh write is told in plain words", () => {
     ["open", create, "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
     ["open", create, "pull request create failed: GraphQL: was submitted too quickly (createPullRequest)\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
     ["open", create, "HTTP 403: Resource not accessible by personal access token (https://api.github.com/graphql)\n", 1, "会话里登录的 GitHub 账号没有权限。"],
-    // The help that comes with it says nothing.
+    ["open", create, "HTTP 403: You have triggered an abuse detection mechanism.\n", 1, "GitHub 说问得太勤，等一会儿再试。"], ["open", create, "pull request create failed: HTTP 429: Too Many Requests\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
+    // The help that comes with it says nothing; run by an agent, `gh` writes another one than to somebody at a terminal.
+    ["open", "gh pr create --json url", "unknown flag: --json\n\nCreate a pull request on GitHub.\n\nUpon success, the URL of the created pull request will be printed.\n\nUSAGE\n  gh pr create [flags]\n\nLEARN MORE\n  Learn about accessibility experiences using `gh help accessibility`\n", 1, "开 PR 时报错：unknown flag: --json"],
+    ["open", "gh pr create -Z", "unknown shorthand flag: 'Z' in -Z\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -w, --web   Open the web browser to create a pull request\n", 1, "开 PR 时报错：unknown shorthand flag: 'Z' in -Z"],
+    ["open", "gh pr create --title", "flag needs an argument: --title\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -w, --web   Open the web browser to create a pull request\n", 1, "开 PR 时报错：flag needs an argument: --title"],
     ["open", "gh pr create --json url", "unknown flag: --json\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -a, --assignee login\n\nLEARN MORE\n  Learn about accessibility experiences using `gh help accessibility`\n", 1, "开 PR 时报错：unknown flag: --json"],
     ["push", "git push --nope", "error: unknown option `nope'\nusage: git push [<options>] [<repository> [<refspec>...]]\n\n    -v, --[no-]verbose    be more verbose\n", 129, "报错：error: unknown option `nope'"],
     // What is asked of an address may sign it.
     ["push", push, "fatal: unable to access 'https://git.example.test/a.git?X-Amz-Signature=0123abcd&sig=ZZZ/': The requested URL returned error: 500\n", 128, "报错：fatal: unable to access 'https://git.example.test/a.git?…': The requested URL returned error: 500"],
+    ["push", push, "error: no answer from git.example.test/a.git?sig=ZZZ, see https://git.example.test/why#token=ZZZ or https://git.example.test/why?\n", 1, "报错：error: no answer from git.example.test/a.git?… see https://git.example.test/why?… or https://git.example.test/why?…"],
     ["open", create, "Warning: 2 uncommitted changes\n\nX No default remote repository has been set.\n", 1, "开 PR 时报错：X No default remote repository has been set."],
     ["push", push, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n", 128, "会话里没登录 GitHub。"],
     ["push", push, "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n", 128, "会话里没登录 GitHub。"],

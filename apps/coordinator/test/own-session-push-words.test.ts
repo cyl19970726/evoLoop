@@ -2,7 +2,7 @@
 // three different things, told apart. The remote here is a bare repository on disk; nothing goes over a network.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -103,6 +103,13 @@ test("whether a push got there since is told by what was there when it did not",
   git(cwd, "update-ref", "refs/remotes/origin/work", git(cwd, "commit-tree", "HEAD^{tree}", "-p", first, "-m", "别人的").trim()); assert.equal(await now(), rule);
   git(cwd, "fetch", "-q", "origin", "+refs/heads/work:refs/remotes/origin/work"); git(cwd, "reset", "-q", "--hard", "refs/remotes/origin/work"); assert.equal(await now(), null);
   assert.equal(git(cwd, "status", "--porcelain"), "", "what is kept of it is in git's own directory");
+  // Somebody else's, taken in here, is in the branch and is no push of it.
+  add("六"); await refused(); const other = git(cwd, "commit-tree", "HEAD^{tree}", "-p", at("HEAD~1"), "-m", "别人的").trim(); git(cwd, "update-ref", "refs/remotes/origin/work", other); git(cwd, "merge", "-q", "-m", "并", other); assert.equal(await now(), rule);
+  // Written anew and pushed so, it is ours all the same.
+  git(cwd, "commit", "-q", "--amend", "--allow-empty", "-m", "改写"); git(cwd, "push", "-q", "-f", "origin", "work"); add("七"); assert.equal(await now(), old); git(cwd, "commit", "-q", "--amend", "--allow-empty", "-m", "又改写"); git(cwd, "rebase", "-q", "--onto", "HEAD~2", "HEAD~1"); assert.equal(await now(), old, "nor when it is written anew after that");
+  // What stands in that file may be anything, and be of another branch: then it is as without it.
+  const file = join(cwd, ".git", "evoloop-not-there.json"), kept = JSON.parse(readFileSync(file, "utf8")) as object;
+  for (const text of ["null", "[]", "1", "", "{", '{"branch":"work"}', JSON.stringify({ ...kept, at: "?" }), JSON.stringify({ ...kept, there: 1 }), JSON.stringify({ ...kept, branch: "other" })]) { writeFileSync(file, text); assert.equal(await now(), rule, text); await pullRequestFacts(cwd, "work"); }
 });
 
 test("whether there is more here than on the pull request: only what was committed after its commit and that no push took", async () => {

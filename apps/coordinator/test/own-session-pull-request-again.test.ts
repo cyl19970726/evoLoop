@@ -146,3 +146,17 @@ test("once a push went through, why one before it did not is not said of what wa
   await new Promise(done => setTimeout(done, 5)); turn(refused, 1); own.turn(); assert.equal(await own.look(), rule); own.turn(); assert.equal(await own.look(), rule);
   own.push(); own.turn(); assert.equal(await own.look(), null);
 });
+
+test("where git did not see the push go, what is there tells that it did; and what somebody else put there does not", async () => {
+  const rule = "PR 没更新成：推送没成功，GitHub 不收这次推送，仓库的规矩拦下了。", old = "PR 没更新成：GitHub 上还是旧的一版。", refused = "remote: error: GH013: Repository rule violations found for refs/heads/work.\nerror: failed to push some refs to 'x'\n";
+  const begun = async () => { const own = session(null, pull(5), [{ turn: "t0", at: Date.now(), output: refused, exitCode: 1 }]); open(5); own.commit("被拒的"); assert.deepEqual(await own.asked("open"), ["open", rule, 5]); await new Promise(done => setTimeout(done, 5)); return own; };
+  const again = async (own: Awaited<ReturnType<typeof begun>>) => { own.turn(); const first = await own.look(); own.turn(); assert.equal(await own.look(), first, "and looked at once more"); return first; };
+  // Pushed to its address: git's copy is of the time before.
+  const address = await begun(); address.git("push", "-q", address.git("remote", "get-url", "origin"), "work"); address.commit("再一次"); assert.equal(await again(address), old);
+  // Deleted there, refused, and then the same pushed after all.
+  const gone = session(null, pull(5), [{ turn: "t0", at: Date.now(), output: refused, exitCode: 1 }]); gone.git("--git-dir", gone.git("remote", "get-url", "origin"), "update-ref", "-d", "refs/heads/work"); open(5);
+  assert.deepEqual(await gone.asked("open"), ["open", rule, 5]); await new Promise(done => setTimeout(done, 5)); gone.push(); gone.commit("再一次"); assert.equal(await again(gone), old);
+  // Somebody else's, taken in here: what was refused is still not there.
+  const other = await begun(), theirs = other.git("commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "别人的");
+  other.git("push", "-q", other.git("remote", "get-url", "origin"), `${theirs}:refs/heads/work`); other.git("fetch", "-q", "origin"); other.git("merge", "-q", "-m", "并", "origin/work"); assert.equal(await again(other), rule);
+});

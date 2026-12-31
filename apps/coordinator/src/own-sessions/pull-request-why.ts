@@ -30,7 +30,7 @@ const LINES: Readonly<Record<"git" | "gh", readonly Known[]>> = {
     ["not_logged_in", /^HTTP 401: |^gh: .*\(HTTP 401\)|^[-X] The token in .* is (?:no longer valid|invalid)|^X Failed to log in to /, ended],
     ["not_logged_in", /^To get started with GitHub CLI, please run:|^You are not logged into any |^gh: To use GitHub CLI in /, loggedOut],
     // Before the account is blamed: GitHub answers 403 to this too.
-    ["too_often", /^(?:pull request create failed: )?(?:GraphQL: |gh: |HTTP \d+: ).*(?:\brate limit\b|submitted too quickly)|^HTTP 429\b|^gh: .*\(HTTP 429\)/i, () => "GitHub 说问得太勤，等一会儿再试。"],
+    ["too_often", /^(?:pull request create failed: )?(?:GraphQL: |gh: |HTTP \d+: ).*(?:\brate limit\b|submitted too quickly|abuse detection)|^(?:pull request create failed: )?HTTP 429\b|^gh: .*\(HTTP 429\)/i, () => "GitHub 说问得太勤，等一会儿再试。"],
     ["not_allowed", /^(?:pull request create failed: )?GraphQL: .*(?:does not have the correct permissions|Resource not accessible)|^HTTP 403: |^gh: .*\(HTTP 403\)/, mayNot],
     ["offline", /^error connecting to |^(?:pull request create failed: )?(?:Post|Get) "https:\/\/[^"]*": .*(?:dial tcp|timeout|refused|reset|no such host)/, unreached],
     ["nothing_new", /^(?:pull request create failed: )?GraphQL: .*No commits between /, () => "这条分支和主线比，没有新的提交，没有可提的。"],
@@ -60,18 +60,16 @@ export const whyServiceFailed = (words: string, by: "git" | "gh"): { reason: Cau
 };
 
 /** What `git push` and `gh` write of a failure in lines of their own; and those of them that say only that there was one. */
-const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to )/ } as const;
+const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to |unknown (?:shorthand )?flag: |unknown command |flag needs an argument: |invalid argument |accepts .*arg\(s\)|required flag)/ } as const;
 const EMPTY = /^hint:|^error: failed to push some refs|^fatal: Could not read from remote repository|^Please make sure you have the correct|^and the repository exists/;
 const QUOTED = 160;
-/** What stands before the help a program gives with an option it does not know. */
-const beforeHelp = (lines: readonly string[]) => { const at = lines.findIndex(line => /^usage: +(?:gh|git) /i.test(line)); return at > 0 ? lines.slice(0, at) : lines; };
 /** Of an address, not what is asked of it: a signature stands there, and has no shape to be known by. */
-const withoutQuery = (line: string) => line.replace(/(\b[a-z][a-z\d+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1?…");
+const withoutQuery = (line: string) => line.replace(/(\b[a-z][a-z\d+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*|[?#][\w.~%-]+=[^\s'"]*/gi, "$1?…");
 /** The line that says what went wrong, as it was written; null when there is none. */
 const quoted = (lines: readonly string[], by: "git" | "gh"): string | null => {
   const said = lines.filter(line => !EMPTY.test(line)), errors = said.filter(line => ERROR[by].test(line));
   // GitHub's own number for it, before what git makes of that.
-  const line = errors.find(value => /^remote: error: GH\d+/.test(value)) ?? errors.at(-1) ?? beforeHelp(said).at(-1), shown = line && withoutQuery(line);
+  const line = errors.find(value => /^remote: error: GH\d+/.test(value)) ?? errors.at(-1) ?? said.at(-1), shown = line && withoutQuery(line);
   return shown ? shown.length > QUOTED ? `${shown.slice(0, QUOTED - 1)}…` : shown : null;
 };
 

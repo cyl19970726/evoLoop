@@ -1392,15 +1392,14 @@ export class OwnSessionService {
         const working = open && saysLeft(problem) ? await repo.workingState(record.cwd) : null, beside = working && leftBeside({ files: working.changes.files, names: working.names });
         if (working && !beside) problem = null;
         else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
-          // Before it is asked: that writes down what is there now.
-          const some = await repo.gotThere(record.cwd, record.branch!) === "some";
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
-          const push = facts.lacks === "push", since = push ? await repo.failingSince(record.cwd, record.branch!) : null;
+          // Once commits got there, why they had not says nothing of the ones that came after.
+          const failing = facts.lacks === "push" ? facts.failing : undefined;
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks, undefined, since ?? undefined), push && some ? "" : record.problem) }, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks, undefined, failing?.since ?? undefined), failing?.went ? "" : record.problem) }, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }
