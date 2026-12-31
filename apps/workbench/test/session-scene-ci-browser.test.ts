@@ -608,8 +608,12 @@ test("changes: the foot says where the pull request is, from the press on, and n
   const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
   assert.equal(await line.count(), 0);
   await button("提交并创建 PR").click();
-  await says("在找刚开的 PR");
+  await says("在核对开好没有");
   assert.deepEqual(await button("正在开 PR").evaluate((element: HTMLButtonElement) => [element.disabled, getComputedStyle(element).opacity]), [false, "1"]);
+  await button("正在开 PR").click({ force: true });
+  assert.equal((await calls(page, "pullRequest")).length, 1, "a second press");
+  await become({ version: 1, activity: "blocked" });
+  await says("在等你批准");
   await become({ version: 1, activity: "working" });
   await says("正在推代码");
   // The pull request is known while it is still at work, with files not in it yet: not done with.
@@ -646,17 +650,64 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await button("再推一次").waitFor();
   await become({ version: 4, pullRequest: pull, problem: "还不知道 PR 更新没有：GitHub 没回话。" });
   await says("还不知道 PR 更新没有：GitHub 没回话。");
+  assert.equal(await line.getByText(/旧的一版/).count(), 0, "nobody knows what is in it");
   assert.equal(await line.locator("svg").count(), 0, "not known is not failed");
   await become({ version: 5, problem: "没建成 PR：推送被拒绝。" });
   await says("推送被拒绝。");
+  await says("改动都还在");
   await button("再开一次 PR").waitFor();
   assert.equal(await button(/看 PR/).count(), 0);
   await become({ version: 6, pullRequest: { ...pull, state: "merged" } });
   await button("提交并创建 PR").waitFor();
   assert.equal(await line.count(), 0);
   await become({ version: 7, ...clean });
+  await become({ version: 7, ...clean, checks: { ...checks(["success"]), unread: true } });
+  await says("都在 PR 里了");
+  assert.equal(await line.getByText(/检查/).count(), 0, "not read this time");
+  // While it is being ended by way of a pull request, nothing is offered here.
+  await become({ version: 7, pullRequest: pull, state: "ending" });
+  await line.waitFor({ state: "detached" });
+  assert.equal(await button(/提交并|再推|看 PR/).count(), 0);
+  // Pushed, then changed, and no pull request came of it.
+  await become({ version: 8, problem: "推上去了，但后来又改了 3 个文件，还没推。" });
+  await button("再开一次 PR").waitFor();
+  await become({ version: 7, ...clean });
   await button("看 PR #7").click();
   await page.getByRole("region", { name: "PR" }).waitFor();
+});
+
+test("changes: a press for a pull request that is open already is not taken for done by what stood before it", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" }, clean = { files: 0, added: 0, removed: 0 };
+  const behind = { ...own, version: 1, activity: "idle", pullRequest: pull, changes: clean, problem: "PR 没更新成：GitHub 上还是旧的一版。" };
+  const page = await open(t, scene({ own: behind }));
+  await page.clock.install();
+  const line = page.getByRole("group", { name: "PR 走到哪" }), button = (name: string | RegExp) => page.getByRole("button", { name });
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...behind, problem: null, ...more }); await new Promise(done => setTimeout(done, 150)); };
+  // All committed and not pushed: asked again, nothing there to commit says it was done.
+  await button("再推一次").click();
+  await button("正在开 PR").waitFor();
+  await become({ version: 2 });
+  await button("正在开 PR").waitFor();
+  await become({ version: 3, activity: "working" });
+  await page.clock.runFor(120_000);
+  await become({ version: 4 });
+  assert.equal(await line.getByText("都在 PR 里了").count(), 0);
+  // Over another tab the press is still looked after: what it is at work at later is not this.
+  await page.getByRole("tab", { name: "PR" }).click();
+  await page.clock.runFor(31_000);
+  await become({ version: 5, activity: "working" });
+  await page.getByRole("tab", { name: "改动" }).click();
+  await line.getByText("都在 PR 里了").waitFor();
+  assert.equal(await button("正在开 PR").count(), 0);
+  // Files left beside it: those words stand before the press and do not end it.
+  const left = { changes: { files: 2, added: 1, removed: 1 }, problem: "PR 开好了，还有 2 个文件没提交：a、b。" };
+  await become({ version: 6, ...left });
+  await button("提交并更新 PR").click();
+  await button("正在开 PR").waitFor();
+  // Said anew by the service since the press: it is over, at once.
+  await become({ version: 7, ...left });
+  await line.getByText("还有 2 个文件没进 PR").waitFor();
+  assert.equal((await calls(page, "pullRequest")).length, 2);
 });
 
 test("a pull request's state is in the colour it has on the Task's page: open blue, merged green, closed grey", { skip, timeout: 60_000 }, async t => {

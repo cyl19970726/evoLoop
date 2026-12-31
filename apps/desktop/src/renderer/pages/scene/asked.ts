@@ -8,8 +8,9 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 export const committedToEnd = new Set<string>();
 /** When it was pressed, or a Turn that may be the one doing it was last seen. */
 const asked = new Map<string, number>();
-/** What the Session was at when it was pressed: a failure read at that version is from before the press. */
-const pressedAt = new Map<string, number>();
+/** What the Session was at when it was pressed: a failure read at that version is from before the press. And whether a pull request was open
+ * then: it is not by being there that such a press is known to be over. */
+const pressedAt = new Map<string, { version: number; open: boolean }>();
 /** For the Turn to show as running. */
 const grace = 30_000;
 /** Every place on the page that shows the button: a press in one is seen in all. */
@@ -17,6 +18,8 @@ const shown = new Set<() => void>();
 
 /** The service's words for a pull request that was not made, or not brought up to date, or not found. */
 const failed = /^(没建成 PR|PR 没更新成|推上去了|还不知道 PR)/;
+/** All it says of one after being asked: those, and that it is there with files left beside it. */
+const spoken = /^(没建成 PR|PR 没更新成|推上去了|还不知道 PR|PR 开好了)/;
 
 /**
  * What the button says. A pull request that was not made, or one that is there and was not brought up to date, is told only by the service's
@@ -40,37 +43,43 @@ export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes
  * files that are not. Null before that, and after one was merged or closed: there is only the button then. */
 export type Request =
   | { at: "opening" }
-  | { at: "not_done"; unknown: boolean; words: string }
+  /** `stale`: one is there without what was to go into it. */
+  | { at: "not_done"; unknown: boolean; stale: boolean; words: string }
   | { at: "in" }
   | { at: "changed"; files: number; left: boolean };
 
-/** A pull request is there and nothing of what was asked is still to be done. */
-export const requestDone = (own: Pick<OwnSession, "pullRequest" | "activity" | "changes" | "problem">): boolean =>
-  own.pullRequest?.state === "open" && own.activity !== "working" && (own.changes?.files === 0 || !!own.problem?.startsWith("PR 开好了"));
-
-export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "activity" | "changes" | "problem">, sent: boolean, again: boolean): Request | null {
+export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "changes" | "problem">, sent: boolean, again: boolean): Request | null {
   if (own.mode !== "branch_new" && own.mode !== "branch_existing") return null;
   const problem = own.problem ?? "", open = own.pullRequest?.state === "open";
-  // Pushed and then changed: news of the files, not of something that failed.
-  const changedSince = problem.startsWith("推上去了，但后来又改了");
-  if (again && !changedSince) return { at: "not_done", unknown: problem.startsWith("还不知道"), words: problem.replace(/^(没建成 PR|PR 没更新成)：/, "") };
-  if (sent && !requestDone(own)) return { at: "opening" };
+  // Pushed and then changed, with the pull request there: news of the files, not of something that failed.
+  if (again && !(open && problem.startsWith("推上去了，但后来又改了"))) return { at: "not_done", unknown: problem.startsWith("还不知道"), stale: problem.startsWith("PR 没更新成"), words: problem.replace(/^(没建成 PR|PR 没更新成)：/, "") };
+  if (sent) return { at: "opening" };
   if (!open || !own.changes) return null;
   return own.changes.files ? { at: "changed", files: own.changes.files, left: problem.startsWith("PR 开好了") } : { at: "in" };
 }
 
-/** The press is over: all of it was done, or it is said since the press that it was not. What is at work afterwards is something else. */
-const over = (own: Pick<OwnSession, "pullRequest" | "activity" | "changes" | "problem" | "version">, pressed: number | undefined): boolean =>
-  requestDone(own) || own.activity !== "working" && own.version !== pressed && failed.test(own.problem ?? "");
+/** What is read of the Session to tell whether a press is over. */
+type Seen = Pick<OwnSession, "activity" | "pullRequest" | "changes" | "problem" | "version">;
+/** A Turn that may be the one doing it: also one that waits for a yes. */
+const atWork = (activity: string | undefined): boolean => activity === "working" || activity === "blocked";
+/**
+ * The press is over, and what is at work afterwards is something else: the service has said since how it went; or, where no pull request was open
+ * at the press, one is there with nothing left to commit. With one open at the press nothing tells that it was brought up to date, so it stands
+ * until the grace is over.
+ */
+const over = (own: Seen, press: { version: number; open: boolean }): boolean => !atWork(own.activity) && own.version !== press.version
+  && (spoken.test(own.problem ?? "") || !press.open && own.pullRequest?.state === "open" && own.changes?.files === 0);
 
 /** Whether it was asked for and still stands as asked; how to ask; and, once it was ever asked here, the version the Session was at then. */
-export function useAskedForPr(sessionId: string, working: boolean, own?: Parameters<typeof over>[0] | null): [boolean, (version: number) => void, number | undefined] {
+export function useAskedForPr(sessionId: string, own: Seen | null | undefined): [boolean, (at: Seen) => void, number | undefined] {
   const [, draw] = useState(0);
+  const working = atWork(own?.activity);
   const was = useRef(working);
   if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
   was.current = working;
   let at = asked.get(sessionId);
-  if (at !== undefined && !working && (Date.now() - at >= grace || !!own && over(own, pressedAt.get(sessionId)))) { asked.delete(sessionId); at = undefined; }
+  const press = pressedAt.get(sessionId);
+  if (at !== undefined && !working && (Date.now() - at >= grace || !!own && !!press && over(own, press))) { asked.delete(sessionId); at = undefined; }
   useEffect(() => {
     const redraw = () => draw(count => count + 1);
     shown.add(redraw);
@@ -81,5 +90,5 @@ export function useAskedForPr(sessionId: string, working: boolean, own?: Paramet
     const timer = setTimeout(() => draw(count => count + 1), at + grace - Date.now());
     return () => clearTimeout(timer);
   }, [at, working]);
-  return [at !== undefined, version => { committedToEnd.delete(sessionId); asked.set(sessionId, Date.now()); pressedAt.set(sessionId, version); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)];
+  return [at !== undefined, seen => { committedToEnd.delete(sessionId); asked.set(sessionId, Date.now()); pressedAt.set(sessionId, { version: seen.version, open: seen.pullRequest?.state === "open" }); shown.forEach(redraw => redraw()); }, pressedAt.get(sessionId)?.version];
 }

@@ -4,6 +4,7 @@ import { IconButton } from "@evoloop/ui";
 import type { ReactNode } from "react";
 import { ArrowUpRight, ArrowDownLeft, CircleCheck, CircleDashed, CircleDot, CircleX, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
 import type { SceneRange } from "@evoloop/contracts/scene";
+import { useAskedForPr } from "./asked";
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
@@ -42,6 +43,8 @@ function Side(props: Props) {
   const [picked, setPicked] = useState<SceneRange | null>(null);
   // Come from 看改动, all of the branch is looked at, for this once: what the person picked themselves is left as it was.
   const [fromWork, setFromWork] = useState(false);
+  // Here over whichever tab is up, so that a press for a pull request is seen to be over also while 改动 is not looked at.
+  useAskedForPr(props.sessionId, props.own);
   useEffect(() => { if (chosen !== "changes") setFromWork(false); }, [chosen]);
   const wanted: SceneRange | null = fromWork && chosen === "changes" ? "branch" : picked;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };

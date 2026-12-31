@@ -285,13 +285,15 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // it was, the second of two quick ones, must not count as a yes to the new one.
   const [unseen, setUnseen] = useState<string | null>(null);
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
-  const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own?.activity === "working", props.own);
+  const [sent, askedForPr, pressed] = useAskedForPr(props.sessionId, props.own);
   const own = props.own, undo: Offered | null = own && data?.tree && data.undo.available ? data.undo : null;
   const pr = own ? prButton(own, sent, pressed) : null;
   const canCommit = !!own && offersPr(own, sent, pressed !== undefined, !!pr?.again);
-  const request = own && own.state !== "ended" ? requestAt(own, sent, !!pr?.again) : null;
+  // While the press is on its way the button turns already, and does not go grey.
+  const [sending, setSending] = useState(false);
+  const request = !own || own.state === "ending" || own.state === "ended" ? null : sending ? { at: "opening" as const } : requestAt(own, sent, !!pr?.again);
   const openPr = own?.pullRequest?.state === "open" ? own.pullRequest : null;
-  const commit = () => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own!.version); });
+  const commit = () => { setSending(true); void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own!); setSending(false); }); };
   const withheld: Withheld | null = own && data && !data.unavailable && !data.undo.available ? data.undo : null;
   // The service keeps what can be put back, over restarts of either side and over Turns that change no file: nothing is remembered here.
   const restorable = withheld?.restore && data?.tree && own?.activity !== "working" && !own?.helpersAtWork ? { ...withheld.restore, tree: data.tree } : null;
@@ -444,7 +446,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld && !request) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
+            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
           {request && request.at !== "opening" && openPr && <Button variant="secondary" size="compact" onClick={() => props.onTab("pr")}>看 PR #{openPr.number}<ChevronRight aria-hidden="true" /></Button>}
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
             : request.at !== "in" && <Button variant="primary" size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
