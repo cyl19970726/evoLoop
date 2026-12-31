@@ -7,7 +7,7 @@ import type { Doing } from "./WorkingLine";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
+import type { ChatSegment, ChatTurn, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { lastWords } from "../../../shared/docs";
 import { isDrawing } from "./drawn";
@@ -411,7 +411,7 @@ export function rowBuilder() {
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
             // What it did last comes first, where that was cut off itself.
             const end = its.findLast(did), broken = end?.kind === "tool" && (killed(end) || unfinished(end) && stepKind(end) !== "web");
-            const at = (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
+            const at = (turn as ChatTurn).cutAt ?? (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
               said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
               tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);

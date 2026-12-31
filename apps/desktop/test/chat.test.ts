@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
-import type { ChatTarget } from "../src/shared/bridge";
+import type { ChatTarget, ChatTurn } from "../src/shared/bridge";
 import { applyChat, entryPatches } from "../src/shared/chat";
 import { ChatLog, entryKey, newer } from "../src/main/chat-log";
 import { requestHandler } from "../src/main/requests";
@@ -228,6 +228,20 @@ test("a change that was only written and then given up leaves nothing; one that 
   // A client that did not know the mark has kept one on this computer.
   const again = new ChatLog(); again.restore([made("completed"), writing("h", "interrupted"), writing("i")], [], [turn("t", "interrupted", minute(1))]);
   assert.deepEqual(again.native.map(entry => entry.nativeItemId), ["a"]);
+});
+
+test("a change it was still writing when the person stopped it is kept with the Turn, as where it stopped", () => {
+  const writing = (state = "running") => step("w", "t", { nativeKind: "fileChange", name: "File change", state, onlyWritten: true });
+  const began = () => { const log = new ChatLog(); log.mergeTurns([turn("t", "running", minute(1))]); log.take(step("a", "t")); log.take(writing()); return log; };
+  const stopped = (log: ChatLog, how = "interrupted") => { log.mergeTurns([turn("t", how as never, minute(1))]); return [(log.turns.get("t") as ChatTurn).cutAt?.nativeItemId ?? null, log.native.map(entry => entry.nativeItemId).join()]; };
+  // Said to be cut off after the Turn is, or before it.
+  assert.deepEqual(stopped(began()), ["w", "a"]);
+  const before = began(); before.take(writing("interrupted"));
+  assert.deepEqual(stopped(before), ["w", "a"]);
+  // Given up and gone on from is not where it stopped; nor of a Turn that got done.
+  const on = began(); on.take(writing("interrupted")); on.take(step("b", "t"));
+  assert.deepEqual(stopped(on), [null, "a,b"]);
+  assert.deepEqual(stopped(began(), "completed"), [null, "a"]);
 });
 
 test("a sending that waits for the service says when the service would not take it", async t => {

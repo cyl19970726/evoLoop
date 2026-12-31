@@ -1,5 +1,6 @@
 import type { ChatDeltaEvent } from "@evoloop/contracts/project-events";
-import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceState, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { SessionTimelinePage, WorkspaceEntry, WorkspaceMessage, WorkspaceState, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { ChatTurn } from "../shared/bridge";
 
 /** The identity of a record. A native item keeps its own when the service later finds out who sent it, although `id` changes then. */
 export const entryKey = (entry: WorkspaceEntry): string => entry.nativeItemId && entry.turnId ? `${entry.turnId}\n${entry.nativeItemId}` : entry.id;
@@ -74,11 +75,13 @@ export class ChatLog {
   readonly removed = new Set<string>();
   /** Counts up with every change. */
   version = 0;
+  /** The change each Turn gave up last, and the entry of the Turn it stood after. */
+  private gave = new Map<string, { entry: WorkspaceTool; after: string | null }>();
 
   entry(key: string): WorkspaceEntry | undefined { return this.byKey.get(key); }
   clear(): void {
     for (const key of [...this.byKey.keys(), ...this.saved.keys()]) this.removed.add(key);
-    this.native = []; this.byKey.clear(); this.saved.clear(); this.turns.clear(); this.dirty.clear(); this.dirtyTurns.clear(); this.version += 1;
+    this.native = []; this.gave.clear(); this.byKey.clear(); this.saved.clear(); this.turns.clear(); this.dirty.clear(); this.dirtyTurns.clear(); this.version += 1;
   }
   /** Puts in what the local copy had, without marking it as new. `above`: older than everything here. */
   restore(entries: WorkspaceEntry[], saved: WorkspaceEntry[], turns: WorkspaceTurn[]): void {
@@ -112,8 +115,20 @@ export class ChatLog {
   }
   private drop(which: (entry: WorkspaceEntry) => boolean): void {
     if (!this.native.some(which)) return;
-    this.native = this.native.filter(entry => { if (!which(entry)) return true; const key = entryKey(entry); this.byKey.delete(key); this.dirty.delete(key); this.removed.add(key); return false; });
+    const gone: WorkspaceTool[] = [];
+    this.native = this.native.filter(entry => { if (!which(entry)) return true; const key = entryKey(entry); this.byKey.delete(key); this.dirty.delete(key); this.removed.add(key); if (entry.kind === "tool" && entry.onlyWritten) gone.push(entry); return false; });
     this.version += 1;
+    for (const entry of gone) if (entry.turnId) { this.gave.set(entry.turnId, { entry, after: this.lastOf(entry.turnId) }); this.cutShort(entry.turnId); }
+  }
+  private lastOf(turnId: string): string | null {
+    const last = this.native.findLast(entry => entry.turnId === turnId && entry.kind !== "plan");
+    return last ? entryKey(last) : null;
+  }
+  /** A change given up is not among the steps. Where the person stopped the Turn on it, with nothing since, it is kept with the Turn: that is where it stopped. */
+  private cutShort(turnId: string): void {
+    const turn: ChatTurn | undefined = this.turns.get(turnId), given = this.gave.get(turnId);
+    if (turn?.state !== "interrupted" || !given || turn.cutAt === given.entry || given.after !== this.lastOf(turnId)) return;
+    this.turns.set(turnId, { ...turn, cutAt: given.entry } as ChatTurn); this.dirtyTurns.add(turnId); this.version += 1;
   }
 
   /**
@@ -192,6 +207,7 @@ export class ChatLog {
       if (next !== known) { this.turns.set(turn.id, next); this.dirtyTurns.add(turn.id); this.version += 1; }
       if (!ended(next.state) || known && ended(known.state)) continue;
       this.drop(entry => entry.turnId === turn.id && this.givenUp(entry));
+      this.cutShort(turn.id);
       for (let index = this.native.length - 1; index >= 0; index -= 1) {
         const entry = this.native[index]!;
         if (entry.turnId === turn.id && entry.kind === "tool" && entry.state === "running") this.replace(index, this.honest(entry));
