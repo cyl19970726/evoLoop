@@ -2,7 +2,8 @@
  * The right-hand side's reads and writes in the application, all through the main process: the scene's readings and its three writes
  * (shared/scene.ts), the preview's native view (shared/preview.ts), terminals (shared/terminal.ts), words half typed, links, and a command's output.
  */
-import { useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import { isLocal } from "../../../shared/local";
@@ -19,6 +20,52 @@ function useReading<N extends keyof Reads>(sessionId: string, name: N, input: Re
   const read = input && { name: name.slice("scene.".length), ...input } as SceneRead;
   const got = useSceneRead(sessionId, read);
   return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, code: got.error?.code ?? null, reading: got.reading, again: got.again };
+}
+
+/** One at a time; asked again meanwhile, what comes back is already behind and is not shown. */
+function useReviews(spaceId: string, ownId: string | undefined, on: boolean): Read<OwnSessionReviews> {
+  const none = { data: null, error: null, code: null, reading: false };
+  const [state, setState] = useState<Omit<Read<OwnSessionReviews>, "again">>(none), now = useRef<() => void>(() => undefined);
+  const again = useCallback(() => now.current(), []);
+  useEffect(() => {
+    if (!on || !ownId) return setState(none);
+    let gone = false, busy = false, more = false;
+    const run = async () => {
+      if (busy) { more = true; return; }
+      busy = true;
+      for (;;) {
+        more = false;
+        setState(before => ({ ...before, reading: true }));
+        const reply = await ask("own.review", { spaceId, id: ownId });
+        if (gone) return;
+        if (more) continue;
+        setState(before => reply.ok ? { data: reply.value, error: null, code: null, reading: false } : { data: before.data, error: reply.error.message, code: reply.error.code, reading: false });
+        break;
+      }
+      busy = false;
+    };
+    now.current = () => void run();
+    void run();
+    return () => { gone = true; now.current = () => undefined; };
+  }, [spaceId, ownId, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...state, again };
+}
+/** Who was picked last to look, one for the project. */
+const reviewers = new Map<string, string>();
+function useReviewer(spaceId: string): [string | null, (model: string) => void] {
+  const [model, setModel] = useState(() => reviewers.get(spaceId) ?? null);
+  useEffect(() => {
+    if (reviewers.has(spaceId)) return setModel(reviewers.get(spaceId)!);
+    let gone = false;
+    void ask("place.read", { spaceId, page: "reviewer" }).then(reply => {
+      // Picked while it was being read: that stands.
+      if (gone || reviewers.has(spaceId) || !reply.ok || !reply.value.text) return;
+      reviewers.set(spaceId, reply.value.text);
+      setModel(reply.value.text);
+    });
+    return () => { gone = true; };
+  }, [spaceId]);
+  return [model, useCallback(next => { reviewers.set(spaceId, next); setModel(next); void ask("place.write", { spaceId, page: "reviewer", text: next }); }, [spaceId])];
 }
 
 /** The one view of this session: the page says where it stands, the main process draws it. */
@@ -107,6 +154,25 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         if (!ownId) return { message: missing };
         const reply = await ask("own.checks", { spaceId, id: ownId, operationId: crypto.randomUUID() });
         return reply.ok ? null : { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} };
+      },
+      useReviews: on => useReviews(spaceId, ownId, on),
+      useReviewer: () => useReviewer(spaceId),
+      review: {
+        ask: async (model, after) => {
+          if (!ownId) return { message: missing };
+          const done = await write(["review", ownId, model, after], operationId => ask("own.askReview", { spaceId, id: ownId, operationId, model }));
+          return done.ok ? done.value : done.refused;
+        },
+        skip: async (reviewId, finding, skip) => {
+          if (!ownId) return { message: missing };
+          const done = await write(["skip", reviewId, finding, skip], operationId => ask("own.skipReview", { spaceId, id: ownId, operationId, reviewId, findings: [finding], skip }));
+          return done.ok ? done.value : done.refused;
+        },
+        stop: async reviewId => {
+          if (!ownId) return { message: missing };
+          const done = await write(["stopReview", reviewId], operationId => ask("own.stopReview", { spaceId, id: ownId, operationId }));
+          return done.ok ? done.value : done.refused;
+        },
       },
       useZone,
       openExternal: url => { void ask("external.open", { url }); },

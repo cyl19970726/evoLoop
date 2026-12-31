@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CommandResult, Principal } from "@evoloop/contracts";
+import { DomainError } from "@evoloop/contracts/ports";
 import type { OwnSessionHelper } from "@evoloop/contracts/own-sessions";
 import { isOwnSessionScope, type OwnSessionReader, type OwnSessionRecord, type OwnSessionStore } from "@evoloop/contracts/own-session-store";
 import type { Reader, Transaction, UnitOfWork } from "@evoloop/contracts/ports";
@@ -13,6 +14,12 @@ import { fixedId } from "../task-attention/recheck.js";
  * is told by its two IDs, and everything that shows it or hands it on asks `saidForHelpers`.
  */
 export const saidForHelpers = (message: { projectId: string; id: string; operationId: string }) => message.operationId === fixedId("own-helpers-said", message.projectId, message.id);
+/** How the two IDs are made is no secret, and whoever posts a message picks both: only the service itself may send such a pair. */
+export function refuseSaidForHelpers(message: { projectId: string; messageId: string; operationId: string }): void {
+  // A UUID may come in capitals; the database gives it back without.
+  const [projectId, id, operationId] = [message.projectId, message.messageId, message.operationId].map(one => one.toLowerCase()) as [string, string, string];
+  if (saidForHelpers({ projectId, id, operationId })) throw new DomainError("INVALID_REQUEST", "这两个号是服务自己说话用的，换一对再发。");
+}
 /** How often in a row it goes on by itself; then it waits until the owner says something. */
 export const GOES_ON = 5;
 /** The engine puts what a helper answered into the Thread right after it says that the helper is over: a Turn begun at once might come before that. */
@@ -21,7 +28,8 @@ const NAMED = 60, WHY = 160, LISTED = 20;
 
 /** As clients are shown them. */
 export const helperShown = (one: RuntimeHelper): OwnSessionHelper => ({ id: one.id, asked: one.asked, state: one.state, startedAt: new Date(one.startedAt).toISOString(),
-  endedAt: one.endedAt === null ? null : new Date(one.endedAt).toISOString(), ...one.problem ? { problem: one.problem } : {} });
+  endedAt: one.endedAt === null ? null : new Date(one.endedAt).toISOString(), ...one.problem ? { problem: one.problem } : {},
+  ...one.runs ? { runs: { command: one.runs.command, startedAt: new Date(one.runs.startedAt).toISOString() } } : {} });
 
 /** Those whose end its model has not had before it, once all are over; null while one is at work, when there are none, and when one of them was told to stop: whoever did that did not ask for more. */
 export function toTell(helpers: readonly RuntimeHelper[]): RuntimeHelper[] | null {
