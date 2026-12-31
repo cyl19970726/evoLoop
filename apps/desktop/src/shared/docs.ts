@@ -137,12 +137,6 @@ function plainLines(body: string): string[] {
 }
 
 export const firstWords = (body: string): string => plainLines(body)[0] ?? "";
-/** Where a sentence ends: after its mark and what closes round it. The marks of English stand in code, addresses and numbers too: those end one only after a word and before a space or a new one. */
-const sentenceEnd = /(?<=[。！？][”’」』）)"]*)(?![。！？!?”’」』）)"])\s*|(?<=[^\s!?][!?]+[”’」』）)"]*)(?:\s+|(?=[\u4e00-\u9fff]))|(?<=[a-z]\.)\s+(?=[A-Z\u4e00-\u9fff])/;
-/** Its last sentence: where somebody who was stopped in the middle had got to. The rows of a table are no sentence. */
-export const lastWords = (body: string): string =>
-  proseOf(body).filter(line => !/^\s*\|/.test(line.text)).map(line => asWords(line.text)).filter(Boolean).at(-1)?.split(sentenceEnd).filter(part => /[\p{L}\p{N}]/u.test(part ?? "")).at(-1)?.trim() ?? "";
-
 /** The body without a first heading that only says the title again: it stands above already. */
 export function withoutTitle(body: string, title: string): string {
   const lines = body.replace(/\r\n?/g, "\n").split("\n"), first = lines.findIndex(line => line.trim() !== "");

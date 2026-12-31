@@ -99,36 +99,36 @@ test("a row that did not change is the same object, so the list does not draw it
   assert.notEqual(after[1], before[1]);
 });
 
-test("a turn that was stopped keeps the last words it said and how many files it changed", () => {
+test("a turn that was stopped keeps how many files it changed", () => {
   const off = turn("t1", { state: "interrupted" });
   const edit = (id: string, second: number, files: string[], more: Record<string, unknown> = {}) => ran(id, second, "File change", { nativeKind: "fileChange", exitCode: null, files: files.map(path => ({ path, kind: "update", added: 1, removed: 0 })), ...more });
-  const stop = (entries: WorkspaceEntry[], over: WorkspaceTurn = off) => { const row = rowBuilder()([segment(entries, [over])], closed, [], false).at(-1)!; return row.kind === "failure" && [row.said, row.changed]; };
+  const stop = (entries: WorkspaceEntry[], over: WorkspaceTurn = off) => { const row = rowBuilder()([segment(entries, [over])], closed, [], false).at(-1)!; return row.kind === "failure" && row.changed; };
   const words = said("a", 2, "assistant", "先看了三处写法。\n\n接着改 **导出** 那一处，见 [说明](a.md)。");
   assert.deepEqual(stop([said("q", 0, "input", "做"), said("z", 1, "assistant", "好"), words, edit("e", 3, ["a.ts", "b.ts"]), edit("f", 4, ["b.ts"]), ran("c", 5, "Command", { exitCode: 1 })]),
-    ["接着改 导出 那一处，见 说明。", 2]);
+    2);
   // What did not go in changed nothing, and what the service counted at the end stands over what the steps name.
-  assert.deepEqual(stop([said("q", 0, "input", "做"), edit("e", 3, ["a.ts"], { state: "failed" })]), ["", 0]);
+  assert.deepEqual(stop([said("q", 0, "input", "做"), edit("e", 3, ["a.ts"], { state: "failed" })]), 0);
   // Of files the service keeps back only how many is known.
   const kept = (id: string, count: number) => edit(id, 3, [], { files: Array.from({ length: count }, () => ({ path: null, kind: "update", added: 1, removed: 0 })) });
-  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), kept("f", 3), kept("g", 1)]), ["", 4]);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), kept("f", 3), kept("g", 1)]), 4);
   // A patch the service tells by its first name and a number: the ones left out may be those another step names, and are not counted again.
   const told = (id: string, second: number, line: string) => ran(id, second, "Command", { nativeKind: "commandExecution", preview: line });
-  assert.deepEqual(stop([told("e", 3, "apply_patch index.html 等 2 个"), told("f", 4, "apply_patch cat.css")]), ["", 2]);
-  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 3 个")]), ["", 3]);
-  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 2 个"), edit("f", 4, ["b.ts", "c.ts", "d.ts"])]), ["", 4]);
+  assert.deepEqual(stop([told("e", 3, "apply_patch index.html 等 2 个"), told("f", 4, "apply_patch cat.css")]), 2);
+  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 3 个")]), 3);
+  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 2 个"), edit("f", 4, ["b.ts", "c.ts", "d.ts"])]), 4);
   // A command names a file bare: it may be one a change gave by its path, or one the service keeps back, and is then not another.
-  assert.deepEqual(stop([edit("e", 3, ["web/cat.css"]), told("f", 4, "apply_patch cat.css")]), ["", 1]);
-  assert.deepEqual(stop([kept("e", 1), told("f", 4, "apply_patch .env")]), ["", 1]);
-  assert.deepEqual(stop([edit("e", 3, ["a/index.ts", "b/index.ts"]), told("f", 4, "apply_patch page.ts")]), ["", 3]);
+  assert.deepEqual(stop([edit("e", 3, ["web/cat.css"]), told("f", 4, "apply_patch cat.css")]), 1);
+  assert.deepEqual(stop([kept("e", 1), told("f", 4, "apply_patch .env")]), 1);
+  assert.deepEqual(stop([edit("e", 3, ["a/index.ts", "b/index.ts"]), told("f", 4, "apply_patch page.ts")]), 3);
   // One patch that names a file twice changed one.
-  assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), ["", 1]);
-  assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
+  assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), 1);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), 3);
   // The engine does not count what a command patched before it went on, also when the command failed afterwards.
   const mixed = (id: string, more: object = {}) => ran(id, 4, "Command", { nativeKind: "commandExecution", preview: "npm test", files: [{ path: "web/cat.css", kind: "update", added: 1, removed: 0 }], ...more });
-  assert.deepEqual(stop([mixed("m", { state: "failed", exitCode: 1 })]), ["", 1]);
-  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), mixed("m")], { ...off, diffSummary: { filesChanged: 1, added: 1, removed: 0, truncated: false } }), ["", 2]);
-  // Words of another turn are not its last words.
-  assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
+  assert.deepEqual(stop([mixed("m", { state: "failed", exitCode: 1 })]), 1);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"]), mixed("m")], { ...off, diffSummary: { filesChanged: 1, added: 1, removed: 0, truncated: false } }), 2);
+  // What another Turn said is nothing this one changed.
+  assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), 0);
 });
 
 test("a turn that was stopped keeps what it was at: the step left open, else the last thing it did; and the last plan it wrote", () => {
