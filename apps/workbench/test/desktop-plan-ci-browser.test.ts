@@ -21,7 +21,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
   const dist = await pages();
   const parts = (page: any) => {
     const strip = page.locator("[data-dock]"), talk = page.getByRole("region", { name: "对话" });
-    return { strip, talk, status: strip.getByRole("status"), squares: () => strip.locator("[data-step]").evaluateAll((all: Element[]) => all.map(each => getComputedStyle(each).backgroundColor)),
+    return { strip, talk, status: strip.getByRole("status"), squares: async () => { await page.waitForFunction(() => document.getAnimations().every(item => !(item instanceof CSSTransition) || item.playState === "finished"));
+        return strip.locator("[data-step]").evaluateAll((all: Element[]) => all.map(each => getComputedStyle(each).backgroundColor)); },
       row: async () => (await strip.locator("[data-doing]").boundingBox())!.height, list: strip.getByRole("list", { name: "计划的步子" }) };
   };
   const colour = (page: any, name: string) => page.evaluate((variable: string) => { const probe = document.body.appendChild(document.createElement("i")); probe.style.color = `var(${variable})`; const is = getComputedStyle(probe).color; probe.remove(); return is; }, name);
@@ -34,7 +35,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     assert.equal(await strip.getByRole("button").count(), 0);
     assert.equal(await row(), 56);
     await push(page, "chat", says(busy(listed(["inProgress", "pending", "pending"]), running)));
-    await status.filter({ hasText: "看现在的样子" }).waitFor({ timeout: 3_000 });
+    // The step is named at once; what its hands are at holds for a second before the next is said.
+    await status.filter({ hasText: "正在运行 npm test" }).waitFor({ timeout: 3_000 });
     assert.equal((await status.innerText()).replace(/\s+/g, " "), "看现在的样子 正在运行 npm test");
     assert.equal(await row(), 56);
     assert.deepEqual(await squares(), [await colour(page, "--running"), "rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
@@ -43,7 +45,8 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     await line.waitFor();
     assert.equal(await talk.getByRole("listitem").count(), 0);
     await push(page, "chat", says(busy(listed(["completed", "inProgress", "pending"], { observedAt: at(3) }), running)));
-    await status.filter({ hasText: "改结算页" }).waitFor({ timeout: 3_000 });
+    // What its hands are at holds for a second before the next is said.
+    await status.filter({ hasText: "正在运行 npm test" }).waitFor({ timeout: 3_000 });
     assert.equal(await list.count(), 0);
     await strip.getByRole("button", { name: "展开计划" }).click();
     const items = list.getByRole("listitem");
@@ -78,6 +81,19 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     const yellow = await colour(page, "--warning");
     assert.equal((await squares())[1], yellow);
     assert.equal(await status.locator("span").nth(1).evaluate((element: Element) => getComputedStyle(element).color), yellow);
+    // The row goes to the question (board 145); the steps still unfold at their squares.
+    const { strip, list } = parts(page);
+    await strip.getByRole("button", { name: "看它问的那道题" }).click({ position: { x: 100, y: 20 } });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "需要你选择");
+    assert.equal(await list.count(), 0);
+    await strip.getByRole("button", { name: "展开计划" }).click();
+    await list.waitFor();
+    // Words being written: 环环 leans to look at the box, and sits up two seconds after the last of them.
+    const buddy = strip.locator("[data-buddy]"), looking = () => buddy.getAttribute("data-looking");
+    assert.equal(await looking(), null);
+    await page.getByRole("textbox", { name: "给开发甲发消息" }).fill("放页头");
+    assert.equal(await looking(), "");
+    await page.waitForFunction(() => !document.querySelector("[data-buddy][data-looking]"), undefined, { timeout: 5_000 });
   });
 
   await t.test("many steps are counted in figures; unfolded they take half of the conversation at most and scroll", async t => {

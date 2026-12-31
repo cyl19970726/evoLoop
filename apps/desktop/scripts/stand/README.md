@@ -114,6 +114,7 @@ node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 | 要试的 | 怎么做 |
 | --- | --- |
 | 远端拒绝推送 | `stand.ts set <目录> push=fail` |
+| 推上去了，会话里没登录 GitHub，PR 开不成 | `stand.ts set <目录> login=off` |
 | 智能体说做好了，其实没做 | `set <目录> push=lie` |
 | GitHub 连不上 | `set <目录> gh=down` |
 | 建工作树后的准备很慢、失败 | `set <目录> prepare=slow`、`prepare=fail` |

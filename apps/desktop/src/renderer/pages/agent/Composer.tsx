@@ -19,6 +19,7 @@ import type { Line } from "./line";
 import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
 import { Answering } from "./Answering";
+import { tilt } from "./tilt";
 import { HowToSend, useWay } from "./HowToSend";
 import { sentFromBox } from "./sentWords";
 import { offered, whenBusy, type Busy } from "./ways";
@@ -39,6 +40,8 @@ export interface Carry {
   dragging: boolean;
 }
 export interface ComposerExtras {
+  /** Why nothing can be sent yet, where words can be written all the same. */
+  notYet?: string | undefined;
   /** Said in the empty box instead of naming who is written to. */
   placeholder?: string;
   /** Whose engine answers. Absent: the service does not say, and nothing is written. */
@@ -52,7 +55,7 @@ export interface ComposerExtras {
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
   /** What did not go through, for the strip on the box to say: nothing is written over the box. */ onSaid: (said: Line | null) => void;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
@@ -160,7 +163,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
       if (pointed) place!.point(null);
       onSent();
     };
-    if (!text.trim() || sending.current || stuck) return;
+    if (!text.trim() || sending.current || stuck || notYet) return;
     if (offline) { setUnsent(true); return; }
     if (seatId && !hanging.fits()) return;
     if (seatId && (!hanging.ready(carry!.sessionId) || hanging.waiting())) {
@@ -185,7 +188,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
         {seatId && <Tray tiles={hung.tiles} remove={takeOff} />}
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
-        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
+        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
           onPaste={event => {
             // Words and a picture of them often come together, and files come with their names: see `pasteAttaches`.
             const files = event.clipboardData.files;
@@ -214,7 +217,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
             </button>}
             {hung.armed
               ? <button type="submit" title="再按一次就不发了" className="flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
-              : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || stuck} title={offline ? "离线，草稿会留着" : "发送"}
+              : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || stuck || !!notYet} title={offline ? "离线，草稿会留着" : notYet ?? "发送"}
                 className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
                 <ArrowUp size={16} aria-hidden="true" />
               </button>}
