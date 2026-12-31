@@ -32,7 +32,16 @@ export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCom
 /** The service with what it reads from the rest of the coordinator. The timeline is made after the runtimes, so it is asked for late. */
 export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline, diffs: () => Diffs, rest: Rest): SceneService {
   const page = (principal: Principal, projectId: string, sessionId: string, limit: number) => timeline().page(principal, projectId, `owned:${sessionId}`, { limit, source: "native" });
-  return new SceneService({ ...rest,
+  // The commands the page tells of are overlaid with what the end of the command said as it ran: a finished entry keeps no output, and the page's verdict
+  // is then nothing (`npm test | tail`). The service remembers the latest of them while it lives. The reference is set below, before the service is given
+  // to anybody; this runs only once it is.
+  let scene!: SceneService;
+  const commands = async (principal: Principal, projectId: string, sessionId: string) => {
+    const listed = commandsOf(await page(principal, projectId, sessionId, 50));
+    return listed.map(one => one.check === null ? { ...one, check: scene.lineDone(projectId, sessionId, one.nativeItemId) } : one);
+  };
+  scene = new SceneService({ ...rest,
+    commands,
     session: async (projectId, sessionId) => (await pool.query<{ cwd: string }>("SELECT cwd FROM runtime_session WHERE project_id=$1 AND session_id=$2", [projectId, sessionId])).rows[0] ?? null,
     // The rule of `project_session_state`, without `blocked`: after a Turn that failed the Session waits for a person, and that is when an undo is wanted.
     busy: async (projectId, sessionId) => (await pool.query<{ busy: "working" | "unknown" | null }>(`SELECT CASE WHEN s.state NOT IN ('ready','closed') OR 'unknown'=ANY(w.open) THEN 'unknown' WHEN cardinality(w.open)>0 THEN 'working' END AS busy
@@ -43,7 +52,6 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       WHERE (cwd=ANY($3::text[]) OR session_id::text=ANY($4::text[])) AND state<>'closed' AND NOT (project_id=$1 AND session_id=$2)`, [projectId, sessionId, dirs, sessionIds])).rows,
     latestTurn: async (projectId, sessionId, before) => (await pool.query<{ started_at: Date; updated_at: Date; over: boolean }>(`SELECT started_at,updated_at,state IN ('completed','failed') AS over
       FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at<$3 ORDER BY started_at DESC,processing_id LIMIT 1`, [projectId, sessionId, new Date(before)])).rows.map(row => ({ from: row.started_at.getTime(), to: row.over ? row.updated_at.getTime() : null }))[0] ?? null,
-    commands: async (principal, projectId, sessionId) => commandsOf(await page(principal, projectId, sessionId, 50)),
     turnDiff: async (principal, projectId, sessionId) => {
       const { turns } = await page(principal, projectId, sessionId, 5), turn = turns.reduce<typeof turns[number] | null>((last, t) => !last || (t.startedAt ?? "") >= (last.startedAt ?? "") ? t : last, null);
       if (!turn) return { reason: "还没有跑过一轮，或者现在读不到它的记录" };
@@ -51,6 +59,7 @@ export function createScene(pool: Pick<Pool, "query">, timeline: () => Timeline,
       return read.available ? { files: read.diff.files, truncated: read.diff.truncated } : { reason: read.reason };
     },
   });
+  return scene;
 }
 /** For the preview's gate: a seat's main Session with the directory it is at work in, the one its ports are listed from. */
 export const seatSessionIn = (pool: Parameters<typeof seatMainSession>[0], scene: SceneService) => async (projectId: string, sessionId: string): ReturnType<typeof seatMainSession> => {
