@@ -118,6 +118,7 @@ node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 | 智能体说做好了，其实没做 | `set <目录> push=lie` |
 | GitHub 连不上 | `set <目录> gh=down` |
 | 建工作树后的准备很慢、失败 | `set <目录> prepare=slow`、`prepare=fail` |
+| 引擎看得了图（平常看不了） | `set <目录> pictures=on`，再 `stop`、`start`：引擎一起来就问一次 |
 | PR 被合并、关掉 | `stand.ts pr <目录> merged 1`、`closed 1` |
 | PR 的检查：没开始、在跑、没过、全过；有冲突、还不知道有没有冲突 | `pr <目录> checks 1 none`，或 `running`、`failed`、`passed`、`conflict`、`unknown`。说的是现在这个提交，再推一次就从没开始算起。每一项点开都有日志；GitHub 上没有日志：`set <目录> gh=no-logs` |
 | 请另一个 AI 审：平常挑出两处；要别的结果、要它一直在审 | 把它最后那条回话写进 `<目录>/switch/review`（一句“没问题”就是没照样子回）；建一个空的 `<目录>/switch/review-later`，删掉才往下走 |

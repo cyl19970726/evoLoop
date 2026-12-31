@@ -9,11 +9,14 @@ import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeHelper, RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
-import type { SeatHoldCode, SeatMessage, SeatMessageRecord, SeatSendRequest } from "@evoloop/contracts/seats";
+import type { SeatHoldCode, SeatMediaKept, SeatMessage, SeatMessageRecord, SeatSendRequest } from "@evoloop/contracts/seats";
+import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
 import { isProjectWriter } from "../auth.js";
+import type { SessionMediaService } from "../chat-media/media.js";
+import type { WaitingUploads } from "../chat-media/waiting.js";
 import { realPathInsideRoots } from "../hub/roots.js";
 import { assertRoom } from "./room.js";
 import { Untold } from "../runtime/untold.js";
@@ -93,6 +96,12 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   /** Looks at once at what is waiting: held words, reserved Sessions. */
   nudge(): void;
   hooks?: OwnSessionHooks;
+  /** Pictures and files uploaded for the first words of a Session that is not there yet; not there, words go alone. */
+  uploads?: Pick<WaitingUploads, "upload" | "bytes" | "hold" | "release" | "handedOver" | "shown" | "place">;
+  /** Reads an upload by its ID once a Session has it; null when it is none of this identity's. */
+  uploadedBytes?: SessionMediaService["uploadedBytes"];
+  /** Whether this engine takes pictures; null while that is not known. */
+  takesImages?(provider: RuntimeProvider): boolean | null;
   /** What became of a recorded pull request, asked by its address; throws when that cannot be told. `gh` unless a test gives one. */
   pullRequestState?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestNow>;
   /** Why no pull request can be opened from this machine, or null; throws when that cannot be told. `gh` unless a test gives one. */
@@ -149,6 +158,8 @@ const HELPERS_ANSWER_MS = 1_500;
  * only once no port was seen in it for this long. What the stopped Turn began itself goes at once.
  */
 const SERVICE_BACK_MS = 8_000;
+/** Of a Session in one of these the seat may not have taken what goes with the first words. */
+const NOT_THERE_YET: readonly OwnSessionRecord["state"][] = ["preparing", "failed", "ending"];
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** Of the first words a list carries this much for each Session: enough to know it by. */
@@ -280,8 +291,22 @@ export class OwnSessionService {
     const models = found.project ? this.usable(found.project) : [];
     if (!found.project || !models.length) return { allowed: false, reason: found.reason ?? "没有可用的模型：配置里的运行时都没启用。",
       repositories: [], models: [], terminal: false };
-    return { allowed: true, reason: null, models: await this.models.offered(models), terminal: found.project.terminal, maxOpen: found.project.maxOpen,
+    const pictures = new Map(models.map(({ runtime }) => [runtime, this.deps.takesImages?.(runtime) ?? null]));
+    return { allowed: true, reason: null, models: (await this.models.offered(models)).map(value => { const takesImages = pictures.get(value.runtime) ?? null; return { ...value, ...takesImages === null ? {} : { takesImages } }; }),
+      ...this.deps.uploads ? { takesAttachments: true as const } : {}, terminal: found.project.terminal, maxOpen: found.project.maxOpen,
       repositories: found.project.repositories.map(({ id, name, defaultBranch }) => ({ id, name, defaultBranch })) };
+  }
+
+  /** A picture or file for the first words of a Session that is not there yet. */
+  async upload(principal: Principal, projectId: string, body: unknown) {
+    this.requireWrite();
+    await this.allowed(principal, projectId);
+    return (this.deps.uploads ?? fail("CAPABILITY_UNAVAILABLE", "这个实例不收图和文件。")).upload(projectId, principal.actorId, body);
+  }
+  /** One of them, for whoever uploaded it: also once it went into the Session that was made. */
+  async uploaded(principal: Principal, projectId: string, mediaId: string, variant: "thumb" | "original") {
+    await this.allowed(principal, projectId);
+    return await this.deps.uploads?.bytes(projectId, principal.actorId, mediaId, variant) ?? await this.deps.uploadedBytes?.(principal, projectId, mediaId, variant) ?? fail("NOT_FOUND", "这个图片或附件不存在。");
   }
 
   async branches(principal: Principal, projectId: string, repositoryId: string, query: string): Promise<OwnSessionBranch[]> {
@@ -326,6 +351,7 @@ export class OwnSessionService {
     const facts = await this.read(record.projectId, async (records, reader) => {
       const activity = await records.activity(record.sessionId), first = await reader.seats?.message(record.firstMessageId);
       return { activity, model: await records.modelNow(record.sessionId), waiting: await records.waiting(record.sessionId), first, lastSaid: await records.lastSaid(record.seatId),
+        carried: this.deps.uploads && first?.state === "held" ? await reader.seats!.attachments(first.sessionMessageId ?? first.messageId) : [],
         repliedAt: await records.repliedAt(record.sessionId), toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
     });
     let working: repo.WorkingState | null = null;
@@ -341,11 +367,14 @@ export class OwnSessionService {
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
+    // Written with the Session once it is there; until then they are only kept for it.
+    const attachments = facts.first?.state !== "held" ? [] : facts.carried.length ? facts.carried.map(value => ({ ...toMediaRef(value), sessionId: value.sessionId }))
+      : NOT_THERE_YET.includes(record.state) ? (await this.deps.uploads?.shown(record.projectId, record.id) ?? []).map(value => ({ ...value, sessionId: null })) : [];
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, ...facts.first ? { firstWords: cutShort(facts.first.content, FIRST_WORDS) } : {}, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
-      firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
+      firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content, version: facts.first.version, ...attachments.length ? { attachments } : {} } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
       ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix !== undefined ? { pullRequestFix } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
@@ -376,6 +405,12 @@ export class OwnSessionService {
   }
   async get(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
     return this.view(await this.own(principal, projectId, id));
+  }
+
+  /** Whether what is kept for the first words of this one is still to go into it. */
+  async needsUploads(projectId: string, id: string): Promise<boolean> {
+    const record = await this.read(projectId, records => records.get(id));
+    return !!record && NOT_THERE_YET.includes(record.state);
   }
 
   // ---- writing ----
@@ -487,10 +522,13 @@ export class OwnSessionService {
     const root = await repo.realRoot(project.root);
     if (this.deps.roots && !await realPathInsideRoots(this.deps.roots, root)) fail("FORBIDDEN", "配置的工作目录不在本机允许的范围里。");
 
+    // What is kept goes under this ID: not over what one that is being made still needs, nor along with what a try that broke off left there.
+    if ((source || this.deps.uploads) && await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
+    if (request.attachmentIds?.length) await (this.deps.uploads ?? fail("CAPABILITY_UNAVAILABLE", "这个实例不收图和文件。"))
+      .hold(projectId, principal.actorId, request.id, request.attachmentIds, this.deps.takesImages?.(model.runtime) ?? null);
+    else await this.deps.uploads?.release(projectId, request.id);
     if (source) {
-      // What is kept goes under this ID: not over what one that is being made still needs.
-      if (await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      baseCommit = await repo.carry(source.cwd, request.id, source.branch).catch(error => { throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
+      baseCommit = await repo.carry(source.cwd, request.id, source.branch).catch(async error => { await this.deps.uploads?.release(projectId, request.id).catch(() => undefined); throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
       // What it changes is all that the main line has not, what was done there included.
       baseRef = (await repo.defaultTip(repository!.path, repository!.defaultBranch).catch(() => null))?.ref ?? source.baseRef;
     }
@@ -527,7 +565,10 @@ export class OwnSessionService {
         senderActorId: principal.actorId, senderOrigin: null, content: request.text, context: null, whenBusy: "queue", state: "held", delivery: null,
         sessionId: null, sessionMessageId: null, held: null, waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at });
     }).catch(async error => {
-      if (source && !await this.read(projectId, records => records.get(request.id))) await repo.dropCarried(repository!.path, request.id).catch(() => undefined);
+      if ((source || request.attachmentIds?.length) && !await this.read(projectId, records => records.get(request.id))) {
+        if (source) await repo.dropCarried(repository!.path, request.id).catch(() => undefined);
+        await this.deps.uploads?.release(projectId, request.id).catch(() => undefined);
+      }
       throw error;
     });
     this.kick(projectId, request.id);
@@ -1102,6 +1143,12 @@ export class OwnSessionService {
     const facts = () => this.read(record.projectId, async (_, reader) => ({
       session: await reader.getRuntimeSession(record.sessionId), seat: await reader.seats?.get(record.seatId) }));
     let { session, seat } = await facts();
+    let media: SeatMediaKept[] = [];
+    if (this.deps.uploads && seat && seat.currentSessionId !== record.sessionId) {
+      // Before the Session is asked for: what cannot be read leaves none behind that nobody speaks in.
+      try { media = await this.deps.uploads.place(record.projectId, record.id); }
+      catch (error) { if (!this.stopped) await this.move(record, { state: "failed", problem: `第一句带的图或文件没放进去：${said(error)}` }); return; }
+    }
     if (!session) {
       // Read again: making the working copy may have taken minutes.
       const offered = (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)?.models ?? [];
@@ -1117,9 +1164,21 @@ export class OwnSessionService {
     if (!session) return;
     // The seat takes the Session as soon as there is one: the words waiting there go out when it is ready.
     if (seat && seat.currentSessionId !== record.sessionId) {
-      await this.deps.uow.transaction(record.projectId, tx => tx.seats!.changeSession({ seatId: record.seatId, sessionId: record.sessionId,
-        at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
-        operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] }));
+      await this.deps.uow.transaction(record.projectId, async tx => {
+        // With the Session, not after it: words that found it without theirs would go out alone.
+        if (media.length) {
+          const seats = tx.seats!, first = await seats.message(record.firstMessageId);
+          await seats.keepMedia(record.sessionId, media);
+          const wordsId = first?.state === "held" ? first.sessionMessageId ?? first.messageId : null;
+          // Those they have already are theirs from a Session before, and `changeSession` brings them along.
+          if (wordsId && !(await seats.attachments(wordsId)).length) await seats.attach(wordsId, media.map(value => value.id));
+        }
+        await tx.seats!.changeSession({ seatId: record.seatId, sessionId: record.sessionId,
+          at: this.deps.now(), actorId: record.owner, reason: "使用者自己开的会话", source: "register", teamVersion: null,
+          operationId: stepId("own-tenure", record.projectId, record.sessionId), missingGrants: [] });
+      });
+      // That they are gone from there is not waited for. Cut off, the rest goes with what nobody sent.
+      if (media.length) await this.deps.uploads!.handedOver(record.projectId, record.id).then(({ cleared }) => void cleared.catch(() => undefined), () => undefined);
     }
     if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
     else if (session.state === "ready") {
@@ -1485,6 +1544,7 @@ export class OwnSessionService {
     this.refused.delete(record.sessionId);
     this.deps.hooks?.forget?.(record.cwd);
     await this.move(record, { state: "ended", problem: null, lastAt: this.deps.now() });
+    await this.deps.uploads?.release(record.projectId, record.id).catch(() => undefined);
     await this.deps.refresh();
   }
 }
