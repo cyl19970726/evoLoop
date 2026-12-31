@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeOrigin, assertSameOrigin, loadHubDatabaseUrl } from "../src/config.js";
 import { clearSessionCookie, parseCookie, sessionCookie } from "../src/cookies.js";
-import { csrfTokenFor, hashToken, tokenMatches } from "../src/ids.js";
+import { csrfTokenFor, hashToken, newToken, tokenMatches } from "../src/ids.js";
 import { hashPassword, passwordHashAlgorithm, verifyPassword } from "../src/password.js";
 import { errorPage, oneTimeSecretPage } from "../src/pages.js";
 import { parseServiceIdentityBody } from "../src/service.js";
@@ -111,4 +111,11 @@ test("one-time secrets and errors are HTML-escaped", () => {
   assert.doesNotMatch(page, /<script>alert/);
   assert.match(page, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(errorPage(400, "<bad>"), /&lt;bad&gt;/);
+});
+
+test("a token never begins with a dash, which a command line would take for an option", () => {
+  const drawn = [Buffer.alloc(32, 0xfb), Buffer.alloc(32, 0xf8), Buffer.alloc(32, 1)];
+  assert.deepEqual(drawn.slice(0, 2).map(bytes => bytes.toString("base64url")[0]), ["-", "-"]);
+  assert.equal(newToken(() => drawn.shift()!), Buffer.alloc(32, 1).toString("base64url"));
+  assert.equal(newToken().length, 43);
 });
