@@ -41,7 +41,8 @@ import { useHold } from "./Release";
 import { cardOf, GoButton, useGo, type Latest } from "./StopCard";
 import { afterHelpers, byService, goingOn, handedIn, overWords } from "./helping";
 import type { Card } from "./stop";
-import type { OwnSessionHelper } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionHelper, OwnSessionPullRequestFailed } from "@evoloop/contracts/own-sessions";
+import { notOpened } from "./prWords";
 import { unheard } from "./Release";
 import { Stopped } from "./Stopped";
 import type { Line } from "./line";
@@ -87,7 +88,7 @@ export interface Speaker {
   /** When the service asks the model again for what it was told. */
   retryAt?: string | undefined;
   /** One's own Session, by its ID there: what stops its helpers goes by that. `helpers`: some are at work, as far as is known. */
-  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[] } | undefined;
+  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[]; /** Its pull request was asked for and is not there as it was to be. */ prFailed?: OwnSessionPullRequestFailed | undefined } | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
@@ -266,6 +267,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // not before the conversation is read, not while words of theirs are on the way or wait, nor while the service sets it going again by itself.
   const comesBack = !busy && (hold?.state === "resuming" || waitsToTry && !waiting);
   const idle = (state: AtWork["state"], doing: string): AtWork => ({ state, doing, target: "", since: null });
+  const prFailed = busy ? null : notOpened(who.own?.prFailed);
   const atWork = ((): AtWork => {
     if (yours) return idle("waiting", "等你定");
     // They are over and it has not said so: not done, whatever the conversation says of its last Turn.
@@ -273,7 +275,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (after || handing) return idle("writing", `${overWords(helperList)}，在接着做`);
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
-    if (work) return work;
+    // Asked for and not there: nothing is said to be done over that.
+    if (work && !(prFailed && work.state === "done")) return work;
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
     // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
@@ -285,6 +288,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (comesBack) return idle("writing", "正在接上");
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
     if (queued) return idle("done", "话排着");
+    if (prFailed) return idle("done", prFailed);
     if (released) return idle("done", "等你开口");
     // In the words the head has for it.
     return !view.session || view.session === "idle" ? idle("done", "等你开口") : idle(view.session === "working" || view.session === "starting" ? "writing" : "done", sessionStates[view.session].word);

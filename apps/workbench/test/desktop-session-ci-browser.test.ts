@@ -252,6 +252,22 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("status").filter({ hasText: "又被拒绝了" }).locator("..").getByRole("button", { name: "再试" }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("where the service can tell it is not there, the strip says so and the foot of 改动 why, and no red line stands at the top", async t => {
+    const told = { what: "open", known: true, reason: "not_logged_in", says: "会话里没登录 GitHub。" };
+    const failed = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, problem: "没建成 PR：会话里没登录 GitHub。", pullRequestFailed: told });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([failed]) } });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const strip = page.locator("[data-dock]"), panel = page.getByRole("region", { name: "现场" });
+    await strip.getByText("没开成 PR", { exact: true }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
+    // Once, at the foot.
+    assert.equal(await page.getByText("会话里没登录 GitHub").count(), 1);
+    assert.equal(await page.getByRole("button", { name: /^(再试|去结束)$/ }).count(), 0);
+    await push(page, "resource:ownSessions", read([{ ...failed, problem: "还不知道 PR 建没建，GitHub 没回话。", pullRequestFailed: { ...told, known: false, reason: "offline" }, version: 2 }]));
+    await strip.getByText("还不知道 PR 开成没有", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a pull request that is there and was not brought up to date is tried again the same way", async t => {
     const failed = session(5, "核对口径", { pullRequest: { number: 7, url: "https://github.com/example/app/pull/7", state: "open" }, problem: "PR 没更新成：推送没成功，GitHub 上还是旧的一版。" });
     const { page, sent } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([failed]) } });
