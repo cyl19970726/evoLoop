@@ -16,6 +16,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
+import { ownSessionPullRequestFixRequest } from "@evoloop/contracts/own-session-fix";
 import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionCheckLog, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
 import { ownSessionReviewRequest, ownSessionReviewFixRequest, ownSessionReviewSkipRequest, type OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
@@ -365,6 +366,9 @@ export const requestSchemas = {
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** GitHub is asked now about the pull request's checks and conflicts. */
   "own.checks": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  /** The Session is asked to put right what is wrong with its pull request (contracts/own-session-fix.ts); and that is stopped. */
+  "own.fixPullRequest": ownSessionPullRequestFixRequest.extend({ spaceId, id: z.uuid() }),
+  "own.stopPullRequestFix": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** The last lines of one check's log; `url` is that check's own page. Read each time, kept nowhere. */
   "own.checkLog": z.strictObject({ spaceId, id: z.uuid(), url: z.string().max(500) }),
   /** Another AI looks at what was changed (contracts/own-session-review.ts): how that stands and who can be asked; asked for; these need no change; stopped. */
@@ -469,6 +473,8 @@ export interface RequestValues {
   "terminal.resize": null;
   "own.pullRequest": OwnSession;
   "own.checks": OwnSession;
+  "own.fixPullRequest": OwnSession;
+  "own.stopPullRequestFix": OwnSession;
   "own.checkLog": OwnSessionCheckLog;
   "own.review": OwnSessionReviews;
   "own.askReview": OwnSessionReviews;

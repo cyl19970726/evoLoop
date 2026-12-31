@@ -1082,7 +1082,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
 test("words sent from a question card are said once, and what is said of them is true after leaving and after a restart", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "放到侧栏里";
+  const asked = request(["页面顶部", "页头右侧"]), operationId = uuid(801), text = "把 `README.md` 放到侧栏里";
   const scene = (more: Partial<Scene> = {}): Scene => ({ chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asked], ...more });
   const left = (mark: "going" | "handed", standing: Record<string, unknown>): Scene => scene({ drafts: { [`ask-say:${asked.id}`]: JSON.stringify({ operationId, said: [text, mark] }) }, standings: { [operationId]: standing } });
 
@@ -1095,12 +1095,15 @@ test("words sent from a question card are said once, and what is said of them is
     await card.getByRole("textbox").fill(text);
     await page.evaluate("window.hold = true");
     await card.getByRole("button", { name: "发给它" }).click();
-    await card.getByText("正在发：").waitFor();
+    const sending = card.getByRole("status").filter({ hasText: "正在发：" });
+    await sending.waitFor();
+    assert.deepEqual(await sending.locator("code").allTextContents(), ["README.md"]);
     await toToday(page);
-    await card.getByText("正在发：").waitFor();
+    await sending.waitFor();
+    assert.deepEqual(await sending.locator("code").allTextContents(), ["README.md"]);
     assert.equal(await card.getByRole("button", { name: "发给它" }).count(), 0);
     assert.equal(await card.getByRole("textbox").count(), 0);
-    assert.equal((await sent("chat.send")).length, 1);
+    assert.deepEqual((await sent("chat.send")).map(message => message.content), [`关于“${asked.title}”：${text}`]);
   });
 
   await t.test("opened again after a restart: still on the way, got there, turned down, or not known", async t => {
@@ -1130,7 +1133,10 @@ test("words sent from a question card are said once, and what is said of them is
   await t.test("sent and not confirmed is not said to be still being sent", async t => {
     for (const [standing, line] of [[{ state: "pending" }, "正在发："], [{ state: "pending", unconfirmed: true }, "还没确认它收到："]] as const) {
       const { page } = await open(t, dist, left("handed", standing));
-      await page.getByRole("region", { name: "需要你选择" }).getByText(line).waitFor({ timeout: 5_000 });
+      const status = page.getByRole("region", { name: "需要你选择" }).getByRole("status").filter({ hasText: line });
+      await status.waitFor({ timeout: 5_000 });
+      assert.deepEqual(await status.locator("code").allTextContents(), ["README.md"]);
+      assert.equal(await status.textContent(), `${line}把 README.md 放到侧栏里`);
     }
   });
 
@@ -1197,10 +1203,15 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
 
   await t.test("one press asks for the stop and takes no second one", async t => {
     const { page, sent } = await open(t, dist, { chat: working() });
+    const box = page.locator("form").filter({ has: page.getByRole("textbox") }), tall = async () => (await box.boundingBox())!.height, before = await tall();
     await page.getByRole("button", { name: "停下", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
-    // The strip says so at once, and no more that it is at its work.
+    // The strip says so at once, and no more that it is at its work. The box does not say it too, and keeps its height.
     await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await box.getByText("正在停", { exact: true }).count(), 0);
+    assert.equal(await tall(), before);
+    // It was asked for: it rests, and nothing is said to be wrong with a red dot.
+    await page.locator("[data-dock] .buddy[data-mood=rest]").waitFor({ timeout: 3_000 });
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 

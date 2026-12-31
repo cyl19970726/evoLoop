@@ -14,6 +14,7 @@ import { PageHead } from "../../shell/PageHead";
 import { memberNow, triesAt, waitingForYou } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
 import { Age, NothingYet } from "../ReadState";
+import { plainCodeText } from "../agent/Markdown";
 import { waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
@@ -41,7 +42,7 @@ interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: 
 function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask, onToday }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void }) {
   const { asks, stuck, coming, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline, zone = useZone();
   useUntil(member.retryAt);
-  const words = stop ? stopWords(stop.cause) : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
+  const words = stop ? stopWords(stop.cause) : asks ? asked ? `等你定：${plainCodeText(waitingTitle(asked))}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
   const task = !stop && !asks && !stuck && works ? at?.taskId : null;
   if (!words) return <span />;
   return (

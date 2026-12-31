@@ -62,3 +62,36 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   if (checks.conflict !== "none") return say("在看冲突", "running", "now", "", "conflict_unknown");
   return settled && checks.pushed ? say("等你", "yours", "yours", "等你") : say("都过了", "done");
 }
+
+/** Why a Session asked to put its pull request right goes no further by itself, in the words said of it. */
+const fixRest = { unchanged: "它没推新的", stopped: "停下了，没再往下修", failed: "改到一半断了", limit: "检查跑了三遍还没过，你来定", gone: "没再往下修",
+  unseen: "推上去 15 分钟了，检查没开始" } as const;
+
+/** What was asked of the Session about what is wrong with its pull request, and what can be asked now (board 146). */
+export interface FixShown {
+  /** Said on a line of its own, with what goes with it; `going`: something still comes by itself, and can be stopped. */
+  words: string | null; under: string | null; going: boolean;
+  /** It came to nothing more by itself and something is still wrong: the owner's turn. */
+  yours: boolean;
+  /** What can be had put right, and why not now. */
+  offer: "checks" | "conflict" | null; still: string | null;
+}
+/** Null: nothing of it here, which is also so with a service that cannot do it: it gives no such field. `stopping`: 停下 was pressed here, and it is still at the one. */
+export function fixShown(own: OwnSession, stopping = false): FixShown | null {
+  const fix = own.pullRequestFix, checks = own.checks;
+  if (fix === undefined || own.pullRequest?.state !== "open" || own.state === "ended") return null;
+  const conflict = checks?.conflict === "conflict", read = checks?.at ? counted(checks) : null, wrong = read?.failed ?? 0, going = !!fix && fix.state !== "over";
+  let words: string | null = null;
+  if (going && fix.state === "changing") words = fix.what === "conflict" ? "在解决冲突" : "在修，修完推上去再检查";
+  else if (going && fix.what === "conflict") words = conflict ? "还有冲突，它停下来就再发给它" : "推上去了，在看还有没有冲突";
+  // What GitHub has said of that commit since is not waited for any more. All passed: the service looks once more before it says so.
+  else if (going) words = !read || checks!.head !== fix.head || !read.total || read.pending ? "推上去了，在等检查" : wrong ? "还没过，它停下来就再发给它" : null;
+  else if (stopping && fix?.rest === "stopped") words = "这一遍做完就停";
+  // Why it stopped is said while what it was about is still so; that no check began, while none has.
+  else if (fix?.rest && (fix.rest === "unseen" ? !read?.total : fix.what === "conflict" ? conflict : wrong > 0)) {
+    words = fix.rest === "limit" && fix.what === "conflict" ? "解决了三遍还有冲突，你来定" : fixRest[fix.rest];
+  }
+  return { words, going, yours: !going && fix?.rest === "limit" && words !== null, under: going && words && fix.what === "checks" ? `检查第 ${fix.round} 遍，最多 3 遍` : null,
+    offer: going || !checks?.at || checks.unread ? null : conflict ? "conflict" : wrong ? "checks" : null,
+    still: own.state === "kept" ? "这个会话先留着了，接回来再让它修。" : own.state !== "open" ? "这个会话现在不能接着干。" : own.activity === "working" ? "它还在干活，停下来再让它修。" : null };
+}

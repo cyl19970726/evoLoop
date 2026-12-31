@@ -15,15 +15,22 @@ export interface Named {
   cut: boolean;
 }
 
+/** A command's words, and whether there was more of them than these. */
+export interface Words { text: string; cut: boolean }
+
 /**
  * The list is told of a command by a short text of it: a tab for each new line, `…` on a line of its own where it is not the line to run, and no more than
  * its first 110 characters. Back to its lines, and whether there was more.
  */
-export function typedAs(command: string): { text: string; cut: boolean } {
+export function typedAs(command: string): Words {
   const marked = command.endsWith("\t…"), body = marked ? command.slice(0, -2) : command, long = Array.from(body).length;
   const cut = marked ? long >= 110 : body.endsWith("…") && long > 110;
   return { text: body.replaceAll("\t", "\n"), cut };
 }
+/** The words of a run: as they were written (`text`) where the service gives them, else what its short text of it says. */
+export const wordsOf = ({ command, text, textCut }: { command: string; text?: string; textCut?: boolean }): Words => text ? { text, cut: !!textCut } : typedAs(command);
+/** Of a conversation's step only the short text is had. */
+const read = (command: string | Words): Words => typeof command === "string" ? typedAs(command) : command;
 
 /** One command of a line: its words as the program gets them, where its output goes and its input comes from, the text fed to it, and whether it is piped
  * into the next. `open`: the text ended in the middle of it. */
@@ -106,6 +113,8 @@ function parts(line: string): Part[] {
       }
     } else if (c === "|") { close(next !== "|"); i += next === "|" || next === "&" ? 2 : 1; }
     else if (c === ";" || c === "&") { close(false); i += next === c ? 2 : 1; }
+    // `apps/*(/)`: a bracket set against a pattern is part of it.
+    else if (c === "(" && /\*/.test(word ?? "")) { const end = bracket(i + 1); add(line.slice(i, end)); i = end; }
     else if (c === "(" || c === ")") { close(false); i++; }
     else if (c === "#" && word === null) { while (i < line.length && line[i] !== "\n") i++; }
     else if (/\s/.test(c)) { push(); i++; }
@@ -150,10 +159,11 @@ function stages(command: string, depth = 0): Part[] {
 }
 
 /** One of the things a line does: the command that tells it, and all that makes it this one and no other. */
-interface Item { part: Part; run: Part[] }
+/** `end`: the last of its pipe, whose exit code is the pipe's. */
+interface Item { part: Part; run: Part[]; end: Part }
 
-/** The things a line does that tell what it is for, the whole line's if none does. A pipe is one thing. */
-function telling(command: string): Item[] {
+/** The things a line does, in their order. A pipe is one thing. */
+function done(command: string): Item[] {
   const read = stages(command), items: Item[] = [];
   for (let i = 0; i < read.length; i++) {
     const chain = [read[i]!];
@@ -164,10 +174,41 @@ function telling(command: string): Item[] {
     // What only shortens or keeps what comes out does not make it another.
     let end = chain.length;
     while (!source && end > 1 && /^(?:tail|head|tee)$/.test(base(chain[end - 1]!.words[0]!))) end--;
-    items.push({ part, run: chain.slice(0, end) });
+    items.push({ part, run: chain.slice(0, end), end: chain.at(-1)! });
   }
-  const kept = items.filter(({ part }) => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!));
+  return items;
+}
+/** Those that tell what the line is for, all of them if none does. */
+function telling(items: Item[]): Item[] {
+  const kept = items.filter(tells);
   return kept.length ? kept : items;
+}
+const tells = ({ part }: Item): boolean => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!);
+
+/** What may stand before a search without its failing passing for the search's, and after it without taking over its exit code. */
+const before = /^(?:cd|export|echo|printf|true)$/, after = /^(?:echo|printf|true)$/;
+/** What only reads: where it pipes into the search, a 1 is not a crash of its own gone unseen. */
+const reads = /^(?:cat|ls|find|ps|echo|printf|grep|egrep|fgrep|rg|head|tail|sort|uniq|awk|sed|cut|tr|wc)$/;
+/** And of git, what of it only reads. */
+const gitReads = /^(?:log|diff|show|status|ls-files|grep|branch)$/;
+
+/** grep and rg end with 1 when there is nothing to find: that is no failure. Only where the exit code is surely the search's own; in doubt it stays one. */
+export function foundNothing(command: string | Words, exitCode: number | null): boolean {
+  if (exitCode !== 1) return false;
+  const { text, cut } = read(command);
+  // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe; the code of
+  // `v=$(…)` is that of what ran in it.
+  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail|\w=["']?(?:\$\(|`)/.test(text)) return false;
+  const whole = done(text), kept = telling(whole), [one] = kept;
+  if (kept.length !== 1 || !one) return false;
+  const at = whole.indexOf(one), program = (part: Part) => base(part.words[0]!);
+  if (!whole.slice(0, at).every(item => item.run.length === 1 && before.test(program(item.part))) || !whole.slice(at + 1).every(item => after.test(program(item.part)))) return false;
+  const git = (part: Part): string => {
+    const rest = part.words.slice(1);
+    return program(part) === "git" ? rest.find((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) ?? "" : "";
+  };
+  if (!one.run.slice(0, -1).every(part => reads.test(program(part)) || gitReads.test(git(part)))) return false;
+  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(program(one.end)) || git(one.end) === "grep";
 }
 
 /** A test file's name is what it tests. */
@@ -194,6 +235,9 @@ function picked(words: string[], timed = false): string | null {
 }
 /** Asked about itself, a program checks nothing. */
 const asking = /^--(?:version|help|init|collect-only|co|listTests|list-tests|showConfig|list)$/;
+
+/** An option of `rg --files` whose value is the next word. */
+const listed = /^(?:-[gtTdjEM]|--(?:glob|iglob|type|type-not|type-add|type-clear|max-depth|maxdepth|sort|sortr|color|colors|ignore-file|threads|max-filesize|max-columns|encoding|path-separator))$/;
 
 const placed = /^(?:-C|--prefix|--cwd|--dir|-F|--filter|--workspace)$/;
 
@@ -269,9 +313,11 @@ function told({ words, to, fed }: Part): Told {
     const pattern = marked >= 0 ? from[marked + 1] : from.find((word, i) => !word.startsWith("-") && !/^(?:-[ABCgtm]|--(?:glob|type|include|exclude|max-count|context))$/.test(from[i - 1] ?? ""));
     if (pattern && !from.includes("--files")) return { name: `找“${pattern}”` };
   }
+  // `rg --files` only lists what there is, like `ls`.
+  const lists = program === "rg" && rest.includes("--files") ? given(rest.filter((_, i) => !listed.test(rest[i - 1] ?? ""))) : null;
   if (program === "find" && rest.includes("-name")) return { name: `找“${rest[rest.indexOf("-name") + 1] ?? ""}”` };
-  if (/^(?:ls|find|tree)$/.test(program)) {
-    const said = program === "find" ? (rest[0]?.startsWith("-") ? "" : rest[0] ?? "") : plain[0] ?? "";
+  if (lists || /^(?:ls|find|tree)$/.test(program)) {
+    const said = (program === "find" ? (rest[0]?.startsWith("-") ? "" : rest[0] ?? "") : (lists ?? plain)[0] ?? "").replace(/(?<=\*)\([^)]*\)$/, "");
     // With a pattern it is the folder the pattern stands in that is looked into.
     const at = said.includes("*") ? said.slice(0, said.lastIndexOf("/") + 1) : said;
     return !at || at === "." ? { name: "看当前文件夹" } : { name: `看文件夹 ${at.replace(/(?<=.)\/$/, "")}`, file: at };
@@ -285,12 +331,34 @@ function told({ words, to, fed }: Part): Told {
   return asTyped(words);
 }
 
-/** Not sure: as typed. Options of the program that take a value are not the word to it. */
+/** An address as it is said: where and what, without how it is reached, who asks and what is asked of it. */
+const isAddress = (word: string): boolean => /^https?:\/\//i.test(word);
+function address(word: string): string {
+  const at = URL.canParse(word) ? new URL(word) : null;
+  return at ? at.host + (at.pathname === "/" ? "" : at.pathname) : word.replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/^[^/]*@/, "");
+}
+/** The first word to a program: not an option, nor the word that goes with one (board 148) — an address is a word to it wherever it stands. */
+function firstWord(words: string[]): string | undefined {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!, next = words[i + 1];
+    if (isAddress(word)) return address(word);
+    if (!word.startsWith("-")) return word;
+    // A value in quotes can begin with a dash too.
+    if (!word.includes("=") && next !== undefined && !isAddress(next) && (!next.startsWith("-") || next.includes(" "))) i++;
+  }
+  return undefined;
+}
+
+/** Not sure: as typed, the program and the first word to it. */
 function asTyped(words: string[]): Told {
   const program = base(words[0]!), rest = words.slice(1);
-  const spoken = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) : given(rest);
-  const script = /^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program) && spoken[0] !== undefined;
-  return { name: [program, script ? base(spoken[0]!) : spoken[0], script ? spoken[1] : ""].filter(Boolean).join(" "), mono: true };
+  // Of a script, and of what is run by it, the script and the word to it: their own options take nothing as a rule.
+  if (/^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program)) {
+    const [script, word] = given(rest).map(each => isAddress(each) ? address(each) : each);
+    return { name: [program, script === undefined ? "" : base(script), word].filter(Boolean).join(" "), mono: true };
+  }
+  const first = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] : firstWord(rest);
+  return { name: [program, first].filter(Boolean).join(" "), mono: true };
 }
 
 /** Of one the text ended in: its last word may be half a word, and what it was given may go on. Only what does not hang on that is said. */
@@ -301,9 +369,9 @@ function started(part: Part): Told {
   return one === typed || one === linted || one === built || one.name.startsWith("找“") ? one : asTyped(words);
 }
 
-export function namedCommand(command: string): Named {
-  const { text, cut } = typedAs(command), kept = telling(text);
-  if (!kept.length) return { name: text.trim(), key: text.trim(), mono: true, file: null, cut };
+export function namedCommand(command: string | Words): Named {
+  const { text, cut } = read(command), kept = telling(done(text));
+  if (!kept.length) return { name: text.trim().split("\n", 1)[0]!, key: text.trim(), mono: true, file: null, cut };
   const all = kept.map(({ part }) => cut && part.open ? started(part) : told(part));
   // Of several things on one line the check is what it is told by, else the last.
   const one = all.findLast(each => each.check) ?? all.at(-1)!;

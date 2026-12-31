@@ -55,7 +55,7 @@ export interface ComposerExtras {
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, stop, stopSaid = "正在停", stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop; /** What is said while the stop is being done. */ stopSaid?: string | undefined;
+export function Composer({ target, name, busy, hold, onSent, stop, stopSaid = "正在停", stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop; /** What the button is called while the stop is being done. */ stopSaid?: string | undefined;
   /** What did not go through, for the strip on the box to say: nothing is written over the box. */ onSaid: (said: Line | null) => void;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
@@ -211,8 +211,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopSaid = "�
           <div className="flex flex-none items-center gap-2">
             {/* Only while it is working, and with something written, is there a choice to make; not while a stop holds it: then everything waits. */}
             {choosing && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
-            {/* Grey-edged until it is pressed (canvas board 141); being stopped, red words beside a red-edged square (board 105). */}
-            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">{stopSaid}</span>}
+            {/* Grey-edged until it is pressed (canvas board 141); being stopped, a red-edged square. The strip over the box says so: a word here
+                would push the buttons onto a second line, and the box up, where it is narrow (board 145). */}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": stopSaid } : { "aria-label": "停下", title: "停下" }}
               className={`flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />

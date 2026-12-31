@@ -31,7 +31,7 @@ export const cameTo = ({ found, open }: Pick<OwnSessionReviewBrief, "found" | "o
   !found ? "没挑出毛病" : !open ? "你说了都不用改" : open === found ? `挑出 ${found} 处` : `还有 ${open} 处`;
 
 /** Why it went no further by itself, as said under what it found. */
-export const restSaid = { unchanged: "它这一回没改东西", stopped: "停下了，没再往下改", failed: "改到一半断了", limit: "审了三遍还有，你来定" } as const;
+export const restSaid = { unchanged: "它这一回没改东西", stopped: "停下了，没再往下改", failed: "改到一半断了", limit: "改了三遍还有，你来定" } as const;
 /** Which of the three looks it is at; "" from a service that does not say. */
 export const roundSaid = (round: number | undefined): string => round ? `第 ${round} 遍，最多 3 遍` : "";
 

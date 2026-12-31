@@ -364,6 +364,7 @@ export class OwnSessionService {
     const failed = pullRequestFailed(problem);
     const checks = record.repository && record.pullRequest?.state === "open" ? this.checks.shown(prKey(record), record.pullRequest.number) : null;
     const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
+    const unpushed = !!checks?.head && !!record.branch && !pushed && await repo.goesPast(record.repository!.path, record.cwd, record.branch, checks.head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
@@ -376,7 +377,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content, version: facts.first.version, ...attachments.length ? { attachments } : {} } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix !== undefined ? { pullRequestFix } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {}, ...unpushed ? { unpushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix !== undefined ? { pullRequestFix } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }

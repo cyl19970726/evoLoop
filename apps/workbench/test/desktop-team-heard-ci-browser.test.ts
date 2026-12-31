@@ -22,11 +22,14 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
   const dist = await pages(), now = at("14:42");
 
   await t.test("a line for each squad: what stayed in it, went to another, to the lead, to the person; and the latest, with its words", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTalk() }); await page.setViewportSize({ width: 1440, height: 900 });
+    const scene = itsTalk(), decisions = scene.resources["resource:decisions"] as { data: { items: object[] } };
+    const withCode = { ...decisions, data: { ...decisions.data, items: decisions.data.items.map(item => ({ ...item, title: "`退款`几天到账" })) } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:decisions": withCode } }); await page.setViewportSize({ width: 1440, height: 900 });
     await toHeard(page); await levels(page).waitFor({ timeout: 5_000 });
     assert.deepEqual(await lines(page), ["|组里自己说的|发给组外的|报给统筹的|到你的", "接待组|31|0|12|1", "开发组|18|1|4|1", "复盘||0|2|0", "没算进来的|2 条，发的或收的不在团队里"], "what the lead says goes down, and what the service sends by itself nobody said");
     assert.deepEqual(await said(page), ["14:12 A 群助手 统筹 客人要便宜 15%，价目表没有这一档", "13:50 B 群助手 你 退款几天到账 在今天等你", "13:40 B 群助手 A 群助手 客人要便宜一点，价目表里没有这一档", "13:30 统筹 开发甲 先清旧的测试库，再接着做",
       "13:22 独立体验 开发甲 付完款找不到订单在哪，键盘弹出来的时候按钮被挡住了，往下滚也滚不到，要先收起键盘才看得见", "12:50 开发甲 统筹 测试库起不来，磁盘满了", "12:10 开发甲 你 导出要不要带备注 你答过了", "09:21 A 群助手 B 群助手 早上说的一句"]);
+    assert.equal(await recent(page).getByText("退款几天到账", { exact: true }).getAttribute("title"), "退款几天到账");
     const wide = (row: number, cell: number) => levels(page).getByRole("row").nth(row).locator("td").nth(cell).locator("[aria-hidden=true]").evaluate((one: Element) => one.getBoundingClientRect().width);
     assert.ok(Math.abs(await wide(2, 0) / await wide(1, 0) - 18 / 31) < 0.03, "a bar is as long as its number, against the others of its colour");
     assert.ok(await wide(2, 1) < await wide(1, 0) / 10, "the one that went to another squad does not look like the 31 beside it"); assert.ok(await wide(1, 3) < 20);

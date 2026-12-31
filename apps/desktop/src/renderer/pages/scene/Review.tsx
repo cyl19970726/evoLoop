@@ -111,7 +111,7 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   // Three looks and still something: what is left is the owner's to decide, one way or the other.
   const change = !can ? null : limit ? <>{press("不改了", false, () => review.skip(unsent, true), null)}{press(`照 ${name} 说的改`, true, () => review.fix(unsent), why)}</>
     : press("都让它改", true, () => review.fix(), why);
-  return line(can && limit ? <Dot look="bg-warning" /> : <Ring mark={stage === "found" ? "red" : "done"} />, came, [rest, last && lookedAt(last)].filter(Boolean).join("；") || null, false,
+  return line(can && limit ? <Dot look="bg-warning" /> : <Ring mark={stage === "found" ? "red" : "done"} />, came, (can && limit ? rest : [rest, last && lookedAt(last)].filter(Boolean).join("；")) || null, false,
     change || retry ? <>{change}{retry}</> : null, missed);
 }
 
