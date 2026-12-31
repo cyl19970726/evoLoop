@@ -539,9 +539,16 @@ test("a check whose failures the old code has too says so after 检查没过 and
   const colour = (on: any) => on.evaluate((element: Element) => getComputedStyle(element).color);
   assert.notEqual(await colour(half), await colour(line.locator("svg").first()), "the half is not red");
   // Where the buttons leave it less room the half is cut and said whole on the way over it; narrower still the buttons go under and nothing runs off.
-  await page.setViewportSize({ width: 420 + 450, height: 700 });
+  // How wide that is goes by the fonts: looked for, from a wide pane down.
+  const beside = page.getByRole("button", { name: "提交并创建 PR" });
+  let cut = false;
+  for (let side = 640; side >= 360 && !cut; side -= 6) {
+    await page.setViewportSize({ width: 420 + side, height: 700 });
+    const [a, b] = [await line.boundingBox(), await beside.boundingBox()];
+    cut = Math.abs(a!.y + a!.height / 2 - b!.y - b!.height / 2) < 4 && await half.evaluate((element: HTMLElement) => element.scrollWidth > element.clientWidth);
+  }
+  assert.equal(cut, true, "cut while the buttons stand beside it");
   assert.equal(await half.getAttribute("title"), words);
-  assert.equal(await half.evaluate((element: HTMLElement) => element.scrollWidth > element.clientWidth), true, "cut");
   await page.setViewportSize({ width: 420 + 331, height: 700 });
   for (const on of [half, page.getByRole("button", { name: "提交并创建 PR" })]) assert.equal(await on.evaluate((element: HTMLElement) => element.getBoundingClientRect().right <= document.documentElement.clientWidth), true);
   await page.setViewportSize({ width: 1440, height: 900 });
