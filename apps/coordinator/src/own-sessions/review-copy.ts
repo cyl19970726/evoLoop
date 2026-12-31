@@ -33,16 +33,19 @@ async function whole(from: string, to: string): Promise<boolean> {
   return true;
 }
 
-export async function makeCopy(session: { cwd: string }, root: string, id: string, signal: AbortSignal): Promise<ReviewCopy> {
+export async function makeCopy({ cwd: named }: { cwd: string }, root: string, id: string, signal: AbortSignal): Promise<ReviewCopy> {
+  // Of a link only the link would be copied, and what is done to the copy would be done to what the Session works in.
+  const from = await realpath(named);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const cwd = join(await realpath(root), id);
   await takeAway(cwd);
-  await copyFiles(session.cwd, cwd, signal);
-  if (!await whole(session.cwd, cwd)) throw new NotWhole("some files are missing");
+  await copyFiles(from, cwd, signal);
+  if (!await itself(cwd)) { await takeAway(cwd); throw new Error("the copy is no directory of its own"); }
+  if (!await whole(from, cwd)) throw new NotWhole("some files are missing");
   // The worktree's own `.git` leads to where the Session keeps its index and its branch.
   await rm(join(cwd, ".git"), { recursive: true, force: true });
-  const [head, common, index] = await Promise.all([line(session.cwd, ["rev-parse", "HEAD"]), line(session.cwd, ["rev-parse", "--git-common-dir"]), line(session.cwd, ["rev-parse", "--absolute-git-dir"])]);
-  const history = isAbsolute(common) ? common : resolve(session.cwd, common);
+  const [head, common, index] = await Promise.all([line(from, ["rev-parse", "HEAD"]), line(from, ["rev-parse", "--git-common-dir"]), line(from, ["rev-parse", "--absolute-git-dir"])]);
+  const history = isAbsolute(common) ? common : resolve(from, common);
   await git(cwd, ["init", "--quiet", "--template="]);
   await writeFile(join(cwd, ".git", "objects", "info", "alternates"), `${join(history, "objects")}\n`);
   const shallow = join(history, "shallow");
