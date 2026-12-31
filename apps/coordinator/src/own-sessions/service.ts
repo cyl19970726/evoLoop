@@ -376,7 +376,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content, version: facts.first.version, ...attachments.length ? { attachments } : {} } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix ? { pullRequestFix } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...helpers.length ? { helpers: helpers.map(helperShown) } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...checks ? { checks: { ...checks, ...pushed ? { pushed: true as const } : {} } } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...failed ? { pullRequestFailed: failed } : {}, ...work ? { work } : {}, ...review ? { review } : {}, ...pullRequestFix !== undefined ? { pullRequestFix } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
