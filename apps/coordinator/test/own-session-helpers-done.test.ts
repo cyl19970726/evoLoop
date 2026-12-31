@@ -48,6 +48,7 @@ test("it says so once for the same helpers, as a message known for the service's
   const [{ projectId, messageId, operationId }] = s.posted as [typeof s.posted[0]], message = { projectId, id: messageId, operationId };
   assert.equal(saidForHelpers(message), true); assert.equal(saidForHelpers({ ...message, operationId: messageId }), false); assert.equal(saidForHelpers({ ...message, projectId: "q" }), false);
   assert.throws(() => refuseSaidForHelpers({ projectId, messageId, operationId }), { code: "INVALID_REQUEST" }); refuseSaidForHelpers({ projectId, messageId, operationId: messageId });
+  for (const other of [{ messageId: messageId.toUpperCase() }, { operationId: operationId.toUpperCase() }]) assert.throws(() => refuseSaidForHelpers({ projectId, messageId, operationId, ...other }), { code: "INVALID_REQUEST" });
   now = [helper({ startedAt: 5_000 })]; await s.look(); assert.equal(s.posted.length, 2); assert.notEqual(s.posted[1]!.messageId, messageId, "the same helper, given something else");
 });
 

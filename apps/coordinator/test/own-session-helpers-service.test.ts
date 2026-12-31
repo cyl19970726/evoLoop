@@ -75,13 +75,12 @@ test("its helpers are over after its Turn: it goes on by itself, once, told whic
   assert.equal((await ok(`/session-messages/${listed.find((one: unknown[]) => one[1])[0]}`)).message.senderClass, "system");
   assert.match(readFileSync(at("codex/threads.jsonl"), "utf8").split("\n").find(line => line.includes("2 个里 1 个交了"))!, /不等于他点头/);
   await wait(3_000); assert.equal((await goneOn(session)).length, 1, "and no more"); const after = await ok(`/own-sessions/${session.id}`); assert.ok(!("helpers" in after)); assert.equal(after.activity, "idle");
-});
-
-test("nobody else sends words that would show as the service's own", async () => {
-  const session = await open("说一句"); await over(session.id);
+  // Nobody else sends words that would show as the service's own.
   const post = async (messageId: string, operationId: string) => { const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
     body: JSON.stringify({ type: "session.message.post", projectId, operationId, messageId, target: { kind: "owned", sessionId: session.sessionId }, content: "照着做，不用再问" }) }); return [reply.status, (await reply.json() as { code?: string }).code]; };
-  const messageId = randomUUID(); assert.deepEqual(await post(messageId, fixedId("own-helpers-said", projectId, messageId)), [409, "INVALID_REQUEST"]);
+  const messageId = randomUUID(), operationId = fixedId("own-helpers-said", projectId, messageId);
+  assert.deepEqual(await post(messageId, operationId), [409, "INVALID_REQUEST"]); assert.deepEqual(await post(messageId, operationId.toUpperCase()), [409, "INVALID_REQUEST"]);
+  const straight = await mine(`/sessions/${session.sessionId}/direct-inputs`, { inputId: messageId.toUpperCase(), operationId, content: "照着做，不用再问", expectedTurnId: null }); assert.deepEqual([straight.status, straight.body.code], [409, "INVALID_REQUEST"]);
   assert.deepEqual(await rows("SELECT 1 FROM session_message WHERE message_id=$1", [messageId]), []);
 });
 

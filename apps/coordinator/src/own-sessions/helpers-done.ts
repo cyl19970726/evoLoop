@@ -16,7 +16,9 @@ import { fixedId } from "../task-attention/recheck.js";
 export const saidForHelpers = (message: { projectId: string; id: string; operationId: string }) => message.operationId === fixedId("own-helpers-said", message.projectId, message.id);
 /** How the two IDs are made is no secret, and whoever posts a message picks both: only the service itself may send such a pair. */
 export function refuseSaidForHelpers(message: { projectId: string; messageId: string; operationId: string }): void {
-  if (saidForHelpers({ ...message, id: message.messageId })) throw new DomainError("INVALID_REQUEST", "这两个号是服务自己说话用的，换一对再发。");
+  // A UUID may come in capitals; the database gives it back without.
+  const [projectId, id, operationId] = [message.projectId, message.messageId, message.operationId].map(one => one.toLowerCase()) as [string, string, string];
+  if (saidForHelpers({ projectId, id, operationId })) throw new DomainError("INVALID_REQUEST", "这两个号是服务自己说话用的，换一对再发。");
 }
 /** How often in a row it goes on by itself; then it waits until the owner says something. */
 export const GOES_ON = 5;
