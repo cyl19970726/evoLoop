@@ -82,7 +82,7 @@ function doing(command: string, done: Does, depth: number): void {
   rest = rest.replace(/\\\r?\n/g, " ").replace(/"((?:[^"\\]|\\[^])*)"|'([^']*)'/g, (_, two?: string, one?: string) => { const word = two ?? one ?? ""; return /^[\w./:=@-]+$/.test(word) ? word : "…"; }).replace(/\s+/g, " ").trim();
   for (let before = BEFORE.exec(rest); before; before = BEFORE.exec(rest)) rest = rest.slice(before[0].length);
   const words = rest.split(" "), program = words.shift()!.split("/").at(-1)!;
-  if (/^(?:ba|z|da)?sh$/.test(program) && depth < 3) { const from = command.search(/(?:\S*\/)?(?:ba|z|da)?sh\s+-/); if (from >= 0) for (const one of commandsOf(command.slice(from)) ?? []) if (one !== command) doing(one, done, depth + 1); return; }
+  if (/^(?:ba|z|da)?sh$/.test(program) && depth < 3) { const from = command.search(/(?<=^|[\s/])(?:ba|z|da)?sh\s+-/); if (from >= 0) for (const one of commandsOf(command.slice(from)) ?? []) if (one !== command) doing(one, done, depth + 1); return; }
   if (program !== "git" && program !== "gh") return;
   while (words[0]?.startsWith("-")) { const option = words.shift()!; if (/^(?:-[cCR]|--repo)$/.test(option)) words.shift(); }
   const has = (option: RegExp) => words.some(word => option.test(word));

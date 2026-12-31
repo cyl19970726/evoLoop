@@ -78,6 +78,10 @@ test("only the lines of git and gh themselves say why, and each only of its own"
   assert.equal(why("push", ran("npm test && git push", "✖ answers HTTP 403 to a stranger\n1 failed\n")).says, "报错：1 failed");
   assert.equal(why("push", ran("git push", `expected HTTP 401 Bad credentials\n${refused}`)).says, "报错：expected HTTP 401 Bad credentials");
   assert.deepEqual(why("open", ran("rg 'gh pr create|gh auth' docs", "docs/a.md: run gh auth login\n", 0)), { says: null, tried: null });
+  // A backtick that is only a character of a message hides nothing; nor does a reason of before outlive another try.
+  for (const text of ['git commit -m "fix: \\`foo\\` 的取整" && git push 2>&1 | tail -3', "git commit -m 'fix: `foo`' && git push 2>&1 | tail -3"])
+    assert.deepEqual(why("push", ran(text, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n", 0)), { says: "会话里没登录 GitHub。", tried: true });
+  assert.deepEqual(why("open", ran('gh pr create --body "改 \\`x\\`"', "GraphQL: Something odd (createPullRequest)\n")), { says: "开 PR 时报错：GraphQL: Something odd (createPullRequest)", tried: true });
   // The line is not read as the shell does, and what git wrote is told all the same.
   assert.deepEqual(why("push", ran("echo `git push`", "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n")), { says: "会话里没登录 GitHub。", tried: null });
   // Another program is missing, or failed.
