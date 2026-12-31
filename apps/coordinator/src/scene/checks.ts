@@ -185,31 +185,49 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-const givenTo = ({ words }: Simple): string[] => words.slice(start(words) + 1).filter((word, n, all) => !word.startsWith("-") && !/^(?:--?(?:o|out|report|coverage|cache|log)|(?:-r|--(?:import|require|loader))$)/i.test(all[n - 1] ?? ""));
+const beside = /^(?:-r|--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination))$/;
 /**
- * The directories a line put another state of the code into: `git archive HEAD | tar -x -C dir`, `git worktree add dir`, `git clone . dir`. As they are
- * written; `to` and `sure` as for a check.
+ * What a check was given that may be a file or a directory. `aimed`: it is what the check looks at, and not perhaps where an option has it write to. What is
+ * only loaded before it, and what node takes as a name or writes its report to, is left out. Null: the shell fills something in.
  */
-export function copiesIn(command: string, shell: Shell = null): Array<{ path: string; to: string; sure: boolean }> {
+function givenTo({ words }: Simple): Given[] | null {
+  const from = start(words), program = words[from]!, given: Given[] = program.includes("/") && !program.startsWith("/") && !program.includes("node_modules/") ? [{ path: program, aimed: false }] : [];
+  for (let i = from + 1; i < words.length; i++) {
+    const word = words[i]!, prior = words[i - 1]!, value = word.startsWith("-") ? word.includes("=") ? word.slice(word.indexOf("=") + 1) : null : word;
+    if (value === null || beside.test(prior) || word.includes("=") && beside.test(word.slice(0, word.indexOf("=")))) continue;
+    if (/^~|[$`{\0]/.test(value)) return null;
+    given.push({ path: value, aimed: value === word && (!prior.startsWith("-") || prior.includes("=") || /^(?:--test|--check|-p|--project)$/.test(prior)) });
+  }
+  return given;
+}
+/**
+ * The directories a line that ended well put another state of the code into: `git archive HEAD | tar -x -C dir`, `git worktree add dir`, `git clone . dir`.
+ * As they are written; `to` as for a check. Only what is surely one: whatever else is done there is work on the code.
+ */
+export function copiesIn(command: string, shell: Shell = null): Array<{ path: string; to: string }> {
   if (command.length > LIMITS.chars || !/\bgit\b/.test(command)) return [];
-  const { all } = split(command); if (all.length > LIMITS.commands) return [];
-  let packed = false;
+  const { all, grouped, broken } = split(command), positional = (names: RegExp, from: string[]) => from.filter((word, n) => !word.startsWith("-") && !names.test(from[n - 1] ?? ""));
+  if (all.length > LIMITS.commands || grouped || broken || all.some(({ words, then }) => then === "||" || then === "&" || reserved.has(words[0]!))) return [];
+  const program = ({ words }: Simple) => { const from = start(words); return { name: words[from]?.split("/").at(-1) ?? "", args: words.slice(from + 1) }; };
+  // After it only what is not begun where it failed.
+  const last = all.findLastIndex(({ then }) => then === ";");
   return all.flatMap((simple, i) => {
-    const [program, ...args] = simple.words.slice(start(simple.words)), after = (names: RegExp, from: string[]) => from.filter((word, n) => !word.startsWith("-") && !names.test(from[n - 1] ?? ""));
-    let path: string | undefined;
-    if (program?.split("/").at(-1) === "git") {
-      const said = after(/^(?:-[Cc]|--git-dir|--work-tree)$/, args), rest = args.slice(args.indexOf(said[0] ?? "") + 1);
-      if (said[0] === "archive") packed = true;
-      else if (said[0] === "worktree" && said[1] === "add") path = after(/^(?:-[bB]|--reason)$/, rest)[1];
-      else if (said[0] === "clone") path = after(/^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|template))$/, rest)[1];
-    } else if (packed && /^(?:g|bsd)?tar$/.test(program?.split("/").at(-1) ?? "")) {
-      const n = args.findIndex(word => /^(?:-[A-Za-z]*C|--directory)$/.test(word)); path = n >= 0 ? args[n + 1] : args.find(word => word.startsWith("--directory="))?.slice(12);
+    if (i <= last || simple.then === "|") return [];
+    const { name, args } = program(simple), prior = all[i - 1]; let path: string | undefined;
+    if (name === "git") {
+      if (args[0] === "worktree" && args[1] === "add") path = positional(/^(?:-[bB]|--reason)$/, args.slice(2))[0];
+      else if (args[0] === "clone") path = positional(/^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|template))$/, args.slice(1))[1];
+    } else if (/^(?:g|bsd)?tar$/.test(name) && prior?.then === "|") {
+      const packed = program(prior), modes = args.filter((word, n) => /^-[A-Za-z]+$/.test(word) || !n && /^[a-z]+$/.test(word)).join(""), n = args.findIndex(word => /^(?:-[A-Za-z]*C|--directory)$/.test(word));
+      if (packed.name === "git" && packed.args.includes("archive") && !packed.args.some(word => /^(?:-o|--output|--prefix)/.test(word)) && /x/.test(modes) && !/[ctru]/.test(modes)) path = n >= 0 ? args[n + 1] : undefined;
     }
-    return path && path.length <= 4096 && !/^~|[$`*?[\]{}\0\n]/.test(path) ? [{ path, ...wentTo(all, i, shell) }] : [];
+    const at = wentTo(all, i, shell);
+    return path && path.length <= 4096 && at.sure && !/^~|[$`*?[\]{}\0\n]/.test(path) ? [{ path, to: at.to }] : [];
   });
 }
-/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. `given`: its words that are no options, without where it writes to and what is only loaded before it. */
-export interface CheckIn { name: string; to: string; sure: boolean; given?: string[] }
+/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
+export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null }
+export interface Given { path: string; aimed: boolean }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
 export interface SettledIn extends CheckIn { passed: boolean | null }
 /**

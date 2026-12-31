@@ -51,10 +51,12 @@ export interface SceneDeps {
   note(words: string): void;
 }
 export type SceneChanged = { projectId: string; sessionId: string; what: Array<"changes" | "files" | "processes"> };
+/** Which directory stands there: another one made in its place is not the same. Null: none. */
+const madeAs = (dir: string) => stat(dir, { bigint: true }).then(at => at.isDirectory() ? `${at.dev}:${at.ino}:${at.birthtimeNs}` : null, () => null);
 /** Where a line began, null when that is not known, and whether `set -e` holds there. */
 interface RanIn { cwd: string | null; errexit: boolean }
 const NOT_TOLD: RanIn = { cwd: null, errexit: true };
-interface Place { /** Where the Session put another state of the code, inside the working tree but none of it, or beside it. Not known of before the service was started. */ copies: string[]; worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
+interface Place { /** Where the Session put another state of the code, inside the working tree but none of it, or beside it. Not known of before the service was started. `made`: which directory it is, for another one may stand there later. */ copies: Array<{ dir: string; made: string }>; worktree: string; dir: string; shadow: Shadow; marks: TurnMarks; journal: UndoJournal;
   /** An undo that was cut off could not be finished: since when, how often it was tried, and why. */
   stuck: { since: number; times: number; why: string } | null;
   /** Why it could not be told last time whether something of the agent's still runs. */
@@ -218,21 +220,21 @@ export class SceneService implements TurnStarts {
       while (lines.size > LINES_KEPT) lines.delete(lines.keys().next().value!);
       this.linesDone.set(key, lines);
     }
-    this.keepCopies(projectId, sessionId, command, ran.cwd);
+    if (exitCode === 0) this.keepCopies(projectId, sessionId, command, ran.cwd);
     if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode, ran, output))
       for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
     this.onCommandEnded(projectId, sessionId, itemId);
   }
   private keepCopies(projectId: string, sessionId: string, command: string, cwd: string | null): void {
-    const place = this.ownPlace(projectId, sessionId), made = place ? copiesIn(innerCommand(command), shellOf(command)).filter(one => one.sure && (cwd !== null || isAbsolute(one.to) || isAbsolute(one.path))) : [];
+    const place = this.ownPlace(projectId, sessionId), made = place ? copiesIn(innerCommand(command), shellOf(command)).filter(one => cwd !== null || isAbsolute(one.to) || isAbsolute(one.path)) : [];
     if (!place || !made.length) return;
     void place.marks.serial(async () => {
       const root = await realpath(place.worktree);
-      for (const { path, to } of made) {
-        const written = resolve(cwd ?? "/", to, path), real = await realpath(written).catch(() => null), way = real && relative(root, real);
+      for (const written of [...new Set(made.map(({ path, to }) => resolve(cwd ?? "/", to, path)))].slice(0, 20)) {
+        const real = await realpath(written).catch(() => null), way = real && relative(root, real);
         // Around the working tree, or a part of it: then what is in there is the code.
         if (!real || !way || /^(?:\.\.\/?)+$/.test(way) || !way.startsWith("../") && (await place.shadow.theirs(["check-ignore", "-q", "-z", "--stdin"], { input: `${way}\0`, answers: [0, 1] })).code !== 0) continue;
-        place.copies = [...new Set([...place.copies, real, written])].slice(-100);
+        const now = await madeAs(real); if (now) place.copies = [...place.copies.filter(one => one.dir !== real), { dir: real, made: now }].slice(-50);
       }
     }).catch(error => this.deps.note(`a copy of the code was not noticed: ${words(error)}`));
   }
@@ -246,12 +248,13 @@ export class SceneService implements TurnStarts {
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
       // The verdict is tied to its own check before any are dropped: filtering by place must not shift them onto their neighbours.
+      const copies: string[] = []; for (const { dir, made } of place.copies) if (await madeAs(dir) === made) copies.push(dir);
       let open = 0;
       const ours = async (all: typeof check.ran) => {
         const left: Array<CheckKey & { passed: boolean | null }> = [];
         for (const one of all) {
           const key = await placed({ ...one, name: redact(one.name) }, cwd, one.passed === true, real);
-          if (here(key) && !await onlyIn(place.copies, key, one.given ?? [], real)) left.push({ ...key, passed: one.passed }); else if (one.passed !== true) open++;
+          if (here(key) && !await onlyIn(copies, key, one.given ?? null, real)) left.push({ ...key, passed: one.passed }); else if (one.passed !== true) open++;
         }
         return left;
       };
@@ -260,7 +263,7 @@ export class SceneService implements TurnStarts {
       // It may be the one elsewhere that did not pass.
       const unclear = told === false && open > 0, passed = unclear ? null : told;
       // Where all that the code spoke for ran elsewhere, that is not what is named.
-      const command = ran.length ? redact(check.name) : others.at(-1)!.name;
+      const command = !ran.length ? others.at(-1)!.name : unclear && ran.every(one => one.passed === true) ? ran.map(one => one.name).join(" && ") : redact(check.name);
       const said = withCheck(last?.tree === tree ? last.open : [], { command, passed, others, ran: unclear ? ran.map(one => one.passed === false ? { ...one, passed: null } : one) : ran });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
