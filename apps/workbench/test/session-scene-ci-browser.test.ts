@@ -972,6 +972,17 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await tab.getByText("第 2 遍，在跑", { exact: true }).waitFor();
   assert.equal(await tab.getByText(/在修/).count(), 0);
   await button("停下").waitFor();
+  // The third run is the last: it is not said to be sent this one again.
+  await become({ checks: checks(["failure", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ round: 3, head: "b".repeat(40) }), activity: "working" });
+  await tab.getByText("还没过", { exact: true }).waitFor();
+  assert.equal(await tab.getByText(/再发给它/).count(), 0);
+  // A conflict pushed away: nothing left to look for, though it is still at it.
+  const merged = fix({ what: "conflict", head: "b".repeat(40) });
+  await become({ checks: checks(["pending"], { head: "b".repeat(40), conflict: "unknown" }), pullRequestFix: merged, activity: "working" });
+  await tab.getByText("推上去了，在看还有没有冲突", { exact: true }).waitFor();
+  await become({ checks: checks(["pending"], { head: "b".repeat(40) }), pullRequestFix: merged, activity: "working" });
+  await status("在检查");
+  assert.equal(await tab.getByText(/在看还有没有冲突|在解决冲突/).count(), 0);
   // Pushed: which run of the checks these are.
   await become({ checks: checks(["pending", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ state: "checking", head: "b".repeat(40) }) });
   await status("在检查");

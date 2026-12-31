@@ -105,9 +105,11 @@ export function fixShown(own: OwnSession, stopping = false): FixShown | null {
   const changing = going && fix.state === "changing" && !fix.head;
   let words: string | null = null;
   if (changing) words = fix.what === "conflict" ? "在解决冲突" : "在修，修完推上去再检查";
-  else if (going && fix.what === "conflict") words = conflict ? "还有冲突，它停下来就再发给它" : "推上去了，在看还有没有冲突";
+  // The third run is the last: nothing is sent to it again after that.
+  else if (going && fix.what === "conflict") words = conflict ? fix.round < 3 ? "还有冲突，它停下来就再发给它" : "还有冲突"
+    : checks?.conflict === "none" && !checks.unread && checks.head === fix.head ? null : "推上去了，在看还有没有冲突";
   // What GitHub has said of that commit since is not waited for any more. All passed: the service looks once more before it says so.
-  else if (going) words = !read || checks!.head !== fix.head || !read.total || read.pending ? "推上去了，在等检查" : wrong ? "还没过，它停下来就再发给它" : null;
+  else if (going) words = !read || checks!.head !== fix.head || !read.total || read.pending ? "推上去了，在等检查" : wrong ? fix.round < 3 ? "还没过，它停下来就再发给它" : "还没过" : null;
   else if (stopping && fix?.rest === "stopped") words = "这一遍做完就停";
   // Why it stopped is said while what it was about is still so; that no check began, while none has.
   else if (fix?.rest && (fix.rest === "unseen" ? !read?.total : fix.what === "conflict" ? conflict : wrong > 0)) {
