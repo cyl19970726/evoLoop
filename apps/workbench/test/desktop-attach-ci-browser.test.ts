@@ -525,6 +525,31 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     assert.equal((await sent("chat.withdraw")).length, 1);
   });
 
+  await t.test("no answer to the making, and the page left: the press is honoured when the session turns up", async t => {
+    const { page, sent } = await open(t, dist, starts());
+    await making(page);
+    await page.evaluate(() => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => {
+        if (name === "own.create") await new Promise<void>(done => { (window as any).answer = done; });
+        return request(name, input);
+      };
+      (window as any).fails = { "own.create": { code: "UNREACHABLE", message: "连不上服务。" } };
+    });
+    await first(page).fill("先别发");
+    await first(page).press("Enter");
+    await stop(page).click();
+    await toToday(page);
+    await page.evaluate(() => (window as any).answer());
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "resource.refresh"), undefined, { timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal((await sent("chat.withdraw")).length, 0);
+    const { create } = (await sent("own.create"))[0];
+    await push(page, "resource:ownSessions", read([session(8, "对着看登录页", { id: create.id, state: "preparing", firstMessage: { messageId: create.messageId, text: create.text, version: 1 } })]));
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.withdraw"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.withdraw"))[0].messageId, create.messageId);
+  });
+
   await t.test("send pressed while a file was going up, and the page left: nothing is sent by itself", async t => {
     const { page, sent } = await open(t, dist, starts());
     await making(page);

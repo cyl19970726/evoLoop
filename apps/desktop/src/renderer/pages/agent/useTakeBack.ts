@@ -3,12 +3,13 @@
  * conversation and into the box with what they carried, and the session is made all the same. Delivered already, it is the usual stop. What became of
  * a press is kept here and not by a page, which may be left before the service answers.
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { OwnSession, OwnSessionFirstMedia } from "@evoloop/contracts/own-sessions";
 import type { Hanging } from "../../../shared/attach";
 import { stoppedKey } from "../../../shared/draft-keys";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useSpace } from "../../data/hooks";
+import { topicValue, watchTopic } from "../../data/store";
 import { HangingBox, type Tile } from "../../data/tray";
 
 export interface FirstWords { seatId: string; sessionId: string; messageId: string; text: string; files: readonly OwnSessionFirstMedia[] }
@@ -21,9 +22,6 @@ export function letGoFirst(messageId: string): void {
   drop(carriedFirst.get(messageId));
   carriedFirst.delete(messageId);
 }
-/** Pressed, and the making got no answer: asked of the session once it turns out to be there. By its ID. */
-export const stopWanted = new Set<string>();
-
 /** `why`: what did not go through, in words. */
 interface At { is: "back" | "stop" | "failed" | "gone" | "stopped"; why?: string }
 /** By Session: each has one set of first words. */
@@ -76,6 +74,31 @@ export function unsend(spaceId: string, session: Pick<OwnSession, "seatId" | "se
   else void stopDelivered(spaceId, session.sessionId);
 }
 
+/** How long a press whose making got no answer waits for the session to turn up: later, what runs there is no longer the first words'. */
+const wantedFor = 120_000;
+const wanted = new Map<string, () => void>();
+/** Pressed, and the making got no answer: asked of the session once it turns out to be there, whatever page is up. `found`: it was. */
+export function stopWhenMade(spaceId: string, id: string, found: () => void): void {
+  const topic = { kind: "resource" as const, spaceId, ref: { name: "ownSessions" as const } };
+  let over = false, leave = () => {};
+  const done = () => { over = true; clearTimeout(timer); leave(); wanted.delete(id); };
+  const look = () => {
+    const item = (topicValue(topic) as { data?: OwnSession[] } | undefined)?.data?.find(one => one.id === id);
+    if (over || !item) return;
+    done();
+    unsend(spaceId, item);
+    found();
+  };
+  wanted.get(id)?.();
+  const timer = setTimeout(done, wantedFor);
+  wanted.set(id, done);
+  leave = watchTopic(topic, look, (_, message) => message);
+  if (over) leave(); else look();
+  void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } });
+}
+/** Send was pressed again: it is to go after all. */
+export const keepGoing = (id: string): void => wanted.get(id)?.();
+
 /** The words were taken back: no page shows them again, whatever a list read before then says. */
 export const useGone = (sessionId: string): boolean => useSyncExternalStore(subscribe, () => ats.get(sessionId)?.is === "gone");
 
@@ -89,9 +112,18 @@ export interface TakeBack {
   press(): void;
 }
 
-export function useTakeBack(sessionId: string | null, first: FirstWords | null): TakeBack {
+/** `busy`: whether a Turn runs; null while the conversation is not read. */
+export function useTakeBack(sessionId: string | null, first: FirstWords | null, busy: boolean | null): TakeBack {
   const { id: spaceId } = useSpace();
   const at = useSyncExternalStore(subscribe, () => sessionId ? ats.get(sessionId) ?? null : null);
+  // What did not go through is said until the Turn it was about is over, or found over.
+  const was = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (busy === null) return;
+    const before = was.current;
+    was.current = busy;
+    if (sessionId && at?.why && !first && !busy && before !== false) set(sessionId, { is: "stopped" });
+  }, [busy, first, sessionId]);
   return { offered: !!first && (!at || at.is === "failed"), going: at?.is === "back" || at?.is === "stop" ? at.is : null, trouble: at?.why ?? null,
     gone: at?.is === "gone", press: () => { if (first) void takeBack(spaceId, first); } };
 }

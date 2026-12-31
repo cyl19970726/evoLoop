@@ -8,7 +8,7 @@ import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { dropped, HangingBox, useHanging } from "../../data/tray";
 import { firstUploads, mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
-import { carriedFirst, stopWanted, unsend } from "../agent/useTakeBack";
+import { carriedFirst, keepGoing, stopWhenMade, unsend } from "../agent/useTakeBack";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
@@ -93,8 +93,6 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   useEffect(() => {
     if (!made || !sent) return;
     if (sent.body.attachmentIds) hanging.take(new Set(sent.body.attachmentIds));
-    const stood = stopWanted.delete(sent.ids.id) && list.data?.find(item => item.id === sent.ids.id);
-    if (stood) { unsend(spaceId, stood); onOpenSession(stood.id); }
     void draftText(spaceId, draftKey).then(kept => {
       // Changed since: they are still to be sent, and sending them as they are would make a second one without a word.
       if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
@@ -127,7 +125,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       ...attachments.length ? { attachmentIds: attachments.map(item => item.mediaId) } : {} };
     going.current = true; setSending(true); setTrouble(null); pressedStop.current = false;
     // Pressed send again: it is to go after all.
-    if (sent) stopWanted.delete(sent.ids.id);
+    if (sent) keepGoing(sent.ids.id);
     /** It did not go: the words and what hangs stay, and there is nothing to take back. */
     const settle = () => { leaving(null); going.current = false; setSending(false); setStopping(false); };
     const stop = (why: string) => { settle(); setTrouble(why); setFull(null); };
@@ -162,8 +160,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           }
           notSent.set(before.value.id, box ? "box" : "new");
         }
-        // Not the words this press was for.
-        return open(before.value, false);
+        // Stopped, and these are the words it has: taken back. Other ones are not in it.
+        return open(before.value, !reworded && !fresh.length && pressedStop.current);
       }
     }
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
@@ -174,7 +172,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (!reply.ok && reply.error.code === ownSessionsFull) { settle(); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) {
       // It may have been made all the same.
-      if (reply.error.code === "UNREACHABLE" && pressedStop.current) stopWanted.add(ids.id);
+      if (reply.error.code === "UNREACHABLE" && pressedStop.current) stopWhenMade(spaceId, ids.id, () => { if (here.current) onOpenSession(ids.id); });
       const back = turnedBack(reply.error, attachments);
       if (back) void hanging.back([], { said: back.said, why: reply.error.message, ids: back.bad });
       return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
