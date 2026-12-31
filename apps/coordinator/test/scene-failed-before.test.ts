@@ -148,3 +148,11 @@ test("of each command that did not pass its own tests are told, by the run on th
   run(a); const again = last(), some = `${test1} --test-name-pattern=A a.test.js`; run(some); const third = last(), all = await check();
   assert.equal(all?.count, 3); assert.deepEqual(new Map(runs().map(one => [one.nativeItemId, one.names])), new Map([[again, ["A", "B"]], [second, ["C"]], [third, ["A"]]]));
 });
+
+test("a check that ran, and then ran into a pipe, is one run and told once", async t => {
+  const { run, check, runs, last } = await session(t, { ".gitignore": ".local/\n", "package.json": "{}", "v.txt": "bad", "a.test.js": plain(reads("A")) });
+  const plainly = `${test1} a.test.js`, written = `${test1} --test-reporter-destination=.local/r.log a.test.js`;
+  run(copied()); run(plainly); run(inOld(plainly)); run(written); run(`${written} 2>&1 | tail -5`);
+  const piped = last(); assert.deepEqual(await check(), { count: 1, names: ["A"] });
+  assert.equal(runs().filter(one => one.nativeItemId === piped).length, 1); assert.equal(new Set(runs().map(one => one.nativeItemId)).size, runs().length);
+});
