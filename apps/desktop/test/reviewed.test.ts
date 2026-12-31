@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding } from "@evoloop/contracts/own-session-review";
 import { diffLines } from "../src/renderer/pages/scene/diff";
-import { lookedAt, nextAfter, pickOf, placed, prReview, spent, stageOf, whereOf } from "../src/renderer/pages/scene/reviewed";
+import { lookedAt, nextAfter, pickOf, placed, prReview, spent, stageOf, whereOf, worse } from "../src/renderer/pages/scene/reviewed";
 
 const brief = (more: Partial<OwnSessionReviewBrief> = {}): OwnSessionReviewBrief =>
   ({ id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: "2026-01-01T00:00:00Z", endedAt: null, found: 0, open: 0, changedSince: 0, ...more });
@@ -27,6 +27,16 @@ test("the PR tab says that it was looked at only of one that was finished, and g
   assert.equal(stageOf(brief({ state: "failed", changedSince: 4 })), "failed");
   // Whether the files are still the ones looked at cannot be told: never clear.
   assert.deepEqual([stageOf(brief({ changedSince: null })), stageOf(brief({ changedSince: null, found: 2, open: 1 }))], ["unsure", "found"]);
+});
+
+test("where reading again failed, neither what was read nor what the list says makes a review cleaner than the other does", () => {
+  const seen = (read: Partial<OwnSessionReviewBrief>, listed: Partial<OwnSessionReviewBrief>) => { const { state, found, open, changedSince } = worse(brief(read), brief(listed)); return [state, found, open, changedSince]; };
+  assert.deepEqual(seen({ changedSince: 3 }, { changedSince: 0 }), ["done", 0, 0, 3]);
+  assert.deepEqual(seen({ changedSince: 0 }, { changedSince: 3 }), ["done", 0, 0, 3]);
+  assert.deepEqual(seen({ changedSince: null }, {}), ["done", 0, 0, null]);
+  assert.deepEqual(seen({ found: 2, open: 2 }, { found: 2, open: 0 }), ["done", 2, 2, 0]);
+  assert.deepEqual(seen({ state: "looking" }, { state: "failed" }), ["failed", 0, 0, 0]);
+  assert.deepEqual(seen({ state: "stopped" }, { state: "looking" }), ["stopped", 0, 0, 0]);
 });
 
 test("who is asked: picked here, else picked last unless it wrote it, else the service's choice", () => {

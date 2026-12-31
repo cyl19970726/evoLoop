@@ -17,6 +17,13 @@ export function stageOf(review: OwnSessionReviewBrief | null | undefined): Stage
   return review.changedSince ? "changed" : review.open ? "found" : review.changedSince === null ? "unsure" : "clear";
 }
 
+/** Of two sayings of one review, where reading it again failed and nothing tells which is the later one: neither makes it cleaner than the other does. One that is over is later than one that is not. */
+export function worse(read: OwnSessionReviewBrief, listed: OwnSessionReviewBrief): OwnSessionReviewBrief {
+  const over = (one: OwnSessionReviewBrief) => one.state !== "waiting" && one.state !== "looking";
+  const since = [read.changedSince, listed.changedSince], most = Math.max(...since.map(count => count ?? 0));
+  return { ...over(read) ? read : listed, found: Math.max(read.found, listed.found), open: Math.max(read.open, listed.open), changedSince: most || (since.includes(null) ? null : 0) };
+}
+
 /** What the one that is done came to. How many it named is said only while none was set aside: those set aside the time before are among them, and the service does not say which. */
 export const cameTo = ({ found, open }: Pick<OwnSessionReviewBrief, "found" | "open">): string =>
   !found ? "没挑出毛病" : !open ? "你说了都不用改" : open === found ? `挑出 ${found} 处` : `还有 ${open} 处`;
@@ -80,7 +87,7 @@ export interface Trouble extends Refused { at: "foot" | "bar" }
 export interface Reviewing {
   /** Null: not read, or the service has none of this. */
   data: OwnSessionReviews | null;
-  /** The last one: from the list of Sessions while the whole of it is not read, or where what was read is behind. */
+  /** The last one: from the list of Sessions while the whole of it is not read, or where that knows of a later one. */
   brief: OwnSessionReviewBrief | null;
   /** The whole of that one; null where what was read is not of it. */
   last: OwnSessionReview | null;
@@ -137,9 +144,9 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
   const choose = useCallback((model: string, over?: string) => { picks.set(key, { model, over: over ?? picks.get(key)?.over ?? null }); keep(model); drawn(times => times + 1); }, [key, keep]);
   if (!wanted || !read.data && read.code === "HTTP_404") return null;
   const review = data?.review ?? null, reviewers = data?.reviewers ?? [];
-  // The list of Sessions can know of a later one than what was read, or, where reading again failed, of how that one ended.
-  const behind = !!brief && (!review || brief.startedAt > review.startedAt || !!read.error && brief.startedAt === review.startedAt);
-  const said = !data || behind ? brief : review, whole = review && said && review.id === said.id && review.state === said.state ? review : null;
+  // The list of Sessions can know of a later one than what was read; and, where reading again failed, more of that one.
+  const said = !data || brief && (!review || brief.startedAt > review.startedAt) ? brief : review && brief?.id === review.id && read.error ? worse(review, brief) : review;
+  const whole = review && said && review.id === said.id && review.state === said.state ? review : null;
   return {
     data, brief: said, last: whole, done: said?.state === "done" ? whole : review?.state === "done" ? review : data?.before ?? null, unread: !!read.error, again,
     pick: pickOf(reviewers, here?.model ?? null, before), picked: here?.over ?? null, choose, busy, trouble,

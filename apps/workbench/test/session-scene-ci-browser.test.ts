@@ -2629,10 +2629,15 @@ test("what was read and could not be read again is not shown over what the list 
   await stand({ refused: { code: "INTERNAL", message: "读不到。" }, was: asReviews(clean) }, { review: { ...clean, changedSince: 3 } });
   await bar.getByText("审过以后，又改了 3 个文件", { exact: true }).waitFor();
   assert.equal(await white("提交并创建 PR"), false);
+  // Nor the other way about: the list can be the older of the two, as after files were edited by hand.
+  await stand({ refused: { code: "INTERNAL", message: "读不到。" }, was: asReviews({ ...clean, changedSince: 3 }) }, { review: clean });
+  await page.waitForTimeout(300);
+  assert.deepEqual([await bar.getByText("审过以后，又改了 3 个文件", { exact: true }).count(), await bar.getByText("GPT 没挑出毛病").count(), await white("提交并创建 PR")], [1, 0, false]);
 
   // Whether anything changed since cannot be told: no green ring, sending it off is not the white one, and it can be looked at once more.
-  await stand(asReviews(looked({ changedSince: null })));
-  await bar.getByText("审过以后改没改，现在比不出", { exact: true }).waitFor();
+  await stand(asReviews(looked({ changedSince: null, untried: ["断网"] })));
+  await bar.getByText("读了 9 个文件，自己跑了 4 条命令；审过以后改没改，现在比不出", { exact: true }).waitFor();
+  assert.deepEqual(await bar.getByRole("list", { name: "没试到的" }).getByRole("listitem").allInnerTexts(), ["断网"]);
   assert.deepEqual([await white("再审一次"), await white("提交并创建 PR")], [true, false]);
   await button("再审一次").click();
   assert.deepEqual(await calls(page, "review.ask"), [["gpt", "r1"]]);
@@ -2654,10 +2659,19 @@ test("one finished while lines are picked is shown; a turn's lines are not taken
   await page.keyboard.press("Enter");
   const other = card("二").getByRole("button", { name: "不用改" });
   assert.equal(await other.getAttribute("aria-disabled"), "true");
-  await other.click({ force: true });
+  // Sent without moving the keyboard off the first one.
+  await other.dispatchEvent("click");
   assert.equal((await calls(page, "review.skip")).length, 1);
   await page.evaluate(() => (window as any).h.answerReview());
   await until(async () => await button("反悔：毛病 行").evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  // Gone on to write something before the answer, it is not pulled away from there.
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(looked({}, [place("行"), place("二", { line: null })])));
+  await button("反悔：毛病 行").press("Enter");
+  await page.getByRole("textbox").first().focus();
+  await page.evaluate(() => (window as any).h.answerReview());
+  await card("行").getByRole("button", { name: "不用改" }).waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await page.getByRole("textbox").first().evaluate((element: Element) => element === document.activeElement), true, "the keyboard was taken from the box");
 
   // A turn's numbers are of when it ended: a place stands over its file there, with its number said.
   await stand(asReviews(looked({}, [place("行")])));
@@ -2744,6 +2758,11 @@ test("the PR tab: who looked and what came of it, and to the changes from there"
   await stand(asReviews(looked({ id: "r2", state: "failed", problem: "断了。", found: 3, open: 3 })), { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } });
   await steps.getByText("GPT 没审成", { exact: true }).waitFor();
   await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
+  // Read since the list of Sessions was: files were edited by hand, and that is what is said.
+  const listed = looked();
+  await stand(asReviews(listed), { pullRequest: pull });
+  await page.evaluate((value: unknown) => (window as any).h.set("reviews", value), asReviews({ ...listed, changedSince: 2 }));
+  await steps.getByText("审过以后，又改了 2 个文件", { exact: true }).waitFor();
   await stand(asReviews(looked()), { pullRequest: pull });
   await steps.getByRole("img", { name: "审：GPT，没挑出毛病" }).waitFor();
   await stand(asReviews(looked({ state: "failed", problem: "断了。" })), { pullRequest: pull });

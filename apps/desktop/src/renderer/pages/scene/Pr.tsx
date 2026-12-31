@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
@@ -92,7 +93,7 @@ function Checks({ checks }: { checks: NonNullable<OwnSession["checks"]> }) {
   );
 }
 
-export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnSession; /** To all that the branch changes. */ toChanges: () => void }) {
+export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void }) {
   const io = useIO(), zone = io.useZone();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [asking, setAsking] = useState(false), [unasked, setUnasked] = useState<Refused | null>(null);
@@ -143,9 +144,9 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="min-w-0 select-text text-heading font-semibold wrap-anywhere">{own.title || own.branch}</h2>
             <span className="flex-none font-mono text-caption text-text-secondary">PR #{pr.number}</span>
-            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words === "都过了" && own.review?.open ? "检查都过了" : view.words}</span></p>
+            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words === "都过了" && reviewed?.open ? "检查都过了" : view.words}</span></p>
           </div>
-          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", ...prReview(own.review), press: ended ? undefined : toChanges },
+          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", ...prReview(reviewed), press: ended ? undefined : toChanges },
             { name: "检查", mark: view.marks[0], note: view.notes[0] }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}

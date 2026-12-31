@@ -82,17 +82,17 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
     return line(stage === "failed" ? <Ring mark="red" /> : <Dot look="bg-idle" />, stage === "failed" ? `${name} 没审成` : "停了，没审完", last?.problem ?? null, stage === "failed",
       last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" over={last.id} /> : retry);
   }
+  const untried = (stage === "clear" || stage === "unsure") && last?.untried.length ? last.untried : null;
+  const missed = untried && <div className="flex min-h-12 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
+    <ul aria-label="没试到的" className="max-h-28 min-w-0 flex-1 select-text overflow-y-auto">{untried.map((one, at) => <li key={at} className="wrap-anywhere">{one}</li>)}</ul></div>;
   const came = brief!.found ? `${name} 审完，${cameTo(brief!)}` : `${name} ${cameTo(brief!)}`;
   if (stage === "changed" || stage === "unsure") {
     const who = over ? review.pick : data?.reviewers.find(one => one.model === last?.by.model) ?? review.pick;
     const again = (words: string) => last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" choice={false} /> : retry;
     return stage === "changed" ? line(<Dot look="bg-idle" />, `审过以后，又改了 ${brief!.changedSince} 个文件`, null, false, again("审新改的"))
-      : line(<Dot look="bg-idle" />, came, "审过以后改没改，现在比不出", false, again("再审一次"));
+      : line(<Dot look="bg-idle" />, came, [last && lookedAt(last), "审过以后改没改，现在比不出"].filter(Boolean).join("；"), false, again("再审一次"), missed);
   }
-  const untried = stage === "clear" && last?.untried.length ? last.untried : null;
-  return line(<Ring mark={stage === "found" ? "red" : "done"} />, came, last && lookedAt(last) || null, false, retry || null,
-    untried && <div className="flex min-h-12 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
-      <ul aria-label="没试到的" className="max-h-28 min-w-0 flex-1 select-text overflow-y-auto">{untried.map((one, at) => <li key={at} className="wrap-anywhere">{one}</li>)}</ul></div>);
+  return line(<Ring mark={stage === "found" ? "red" : "done"} />, came, last && lookedAt(last) || null, false, retry || null, missed);
 }
 
 /** One place it named, under its line. `tall`: how much room it takes, which only drawing it tells. */
@@ -106,7 +106,15 @@ export function Finding({ finding, where, still, busy, skip, tall }: { finding: 
   }, []);
   // The button pressed goes away with the press: the one that takes it back has the keyboard then.
   const held = useRef(false), press = (next: boolean) => { if (still || busy) return; held.current = !!box.current?.contains(document.activeElement); skip(next); };
-  useEffect(() => { if (held.current) { held.current = false; box.current?.querySelector("button")?.focus(); } }, [finding.skipped]);
+  useEffect(() => {
+    if (!held.current) return;
+    held.current = false;
+    // Gone elsewhere meanwhile, to the chat's box, it is left there.
+    const at = document.activeElement;
+    if (at === document.body || box.current!.contains(at)) box.current!.querySelector("button")?.focus();
+  }, [finding.skipped]);
+  // Answered without a change, as by a refusal: nothing is waited for any more.
+  useEffect(() => { if (!busy) held.current = false; }, [busy]);
   const off = !!still || busy || undefined;
   return (
     <div ref={box} data-finding={finding.id} className="sticky left-0 w-[100cqw] whitespace-normal py-2 pl-3 pr-4 font-sans">
