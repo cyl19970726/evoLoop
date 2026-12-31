@@ -83,7 +83,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("region", { name: "现场" }).waitFor({ state: "attached", timeout: 5_000 });
     // From one to another, back still goes to where the first was opened from.
     await mine.getByRole("button", { name: /核对口径/ }).click();
-    await page.getByRole("button", { name: "回到新会话" }).click();
+    // The way back is the arrow alone; the title has the rest of the head (canvas board 141).
+    const back = page.getByRole("button", { name: "回到新会话" });
+    assert.equal((await back.innerText()).trim(), "");
+    assert.equal(await back.evaluate((button: Element) => button.parentElement!.textContent!.includes("/")), false);
+    await back.click();
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
     await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
@@ -331,6 +335,61 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByRole("textbox").count(), 0);
     await enter(page, "没建成的");
     await page.getByText("没建成：工作区没能建出来").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the first words leave room for preparation and retry", async t => {
+    const long = Array.from({ length: 50 }, (_, i) => `第 ${i + 1} 行：核对登录页。`).join("\n");
+    const short = "把登录页的提示改清楚";
+    const still = session(3, "还在建的", { state: "preparing", firstMessage: { messageId: uuid(900), text: long } });
+    const failed = session(4, "没建成的", { state: "failed", problem: "工作区没能建出来", firstMessage: { messageId: uuid(901), text: long } });
+    const brief = session(5, "短的第一句话", { state: "preparing", firstMessage: { messageId: uuid(902), text: short } });
+    const bottom = (box: { y: number; height: number }) => box.y + box.height;
+    for (const [width, height] of [[1440, 900], [760, 800]]) {
+      await t.test(`${width}×${height}`, async t => {
+        const { page, sent } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([still, failed, brief]) } });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setViewportSize({ width, height });
+        const preparing = page.locator("[data-doing]").getByRole("status").filter({ hasText: /^正在准备$/ });
+
+        await t.test("short words sit at the same height", async () => {
+          await enter(page, brief.title);
+          const bubble = (await page.getByText(short, { exact: true }).boundingBox())!;
+          const line = (await preparing.locator("..").boundingBox())!;
+          // The original gap above the working line is the bubble's 10 and the column's 12 pixels of bottom padding.
+          assert.equal(line.y - bottom(bubble), 22);
+          assert.equal(height - bottom(bubble), 66);
+        });
+
+        await t.test("preparation stays at the foot and both views show the end of the words", async t => {
+          await enter(page, still.title);
+          const line = (await preparing.boundingBox())!;
+          assert.ok(line.y >= 0 && bottom(line) <= height, `preparation ends at ${bottom(line)} of ${height}`);
+          const bubble = page.getByText(long, { exact: true });
+          const before = (await bubble.boundingBox())!;
+          assert.ok(before.y < 0 && bottom(before) <= line.y, "the message ends above the preparation line");
+
+          await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("first", long)], [turn({ state: "running", completedAt: null })], { session: "working" })) });
+          await push(page, "resource:ownSessions", read([{ ...still, state: "open", activity: "working", firstMessage: null, version: 2 }, failed, brief]));
+          const conversation = page.getByRole("region", { name: "对话" });
+          const after = (await conversation.getByText(long, { exact: true }).boundingBox())!;
+          const frame = (await conversation.boundingBox())!;
+          assert.ok(after.y < frame.y && bottom(after) <= bottom(frame), "the conversation also shows the end of the message");
+          t.diagnostic(`bubble's bottom-right corner moves ${Math.round(after.x + after.width - before.x - before.width)}px right and ${Math.round(bottom(before) - bottom(after))}px up when chat opens`);
+        });
+
+        await t.test("failure and its retry stay in reach", async () => {
+          await enter(page, failed.title);
+          const retry = page.getByRole("button", { name: "再试", exact: true });
+          const alert = page.getByRole("alert").filter({ hasText: "没建成：工作区没能建出来" });
+          for (const control of [retry, alert]) {
+            const box = (await control.boundingBox())!;
+            assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && bottom(box) <= height, `failure controls end at ${bottom(box)} of ${height}`);
+          }
+          await retry.click();
+          assert.deepEqual((await sent("own.retry")).map(input => input.id), [failed.id]);
+        });
+      });
+    }
   });
 
   await t.test("what it asks stands on today, and leads to its page", async t => {
@@ -1169,6 +1228,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
     await trigger.click();
     await page.getByText("想多深").waitFor({ timeout: 5_000 });
     assert.deepEqual(await steps(), ["低", "中*", "高"]);
+    // The chosen step is grey, not blue: colour is for state (canvas board 103).
+    assert.equal(await page.getByRole("menuitemradio", { name: "中", exact: true }).evaluate((part: Element) => getComputedStyle(part).backgroundColor), "rgb(54, 57, 64)");
     await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "第一句话", undefined, { timeout: 5_000 });
     assert.match(await says(), /示例模型 高$/);
