@@ -159,4 +159,11 @@ test("where git did not see the push go, what is there tells that it did; and wh
   // Somebody else's, taken in here: what was refused is still not there.
   const other = await begun(), theirs = other.git("commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "别人的");
   other.git("push", "-q", other.git("remote", "get-url", "origin"), `${theirs}:refs/heads/work`); other.git("fetch", "-q", "origin"); other.git("merge", "-q", "-m", "并", "origin/work"); assert.equal(await again(other), rule);
+  // It got there, and somebody else's on top of it, before anybody looked.
+  const both = await begun(); both.push(); both.commit("再一次");
+  both.git("push", "-q", both.git("remote", "get-url", "origin"), `${both.git("commit-tree", "HEAD^{tree}", "-p", "HEAD~1", "-m", "别人的")}:refs/heads/work`); both.git("fetch", "-q", "origin"); both.git("merge", "-q", "-m", "并", "origin/work"); assert.equal(await again(both), old);
+  // Nobody's push but another's made the branch there, from where this one was begun.
+  const first = session(null, null, [{ turn: "t0", at: Date.now(), output: refused, exitCode: 1 }]); first.git("push", "-q", "origin", ":work"); open();
+  assert.deepEqual(await first.asked("open"), ["open", rule.replace("PR 没更新成", "没建成 PR"), null]); await new Promise(done => setTimeout(done, 5));
+  first.git("push", "-q", "origin", "main:work"); first.commit("再一次"); assert.equal(await again(first), rule.replace("PR 没更新成", "没建成 PR"));
 });

@@ -60,7 +60,7 @@ export const whyServiceFailed = (words: string, by: "git" | "gh"): { reason: Cau
 };
 
 /** What `git push` and `gh` write of a failure in lines of their own; and those of them that say only that there was one. */
-const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to |unknown (?:shorthand )?flag: |unknown command |flag needs an argument: |invalid argument |accepts .*arg\(s\)|required flag)/ } as const;
+const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to |unknown (?:shorthand )?flag: |unknown (?:command|arguments?) |flag needs an argument: |invalid argument |accepts .*arg\(s\)|required flag)/ } as const;
 const EMPTY = /^hint:|^error: failed to push some refs|^fatal: Could not read from remote repository|^Please make sure you have the correct|^and the repository exists/;
 const QUOTED = 160;
 /** Of an address, not what is asked of it: a signature stands there, and has no shape to be known by. */

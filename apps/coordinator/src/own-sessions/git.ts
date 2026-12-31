@@ -818,8 +818,13 @@ const wasNotThere = async (cwd: string, branch: string): Promise<NotThere | null
   return was?.branch === branch && [was.at, was.there, was.copy, was.over ?? ""].every(value => typeof value === "string") && !Number.isNaN(Date.parse(was.at!)) ? { ...was, over: was.over ?? null } as NotThere : null;
 };
 const holds = (cwd: string, older: string, newer: string) => attempt(cwd, ["merge-base", "--is-ancestor", older, newer]).then(value => value !== null);
-/** Whether the branch ended in this commit once: another's, merged into it, is in it and was never its end. */
-const wasItsEnd = async (cwd: string, branch: string, commit: string) => (await attempt(cwd, ["log", "-g", "--format=%H", `refs/heads/${branch}`, "--"]) ?? "").split("\n").includes(commit);
+/** Whether something in `tip` that is in none of these was the branch's own: it ended there once, after it was begun. Another's, merged into it, is in it and was never its end. */
+const hasOwn = async (cwd: string, branch: string, tip: string, before: readonly string[]) => {
+  const ends = (await attempt(cwd, ["log", "-g", "--format=%H", `refs/heads/${branch}`, "--"]) ?? "").split("\n").filter(Boolean), begun = ends.at(-1);
+  if (!begun) return false;
+  const more = new Set((await attempt(cwd, ["rev-list", tip, "--not", begun, ...before.filter(Boolean)]) ?? "").split("\n"));
+  return ends.some(end => more.has(end));
+};
 /**
  * What of the branch got to GitHub since it was last found not to be there, as far as git saw it go: all of it, commits before the last ones, or none.
  * Where nothing was written down of that time, all of it is there when git's copy has it. GitHub is not asked.
@@ -827,13 +832,10 @@ const wasItsEnd = async (cwd: string, branch: string, commit: string) => (await 
 export async function gotThere(cwd: string, branch: string): Promise<"all" | "some" | "none"> {
   const ahead = await aheadOfRemote(cwd, branch), was = await wasNotThere(cwd, branch);
   if (ahead === null || !was) return ahead === 0 ? "all" : "none";
-  const own = `refs/heads/${branch}`, copy = `refs/remotes/origin/${branch}`, sent = ahead === 0 ? own : copy;
-  if (was.there && ahead === 0 && await holds(cwd, own, was.there)) return "all";
+  const own = `refs/heads/${branch}`;
   // What was there, or was taken to be, before is nothing that got there.
-  for (const before of [was.there, was.copy]) if (before && await holds(cwd, sent, before)) return "none";
-  if (ahead === 0) return "all";
-  const at = await attempt(cwd, ["rev-parse", "--verify", "--quiet", copy]);
-  return at && await wasItsEnd(cwd, branch, at) ? "some" : "none";
+  if (ahead) return await hasOwn(cwd, branch, `refs/remotes/origin/${branch}`, [was.there, was.copy]) ? "some" : "none";
+  return was.there && await holds(cwd, own, was.there) || !(was.copy && await holds(cwd, own, was.copy)) ? "all" : "none";
 }
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
@@ -890,7 +892,7 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
     // What is there now tells it as well, where git did not see it go.
-    const went = !!was && (got !== "none" || older && !(was.there && await holds(cwd, remote, was.there)) && await wasItsEnd(cwd, branch, remote)), since = went ? was!.at : was?.over ?? null;
+    const went = !!was && (got !== "none" || older && await hasOwn(cwd, branch, remote, [was.there])), since = went ? was!.at : was?.over ?? null;
     // Without it no more is known than before; and what was there before that is not to be taken for it.
     if (!remote || older) await notThere(cwd).then(file => writePlain(file, JSON.stringify({ branch, at, there: remote, copy, over: since } satisfies NotThere)))
       .catch(() => notThere(cwd).then(file => rm(file, { force: true }))).catch(() => undefined);
