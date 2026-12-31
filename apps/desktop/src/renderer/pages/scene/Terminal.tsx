@@ -82,7 +82,7 @@ function Output({ props, command, group, choose, again }: { props: SceneProps; c
       <div className="flex min-h-12 flex-none flex-wrap items-center gap-x-2 border-b border-border py-1.5 pl-4 pr-2.5">
         <h3 className={`min-w-0 truncate ${group.mono ? "font-mono text-caption" : "text-label"}`} title={group.name}>{group.name}</h3>
         <Runs group={group} run={command} zone={zone} choose={choose} />
-        {again && <Button variant="secondary" size="compact" className="ml-auto" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
+        {again && <Button variant="secondary" size="compact" className="ml-auto" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" /><span className="@max-[560px]:sr-only">重跑</span></Button>}
       </div>
       <Typed key={entryId} command={command.command} />
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
