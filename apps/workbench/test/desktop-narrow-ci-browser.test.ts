@@ -350,26 +350,26 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await focused(box(page)), true);
   });
 
-  await t.test("stopped while another tab is up, its one button is in the box; back on 对话 it is on the card", async t => {
+  await t.test("stopped, its one button is on the strip, whichever tab is up", async t => {
     const { page, sent } = await entered(t, 760);
     await push(page, "resource:ownSessions", read([{ ...session(1, "做个小店页面"), activity: "idle", version: 2 }]));
     await push(page, "chat", { kind: "snapshot", snapshot: read(failedChat()) });
     // The chat of these tests carries the harness's own session: its recovery is the one read.
     await push(page, `resource:recovery:${sessionId}`, read(stopped(true)));
-    const card = page.getByRole("region", { name: "这一轮停了" }), button = page.getByRole("button", { name: "接着做", exact: true });
-    const inCard = card.getByRole("button", { name: "接着做", exact: true }), inBox = page.locator("form").getByRole("button", { name: "接着做", exact: true });
-    await inCard.waitFor({ timeout: 5_000 });
+    const strip = page.locator("[data-dock]"), button = page.getByRole("button", { name: "接着做", exact: true });
+    const onStrip = strip.getByRole("button", { name: "接着做", exact: true });
+    await onStrip.waitFor({ timeout: 5_000 });
     assert.equal(await button.count(), 1);
+    // The strip lies with the box under whichever tab is up: the button does not move.
     await tab(page, "改动").click();
-    await inBox.waitFor({ timeout: 5_000 });
-    assert.deepEqual([await button.count(), await inCard.count()], [1, 0]);
+    await onStrip.waitFor({ timeout: 5_000 });
+    assert.equal(await button.count(), 1);
     await tab(page, /对话/).click();
-    await inCard.waitFor({ timeout: 5_000 });
-    assert.deepEqual([await button.count(), await inBox.count()], [1, 0]);
-    // From the box it does what it does on the card.
+    await onStrip.waitFor({ timeout: 5_000 });
+    // With another tab up it does what it does over the conversation.
     await tab(page, "改动").click();
     await settle(page);
-    await inBox.click();
+    await onStrip.click();
     await page.waitForFunction(() => (window as any).sent.some(([name, value]: [string, any]) => name === "command.run" && value.command.type === "runtime.session.recovery.resume"), undefined, { timeout: 5_000 });
     assert.equal((await sent("command.run")).length, 1);
   });

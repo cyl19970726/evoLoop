@@ -7,8 +7,9 @@ import type { Doing } from "./WorkingLine";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
+import type { ChatSegment, ChatTurn, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { did } from "../../../shared/did";
 import { lastWords } from "../../../shared/docs";
 import { isDrawing } from "./drawn";
 import { planOf } from "./plan";
@@ -242,8 +243,6 @@ export type Row =
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
-/** What an agent does: a step, a thought, words of its own, a picture. */
-const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant" || isDrawing(entry);
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
@@ -265,10 +264,14 @@ const silent = (entry: WorkspaceEntry): boolean =>
  */
 export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
-  if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在处理", target: "", since: null };
+  // Thinking is timed from the first of the thoughts it is at, one after another; the words it thinks in are not written.
+  let from = entries.length;
+  while (from > 0 && entries[from - 1]!.kind === "reasoning") from -= 1;
+  const thought = entries[from]?.occurredAt ?? null;
+  if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在想", target: "", since: at ? null : thought };
   const kind = stepKind(at);
   if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
-  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
+  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null };
 }
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
@@ -411,7 +414,7 @@ export function rowBuilder() {
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
             // What it did last comes first, where that was cut off itself.
             const end = its.findLast(did), broken = end?.kind === "tool" && (killed(end) || unfinished(end) && stepKind(end) !== "web");
-            const at = (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
+            const at = (turn as ChatTurn).cutAt ?? (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
               said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
               tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);
