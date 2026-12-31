@@ -83,31 +83,38 @@ function chooseFor(/** @type {ReturnType<typeof under>} */ at, /** @type {MouseE
 }
 
 /** The turn of the wheel or the slide of the fingers that is going on: it stays what it began as. */
-let roll = { at: -Infinity, notched: false };
-/** A mouse's wheel goes by notches and never sideways; a trackpad gives three of the old measure (`wheelDeltaY`) for each point. A notch is 120 of it at 100%: a browser
- *  that shows the page larger or smaller divides both, and the pixel ratio makes 120s of it again; a screen scaled by the system leaves it at 120. @param {WheelEvent} event */
+let roll = { at: -Infinity, sideways: false, notched: false };
+/** Whether it is a notch of a mouse's wheel as the machine itself tells it: three of the old measure (`wheelDeltaY`) are not a point there. A notch is 120 of it at 100%: a
+ *  browser that shows the page larger or smaller divides both, and the pixel ratio makes 120s of it again; a screen scaled by the system leaves it at 120. @param {WheelEvent} event */
 function notched(event) {
-  if (event.timeStamp - roll.at > 250) {
-    const old = /** @type {any} */ (event).wheelDeltaY, whole = old * devicePixelRatio / 120;
-    roll.notched = !event.deltaX && (event.deltaMode !== 0 || !!Math.round(whole) && (old % 120 === 0 || Math.abs(whole - Math.round(whole)) * 120 <= devicePixelRatio) && Math.abs(old + 3 * event.deltaY) >= 3);
-  }
-  roll.at = event.timeStamp;
-  return roll.notched;
+  const old = /** @type {any} */ (event).wheelDeltaY, whole = old * devicePixelRatio / 120;
+  return !event.deltaX && (event.deltaMode !== 0 || !!Math.round(whole) && (old % 120 === 0 || Math.abs(whole - Math.round(whole)) * 120 <= devicePixelRatio) && Math.abs(old + 3 * event.deltaY) >= 3);
 }
-/** A mouse's wheel brings the wall closer. Two fingers move it; with ⌘ or a pinch they bring it closer. @param {WheelEvent} event */
+/** Up and down brings the wall closer or farther, whatever made it: a wheel at the far end of a remote desktop, or one that rolls smoothly, sends what two fingers send, and
+ *  cannot be told from them. Sideways moves it. @param {WheelEvent} event */
 function wheel(event) {
   if (event.target instanceof HTMLElement && event.target.closest(".say, .find")) return;
   event.preventDefault(); closeMenu();
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
   if (event.ctrlKey || event.metaKey) { const by = clamp(event.deltaY * unit, -120, 120); return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(-by * (event.ctrlKey && Math.abs(event.deltaY) < 50 ? 0.01 : 0.0035))); }
-  if (event.shiftKey && !event.deltaX) return pan(-event.deltaY * unit, 0);
-  // Each notch the same step, whatever the machine makes of it in points; a wheel spun fast takes three at once at most. Not while something is held: it is pulled by how far the hand went on the screen.
-  if (notched(event)) {
+  // With ⇧ it goes sideways, whichever way the machine hands it over.
+  if (event.shiftKey && !(event.deltaX && event.deltaY)) return pan(-(event.deltaX || event.deltaY) * unit, 0);
+  const across = Math.abs(event.deltaX), along = Math.abs(event.deltaY), gap = event.timeStamp - roll.at, begins = gap > 250;
+  // A run goes the way it began, until it goes plainly the other: what it began with is often only a tremor of the finger.
+  if (begins || Math.max(across, along) >= 2 && (roll.sideways ? along > 2 * across : across > 2 * along)) roll = { at: 0, sideways: across > along, notched: notched(event) };
+  roll.at = event.timeStamp;
+  if (roll.sideways) return pan(-event.deltaX * unit, -event.deltaY * unit);
+  // Not while something is held: it is pulled by how far the hand went on the screen.
+  if (pressed || !event.deltaY) return;
+  // Each notch the same step, whatever the machine makes of it in points; a wheel spun fast takes three at once at most.
+  if (roll.notched) {
     const old = /** @type {any} */ (event).wheelDeltaY, steps = event.deltaMode ? -Math.sign(event.deltaY) : Math.sign(old) * clamp(Math.round(Math.abs(old) / 120), 1, 3);
-    if (!pressed) zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(steps * 0.14));
-    return;
+    return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(steps * 0.14));
   }
-  pan(-event.deltaX * unit, -event.deltaY * unit);
+  // Else by how far it went: one by itself counts in full; those of a stream, as fingers slide and run on, for half, or a flick would go to the end of the range.
+  const far = -clamp(event.deltaY * unit, -120, 120) * (gap > 40 ? 0.0035 : 0.0018);
+  // The first of a run is a step that can be seen, however little it says.
+  zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(begins && !across ? Math.sign(far) * Math.max(Math.abs(far), 0.07) : far));
 }
 
 /** @type {Map<number, { x: number, y: number }>} */

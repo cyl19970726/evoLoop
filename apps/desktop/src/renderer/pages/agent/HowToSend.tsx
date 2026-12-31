@@ -48,7 +48,7 @@ export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readon
   const shown: Way[] = coming ? ["interject", "queue"] : [...ways];
   const room = two ? { whole: "@max-[24.5rem]:hidden", short: "hidden @max-[24.5rem]:inline" } : { whole: "@max-[18.5rem]:hidden", short: "hidden @max-[18.5rem]:inline" };
   return (
-    <div role="radiogroup" aria-label="怎么发" className="flex flex-none items-center rounded-md border border-line-strong">
+    <div role="radiogroup" aria-label="怎么发" className="-my-px flex flex-none items-center rounded-md border border-line-strong">
       {shown.map(way => {
         const hidden = coming && way === "interject", on = !hidden && way === lit;
         return (
