@@ -42,6 +42,9 @@ async function toTab(page: any, name: "任务" | "PR") {
 const tried = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("listitem").nth(1).innerText();
 const marks = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")));
 
+/** The row of tabs held narrower than its tabs, so that they do not all fit whatever a font makes of their words. */
+const squeeze = (page: any) => page.addStyleTag({ content: 'div:has(> div > [aria-label="现场页签"]) { max-width: 160px }' });
+
 test("the desktop pages: the 任务 tab of a session's pull request", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -266,6 +269,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const tight = await squeeze(page);
     const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
     // Whether a tab is wholly inside what is seen of the row.
     const seen = (name: RegExp) => list.getByRole("tab", { name }).evaluate((tab: Element) => { const box = tab.parentElement!.parentElement!.getBoundingClientRect(), own = tab.getBoundingClientRect(); return own.left >= box.left - 1 && own.right <= box.right + 1; });
@@ -283,6 +287,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await list.getByRole("tab", { name: "任务" }).focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => { const tab = document.querySelector('[role="tab"][aria-selected="true"]')!, box = tab.parentElement!.parentElement!.getBoundingClientRect(); return tab.getBoundingClientRect().right <= box.right + 1; }, undefined, { timeout: 5_000 });
+    await tight.evaluate((style: Element) => style.remove());
     await page.setViewportSize({ width: 1440, height: 900 });
     await right.waitFor({ state: "detached", timeout: 5_000 });
     await left.waitFor({ state: "detached", timeout: 5_000 });
@@ -298,6 +303,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    await squeeze(page);
     const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
     const changes = list.getByRole("tab", { name: /^改动/ }), mine = list.getByRole("tab", { name: "任务" });
     const scrolled = () => list.evaluate((row: Element) => row.parentElement!.scrollLeft);
