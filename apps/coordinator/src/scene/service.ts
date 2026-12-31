@@ -361,7 +361,7 @@ export class SceneService implements TurnStarts {
       if (!known) return {};
       for (const { file, key, name, error } of known.tests) { if (!file || place.onOld.get(file)?.get(key) !== error) return {}; own.set(`${file} ${key}`, this.deps.redact(name).slice(0, 500)); }
       for (const [key, name] of own) all.set(key, name);
-      if (known.itemId) runs.push({ nativeItemId: known.itemId, ...told(own) });
+      if (known.itemId && !runs.some(({ nativeItemId }) => nativeItemId === known.itemId)) runs.push({ nativeItemId: known.itemId, ...told(own) });
     }
     return all.size ? { failedOnOldToo: { ...told(all), runs } } : {};
   }
