@@ -965,6 +965,13 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   assert.equal(await button(/让它/).count(), 0);
   await button("停下").click();
   assert.equal((await calls(page, "stopPullRequestFix")).length, 1);
+  // Pushed, and its Turn not over: no longer said to be putting it right, but waiting for what GitHub finds of what it pushed.
+  await become({ checks: checks(["pending", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ head: "b".repeat(40) }), activity: "working" });
+  await status("在检查");
+  await tab.getByText("推上去了，在等检查", { exact: true }).waitFor();
+  await tab.getByText("第 2 遍，在跑", { exact: true }).waitFor();
+  assert.equal(await tab.getByText(/在修/).count(), 0);
+  await button("停下").waitFor();
   // Pushed: which run of the checks these are.
   await become({ checks: checks(["pending", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ state: "checking", head: "b".repeat(40) }) });
   await status("在检查");
