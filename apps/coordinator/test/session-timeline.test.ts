@@ -407,8 +407,28 @@ test('preview uses the original tool detail permission for each Session',async t
     const projected=publicEntry(cut,who,project,sessionId);
     assert.equal(projected.kind==='tool'&&projected.commandStart,seen,'how the command starts goes where its preview goes');
   }
+  // The whole text goes to the terminal's list alone, and only to those who may read the original.
+  const whole:WorkspaceEntry={...tool,commandText:'evoloop work list --all',commandTextCut:true};
+  for(const [who,asked,seen] of [[reader,true,['evoloop work list --all',true]],[reader,false,[undefined,undefined]],[member,true,[undefined,undefined]]] as const){
+    const projected=publicEntry(whole,who,project,sessionId,asked);
+    assert.deepEqual(projected.kind==='tool'&&[projected.commandText,projected.commandTextCut],seen);
+  }
   assert.ok(!JSON.stringify(live).includes('private output'));
   assert.ok(!JSON.stringify(await h.service.updates(member,project,key)).includes('fixture.png'));
+});
+
+test('a page asked with the whole commands asks the engine for them, and any other does not',async()=>{
+  const h=harness(),history=h.runner.workspaceHistory.bind(h.runner),asked:unknown[]=[];
+  h.runner.workspaceHistory=async(principal,projectId,sessionId,query)=>{
+    asked.push(query.commandTexts);
+    const page=await history(principal,projectId,sessionId,query);
+    return {...page,entries:page.entries.map(entry=>entry.kind==='tool'?{...entry,commandText:'whole',commandTextCut:true as const}:entry)};
+  };
+  try{
+    const seen=async(more:{commandTexts?:true})=>(await h.service.page(reader,project,key,{limit:25,source:'native',turnId:'turn-run',...more})).entries.flatMap(entry=>entry.kind==='tool'?[entry.commandText]:[]);
+    assert.deepEqual([await seen({commandTexts:true}),asked.includes(true)],[["whole"],true]);asked.length=0;
+    assert.deepEqual([await seen({}),asked.length>0,asked.includes(true)],[[undefined],true,false]);
+  }finally{h.service.close()}
 });
 
 test('source ambiguity, cursor scope, revoked binding and original detail remain fenced',async()=>{

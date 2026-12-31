@@ -96,6 +96,7 @@ import { PgPublishedPages, PgPullRequests, PgSessionMedia, PgTurnDiffs } from "@
 import { MediaFiles } from "./chat-media/files.js";
 import { sipsThumbnailer } from "./chat-media/images.js";
 import { SessionMediaService } from "./chat-media/media.js";
+import { WaitingUploads } from "./chat-media/waiting.js";
 import { TurnDiffService } from "./chat-media/diffs.js";
 import { GhPullRequestSource, PullRequestService } from "./chat-media/pull-requests.js";
 import { PublishedPagesService, buildPagesServer } from "./chat-media/pages.js";
@@ -1328,7 +1329,10 @@ if (!isAbsolute(mediaRoot)) throw new Error("EVOLOOP_MEDIA_ROOT must be an absol
 if (mediaRoot === process.cwd() || mediaRoot.startsWith(process.cwd() + sep)) throw new Error("Session media must stay outside the development checkout.");
 const pagesPort = process.env.EVOLOOP_PAGES_PORT ? Number(process.env.EVOLOOP_PAGES_PORT) : null;
 if (pagesPort !== null && (!Number.isInteger(pagesPort) || pagesPort < 1 || pagesPort > 65535 || pagesPort === port)) throw new Error("EVOLOOP_PAGES_PORT must be a port different from EVOLOOP_PORT.");
-const sessionMedia = new SessionMediaService({ store: new PgSessionMedia(pool), files: new MediaFiles(mediaRoot), uow, canWrite: lease.canWrite,
+const mediaStore = new PgSessionMedia(pool), mediaFiles = new MediaFiles(mediaRoot);
+const waitingUploads = new WaitingUploads({ waiting: new MediaFiles(join(mediaRoot, "waiting")), files: mediaFiles, now: () => clock.now(), canWrite: lease.canWrite,
+  storedBytes: () => mediaStore.totalBytes(), thumbnail: sipsThumbnailer });
+const sessionMedia = new SessionMediaService({ store: mediaStore, files: mediaFiles, uow, canWrite: lease.canWrite,
   directory: (projectId, sessionId, cwd) => scene.directory(projectId, sessionId, cwd), thumbnail: sipsThumbnailer, log: message => console.warn(message) });
 const turnDiffs = new TurnDiffService({ store: new PgTurnDiffs(pool), uow, log: message => console.warn(message) });
 const pullRequests = new PullRequestService({ store: new PgPullRequests(pool), source: new GhPullRequestSource(), canWrite: lease.canWrite,
@@ -1348,6 +1352,7 @@ const mediaSweep = setInterval(() => {
   if (!lease.canWrite()) return;
   void scene.sweep().catch(error => console.warn(`scene sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void sessionMedia.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90"), 7).catch(error => console.warn(`media sweep failed: ${error instanceof Error ? error.message : String(error)}`));
+  void waitingUploads.sweep((projectId, id) => ownSessions.needsUploads(projectId, id)).catch(error => console.warn(`waiting uploads sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void publishedPages.sweep().catch(error => console.warn(`page sweep failed: ${error instanceof Error ? error.message : String(error)}`));
   void turnDiffs.sweep(Number(process.env.EVOLOOP_MEDIA_RETAIN_DAYS ?? "90")).catch(error => console.warn(`diff sweep failed: ${error instanceof Error ? error.message : String(error)}`));
 }, 60 * 60 * 1000);
@@ -1376,7 +1381,8 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 const { seatPump, ownSessions, ownSessionRoutes } = ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot });
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot, uploads: waitingUploads,
+  uploadedBytes: (principal, projectId, mediaId, variant) => sessionMedia.uploadedBytes(principal, projectId, mediaId, variant) });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;

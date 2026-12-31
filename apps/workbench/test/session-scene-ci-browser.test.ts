@@ -996,6 +996,39 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await reasonOf(page, button("让它去修"), "这个会话先留着了，接回来再让它修。");
 });
 
+test("commits it made and did not push: said on both pages with 更新 PR, and nothing is offered to be put right on the version before", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  const made = { ...own, state: "open", title: "登录页修一下", version: 1, activity: "idle", pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, pullRequestFix: null };
+  const checks = (more: Record<string, unknown> = {}) => ({ at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "conflict", items: [{ name: "unit", status: "failure", detailsUrl: null }], ...more });
+  const page = await open(t, scene({ tab: "pr", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const tab = page.getByRole("region", { name: "PR" }), update = tab.getByRole("button", { name: "更新 PR", exact: true });
+  await tab.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await update.waitFor();
+  assert.equal(await tab.getByRole("button", { name: /让它/ }).count(), 0);
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, ...more }); };
+  // While it works it may be about to push; a service that does not say so offers nothing new.
+  await become({ checks: checks({ unpushed: true }), activity: "working" });
+  await update.waitFor({ state: "detached" });
+  await become({ checks: checks() });
+  await tab.getByRole("button", { name: "让它解决冲突" }).waitFor();
+  assert.deepEqual([await update.count(), await tab.getByText("新改的还没推上去").count()], [0, 0]);
+  await become({ checks: checks({ unpushed: true }), pullRequestFix: { what: "conflict", state: "changing", round: 1, head: null, rest: null } });
+  await tab.getByRole("button", { name: "停下" }).waitFor();
+  assert.equal(await update.count(), 0);
+  await become({ checks: checks({ unpushed: true }) });
+  await update.click();
+  await until(async () => (await calls(page, "pullRequest")).length === 1, "not sent");
+  await tab.getByRole("button", { name: "已经让它去做" }).waitFor();
+
+  // The same on 改动, on a page of its own so that nothing was asked for yet.
+  const changes = await open(t, scene({ tab: "changes", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const line = changes.getByRole("group", { name: "PR 走到哪" });
+  await line.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await changes.getByRole("button", { name: "看 PR #7" }).waitFor();
+  await changes.getByRole("button", { name: "更新 PR", exact: true }).click();
+  await until(async () => (await calls(changes, "pullRequest")).length === 1, "not sent");
+});
+
 test("a check that failed is opened on this page: its last lines read then, waited for in their place, and said when they cannot be", { skip, timeout: 60_000 }, async t => {
   const address = "https://example.test/checks/1";
   const own_ = { ...own, title: "登录页修一下", version: 1, activity: "idle", changes: { files: 0, added: 0, removed: 0 }, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" },
@@ -3018,6 +3051,50 @@ test("what was found can be had changed, one place or all; while that goes on it
   await stand(last(two({ skipped: true })));
   await bar.getByText("GPT 审完，你说了都不用改", { exact: true }).waitFor();
   assert.deepEqual([await bar.getByText(/你来定|让它改了/).count(), await button(/让它改|照 GPT|不改了/).count()], [0, 0]);
+});
+
+test("how many were found is pressed to go to the places one after another, round again, each lit for a moment; a shut file is opened for it", { skip, timeout: 60_000 }, async t => {
+  const all = [place("行"), place("别处", { file: "server/api.ts", line: 7 }), place("不提", { skipped: true })];
+  const { page, bar } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: "GPT 审完，还有 2 处" }), lit = page.locator("[data-lit]");
+  await count.waitFor();
+  await page.setViewportSize({ width: 420 + 700, height: 360 });
+  // Shut by hand: it is opened again when one of its places is gone to.
+  const file = page.getByRole("region", { name: "改了哪些行" }).getByRole("button", { name: /login\.css/ });
+  await file.click();
+  await page.getByRole("group", { name: "毛病 行" }).waitFor({ state: "detached" });
+  const at = async () => { await until(async () => await lit.count() === 1, "none is lit"); return lit.getAttribute("aria-label"); };
+  // Which of how many is said once one was gone to.
+  assert.doesNotMatch(await count.innerText(), /\d\/\d/);
+  await count.click();
+  assert.equal(await at(), "毛病 别处");
+  assert.match(await count.innerText(), /1\/2/);
+  await count.click();
+  await until(async () => await at() === "毛病 行", "not the next");
+  // It is in sight, under its line.
+  await until(async () => { const box = await lit.boundingBox(), list = await page.getByRole("region", { name: "改了哪些行" }).boundingBox(); return box && list && box.y >= list.y && box.y < list.y + list.height; }, "out of sight");
+  assert.equal(await file.getAttribute("aria-expanded"), "true");
+  // Round again, by the keyboard; the one set aside is passed over.
+  await count.press("Enter");
+  await until(async () => await at() === "毛病 别处", "not round again");
+  assert.match(await count.innerText(), /1\/2/);
+  await lit.waitFor({ state: "detached" });
+});
+
+test("set aside the place gone to last, the next press goes on to the one after it, not back to the first", { skip, timeout: 60_000 }, async t => {
+  const all = [place("别处", { file: "server/api.ts", line: 7 }), place("行"), place("尾", { file: "src/login/LoginPage.tsx", line: 3 })];
+  const { page, stand, bar } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: /GPT 审完/ }), lit = page.locator("[data-lit]");
+  const at = async (name: string) => until(async () => await lit.count() === 1 && await lit.getAttribute("aria-label") === name, `not at ${name}`);
+  await count.click();
+  await at("毛病 别处");
+  await count.click();
+  await at("毛病 行");
+  await stand(asReviews(looked({}, [all[0], { ...all[1], skipped: true }, all[2]])));
+  await bar.getByText("GPT 审完，还有 2 处", { exact: true }).waitFor();
+  await count.click();
+  await at("毛病 尾");
+  assert.match(await count.innerText(), /2\/2/);
 });
 
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {

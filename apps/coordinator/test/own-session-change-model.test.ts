@@ -31,7 +31,7 @@ const open = async () => {
 
 test("changed while a Turn runs: that one goes on as it was, and the next is asked with the new model and effort", async () => {
   await open();
-  assert.deepEqual((await ok("/own-sessions/options")).models, [{ ...sol, default: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium" }, { ...kimi, default: false, efforts: ["low", "high"], defaultEffort: "high" }]);
+  assert.deepEqual((await ok("/own-sessions/options")).models, [{ ...sol, default: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", takesImages: false }, { ...kimi, default: false, efforts: ["low", "high"], defaultEffort: "high", takesImages: false }]);
   tell("完"); await over(id); await words("听开关的"); await until("asked", asked, turns => turns.length === 2);
   const { session, effortInstead } = await change(KIMI, "low");
   assert.deepEqual([session.model, session.effort, session.next, session.activity, effortInstead], [sol, null, { model: kimi, effort: "low" }, "working", null]);

@@ -1,7 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { relative, resolve, isAbsolute, sep } from 'node:path';
+import { COMMAND_TEXT } from '@evoloop/contracts/session-timeline';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
-  WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
+  WorkspaceTool, WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
 import { inner as writtenIn, withoutTexts } from './command-text.js';
 import { patchesOf } from './command-patches.js';
@@ -90,7 +91,8 @@ const LOOKED=20_000;
 /** What is shown of a text somebody else wrote: credentials go first, with what nobody sees, and only then it is cut. Lines and tabs stay. */
 export const shownText=(text:string,most:number):string=>{
   const plain=unhidden(redactSecrets(text.slice(0,LOOKED))).replace(/\r(?=\n|$)/g,'').replace(/\r/g,' ');
-  return (text.length>LOOKED?wholeWords(plain):plain).slice(0,most);
+  // No half of a character that takes two places: not every reader takes one.
+  return (text.length>LOOKED?wholeWords(plain):plain).slice(0,most).replace(/[\ud800-\udbff]$/,'');
 };
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
@@ -98,11 +100,24 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
+/** Without the shell it was handed to, as it was written: a credential in quotes has another shape while those quotes are quoted themselves. */
+const innerOf=(command:string):string=>{
+  const read=writtenIn(command);
+  return read!==command?read:/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command)?.[2]?.replaceAll("'\\''","'")??command;
+};
+/** What there is to read of a command, for a list that shows it whole: credentials go before it is cut. */
+export function commandText(text:string):{text:string;cut:boolean}{
+  const all=shownText(text,Infinity),shown=shownText(all,COMMAND_TEXT);
+  return {text:shown,cut:shown.length<all.length||text.length>LOOKED};
+}
+function toRead(value:unknown):Pick<WorkspaceTool,'commandText'|'commandTextCut'>{
+  const {text,cut}=commandText(innerOf(str(value)?.trim()??''));
+  return text?{commandText:text,...(cut?{commandTextCut:true}:{})}:{};
+}
 /** `elsewhere`: it ran in another directory than the one a terminal opens in. A preview that is not the command to run again comes with how the command starts. */
 export function commandPreview(value:unknown,elsewhere=false):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
-  const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
-  const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
+  const inner=innerOf(command);
   // Display only. No shell expansion or re-tokenization for execution.
   const clean=(text:string):string=>unhidden(redactSecrets(text))
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
@@ -225,7 +240,7 @@ function mapReasoning(item:Record<string,unknown>,b:ReturnType<typeof base>,deta
     unavailableReason:source==='none'?'原生记录没有可读的推理内容（未返回摘要，原始推理已加密或未提供）。':null};
 }
 export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false,
-  timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):WorkspaceEntry|null{
+  timings?:{startedAtMs?:unknown;completedAtMs?:unknown},commandTexts=false):WorkspaceEntry|null{
   const item=obj(value);if(!item||typeof item.id!=='string'||!item.id||typeof item.type!=='string'||!turnId)return null;
   const b=base(item,turnId,binding,observedAt,beganAt(item,at,timings));
   if(item.type==='hookPrompt')return null;
@@ -282,7 +297,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
-      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
+      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(command&&commandTexts?toRead(item.command):{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
       ...(patches?.trouble?{patch:patches.trouble}:{}),...(search?{search}:{})};
   }

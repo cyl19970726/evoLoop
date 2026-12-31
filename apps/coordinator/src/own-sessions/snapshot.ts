@@ -3,8 +3,9 @@ import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import { liveOwnSessions } from "@evoloop/adapter-postgres/own-sessions";
 import { PULL_REQUEST_FORMAT } from "./pull-request-words.js";
 
-/** Every own Session: what it asks its opener shows as a question with options, and the list says it waits for them, only when it asks with that tool. */
-const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用它问，给两到四个选项；他在看，会答。这一条比默认说明里“用一段字问”优先。没等到回答就停在这里，不要自己猜。";
+/** Every own Session: what it asks its opener shows as a question with options, and the list says it waits for them, only when it asks with that tool. Codex tells some
+ * models to ask with another one that does not wait: they then sleep, and nothing here shows that they ask. */
+const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用它问，给两到四个选项；他在看，会答。这一条比默认说明里“用一段字问”优先。别用 `request_user_input_async`：那种他点不了选项，也看不出你在等他。没等到回答就停在这里，不要自己猜。";
 /**
  * Codex tells some models to edit files with its patch tool only, never with a shell command. That is a rule for what the model picks itself; told to
  * run `sed -i …` as it stands, it declined and named the tool, which says nothing to the person who gave the command.
