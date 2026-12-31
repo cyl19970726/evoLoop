@@ -256,10 +256,11 @@ const reviewTurn = (threadId, input) => {
   const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "review");
   let over = false;
   thread.stop = () => { if (over) return; over = true; send({ method: "turn/completed", params: { threadId, turn: { id, status: "interrupted" } } }); };
-  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
   const git = (...args) => execFileSync("git", args, { cwd: thread.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const base = /git diff ([0-9a-f]{40}|HEAD)/.exec(input[0].text)?.[1] ?? "HEAD";
   const changed = [...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
+  // Written down once it has read what changed: whoever waits for this may touch the copy.
+  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
   const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
   // Looked at again, there is one less each time.
   const before = /一处一处看改好没有.*\n((?:- .*\n?)*)/.exec(input[0].text)?.[1]?.split("\n").filter(line => line.startsWith("- ") && !line.includes("上次没挑出来")).length;
