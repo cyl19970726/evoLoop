@@ -70,7 +70,7 @@ const shapes=(gap:''|'\u200b'):Array<[RegExp,string]>=>{
 const PLAIN=shapes(''),LOOSE=shapes('\u200b');
 const masked=(text:string,all:typeof PLAIN):string=>all.reduce((left,[shape,instead])=>left.replace(shape,instead),text);
 /** Everything nobody sees as one character: what a terminal is told, colors for one, control characters other than blanks. After a letter that is not ASCII what joins or colors it stays, an emoji for one: no credential has such a letter. */
-const marked=(text:string):string=>text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[^\P{Cc}\n\r\t]/gu,'\u200b')
+const marked=(text:string):string=>text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b(?:[ -/][0-~]|[78=>])|[^\P{Cc}\n\r\t]/gu,'\u200b')
   .replace(/[\p{Cf}\p{DI}]+/gu,(run,at:number,whole:string)=>whole.charCodeAt(at-1)>0x7f&&/^[\u200c\u200d\ufe0f]+$/.test(run)?run:'\u200b');
 const unhidden=(text:string):string=>marked(text).replaceAll('\u200b','');
 /** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address.
