@@ -47,6 +47,15 @@ export interface OwnSessionChecks {
   conflict: "conflict" | "none" | "unknown";
   /** The last time it was asked there was no answer; the rest is as of `at`. */
   unread?: true;
+  /** The Session's branch ends in that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
+  pushed?: true;
+}
+
+/** The last lines of the log of one check, up to where it failed. Read from GitHub each time it is asked for, and kept nowhere. */
+export interface OwnSessionCheckLog {
+  lines: string[];
+  /** There are more lines before these. */
+  cut: boolean;
 }
 
 /** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */

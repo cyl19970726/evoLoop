@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import type { OwnSessionWork } from "@evoloop/contracts/own-sessions";
 import { as, at, leader, ok, origin, over, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
@@ -14,9 +14,10 @@ const tester = "只管任务和文档的席位", sender = "requirements", addres
 const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "utf8"));
 const body = "导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n";
 /** What `gh pr view` answers of it from now on. */
-const says = (number: number, check: string, mergeable = "MERGEABLE") => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
+const says = (number: number, check: string, mergeable = "MERGEABLE", head = String(number % 10).repeat(40)) => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: head, mergedAt: null, isDraft: false,
   title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable, files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
-  statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check }] }));
+  statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check, detailsUrl: job(number) }] }));
+const job = (number: number) => `${address(number).replace(/pull\/\d+$/, "")}actions/runs/${number}/job/${number}`;
 const calls = () => existsSync(at("gh/calls")) ? readFileSync(at("gh/calls"), "utf8").trim().split("\n") : [];
 const tasks = async () => Number((await rows("SELECT count(*) AS n FROM task WHERE project_id=$1", [projectId]))[0]!.n);
 const heard = async (sessionId: string) => (await rows<{ content: string }>("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2 ORDER BY created_at", [projectId, sessionId])).map(row => row.content);
@@ -63,7 +64,7 @@ async function team() {
 
 test("nobody is named to try it: the pull request is only looked at, as before", async () => {
   mkdirSync(at("bin"), { recursive: true }); mkdirSync(at("gh"), { recursive: true });
-  writeFileSync(at("bin/gh"), `#!/bin/sh\necho "$1 $2 $4" >> '${at("gh/calls")}'\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
+  writeFileSync(at("bin/gh"), `#!/bin/sh\necho "$1 $2 $4" >> '${at("gh/calls")}'\nif [ "$1" = api ]; then [ -f '${at("gh/fails")}' ] && { /bin/cat '${at("gh/fails")}' >&2; exit 1; }; exec /bin/cat '${at("gh/logs.json")}'; fi\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
   const before = await tasks(), one = await opened(11, "SUCCESS"), said = await heard(one.sessionId);
   await until("it was looked at", async () => calls(), value => value.some(line => line.startsWith("pr view")));
   await wait(2000);
@@ -72,12 +73,22 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   const view = await ok(`/own-sessions/${one.id}`);
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
   const { at: when, ...checks } = view.checks;
-  assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: null }], more: 0, conflict: "none" }]);
-  // Asked for, it is asked at once, and what comes back says it.
-  says(11, "FAILURE", "CONFLICTING"); await wait(3000);
+  assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: job(11) }], more: 0, conflict: "none" }]);
+  // Asked for, it is asked at once, and what comes back says it: also that all that is committed is there, until there is more.
+  const git = (...args: string[]) => execFileSync("git", ["-C", at("app"), "-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { encoding: "utf8" }).trim(), branch = `refs/heads/${view.branch}`, tip = git("rev-parse", branch);
+  says(11, "FAILURE", "CONFLICTING", tip); await wait(3000);
   const now = (await ok(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).checks;
-  assert.deepEqual([now.items[0].status, now.conflict], ["failure", "conflict"]);
+  assert.deepEqual([now.items[0].status, now.conflict, now.head, now.pushed], ["failure", "conflict", tip, true]);
+  git("update-ref", branch, git("commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "more")); assert.equal("pushed" in (await ok(`/own-sessions/${one.id}`)).checks, false); git("update-ref", branch, tip);
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
+  // The log of one that is shown, and of no other.
+  const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);
+  assert.deepEqual([(await log(job(12))).status, (await log(job(11), as(tokens.other))).status], [404, 404]);
+  for (const [said, status, words] of [["gh: Not Found (HTTP 404)", 404, /还没有这份日志/], ["gh: Bad credentials (HTTP 401)", 409, /重新登录/], ["error connecting", 409, /过一会儿再试/]] as const) {
+    writeFileSync(at("gh/fails"), said); const answer = await log(job(11)); assert.deepEqual([answer.status, words.test(answer.body.message)], [status, true], JSON.stringify(answer.body));
+  }
+  rmSync(at("gh/fails")); writeFileSync(at("gh/logs.json"), "2026-01-01T00:00:00.0Z 减号错了\n2026-01-01T00:00:01.0Z ##[error]Process completed with exit code 1.\n收尾\n");
+  assert.deepEqual((await log(job(11))).body, { lines: ["减号错了", "error: Process completed with exit code 1."], cut: false });
   assert.deepEqual([await tasks(), await heard(one.sessionId)], [before, said]);
 });
 
