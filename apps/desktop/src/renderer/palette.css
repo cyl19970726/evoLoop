@@ -18,6 +18,8 @@
   --accent: #6b9cf0;
   --accent-strong: #94b8f5;
   --accent-soft: #1f2125;
+  /* The chosen segment is grey, not blue (canvas board 103): colour is for state only. */
+  --surface-chosen: var(--border-strong);
   --on-accent: #111214;
   --running: #6b9cf0;
   --warning: #cfa04c;

@@ -211,10 +211,11 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
             {ways.length > 0 && !!text.trim() && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
             {/* Where "停下" stands: nothing is running to stop. */}
             {!stop && go && <GoButton go={go} />}
-            {/* Grey-edged until it is pressed (canvas board 141): red is for what is being stopped. */}
-            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? {} : { "aria-label": "停下", title: "停下" }}
-              className={`flex h-8 flex-none items-center justify-center gap-2 rounded-md text-label font-semibold transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "bg-destructive px-3 text-background disabled:opacity-60" : "w-8 border border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
-              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" && "正在停"}
+            {/* Grey-edged until it is pressed (canvas board 141); being stopped, red words beside a red-edged square (board 105). */}
+            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">正在停</span>}
+            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": "正在停" } : { "aria-label": "停下", title: "停下" }}
+              className={`flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
+              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             </button>}
             {hung.armed
               ? <button type="submit" title="再按一次就不发了" className="flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>

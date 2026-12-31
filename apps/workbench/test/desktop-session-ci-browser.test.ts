@@ -83,7 +83,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("region", { name: "现场" }).waitFor({ state: "attached", timeout: 5_000 });
     // From one to another, back still goes to where the first was opened from.
     await mine.getByRole("button", { name: /核对口径/ }).click();
-    await page.getByRole("button", { name: "回到新会话" }).click();
+    // The way back is the arrow alone; the title has the rest of the head (canvas board 141).
+    const back = page.getByRole("button", { name: "回到新会话" });
+    assert.equal((await back.innerText()).trim(), "");
+    assert.equal(await back.evaluate((button: Element) => button.parentElement!.textContent!.includes("/")), false);
+    await back.click();
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
     await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
@@ -1169,6 +1173,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
     await trigger.click();
     await page.getByText("想多深").waitFor({ timeout: 5_000 });
     assert.deepEqual(await steps(), ["低", "中*", "高"]);
+    // The chosen step is grey, not blue: colour is for state (canvas board 103).
+    assert.equal(await page.getByRole("menuitemradio", { name: "中", exact: true }).evaluate((part: Element) => getComputedStyle(part).backgroundColor), "rgb(54, 57, 64)");
     await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "第一句话", undefined, { timeout: 5_000 });
     assert.match(await says(), /示例模型 高$/);
