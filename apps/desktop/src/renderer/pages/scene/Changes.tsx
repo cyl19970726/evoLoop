@@ -479,10 +479,10 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
+            : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "unpushed" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
           {request && request.at !== "opening" && openPr && <Button variant="secondary" size="compact" onClick={() => props.onTab("pr")}>看 PR #{openPr.number}<ChevronRight aria-hidden="true" /></Button>}
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
-            : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
+            : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : request.at === "unpushed" ? "更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
             : canCommit && pr && <Button variant={white} size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
           {askable && <Ask review={review} own={own!} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
         </span>

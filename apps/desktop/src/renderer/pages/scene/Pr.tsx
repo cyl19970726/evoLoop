@@ -7,7 +7,7 @@ import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-revie
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
-import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
+import { offersPr, prButton, requestAt, useAskedForPr, unpushedOf } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { counted, failed, fixShown, passed, prShown, type Mark, type Tone } from "./pr-checks";
 import { prReview, stageOf } from "./reviewed";
@@ -223,6 +223,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const seen = checks?.at ? readTime(checks.at, zone) : "", listed = open && checks?.at ? checks : null;
   // That one is over; what was changed since goes into another.
   const offered = !ended && offersPr(own, sent, pressed !== undefined, button.again);
+  // What it committed and did not push: what GitHub says is of the version before, so that is pushed before anything is put right.
+  const behind = (own.state === "open" || own.state === "kept") && unpushedOf(own);
   const retry = <Button variant="secondary" size="compact" className="flex-none" aria-disabled={asking || undefined} onClick={() => { if (!asking) void again(); }}>
     {asking && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{asking ? "正在读" : "重试"}</Button>;
   // While it is at it that is how the pull request stands, whatever GitHub still says of the commit before.
@@ -243,6 +245,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
             { name: "检查", mark: view.marks[0], note: [run, view.notes[0]].filter(Boolean).join("，") }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}
+        {behind && !button.off && <Line sign={<Dot tone="quiet" />} words="新改的还没推上去" />}
         {fix?.words && <Line sign={<Dot tone={fix.going ? "running" : "yours"} />} words={fix.words} under={fix.under}>
           {fix.going && <Button variant="secondary" size="compact" className="flex-none" onClick={() => void noMore()}>停下</Button>}
         </Line>}
@@ -265,10 +268,11 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         {trouble && <NotDone unknown={trouble.unanswered} className="pb-2 text-small">{trouble.message}</NotDone>}
         <div className="flex flex-wrap justify-end gap-2">
           {/* White only when another has looked and there is nothing left to see to. */}
-          <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered && !behind ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
           {offered && press}
+          {behind && <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.off ? button.words : "更新 PR"}</Button>}
           {/* One white button: a pull request still to be asked for has it. */}
-          {fix?.offer && <Why words={fix.still}><Button variant={offered ? "secondary" : "primary"} size="compact" className={dimmed} aria-disabled={!!fix.still || waiting || undefined}
+          {fix?.offer && !behind && <Why words={fix.still}><Button variant={offered ? "secondary" : "primary"} size="compact" className={dimmed} aria-disabled={!!fix.still || waiting || undefined}
             onClick={() => { if (!fix.still && !waiting) void putRight(fix.offer!); }}>{fix.offer === "conflict" ? "让它解决冲突" : "让它去修"}</Button></Why>}
         </div>
       </div>
