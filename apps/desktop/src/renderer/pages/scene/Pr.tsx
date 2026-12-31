@@ -10,6 +10,7 @@ import { dimmed, Why } from "../../shell/Why";
 import { offersPr, prButton, requestAt, useAskedForPr, unpushedOf } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { counted, failed, fixShown, passed, prShown, type Mark, type Tone } from "./pr-checks";
+import { oldToo } from "./old-too";
 import { prReview, stageOf } from "./reviewed";
 import { Ring } from "./Ring";
 import { useSteadyRead } from "./steady";
@@ -208,7 +209,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
     const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
     return (
       <section aria-label="PR" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-        <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}</p>
+        <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}{oldToo(check) && `，${oldToo(check)}`}</p>
         <div className="pt-3">{why}{press}</div>
         {trouble && <NotDone unknown={trouble.unanswered} className="pt-2 text-small">{trouble.message}</NotDone>}
       </section>
