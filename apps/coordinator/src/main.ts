@@ -670,6 +670,8 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
 };
 const sceneRoot = process.env.EVOLOOP_SCENE_ROOT ?? join(dirname(blobRoot), "scene");
 if (!isAbsolute(sceneRoot) || sceneRoot === process.cwd() || sceneRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_SCENE_ROOT must be an absolute data directory outside the development checkout.");
+const reviewRoot = process.env.EVOLOOP_REVIEW_ROOT ?? join(dirname(blobRoot), "reviews");
+if (!isAbsolute(reviewRoot) || reviewRoot === process.cwd() || reviewRoot.startsWith(process.cwd() + sep)) throw new Error("EVOLOOP_REVIEW_ROOT must be an absolute directory outside the development checkout.");
 /** The project owner for own Sessions, their terminals, previews and undo; null when the settings name none that can be. */
 async function configuredOwner(projectId: string): Promise<string | null> {
   const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1371,7 +1373,7 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   },
 }) : undefined;
 const { seatPump, ownSessions, ownSessionRoutes } = ownSessionParts({ pool, uow, lease, clock, ids, service, runner, integrations, databaseIsNewer, currentIdentity, sessionLineBusinessActor, leaderNoticeSession, communication, messagePump, directInput, engineTroubles, scene, postReminder,
-  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager });
+  ownSessionSnapshot, mergedAcceptanceRoutes, acceptanceCapabilityProblems, harnessPrincipal, terminalManager, reviewRoot });
 // After a Turn ends, record the native Item of each accepted direct input that has none yet (read only; never a send).
 if (directInput) {
   let itemBackfillBusy = false;
