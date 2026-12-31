@@ -1,5 +1,5 @@
 /** What stands at the foot of 改动 about the pull request, before and after it is opened (board 146). */
-import { CircleCheck, CircleX } from "lucide-react";
+import { CircleX } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { Request } from "./asked";
 
@@ -13,8 +13,11 @@ function checked({ checks }: OwnSession): string | null {
 const Dot = ({ tone }: { tone: string }) => <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center"><span className={`size-2 rounded-full ${tone}`} /></span>;
 
 export function RequestLine({ request, own }: { request: Request; own: OwnSession }) {
+  // Nothing left to commit does not tell that all of it was pushed, and the service does not say: of the checks only, then, and else nothing.
+  const count = request.at === "in" ? checked(own) : null;
+  if (request.at === "in" && !count) return null;
   const [sign, words, under] = request.at === "opening" ? [<Dot tone="bg-running" />, own.waitingYou ? "在等你回答" : own.activity === "working" ? "正在推代码" : own.pullRequest?.state === "open" ? "在核对更新没有" : "在核对开好没有", null]
-    : request.at === "in" ? [<CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" />, "都在 PR 里了", checked(own)]
+    : request.at === "in" ? [<Dot tone="bg-idle" />, count, null]
     : request.at === "changed" ? [<Dot tone="bg-idle" />, request.left ? `还有 ${request.files} 个文件没进 PR` : `又改了 ${request.files} 个文件`, request.left ? null : "还没进 PR"]
     // GitHub not answering is not a failure: nobody knows yet.
     : [request.unknown ? <Dot tone="border-[1.5px] border-idle" /> : <CircleX size={16} aria-hidden="true" className="flex-none text-destructive" />,
