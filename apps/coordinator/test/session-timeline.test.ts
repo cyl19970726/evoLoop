@@ -996,6 +996,15 @@ test('search terms and the live output tail go only to a reader who may open the
   }
 });
 
+test('a running command whose connection was lost and came back goes on where it was: no rest of a secret, and no word is lost',async()=>{
+  const h=harness(),at={projectId:project,sessionId,threadId:thread,turnId:'turn-live',observedAt:now};
+  const {detail:_detail,preview:_preview,...bare}={...tool,id:`native:${thread}:turn-live:cmd-2`,turnId:'turn-live',nativeItemId:'cmd-2',state:'running'} as unknown as Record<string,unknown>;
+  const write=(delta:string)=>h.emit({...at,kind:'output-delta',itemId:'cmd-2',delta});
+  h.emit({...at,kind:'entry',entry:bare as unknown as WorkspaceEntry});write('open http://a.example/?q=eyJ and ghp_aB3aB3aB3aB3');
+  h.disconnect();const again=await h.service.updates(reader,project,key);write('aB3aB3aB3aB3aB3 http://localhost:3000?a');h.disconnect();write('=1\n');
+  const step=(await h.service.updates(reader,project,key,again.cursor)).entries.find(entry=>entry.nativeItemId==='cmd-2');if(step?.kind!=='tool')assert.fail('tool expected');
+  assert.equal(step.outputTail,'open http://a.example/?q=eyJ and [redacted] http://localhost:3000?a=1\n');
+});
 test('a running command keeps the redacted end of its output; reasoning text grows into a readable step',async()=>{
   const h=harness();
   const initial=await h.service.updates(reader,project,key);

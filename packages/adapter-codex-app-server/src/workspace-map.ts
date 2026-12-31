@@ -331,11 +331,26 @@ export function liveTail(text:string):{value:string;truncated:boolean}{
 }
 /** How much of what a command wrote is kept to look for credentials in: more than is shown, or one that lost its beginning would be. */
 const WRITTEN=16_000;
-/** The end of what a command wrote that still runs. `written` goes with the next piece: that may go on with a credential this one ends in, which is not shown until it is known for one or for none. */
-export const runningTail=(before:string,piece:string,most:number):{written:string;shown:string;cut:boolean}=>{
-  const all=before+piece,over=all.length>WRITTEN,written=over?all.slice(-WRITTEN).replace(/^[\x21-\x7e\p{Cf}\p{DI}]{1,8000}/u,''):all;
-  const safe=redactSecrets(written),whole=wholeWords(safe),plain=whole+safe.slice(whole.length).replace(/(?<![A-Za-z0-9_])(?:sk-|gh[pousr]_|github_pat_|A[KS]IA|xox[abeoprs]-|eyJ)\S*$|(?<=:\/\/[^\s/:@"',]{0,200}:)(?!\d*$)[^\s/@"',]{1,500}$/,'');
-  return {written,shown:plain.slice(-most),cut:over||plain.length>most};
+/** Where a text ends in what may become a credential: a quoted value that is still open, a word that begins as one does, the password of an address; a port is none. */
+const OPEN=/(?:\b[\w\u200b-]{0,200})?(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY)=\u200b?(?:"[^"]{0,500}|'[^']{0,500})$/i;
+const BEGUN=/(?<![a-z0-9_])(?:s\u200b?k\u200b?-|g\u200b?h\u200b?[pousr]\u200b?_|g\u200b?i\u200b?t\u200b?h\u200b?u\u200b?b\u200b?_\u200b?p\u200b?a\u200b?t\u200b?_|a\u200b?[ks]\u200b?i\u200b?a|x\u200b?o\u200b?x\u200b?[abeoprs]\u200b?-|e\u200b?y\u200b?j).*$|(?<=:\u200b?\/\u200b?\/[^\s/:@"',]{0,200}:)(?!\d{0,5}$)[^\s/@"',]{1,500}$/i;
+/**
+ * The end of what a command wrote that still runs, as it may be shown, without what a terminal is told. `written` goes with the next piece: that may go on with a credential this one ends in,
+ * which is not shown until it is known for one or for none. `lost`: some of the piece did not come.
+ */
+export const runningTail=(before:string,piece:string,most:number,lost=false):{written:string;shown:string;cut:boolean}=>{
+  let written=before+(lost?`${wholeWords(piece)}…`:piece);const over=written.length>WRITTEN;
+  if(over){
+    // It begins with a line, or with a word where that is too far: the rest of one that was cut would have no shape.
+    written=written.slice(-WRITTEN);const line=written.indexOf('\n');
+    written=line>=0&&line<8_000?written.slice(line+1):written.replace(/^[\x21-\x7e\p{Cf}\p{DI}]{1,8000}/u,'');
+  }
+  const seen=marked(written.replace(/(?:\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b\n]{0,500}|[ -/])?|\x9b[0-?]*[ -/]*)$/,'')).replace(OPEN,'');
+  let last=seen.length;while(last>0&&!/\s/.test(seen[last-1]!))last-=1;
+  const plain=masked(seen.slice(0,last)+seen.slice(last).replace(BEGUN,''),LOOSE).replaceAll('\u200b','');
+  // As strings of their own: a part of a longer one keeps all of that in memory.
+  const own=(text:string):string=>Buffer.from(text,'utf16le').toString('utf16le');
+  return {written:own(written),shown:own(plain.slice(-most)),cut:over||plain.length>most};
 };
 export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBinding,observedAt:string,generation:string|null=null):WorkspaceRuntimeUpdate|null{
   const p=obj(params);if(!p||p.threadId!==binding.nativeThreadId)return null;

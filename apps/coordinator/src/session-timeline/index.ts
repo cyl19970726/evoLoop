@@ -300,10 +300,10 @@ export class SessionTimelineService {
       // A running command's output shows only its end. What it is made from stays beside it, as it was written: a secret cut across two chunks is still caught.
       const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
       if(old?.kind!=='tool'||old.nativeKind!=='commandExecution')return;
-      const {written,shown,cut}=runningTail(this.written.get(old)??old.outputTail??'',event.delta,LIVE_OUTPUT_CHARS);
+      const {written,shown,cut}=runningTail(this.written.get(old)??old.outputTail??'',event.delta,LIVE_OUTPUT_CHARS,event.truncated===true);
       entry={...old,outputTail:shown,
         outputTruncated:old.outputTruncated===true||event.truncated===true||cut,state:'running',observedAt:event.observedAt};
-      this.written.set(entry,written);
+      this.written.delete(old);this.written.set(entry,written);
       state.entries.set(entry.id,entry);
     }else if(event.kind==='reasoning-delta'){
       const old=[...state.entries.values()].find(x=>x.turnId===event.turnId&&x.nativeItemId===event.itemId);
@@ -338,7 +338,10 @@ export class SessionTimelineService {
     state.generation=`${this.instance}:${randomUUID()}`;state.seq=0;state.events=[];state.stale=true;state.qualified=false;
     state.activeTurnId=null;state.terminalTurns.clear();
     state.resetReason='Native connection disconnected';
-    for(const [id,entry] of state.entries)state.entries.set(id,{...entry,freshness:'stale'});
+    for(const [id,entry] of state.entries){
+      const stale:WorkspaceEntry={...entry,freshness:'stale'},written=this.written.get(entry);state.entries.set(id,stale);
+      if(written!==undefined)this.written.set(stale,written);
+    }
     this.wake(key);
   }}
   private async scope(principal:Principal,projectId:string,key:string):Promise<Scope>{
