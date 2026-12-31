@@ -1,4 +1,6 @@
-import type { OwnSessionChecks } from "@evoloop/contracts/own-sessions";
+import { stripVTControlCharacters } from "node:util";
+import { redactSecrets } from "@evoloop/adapter-codex-app-server";
+import type { OwnSessionCheckLog, OwnSessionChecks } from "@evoloop/contracts/own-sessions";
 import type { PullRequestCheckStatus } from "@evoloop/contracts/pull-requests";
 import type { PullRequestNow } from "./git.js";
 
@@ -31,4 +33,20 @@ export class PullRequestChecks {
     this.told.set(key, { number, checks });
     return what(checks) !== before;
   }
+}
+
+const LOG_LINES = 100, LINE = 500;
+/**
+ * What is worth reading of a log: the lines before the step that failed said so. After that GitHub only cleans up, in dozens of lines. Where nothing failed,
+ * the last ones. Without the time before each line, without colours, and without what looks like a key.
+ */
+export function endOfLog(text: string): OwnSessionCheckLog {
+  const all = text.replace(/^\uFEFF/, "").split(/\r?\n/).map(line => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, ""));
+  while (all.length && !all.at(-1)!.trim()) all.pop();
+  const ended = all.findLastIndex(line => line.startsWith("##[error]Process completed with exit code")), failed = ended >= 0 ? ended : all.findLastIndex(line => line.startsWith("##[error]"));
+  const end = failed >= 0 ? failed + 1 : all.length, start = Math.max(0, end - LOG_LINES);
+  return { cut: start > 0, lines: all.slice(start, end).map(line => {
+    const plain = stripVTControlCharacters(line.slice(0, LINE * 4)).replace(/^##\[(error|warning)\]/, "$1: ").replace(/^##\[(?:group|endgroup|section|command|debug)\]/, "").replace(/[\p{Cc}\p{Cf}]/gu, value => value === "\t" ? value : "");
+    return redactSecrets(plain.length > LINE ? `${plain.slice(0, LINE)}…` : plain);
+  }) };
 }

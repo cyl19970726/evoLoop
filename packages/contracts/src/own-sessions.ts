@@ -49,6 +49,13 @@ export interface OwnSessionChecks {
   unread?: true;
 }
 
+/** The last lines of the log of one check, up to where it failed. Read from GitHub each time it is asked for, and kept nowhere. */
+export interface OwnSessionCheckLog {
+  lines: string[];
+  /** There are more lines before these. */
+  cut: boolean;
+}
+
 /** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */
 export type OwnSessionWorkStep =
   | "not_registered"

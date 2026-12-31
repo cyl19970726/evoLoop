@@ -16,7 +16,8 @@ const body = "导出的文件名带上日期。\n\n怎么试：打开导出页�
 /** What `gh pr view` answers of it from now on. */
 const says = (number: number, check: string, mergeable = "MERGEABLE") => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
   title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable, files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
-  statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check }] }));
+  statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check, detailsUrl: job(number) }] }));
+const job = (number: number) => `${address(number).replace(/pull\/\d+$/, "")}actions/runs/${number}/job/${number}`;
 const calls = () => existsSync(at("gh/calls")) ? readFileSync(at("gh/calls"), "utf8").trim().split("\n") : [];
 const tasks = async () => Number((await rows("SELECT count(*) AS n FROM task WHERE project_id=$1", [projectId]))[0]!.n);
 const heard = async (sessionId: string) => (await rows<{ content: string }>("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2 ORDER BY created_at", [projectId, sessionId])).map(row => row.content);
@@ -72,12 +73,17 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   const view = await ok(`/own-sessions/${one.id}`);
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
   const { at: when, ...checks } = view.checks;
-  assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: null }], more: 0, conflict: "none" }]);
+  assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: job(11) }], more: 0, conflict: "none" }]);
   // Asked for, it is asked at once, and what comes back says it.
   says(11, "FAILURE", "CONFLICTING"); await wait(3000);
   const now = (await ok(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).checks;
   assert.deepEqual([now.items[0].status, now.conflict], ["failure", "conflict"]);
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
+  // The log of one that is shown, and of no other.
+  const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);
+  assert.deepEqual([(await log(job(12))).status, (await log(job(11), as(tokens.other))).status], [404, 404]);
+  assert.equal((await log(job(11))).status, 409, "none can be had"); writeFileSync(at("gh/logs.json"), "2026-01-01T00:00:00.0Z 减号错了\n2026-01-01T00:00:01.0Z ##[error]Process completed with exit code 1.\n收尾\n");
+  assert.deepEqual((await log(job(11))).body, { lines: ["减号错了", "error: Process completed with exit code 1."], cut: false });
   assert.deepEqual([await tasks(), await heard(one.sessionId)], [before, said]);
 });
 
