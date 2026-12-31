@@ -48,6 +48,7 @@ function Side(props: Props) {
   useEffect(() => { if (chosen !== "changes") setFromWork(false); }, [chosen]);
   const wanted: SceneRange | null = fromWork && chosen === "changes" ? "branch" : picked;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  const toBranch = () => { to("changes"); setFromWork(true); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
   const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
   const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0, props.own!.activity) : null);
@@ -141,8 +142,8 @@ function Side(props: Props) {
           {tab === "terminal" && <TerminalTab called={called} leaveCursor={view.widened} props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })
-            : <Pr sessionId={props.sessionId} own={props.own} />)}
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: toBranch, open: url => io.openExternal(url) })
+            : <Pr sessionId={props.sessionId} own={props.own} toChanges={toBranch} />)}
         </>}
       </div>}
     </section>
