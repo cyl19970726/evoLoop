@@ -120,17 +120,32 @@ test("a key with something invisible in it is told as well", () => {
   const key = `ghp_${"aB3".repeat(12)}`; for (const at of [2, 9]) assert.doesNotMatch(preview(engine(`echo ${key.slice(0, at)}\u200B${key.slice(at)}`))!, /hp_|aB3/);
 });
 
-test("a shown text: what hides a credential goes first, and the cut comes last", () => {
-  const key = `ghp_${"aB3".repeat(12)}`, none = (text: string) => assert.doesNotMatch(text, /ghp_a|aB3/, text.slice(-80));
-  for (const text of [`${"x".repeat(485)} ${key}`, `done\r${key}`, `key\u200B${key}`, `${key.slice(0, 9)}\u200B${key.slice(9)}`, `a\u0007${key}`]) none(shownText(text, 500));
+const part = "aB3".repeat(12), none = (text: string) => assert.doesNotMatch(text, /aB3/, JSON.stringify(text.slice(0, 200)));
+const credentials = [`ghp_${part}`, `sk-proj-${part}`, `Bearer ${part}`, `eyJ${part}.${part}.${part}`, `AKIA${"Z9".repeat(8)}`, `xoxb-${part}`, `github_pat_${part}`, `API_KEY=${part}`, `postgres://me:${part}@db`];
+const unseen = ["\u200B", "\u2060", "\u00AD", "\uFE0F", "\u200D", "\0", "\u0007", "\x1b[32m", "\x1b[0m\u200B", "\x1b]0;title\u0007"];
+
+test("what nobody sees hides no credential, before one, after one or in the middle, also not where the text itself stays as it was", () => {
+  for (const key of credentials) for (const gap of unseen) for (const before of ["", "word", "令牌", "a "]) {
+    const middle = key.length - 14, texts = [`${before}${gap}${key}${gap}`, `${before && `${before} `}${key.slice(0, middle)}${gap}${key.slice(middle)}`, ...key.startsWith("API") ? [`API_KEY=${gap}${part}${gap}`] : []];
+    for (const text of texts) for (const shown of [shownText(text, 500), redactSecrets(text)]) { none(shown); assert.doesNotMatch(shown, /Z9/); assert.match(shown, /\[redacted\]/, JSON.stringify(text)); }
+  }
+  for (const text of ["\x1b[32mpassed\x1b[0m", "\uFEFFimport a", "👨‍💻 ☀️ می‌خواهم", "a\0b"]) assert.equal(redactSecrets(text), text);
+});
+
+test("a shown text is cut last: no half of a credential, and nothing else is lost", () => {
+  const key = `ghp_${part}`, none = (text: string) => assert.doesNotMatch(text, /ghp_|aB3/, text.slice(-80));
+  for (const text of [`${"x".repeat(485)} ${key}`, `done\r${key}`]) none(shownText(text, 500));
   // The cut that keeps a very long text quick may not leave half of one either, also where little is left before it.
-  none(shownText(`${"\u200B".repeat(19_980)} ${key}`, 500)); none(shownText(`${`A_TOKEN=${"z".repeat(300)} `.repeat(64)}${" ".repeat(224)}${key}`, 20_000));
-  assert.equal(shownText("一\r\n二\t三", 500), "一 \n二\t三"); assert.equal(shownText("abc", 2), "ab");
+  none(shownText(`${"\u200B".repeat(19_980)} ${key}`, 500)); none(shownText(`${`A_TOKEN=${"z".repeat(300)} `.repeat(64)}${" ".repeat(224)}${key}`, 20_000)); none(shownText(`A_TOKEN=${"z".repeat(11_970)};${key}${"y".repeat(9000)}`, 500));
+  assert.equal(shownText("一\r\n二\t三\r四  五\n\n六\r", 500), "一\n二\t三 四  五\n\n六"); assert.equal(shownText("abc", 2), "ab"); assert.equal(shownText("👨‍👩‍👧 ☀️ می‌خواهم \x1b[32m好\x1b[0m", 500), "👨‍👩‍👧 ☀️ می‌خواهم 好");
+  for (const text of ["laughs_abcdefghijklmnopqrstuv", "task-abcdefghijklmnopq"]) assert.equal(shownText(text, 500), text);
+  assert.equal(shownText("run --token=abc", 500), "run --[redacted]"); none(shownText(`${"z".repeat(300)}_TOKEN=${part}`, 5000));
   none(JSON.stringify(mapWebSearch({ type: "webSearch", query: `${"y".repeat(290)} ${key}`, action: { type: "openPage" } })));
-  // A file cut in the middle of one keeps no half of it, and what was cut is said.
-  const [file] = mapFileChanges([{ path: "/p/a.env", kind: { type: "update" }, diff: `+${"line\n+".repeat(3331)}${" ".repeat(20_000 - 1 - 6 * 3331 - 9)}${key}\n` }], "/p", true).files;
-  none(file!.diff!); assert.equal(file!.diffTruncated, true); assert.ok(file!.diff!.length > 19_900);
-  const began = performance.now(); for (const long of ["a-", "eyJ", "://", "a_TOKEN", "gh", "x", "ghs_1_"]) shownText(long.repeat(20_000 / long.length), 500); assert.ok(performance.now() - began < 1000);
+  // A file cut in the middle of one keeps no half of it, and what was cut is said. One without a blank in another script is not lost.
+  const diff = (text: string) => { const [file] = mapFileChanges([{ path: "/p/a.env", kind: { type: "update" }, diff: text }], "/p", true).files; assert.equal(file!.diffTruncated, true); return file!.diff!; };
+  const cut = diff(`+${"line\n+".repeat(3331)}${" ".repeat(20_000 - 1 - 6 * 3331 - 9)}${key}\n`); none(cut); assert.ok(cut.length > 19_900);
+  assert.ok(diff(`@@ -1 +1 @@\n+${"字".repeat(9000)}`).length > 6000);
+  const began = performance.now(); for (const long of ["a-", "eyJ", "://", "a_TOKEN", "gh", "x", "ghs_1_", "0f", "\u200B", "a\u200B", "\x1b[", "\x1b]"]) shownText(long.repeat(20_000 / long.length), 500); assert.ok(performance.now() - began < 1000);
 });
 
 test("keys are told by their shape as well, and what only looks like one stays", () => {

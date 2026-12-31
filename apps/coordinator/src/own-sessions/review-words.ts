@@ -47,10 +47,11 @@ export interface Reviewed { findings: Array<{ says: string; how: string | null; 
 const PLACES = 20;
 /** Words of whoever looked, or of a file, as they are kept: without credentials, which an ignored file may hold, and without what the database takes for no text. */
 export const kept = (value: string, most: number): string => shownText(value, most).replace(/\p{Surrogate}/gu, "");
-/** The rows of a file that read as one that was kept, by where they stand. Only for one that lost a credential are those of the others looked for. */
+/** The rows of a file that read as one that was kept, by where they stand. Only for one that may have lost a credential are those of the others looked for. */
 export const rowsLike = (rows: readonly string[], text: string, most: number): number[] => {
-  const as = text.includes("[redacted]") ? kept : (row: string, most: number) => /[\p{Cc}\p{Cf}\p{Surrogate}]/u.test(row.slice(0, most)) ? kept(row, most) : row.slice(0, most);
-  return rows.flatMap((row, n) => as(row, most) === text ? [n + 1] : []);
+  const all = text.includes("[redacted]") || text.length > most - 2, like = kept(text, most);
+  const as = (row: string) => all || /[^\P{Cc}\t]|[\p{Cf}\p{DI}\p{Surrogate}]/u.test(row.slice(0, most)) ? kept(row, most) : row.slice(0, most);
+  return rows.flatMap((row, n) => as(row) === like ? [n + 1] : []);
 };
 const text = (value: unknown, most: number): string | null => typeof value === "string" ? kept(value.trim(), most) || null : null;
 /** A path inside the repository as git writes it; null for anything else. */
