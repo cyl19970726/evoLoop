@@ -922,6 +922,8 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await button("让它去修").click();
   await until(async () => (await fixes()).length === 2, "not sent");
   assert.deepEqual((await fixes()).at(-1), ["checks"]);
+  // Nor when the list of Sessions is read again with nothing new of it.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: null, lastAt: "2026-01-01T00:00:01Z" });
   await button("让它去修").click({ force: true });
   assert.equal((await fixes()).length, 2);
 
@@ -939,18 +941,39 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await tab.getByText("第 2 遍，在跑", { exact: true }).waitFor();
   await tab.getByText("推上去了，在等检查", { exact: true }).waitFor();
 
+  // What GitHub has said of that commit is not waited for any more.
+  await become({ checks: checks(["failure", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ state: "checking", head: "b".repeat(40) }), activity: "working" });
+  await tab.getByText("还没过，它停下来就再发给它", { exact: true }).waitFor();
+  assert.equal(await tab.getByText("推上去了，在等检查", { exact: true }).count(), 0);
+
   // Why it goes no further is said while what it was about is still so; it can be asked again.
   await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", round: 3, rest: "limit" }) });
   await tab.getByText("检查跑了三遍还没过，你来定", { exact: true }).waitFor();
   await button("让它去修").waitFor();
   assert.equal(await button("停下").count(), 0);
   await status("等你");
-  // Stopped while it is still at this one: that one is finished.
+  // Stopped while it is still at this one: that one is finished. Said only of the press: not of whatever it is at later.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix(), activity: "working" });
+  await button("停下").press("Enter");
   await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }), activity: "working" });
   await tab.getByText("这一遍做完就停", { exact: true }).waitFor();
+  await until(async () => tab.evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }) });
+  await tab.getByText("停下了，没再往下修", { exact: true }).waitFor();
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }), activity: "working" });
+  await tab.getByText("停下了，没再往下修", { exact: true }).waitFor();
   await become({ checks: checks(["success", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }) });
   await status("等你");
   assert.deepEqual([await tab.getByText(/停下了/).count(), await button(/让它/).count()], [0, 0]);
+
+  // No check began: said only while there is none.
+  await become({ checks: checks([]), pullRequestFix: fix({ state: "over", rest: "unseen" }) });
+  await tab.getByText("推上去 15 分钟了，检查没开始", { exact: true }).waitFor();
+  await become({ checks: checks(["success"]), pullRequestFix: fix({ state: "over", rest: "unseen" }) });
+  await status("等你");
+  assert.equal(await tab.getByText(/检查没开始/).count(), 0);
+  await become({ checks: checks(["success"], { conflict: "conflict" }), pullRequestFix: fix({ what: "conflict", state: "over", rest: "limit" }) });
+  await tab.getByText("解决了三遍还有冲突，你来定", { exact: true }).waitFor();
 
   // A conflict is asked for in its own words, and comes before what failed.
   await become({ checks: checks(["failure"], { conflict: "conflict" }), pullRequestFix: null });

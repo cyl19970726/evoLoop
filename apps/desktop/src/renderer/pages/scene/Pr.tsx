@@ -158,9 +158,20 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const { checks } = own, request = pr ? requestAt(own, sent, button.again) : null;
   // Nothing of it is left on this machine, as far as that is known, and nobody is at it, another AI looking it over included.
   const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && !reviewed?.fixing && (!request || request.at === "in");
-  const fix = fixShown(own), put = own.pullRequestFix;
-  // What was pressed goes on its way: not taken again until the Session says something of it.
-  const [fixSent, setFixSent] = useState<OwnSession | "sending" | null>(null), whole = useRef<HTMLElement>(null);
+  const [stopping, setStopping] = useState(false);
+  const fix = fixShown(own, stopping && own.activity === "working"), put = own.pullRequestFix;
+  // What was asked for goes on its way: not taken again until the Session says something new of it, or nothing has come of it for a while.
+  const [fixSent, setFixSent] = useState<string | null>(null), whole = useRef<HTMLElement>(null), held = useRef(false);
+  const standing = JSON.stringify(put ?? null), waiting = fixSent === standing;
+  useEffect(() => { if (!waiting) return; const later = setTimeout(() => setFixSent(null), 15_000); return () => clearTimeout(later); }, [waiting]);
+  useEffect(() => { if (stopping && own.activity !== "working" && put?.state === "over") setStopping(false); }, [stopping, own.activity, put?.state]);
+  // A button pressed goes away with what comes of it: the keyboard stays in the page, unless it has gone elsewhere meanwhile.
+  const hold = () => { held.current = !!whole.current?.contains(document.activeElement); };
+  useEffect(() => {
+    if (!held.current || document.activeElement !== document.body) return;
+    held.current = false;
+    whole.current?.focus();
+  }, [fix?.going, fix?.offer]);
   const view = pr ? prShown(pr.state, checks, settled && !fix?.going) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
   // A refusal that arrives after that read is over too.
@@ -177,17 +188,19 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
     setAsking(false);
   };
   const putRight = async (what: "checks" | "conflict") => {
-    setFixSent("sending"); setTrouble(null);
+    hold(); setFixSent(standing); setTrouble(null); setStopping(false);
     const result = await io.fixPullRequest(what);
-    if (result) { setFixSent(null); setTrouble(result); return; }
-    setFixSent(own);
-    // The button pressed goes away with what comes of it: the keyboard stays in the page.
-    whole.current?.focus();
+    if (result) { setFixSent(null); setTrouble(result); }
   };
-  const noMore = async () => { setTrouble(null); setTrouble(await io.stopPullRequestFix()); };
+  const noMore = async () => {
+    hold(); setTrouble(null); setStopping(true);
+    const result = await io.stopPullRequestFix();
+    if (result) { setStopping(false); setTrouble(result); }
+  };
   const press = <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button>;
   // Why it was asked for and is not there, or not brought up to date: said here too, where the button to try again is.
-  const lost = own.pullRequestFailed, why = lost && <NotDone unknown={!lost.known} className="pb-2 text-small">{lost.what === "open" ? "没开成 PR：" : "没推到 PR 上："}{lost.says}</NotDone>;
+  // Not while it is being tried again: that reason is of the try before.
+  const lost = own.pullRequestFailed, why = lost && !(button.off && sent) && <NotDone unknown={!lost.known} className="pb-2 text-small">{lost.what === "open" ? "没开成 PR：" : "没推到 PR 上："}{lost.says}</NotDone>;
   if (!pr || !view) {
     // Not read is said as such: it is not "no files".
     const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
@@ -215,7 +228,6 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
     : fix?.yours ? { words: "等你", tone: "yours" as const } : view;
   // Which run of the checks these are, where they are the ones of what it pushed.
   const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
-  const waiting = fixSent === "sending" || fixSent === own;
   return (
     <section ref={whole} tabIndex={-1} aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 @min-[480px]:px-6">
