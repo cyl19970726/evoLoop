@@ -20,7 +20,7 @@ function fileOf(step: Step, kind: StepKind): { name: string; count: number } {
 }
 
 /** `entry`: what it was at when it stopped. No command is written: it says nothing to the person, and stands in the steps above. `byYou`: they
- * pressed "停下", and where it stopped is not said to have failed. */
+ * pressed "停下", and a command that ran is not said here to have failed; the line of its steps still counts it. */
 export function stoppedAt(entry: WorkspaceEntry | null, byYou = false): Place | null {
   if (!entry) return null;
   if (entry.kind === "message") return { before: "停在写回答", file: null, after: "" };
@@ -30,7 +30,7 @@ export function stoppedAt(entry: WorkspaceEntry | null, byYou = false): Place | 
   // Stopped while the change was still being written: nothing of it went in.
   if (entry.onlyWritten) return { before: `停在${verb}${name ? "" : what}`, file: name || null, after: `${name && count > 1 ? ` 等 ${count} 个` : ""}，还没改上` };
   // A command of its own that did not succeed was over all the same: after their own stop it is only said to be over.
-  const bad = failed(entry) && !(byYou && kind === "command" && !killed(entry));
+  const bad = failed(entry) && !(byYou && kind === "command" && entry.state !== "declined" && !killed(entry));
   const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !bad && !unfinished(entry);
   const tail = bad && !killed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
   return { before: `停在${verb}${over ? "完" : ""}${name ? "" : what}`, file: name || null, after: more + (name ? tail : tail.trimStart()) };

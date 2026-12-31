@@ -1204,6 +1204,15 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 
+  await t.test("a stop that did not go through is said so, and the strip no longer says it is stopping", async t => {
+    const { page } = await open(t, dist, { chat: working() });
+    await page.evaluate(() => { (window as any).fails = { "turn.stop": { code: "UNREACHABLE", message: "没连上服务。" } }; });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    const dock = page.locator("[data-dock]");
+    await dock.getByText("没连上服务。").waitFor({ timeout: 8_000 });
+    assert.equal(await dock.getByText("正在停", { exact: true }).count(), 0);
+  });
+
   await t.test("while it is stopping: words queued before wait for another, and once one more is said all of them say they go when it has stopped", async t => {
     const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SESSION_BUSY", message: "对方正在忙，已经排队，忙完就读。" } });
     // One is in the record and one still kept by the seat.

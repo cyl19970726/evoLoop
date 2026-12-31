@@ -92,4 +92,6 @@ test("after one's own stop, a command it was at is not said to have failed: it i
   const mine = (more: object) => { const at = stoppedAt(tool(more), true)!; return `${at.before}${at.after}`; };
   assert.equal(mine({ state: "failed", exitCode: 1 }), "停在跑完一条命令以后");
   assert.equal(mine({ state: "failed", exitCode: 130 }), "停在跑一条命令，没跑完");
+  // One that was not let run did not run.
+  assert.equal(mine({ state: "declined", exitCode: null }), "停在跑一条命令，没成");
 });

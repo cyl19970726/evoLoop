@@ -245,6 +245,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // What it is doing stands on the box, not among the words: the line of it is taken out of the list, and the strip shows it.
   const work = listedRows.find((row): row is Extract<Row, { kind: "working" }> => row.kind === "working");
   const shown = work ? listedRows.filter(row => row !== work) : listedRows;
+  // Pressed and not stood yet, and not heard to have failed: the strip says so, and the words do not say ahead of it that it has stopped.
+  const halts = stopping.phase !== "ready" && !stopping.trouble && !offline;
   // The strip says the stop, unless it stands still for an answer.
   const stopped = boxed && !yours && !busy && (failure || alone) ? latest : null;
   // ---- The helpers it opened -----------------------------------------------------------------------------------------------------------------
@@ -274,8 +276,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const atWork = ((): AtWork => {
     // There is nothing of a Turn to say of one not made yet.
     if (making) return offline ? idle("done", "连不上服务") : idle("writing", "正在准备");
-    // Pressed and not stood yet: it is said at once, whatever it was at.
-    if (stopping.phase !== "ready" && !offline) return idle("stopping", "正在停");
+    // Said at once, whatever it was at.
+    if (halts) return idle("stopping", "正在停");
     if (yours) return idle("waiting", "等你定");
     // They are over and it has not said so: not done, whatever the conversation says of its last Turn.
     if (after?.is === "yours") return idle("waiting", `${overWords(helperList)}，等你说一句`);
@@ -342,7 +344,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
 
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : stopping.phase !== "ready" && row.id === latestFailure ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
+    : halts && !stopped && row.id === stop?.id ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -427,7 +429,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         </div>
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
-            ask={pending.length ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
+            ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
             over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
