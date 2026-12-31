@@ -29,7 +29,7 @@ export const SCENES = {
   "引擎挂掉": "改了一个文件之后引擎进程直接退出",
   "自己提交": "改完自己提交了（不推送）",
   "指向外面": "在工作树里放两个指向工作树外面的链接",
-  "创建 PR": "提交、推送、开 PR（客户端“提交并创建 PR”发的那句话也认）。`stand.ts set <目录> push=fail` 时远端拒绝；`push=lie` 时什么都没做却说做好了",
+  "创建 PR": "提交、推送、开 PR（客户端“提交并创建 PR”发的那句话也认）。`stand.ts set <目录> push=fail` 时远端拒绝；`push=lie` 时什么都没做却说做好了；`login=off` 时推得上去，会话里没登录 GitHub，PR 开不成",
 };
 
 /** The keyword the message has, or null. */
@@ -256,6 +256,11 @@ export async function playScene(name, { root, thread, turnId, item, say, note, p
   }
   const pushed = await command(`git push -u origin ${branch}`, "git", ["push", "-u", "origin", branch]);
   if (pushed.exitCode) return done("推送被远端拒绝了，PR 没有创建。");
+  // `stand.ts set <directory> login=off`: the Session's own `gh` is not logged in, while the service's is.
+  if (existsSync(join(root, "switch", "login")) && readFileSync(join(root, "switch", "login"), "utf8").trim() === "off") {
+    await command("gh pr create --fill", "sh", ["-c", "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4"]);
+    return done("推上去了，但这里没登录 GitHub，PR 没有创建。");
+  }
   const listed = await command(`gh pr list --head ${branch} --json url`, join(root, "bin", "gh"), ["pr", "list", "--head", branch, "--json", "url"]);
   if (!listed.exitCode && listed.output.trim() !== "[]") return done(`推上去了，这条分支的 PR 已经开着：${JSON.parse(listed.output)[0].url}`);
   const created = await command("gh pr create --fill", join(root, "bin", "gh"), ["pr", "create", "--head", branch, "--title", "结算页的改动"]);

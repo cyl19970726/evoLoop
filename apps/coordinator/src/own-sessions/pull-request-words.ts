@@ -1,5 +1,7 @@
 import type { AcceptanceItem } from "@evoloop/contracts/live-use";
-import { aheadOfRemote, OLDER, STILL_OLD, UNCOMMITTED, UNREAD, type NotCommitted, type pullRequestFacts } from "./git.js";
+import type { OwnSessionPullRequestFailed, OwnSessionPullRequestReason } from "@evoloop/contracts/own-sessions";
+import { aheadOfRemote, NO_REMOTE, NOT_FOUND, NOT_PUSHED, OLDER, STILL_OLD, THEIRS, UNCOMMITTED, UNREAD, type NotCommitted, type pullRequestFacts } from "./git.js";
+import type { whyNotDone } from "./pull-request-why.js";
 
 /**
  * What a pull request of an own Session says of itself, in lines of its description. The format is told to the agent as part of the
@@ -77,7 +79,7 @@ export const leftBeside = ({ files, names }: NotCommitted): string | null => {
 };
 export const saysLeft = (problem: string | null): boolean => !!problem?.startsWith(MADE);
 /** Whether these words wait for GitHub's answer; and whether they are about the pull request at all. */
-export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN) || problem === PUSHED + UNREAD;
+export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN) || !!problem?.startsWith(PUSHED + NOT_FOUND);
 export const ofPullRequest = (problem: string | null): boolean => [NOT_KNOWN, NOT_MADE, NOT_UPDATED, PUSHED, MADE].some(words => problem?.startsWith(words));
 /** Whether a new one was asked for. The other words are about one that was there: once it is merged or closed there is nothing left of them. */
 export const ofNewOne = (problem: string | null): boolean => !!problem && (problem.startsWith(NOT_MADE) || problem.startsWith(NOT_KNOWN + WHETHER_MADE));
@@ -95,6 +97,52 @@ export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<Retu
   !known && !(open && pushed) ? `${NOT_KNOWN}${open ? WHETHER_UPDATED : WHETHER_MADE}：${missing}会再查。`
   : !open ? `${NOT_MADE}${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
 
+/** Why nobody knows; and why it was not done where nobody saw it tried. */
+const NO_REASON = "没查出原因", UNSEEN = "没看到它去";
+/** Whether it says that what is on GitHub is an older one of ours, in whichever words a push that did not get there was told. */
+const isOlder = (problem: string | null): boolean => !!problem?.startsWith(NOT_UPDATED) && !problem.endsWith(THEIRS) && (problem.startsWith(NOT_UPDATED + NOT_PUSHED) || problem.endsWith(STILL_OLD));
+/**
+ * `missing` with why it did not get there, by what the Turn that was to do it ran (`turn`, null when that was not read). `before`: it was asked for some
+ * time ago, and this is what was said of it since. A Turn that did not try again says nothing of it, and the reason found then stands while the same is missing.
+ */
+export function because({ missing, lacks }: Pick<Awaited<ReturnType<typeof pullRequestFacts>>, "missing" | "lacks">, turn: ReturnType<typeof whyNotDone> | null, before?: string | null): string {
+  const words = missing!;
+  if (!lacks) return words;
+  const push = lacks === "push", there = words.replace(NOT_PUSHED, "");
+  if (turn?.says) return (push ? NOT_PUSHED : "") + turn.says;
+  // The address says it for good, whether or not anybody tried.
+  if (!push && LASTING.has(reasonOf(words))) return words;
+  const begins = [NOT_MADE, NOT_UPDATED].find(begin => before?.startsWith(begin)), was = begins && !turn?.tried ? before!.slice(begins.length) : "", of = was.startsWith(NOT_PUSHED);
+  if (of === push && LASTING.has(reasonOf(of ? was.slice(NOT_PUSHED.length) : was))) return was;
+  if (before === undefined ? turn?.tried === false : was.startsWith(UNSEEN + (push ? "推" : "开"))) return push ? `${UNSEEN}推，${there}` : `${UNSEEN}开 PR。`;
+  return !push ? `${words.replace(/。$/, "")}，${NO_REASON}。` : before === undefined ? `${NOT_PUSHED}${NO_REASON}，${there}` : there;
+}
+
+const REASONS: ReadonlyArray<readonly [OwnSessionPullRequestReason, (says: string) => boolean]> = [
+  // It quotes what may read like any of the others.
+  ["other", says => /^(?:开 PR 时)?报错：/.test(says)], ["unknown", says => says === UNREAD.slice(NOT_FOUND.length) || says.includes(NO_REASON)],
+  ["not_tried", says => says.startsWith(UNSEEN)], ["not_logged_in", says => /没登录 GitHub|GitHub 登录失效/.test(says)], ["no_gh", says => says.includes("没装 GitHub 的命令行")],
+  ["wrong_repository", says => says === NO_REMOTE || /不是 GitHub|找不到这个仓库/.test(says)], ["not_allowed", says => /没有权限|规矩拦下了/.test(says)], ["offline", says => says.includes("连不上 GitHub")],
+  ["nothing_new", says => says.includes("没有可提的")], ["other_branch", says => says.startsWith("工作目录不在分支")], ["uncommitted", says => says === UNCOMMITTED], ["others_pushed", says => says === THEIRS],
+  ["not_pushed", says => /^GitHub 上还(?:没有这条分支|是旧的一版)/.test(says)], ["closed", says => says.includes("可能已经关了或者合了")],
+];
+const reasonOf = (says: string): OwnSessionPullRequestReason => REASONS.find(([, is]) => is(says))?.[0] ?? "unknown";
+/** Found out from what was tried, or from the address: it holds until something else is tried. */
+const LASTING: ReadonlySet<OwnSessionPullRequestReason> = new Set(["other", "not_logged_in", "no_gh", "wrong_repository", "not_allowed", "offline", "nothing_new"]);
+
+/** What `problem` says of a pull request that is not there, or not up to date, for a page that is not to read the words; null when it says no such thing. */
+export function pullRequestFailed(problem: string | null): OwnSessionPullRequestFailed | null {
+  const begins = [NOT_MADE, NOT_UPDATED, PUSHED, `${NOT_KNOWN}${WHETHER_MADE}：`, `${NOT_KNOWN}${WHETHER_UPDATED}：`].find(words => problem?.startsWith(words));
+  // Changed after it was pushed: nothing went wrong.
+  if (!begins || problem!.startsWith(`${PUSHED}后来`)) return null;
+  const rest = problem!.slice(begins.length).trim(), known = !awaitsAnswer(problem), failedPush = known && rest.startsWith(NOT_PUSHED);
+  let says = (failedPush ? rest.slice(NOT_PUSHED.length) : rest).replace(NOT_FOUND, "");
+  if (!known) says = says.replace(/会再查。$/, "");
+  const reason = reasonOf(says);
+  // Of a push that did not get there, and nothing more: that it did not is no reason for it.
+  return { what: begins === NOT_MADE || begins.includes(WHETHER_MADE) ? "open" : "update", known, reason: failedPush && reason === "not_pushed" ? "unknown" : reason, says };
+}
+
 /**
  * What was written down, said of the working directory as it is now. What was left beside a pull request is what is there now, and with a commit
  * since that was not pushed it is no longer all in there. The two others were written when everything was committed, so what is not committed now was
@@ -102,7 +150,7 @@ export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<Retu
  */
 export async function problemNow(problem: string | null, { cwd, branch, files, names }: { cwd: string; branch: string | null } & NotCommitted): Promise<string | null> {
   if (saysLeft(problem)) return files && branch && await aheadOfRemote(cwd, branch) ? notAllIn : leftBeside({ files, names });
-  const pushed = problem?.startsWith(PUSHED), older = problem === NOT_UPDATED + OLDER || problem === NOT_UPDATED + STILL_OLD;
+  const pushed = problem?.startsWith(PUSHED), older = isOlder(problem);
   if (!pushed && !older) return problem;
   const ahead = branch ? await aheadOfRemote(cwd, branch) : null;
   // None ahead: it got there since, without being asked for again.

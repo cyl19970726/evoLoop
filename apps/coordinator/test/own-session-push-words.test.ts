@@ -39,7 +39,7 @@ test("not pushed: whether GitHub has the branch at all, has an older one, or cou
   git(app, "fetch", "-q", "origin");
   assert.equal(await said(), theirs);
   git(app, "remote", "set-url", "origin", join(home, "nowhere.git"));
-  assert.equal(await said(), "连不上 GitHub。");
+  assert.equal(await said(), "仓库的远端不是 GitHub 上的仓库。");
   assert.equal((await pullRequestFacts(app, "work/money")).known, false, "nothing is known to be missing");
 });
 

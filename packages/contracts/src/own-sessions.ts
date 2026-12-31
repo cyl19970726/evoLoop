@@ -126,12 +126,33 @@ export interface OwnSession {
   /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
    * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
   pullRequestBlocked?: string;
+  /** Its pull request was asked for and is not there, or is there without what was to go into it. Left out where nothing is wrong with it, and by a
+   * service that does not say. That files were changed after it was pushed is no such thing: `problem` alone says it. */
+  pullRequestFailed?: OwnSessionPullRequestFailed;
   /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
   work?: OwnSessionWork | null;
   /** When its last Turn that is over ended with nothing amiss: it has replied. Null when there was none, and when that one failed or was stopped;
    * while it works on the next it stands, and while nobody knows yet what became of one. Left out by a service that does not say. */
   repliedAt?: string | null;
   createdAt: string; lastAt: string; version: number;
+}
+
+/**
+ * Why a pull request is not there: `not_logged_in` to GitHub, or the login ended; no `gh`; the remote is none of GitHub's, or GitHub does not know it
+ * for this login; the login may not, or the repository's rules refused it; no way to GitHub; nothing to open one for; the working directory is on
+ * another branch; files not committed; GitHub has commits of others on the branch; commits that are not there yet; closed or merged meanwhile; nobody
+ * saw the agent try; `other`: `says` quotes the line that `git` or `gh` wrote; `unknown`: nobody could tell.
+ */
+export type OwnSessionPullRequestReason = "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "offline" | "nothing_new" | "other_branch"
+  | "uncommitted" | "others_pushed" | "not_pushed" | "closed" | "not_tried" | "other" | "unknown";
+export interface OwnSessionPullRequestFailed {
+  /** None is open, or the open one was not brought up to date. */
+  what: "open" | "update";
+  /** False while GitHub does not answer: then it may be there, and it is asked again by itself. */
+  known: boolean;
+  reason: OwnSessionPullRequestReason;
+  /** The reason alone, in plain words: `problem` without what it begins with. */
+  says: string;
 }
 
 /** A helper the engine opened for an own Session, as far as was heard since the service was started. */
