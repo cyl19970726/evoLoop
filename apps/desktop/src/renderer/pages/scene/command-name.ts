@@ -150,10 +150,11 @@ function stages(command: string, depth = 0): Part[] {
 }
 
 /** One of the things a line does: the command that tells it, and all that makes it this one and no other. */
-interface Item { part: Part; run: Part[] }
+/** `end`: the last of its pipe, whose exit code is the pipe's. */
+interface Item { part: Part; run: Part[]; end: Part }
 
-/** The things a line does that tell what it is for, the whole line's if none does. A pipe is one thing. */
-function telling(command: string): Item[] {
+/** The things a line does, in their order. A pipe is one thing. */
+function done(command: string): Item[] {
   const read = stages(command), items: Item[] = [];
   for (let i = 0; i < read.length; i++) {
     const chain = [read[i]!];
@@ -164,10 +165,41 @@ function telling(command: string): Item[] {
     // What only shortens or keeps what comes out does not make it another.
     let end = chain.length;
     while (!source && end > 1 && /^(?:tail|head|tee)$/.test(base(chain[end - 1]!.words[0]!))) end--;
-    items.push({ part, run: chain.slice(0, end) });
+    items.push({ part, run: chain.slice(0, end), end: chain.at(-1)! });
   }
-  const kept = items.filter(({ part }) => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!));
+  return items;
+}
+/** Those that tell what the line is for, all of them if none does. */
+function telling(items: Item[]): Item[] {
+  const kept = items.filter(tells);
   return kept.length ? kept : items;
+}
+const tells = ({ part }: Item): boolean => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!);
+
+/** What may stand before a search without its failing passing for the search's, and after it without taking over its exit code. */
+const before = /^(?:cd|export|echo|printf|true)$/, after = /^(?:echo|printf|true)$/;
+/** What only reads: where it pipes into the search, a 1 is not a crash of its own gone unseen. */
+const reads = /^(?:cat|ls|find|ps|echo|printf|grep|egrep|fgrep|rg|head|tail|sort|uniq|awk|sed|cut|tr|wc)$/;
+/** And of git, what of it only reads. */
+const gitReads = /^(?:log|diff|show|status|ls-files|grep|branch)$/;
+
+/** grep and rg end with 1 when there is nothing to find: that is no failure. Only where the exit code is surely the search's own; in doubt it stays one. */
+export function foundNothing(command: string, exitCode: number | null): boolean {
+  if (exitCode !== 1) return false;
+  const { text, cut } = typedAs(command);
+  // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe; the code of
+  // `v=$(…)` is that of what ran in it.
+  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail|\w=["']?(?:\$\(|`)/.test(text)) return false;
+  const whole = done(text), kept = telling(whole), [one] = kept;
+  if (kept.length !== 1 || !one) return false;
+  const at = whole.indexOf(one), program = (part: Part) => base(part.words[0]!);
+  if (!whole.slice(0, at).every(item => item.run.length === 1 && before.test(program(item.part))) || !whole.slice(at + 1).every(item => after.test(program(item.part)))) return false;
+  const git = (part: Part): string => {
+    const rest = part.words.slice(1);
+    return program(part) === "git" ? rest.find((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) ?? "" : "";
+  };
+  if (!one.run.slice(0, -1).every(part => reads.test(program(part)) || gitReads.test(git(part)))) return false;
+  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(program(one.end)) || git(one.end) === "grep";
 }
 
 /** A test file's name is what it tests. */
@@ -285,12 +317,34 @@ function told({ words, to, fed }: Part): Told {
   return asTyped(words);
 }
 
-/** Not sure: as typed. Options of the program that take a value are not the word to it. */
+/** An address as it is said: where and what, without how it is reached, who asks and what is asked of it. */
+const isAddress = (word: string): boolean => /^https?:\/\//i.test(word);
+function address(word: string): string {
+  const at = URL.canParse(word) ? new URL(word) : null;
+  return at ? at.host + (at.pathname === "/" ? "" : at.pathname) : word.replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/^[^/]*@/, "");
+}
+/** The first word to a program: not an option, nor the word that goes with one (board 148) — an address is a word to it wherever it stands. */
+function firstWord(words: string[]): string | undefined {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!, next = words[i + 1];
+    if (isAddress(word)) return address(word);
+    if (!word.startsWith("-")) return word;
+    // A value in quotes can begin with a dash too.
+    if (!word.includes("=") && next !== undefined && !isAddress(next) && (!next.startsWith("-") || next.includes(" "))) i++;
+  }
+  return undefined;
+}
+
+/** Not sure: as typed, the program and the first word to it. */
 function asTyped(words: string[]): Told {
   const program = base(words[0]!), rest = words.slice(1);
-  const spoken = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) : given(rest);
-  const script = /^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program) && spoken[0] !== undefined;
-  return { name: [program, script ? base(spoken[0]!) : spoken[0], script ? spoken[1] : ""].filter(Boolean).join(" "), mono: true };
+  // Of a script, and of what is run by it, the script and the word to it: their own options take nothing as a rule.
+  if (/^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program)) {
+    const [script, word] = given(rest).map(each => isAddress(each) ? address(each) : each);
+    return { name: [program, script === undefined ? "" : base(script), word].filter(Boolean).join(" "), mono: true };
+  }
+  const first = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] : firstWord(rest);
+  return { name: [program, first].filter(Boolean).join(" "), mono: true };
 }
 
 /** Of one the text ended in: its last word may be half a word, and what it was given may go on. Only what does not hang on that is said. */
@@ -302,7 +356,7 @@ function started(part: Part): Told {
 }
 
 export function namedCommand(command: string): Named {
-  const { text, cut } = typedAs(command), kept = telling(text);
+  const { text, cut } = typedAs(command), kept = telling(done(text));
   if (!kept.length) return { name: text.trim(), key: text.trim(), mono: true, file: null, cut };
   const all = kept.map(({ part }) => cut && part.open ? started(part) : told(part));
   // Of several things on one line the check is what it is told by, else the last.
