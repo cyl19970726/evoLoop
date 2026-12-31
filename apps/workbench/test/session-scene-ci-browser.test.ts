@@ -556,6 +556,12 @@ test("a check whose failures the old code has too says so after 检查没过 and
   assert.equal(await list.getByRole("listitem").count(), 5);
   await out.getByRole("button", { name: "还有 2 条" }).click();
   assert.equal(await list.getByRole("listitem").count(), 7);
+  // Read, it does not turn by itself when the code changes and nothing is said any more.
+  const set = (next: unknown) => page.evaluate((value: unknown) => (window as any).h.set("processes", value), next);
+  await set({ ...given, check: { ...given.check, staleSinceChange: true } });
+  await list.waitFor({ state: "detached" });
+  await out.getByText("on the code").waitFor();
+  await set(given); await list.waitFor();
   await out.getByRole("button", { name: /第 1 遍/ }).click();
   await page.getByRole("menuitem", { name: /第 2 遍/ }).click();
   await out.getByText("on the old code").waitFor();
@@ -567,6 +573,11 @@ test("a check whose failures the old code has too says so after 检查没过 and
     assert.equal(await list.count(), 0, `turn ${at}`);
     assert.equal(await out.getByRole("button", { name: "看全原话" }).count(), 1, `turn ${at}`);
   }
+  // A run that comes after takes over from the one the press opened.
+  await left.getByRole("button", { name: /全部测试/ }).click(); await out.getByText("on the code").waitFor();
+  await set({ ...given, commands: [...given.commands, ran("c4", "npm test", false)] });
+  await out.getByRole("button", { name: /第 3 遍/ }).waitFor();
+  await set(given);
   // Not given: nothing is said of the old code, on any of the three.
   await left.getByRole("button", { name: /全部测试/ }).click(); await list.waitFor();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });

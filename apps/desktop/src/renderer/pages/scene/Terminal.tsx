@@ -248,7 +248,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
   const io = useIO(), { terminals } = io;
   const read = useSteadyRead("scene.processes", {});
   const [mine, setMine] = useState<TerminalInfo[]>([]);
-  const [shown, setShown] = useState<{ command: string | null; run: string | null; terminal: string | null }>({ command: null, run: null, terminal: null });
+  const [shown, setShown] = useState<{ command: string | null; run: string | null; until?: string | null; terminal: string | null }>({ command: null, run: null, terminal: null });
   const [trouble, setTrouble] = useState<string | null>(null);
   const [said, setSaid] = useState<ReturnType<typeof pointedFromTerminal> | null>(null);
   const shellBox = !!said && samePointed(said, props.pointed) && !props.away;
@@ -277,12 +277,16 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
   const services = (read.data?.services ?? []).filter(service => service.by === "session");
   // Both stay: the latest command above, the person's terminal below.
   const group = groups.find(item => item.key === shown.command) ?? groups[0];
-  // A run picked stays the one looked at while it is listed; else the usual one, also as more of them come.
-  // A line the old code was tried against ends on that run, which says nothing of it: the one on the code is what is opened.
+  // An earlier run stays the one looked at while it is listed; else the latest, also as more of them come.
   const check = read.data?.check ?? null;
   const told = (of: Group) => of.runs.findLast(run => oldTooOf(check, run));
-  const usual = group && (group.runs.at(-1)!.state === "running" ? group.runs.at(-1)! : told(group) ?? group.runs.at(-1)!);
-  const command = group && (group.runs.find(run => run.entryId === shown.run) ?? usual!);
+  const command = group && (group.runs.find(run => run.entryId === shown.run && (!shown.until || shown.until === group.runs.at(-1)!.entryId)) ?? group.runs.at(-1)!);
+  // A line the old code was tried against ends on that run, which says nothing of it: pressed, the line opens the one on the code. Only a press
+  // does this, so that nothing turns under one who is reading; and a run that comes after takes over.
+  const openLine = (key: string) => {
+    const of = groups.find(item => item.key === key)!, last = of.runs.at(-1)!, run = last.check === false && last.state !== "running" ? told(of) : undefined;
+    setShown(now => ({ ...now, command: key, run: run && run !== last ? run.entryId : null, until: last.entryId }));
+  };
   const terminal = mine.find(item => item.id === shown.terminal) ?? mine[0];
   const [held, setHeld] = useState<Held | null>(null);
   // One taken elsewhere is watched afresh, as turning away from it and back would.
@@ -324,7 +328,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
       <nav aria-label="终端" className="flex w-[248px] flex-none flex-col border-r border-border @max-[560px]:w-[176px]">
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           <CommandList groups={groups} services={services} chosen={group?.key} zone={zone} open={port} old={of => { const run = told(of); return run && oldTooOf(check, run)!.words; }}
-            choose={key => setShown(now => ({ ...now, command: key, run: null }))} />
+            choose={openLine} />
           {nothing && (read.data || read.error ? <p className="px-2 pt-3 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2 pt-3" />)}
         </div>
         {/* The person's own stay at the foot, whatever the list above has scrolled to. */}
@@ -340,7 +344,7 @@ export function TerminalTab({ props, port, called = 0, leaveCursor = false }: { 
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
         {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
-        {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run: run === usual!.entryId ? null : run }))}
+        {command && <Output props={props} command={command} group={group!} choose={run => setShown(now => ({ ...now, command: group!.key, run: run === group!.runs.at(-1)!.entryId ? null : run, until: null }))}
           again={can && rerunnable(command.command) ? () => void open(command.command) : null} old={oldTooOf(check, command)} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
