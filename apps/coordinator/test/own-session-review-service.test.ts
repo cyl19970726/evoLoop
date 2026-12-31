@@ -12,7 +12,7 @@ import { as, at, crash, mine, ok, over, projectId, restart, rows, tokens, until 
 
 const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch/review-later"), ""), now = () => rmSync(at("switch/review-later"), { force: true });
 const tree = (id: string) => join(at("own-worktrees"), id), copies = () => existsSync(at("reviews")) ? readdirSync(at("reviews")) : [];
-const asked = () => readFileSync(at("codex/reviews.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { cwd: string; model: string; sandbox: string; developerInstructions: string; text: string; pid: number });
+const asked = () => !existsSync(at("codex/reviews.jsonl")) ? [] : readFileSync(at("codex/reviews.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { cwd: string; model: string; sandbox: string; developerInstructions: string; text: string; pid: number });
 const reviews = (id: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`);
 const start = (id: string, model?: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`, { operationId: randomUUID(), ...model ? { model } : {} });
 const done = (id: string, state = "done") => until(`the review is ${state}`, () => reviews(id), value => value.review?.state === state).then(value => value.review!);
@@ -45,7 +45,7 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
   assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.error?.code ?? (await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.code, "INVALID_STATE");
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/review`)).status, 404);
   assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: "gpt-6-sol" })).body.code, "OPERATION_REUSED");
-  await done(one.id, "looking"); assert.equal(copies().length, 1);
+  await done(one.id, "looking"); await until("its engine looks", async () => asked().length, value => value === 1); assert.equal(copies().length, 1);
   // The git directory of the copy is its own to write: git told there to fetch what it misses with a program of its choice is not started by the service.
   const own = join(at("reviews"), operationId, ".git"), ran = at("ran-outside"); writeFileSync(at("fetch.sh"), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
   rmSync(join(own, "objects/info/alternates")); writeFileSync(join(own, "config"), `[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = ${at("app")}\n\tuploadpack = ${at("fetch.sh")}\n\tpromisor = true\n`);
@@ -95,15 +95,16 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   writeFileSync(at("switch/review"), "看过了，没有问题。"); await start(one.id);
   const failed = await done(one.id, "failed"); rmSync(at("switch/review"));
   assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["Kimi 没有照样子回，看不出它审得怎样。", 0, true]);
-  later(); await start(one.id); await done(one.id, "looking"); const count = asked().length;
+  const looks = async () => { const count = asked().length; await start(one.id); await until("its engine looks", async () => asked().length, value => value === count + 1); };
+  later(); await looks(); const count = asked().length;
   await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
   assert.equal(copies().length, 1, "the copy of the first try is gone");
   await restart(); assert.match((await done(one.id, "failed")).problem!, /重启了两次/);
-  await start(one.id); await done(one.id, "looking");
+  await looks();
   const stopped: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() });
   assert.deepEqual([stopped.review!.state, stopped.review!.problem], ["stopped", null]);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
-  await start(one.id); await done(one.id, "looking");
+  await looks();
   const { version } = await ok(`/own-sessions/${one.id}`), { tree: seen } = await ok(`/own-sessions/${one.id}/ending`);
   await ok(`/own-sessions/${one.id}/end`, { operationId: randomUUID(), expectedVersion: version, expectedTree: seen, how: "discard" });
   assert.match((await done(one.id, "stopped")).problem!, /会话结束了/); now();

@@ -255,10 +255,11 @@ const reviewTurn = (threadId, input) => {
   const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "review");
   let over = false;
   thread.stop = () => { if (over) return; over = true; send({ method: "turn/completed", params: { threadId, turn: { id, status: "interrupted" } } }); };
-  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
   const git = (...args) => execFileSync("git", args, { cwd: thread.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const base = /git diff ([0-9a-f]{40}|HEAD)/.exec(input[0].text)?.[1] ?? "HEAD";
   const changed = [...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
+  // Written down once it has read what changed: whoever waits for this may touch the copy.
+  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
   const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
   const [first, second = first] = changed, made = { findings: first ? [
     { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: first, line: 1 },
