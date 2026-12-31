@@ -26,6 +26,8 @@ function wentOn(entries: readonly WorkspaceEntry[]): number {
   return count;
 }
 export const handedIn = (list: readonly OwnSessionHelper[]): number => list.filter(one => one.state === "done").length;
+/** What is said once they are over: that all handed in only where every one of them is known to have. */
+export const overWords = (list: readonly OwnSessionHelper[] | undefined): string => list?.length && handedIn(list) === list.length ? "帮手都交了" : "帮手都停下来了";
 
 /**
  * All of them are over after its Turn was, so it has not had what they answered. `coming`: the service is about to have it go on. `yours`: it has

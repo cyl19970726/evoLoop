@@ -39,7 +39,7 @@ import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileSto
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { cardOf, GoButton, useGo, type Latest } from "./StopCard";
-import { afterHelpers, byService, goingOn, handedIn } from "./helping";
+import { afterHelpers, byService, goingOn, handedIn, overWords } from "./helping";
 import type { Card } from "./stop";
 import type { OwnSessionHelper } from "@evoloop/contracts/own-sessions";
 import { unheard } from "./Release";
@@ -250,12 +250,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   if (listedHelpers?.length) memo.helpers = { list: listedHelpers, turn: turnAt?.id ?? null };
   else if (!offline && !carries && !(!running && turnAt?.id === memo.helpers?.turn)) delete memo.helpers;
   const atHelpers = !!listedHelpers?.some(one => one.state === "working") && !going.length && !pending.length;
-  // The service's words to have it go on are on their way.
-  const handing = !running && !!last?.entries.some(item => byService(item) && item.state === "pending" && item.outcome !== "cancelled");
+  // The service's words to have it go on are on their way. Not of words that something holds back, and offline nothing is on its way.
+  const handing = !offline && !running && !!last?.entries.some(item => byService(item) && item.state === "pending" && item.outcome !== "cancelled" && !item.blockedCode && !item.blockedReason);
   const after = view && !busy && !running && !going.length && !view.outgoing.some(item => !item.other) ? afterHelpers(listedHelpers ?? [], turnAt, last?.entries ?? [], Date.now()) : null;
   useUntil(after?.is === "coming" ? new Date(after.until).toISOString() : undefined);
   const more = useGo(after?.is === "yours" ? goOnCard : null, null, turnAt?.id ?? "", noLine, say);
-  const helperList = atHelpers || after || handing || running && carries ? memo.helpers?.list : undefined;
+  const helperList = !offline && (atHelpers || after || handing || running && carries) ? memo.helpers?.list : undefined;
   // The steps of the Turn under way, or of the one that ended last.
   const plan = (work || yours) && !after && !handing && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
   const steps = plan ? planOf(plan.body).steps : null;
@@ -269,8 +269,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const atWork = ((): AtWork => {
     if (yours) return idle("waiting", "等你定");
     // They are over and it has not said so: not done, whatever the conversation says of its last Turn.
-    if (after?.is === "yours") return idle("waiting", "帮手都交了，等你说一句");
-    if (after || handing) return idle("writing", "帮手都交了，在接着做");
+    if (after?.is === "yours") return idle("waiting", `${overWords(helperList)}，等你说一句`);
+    if (after || handing) return idle("writing", `${overWords(helperList)}，在接着做`);
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
     if (work) return work;
@@ -404,7 +404,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         </div>
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
-            helpers={helperList} tally={tally} action={more.go && <GoButton go={more.go} />}
+            helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
             began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>

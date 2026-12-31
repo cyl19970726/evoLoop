@@ -37,10 +37,12 @@ export function SaidLine({ said }: { said: Line }) {
 
 /** `asked`: what waits for the person, in its words. `began`: when the Turn under way began. `note`: what stands on the second line when it has nothing else. */
 /** A helper: what it was asked, how it got on, and how long it took. */
-function Helper({ one }: { one: OwnSessionHelper }) {
-  const ran = useElapsed(one.state === "working" ? one.startedAt : null);
-  const how = one.state === "working" ? "在干" : one.state === "done" ? "交了" : one.state === "stopped" ? "停了" : one.problem ?? "没办成";
-  const dot = { working: "bg-running", done: "bg-(--role-green)", failed: "bg-destructive", stopped: "bg-idle" }[one.state];
+/** `unlisted`: the service lists them no longer, so one last seen at work is over, and how it ended was not read. */
+function Helper({ one, unlisted }: { one: OwnSessionHelper; unlisted: boolean }) {
+  const working = one.state === "working" && !unlisted;
+  const ran = useElapsed(working ? one.startedAt : null);
+  const how = one.state === "working" ? unlisted ? "结束了" : "在干" : one.state === "done" ? "交了" : one.state === "stopped" ? "停了" : one.problem ?? "没办成";
+  const dot = working ? "bg-running" : { working: "bg-idle", done: "bg-(--role-green)", failed: "bg-destructive", stopped: "bg-idle" }[one.state];
   return (
     <li className="flex items-center gap-3 py-1 pl-10 pr-4 text-label">
       <i aria-hidden="true" className={`size-2 flex-none rounded-full ${dot}`} />
@@ -48,14 +50,14 @@ function Helper({ one }: { one: OwnSessionHelper }) {
         <span className="block truncate text-text-secondary" title={one.asked ?? undefined}>{one.asked ?? "帮手"}</span>
         <span className={`block truncate text-caption ${one.state === "failed" ? "text-destructive" : "text-muted-foreground"}`} title={one.problem}>{how}</span>
       </span>
-      <span className="flex-none text-caption tabular-nums text-muted-foreground">{one.state === "working" ? ran : one.endedAt ? duration(Math.max(0, Date.parse(one.endedAt) - Date.parse(one.startedAt))) : ""}</span>
+      <span className="flex-none text-caption tabular-nums text-muted-foreground">{working ? ran : one.endedAt ? duration(Math.max(0, Date.parse(one.endedAt) - Date.parse(one.startedAt))) : ""}</span>
     </li>
   );
 }
-const Helpers = ({ list }: { list: readonly OwnSessionHelper[] }) => <ul aria-label="帮手">{list.map(one => <Helper key={one.id} one={one} />)}</ul>;
+const Helpers = ({ list, unlisted }: { list: readonly OwnSessionHelper[]; unlisted: boolean }) => <ul aria-label="帮手">{list.map(one => <Helper key={one.id} one={one} unlisted={unlisted} />)}</ul>;
 
 /** `helpers`: those it opened, listed under the step it is on. `tally`: what stands under the title while they are at work. `action`: a button in the row. */
-export function PlanBar({ at, plan, asked, began, over, open, toggle, said = null, note = null, helpers, tally = null, action = null }: { at: AtWork; plan: Listed | null; asked: string; began: string | null; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void; said?: Line | null; note?: string | null; helpers?: readonly OwnSessionHelper[] | undefined; tally?: string | null; action?: ReactNode }) {
+export function PlanBar({ at, plan, asked, began, over, open, toggle, said = null, note = null, helpers, unlisted = false, tally = null, action = null }: { at: AtWork; plan: Listed | null; asked: string; began: string | null; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void; said?: Line | null; note?: string | null; helpers?: readonly OwnSessionHelper[] | undefined; unlisted?: boolean; tally?: string | null; action?: ReactNode }) {
   const steps = plan?.steps ?? [], count = steps.length;
   const all = count > 0 && steps.every(step => step.state === "completed"), finished = steps.filter(step => step.state === "completed").length;
   const under = steps.findIndex(step => step.state === "inProgress");
@@ -86,7 +88,7 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
   return (
     <Dock unfolded={unfolded}>
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
-          {count === 0 ? <div tabIndex={0} className="min-h-0 overflow-y-auto py-2"><Helpers list={helpers!} /></div>
+          {count === 0 ? <div tabIndex={0} className="min-h-0 overflow-y-auto py-2"><Helpers list={helpers!} unlisted={unlisted} /></div>
           : <ol aria-label="计划的步子" tabIndex={0} className="min-h-0 overflow-y-auto py-2">
             {steps.map((each, index) => {
               const took = each.state === "completed" ? plan!.times.ms[index] ?? null : null;
@@ -98,7 +100,7 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
                   <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${index === on && !done ? "font-semibold text-foreground" : "text-text-secondary"}`}>{each.words}</span>
                   <span className="flex-none text-caption tabular-nums text-muted-foreground">{took !== null ? duration(took) : index === under && !done && !over ? spent : ""}</span>
                 </li>
-                {many > 0 && index === (on < 0 ? count - 1 : on) && <li><Helpers list={helpers!} /></li>}
+                {many > 0 && index === (on < 0 ? count - 1 : on) && <li><Helpers list={helpers!} unlisted={unlisted} /></li>}
                 </Fragment>
               );
             })}

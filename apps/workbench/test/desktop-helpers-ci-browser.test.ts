@@ -311,6 +311,28 @@ test("the desktop pages: the strip says how many helpers there are and how far t
     assert.equal((await sent("chat.send"))[0].content, "接着刚才停下的地方做完。");
   });
 
+  await t.test("one not last seen over is not said at work once it is listed no longer, and not every one of them is said to have handed in", async t => {
+    const failed = { ...second, state: "failed", problem: "没跑起来" };
+    const { page } = await open(t, dist, scene(helped({ helpers: [first, failed] }), over()));
+    await enter(page, title);
+    await strip(page).getByRole("button", { name: "展开帮手" }).click();
+    await has(page, "在干");
+    // It goes on before the list that says all are over was read.
+    await push(page, "resource:ownSessions", lists(mine({ activity: "working", helpers: undefined })));
+    await says(page, then([served({ turnId: "t2", state: "completed" })], [turn(), turn({ id: "t2", state: "running", startedAt: at(3), completedAt: null })], { session: "working" }));
+    await has(page, "结束了");
+    assert.equal(await page.getByText("在干").count(), 0);
+  });
+
+  await t.test("words something holds back: it is not said to be going on, and why is", async t => {
+    const { page } = await open(t, dist, scene(mine({ helpers: [counted, { ...second, state: "failed", problem: "没跑起来" }] }), over()));
+    await enter(page, title);
+    await has(page, "帮手都停下来了，在接着做");
+    await says(page, then([served({ blockedCode: "RUNTIME_NOT_READY" })], [turn()]));
+    await page.getByRole("region", { name: "对话" }).getByText("帮手都停下来了，还没接着做：对方的运行环境还没准备好", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("在接着做", { exact: false }).count(), 0);
+  });
+
   await t.test("one that was stopped: nobody is said to go on", async t => {
     const { page } = await open(t, dist, scene(mine({ helpers: [{ ...counted, state: "stopped" }, second] }), over()));
     await enter(page, title);
