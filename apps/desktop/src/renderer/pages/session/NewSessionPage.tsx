@@ -13,6 +13,7 @@ import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
 import { PageHead } from "../../shell/PageHead";
 import { Reading } from "../../shell/Reading";
+import { leaving } from "./landing";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
@@ -52,6 +53,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
   const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
+  const strip = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
 
@@ -134,6 +136,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
+    leaving(strip.current);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
     if (!reply.ok && reply.error.code === ownSessionsFull) { going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
@@ -156,7 +159,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
-      <div data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
+      <div ref={strip} data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
         <Buddy mood={sending ? "think" : "rest"} still={!sending} />
         <p role="status" className="text-label font-semibold">{sending ? "正在建" : "等你开口"}</p>
       </div>

@@ -273,7 +273,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (after || handing) return idle("writing", `${overWords(helperList)}，在接着做`);
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
-    if (work) return work;
+    if (work) return { ...work, timed: true };
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
     // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
@@ -405,7 +405,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
             helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
-            began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
+            over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
       {footer ?? (maySpeak

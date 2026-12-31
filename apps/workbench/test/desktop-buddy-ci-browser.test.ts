@@ -212,6 +212,6 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     const { page } = await open(t, dist, { chat: busy(command) });
     await is(page, "work", "told");
     assert.equal(await page.locator(".buddy").getAttribute("aria-hidden"), "true");
-    assert.equal((await page.locator("[data-doing]").getByRole("status").innerText()).replace(/\s+/g, " "), "正在运行 npm test");
+    assert.equal(await page.locator("[data-doing]").getByRole("status").evaluate((node: any) => { const told = node.cloneNode(true); for (const drawn of told.querySelectorAll("[aria-hidden=true]")) drawn.remove(); return told.textContent; }), "正在运行 npm test");
   });
 });

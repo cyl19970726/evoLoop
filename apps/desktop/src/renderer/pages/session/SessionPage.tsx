@@ -13,7 +13,9 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
-import { WorkingLine } from "../agent/WorkingLine";
+import { Composer } from "../agent/Composer";
+import { PlanBar, type AtWork } from "../agent/PlanBar";
+import { land } from "./landing";
 import { OpenFile, OpenLinked } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
@@ -40,6 +42,8 @@ import { useSeen } from "../../shell/side";
 import { useUndone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
+
+const preparing: AtWork = { state: "writing", doing: "正在准备", target: "", since: null };
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
   const list = useResource("ownSessions"), { id: spaceId } = useSpace();
@@ -76,9 +80,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
-  // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
+  // Narrowed, the two sides are one row of tabs.
   const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
-  const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
+  const sides = useSides(true, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
   const { column, style, line } = useParted(!narrow && right.open && !right.wide);
   // Open, in front and in sight, what it has said counts as seen: the reply on record, and the answers whose words are all here. Narrowed with
   // another tab up the conversation is not in sight, and until what was left of the right side is read it is not known which is up.
@@ -154,7 +158,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
     {ending && <EndDialog session={session} working={working || writing} onClose={() => setEnding(false)} />}
   </>;
   // One's own session begins with words: it never asks for the first ones.
-  const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
+  // As wide as the conversation's rows, so that the words stay where they are when the conversation comes.
+  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
@@ -165,7 +170,12 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
           {session.state === "failed" ? <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
-          </div> : <div className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
+          </div>
+          // The strip and the box stand where they will: words can be written, and are sent once it is made.
+          : <div ref={land} className="flex flex-none flex-col">
+            <PlanBar at={preparing} plan={null} asked="" over={false} open={false} toggle={() => undefined} />
+            <Composer target={target} name="它" busy={false} hold={null} sessionId={null} onSent={() => undefined} onSaid={() => undefined} placeholder="继续说" engine={session.model.runtime} model={session.model.name} notYet="建好了才发得出去" />
+          </div>}
         </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
@@ -180,7 +190,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
              ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {line}
-      {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
+      {/* Narrowed, one not made yet is its conversation alone: the box stands where it will. */}
+      {!(coming && narrow) && (narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
           close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
