@@ -240,7 +240,7 @@ export type Row =
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
   /** The one line at the bottom while it is busy, and once its last Turn is done. `since`: when the command it names began; null: no command, or not known. */
-  | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null }
+  | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null; noTime?: true }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
@@ -253,6 +253,7 @@ const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Tur
 /** The saved message whose words began this Turn. One the model had no room for is sent again as it is, and each try is a Turn. */
 const wordsOf = (turn: WorkspaceTurn): string | null => turn.origin?.kind === "message" ? turn.origin.id : null;
 const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
+const saysHelper = (row: Row | undefined): boolean => row?.kind === "record" && row.entry.kind === "notice" && row.entry.label === "Subagent activity";
 /** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
 const silent = (entry: WorkspaceEntry): boolean =>
   entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
@@ -265,7 +266,7 @@ const silent = (entry: WorkspaceEntry): boolean =>
  * What is being done now, from the last entry still at work that a page draws: what the line at the bottom and the head of a chat say. A thought
  * nobody may read is not drawn, and what it goes with is said instead.
  */
-export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null } {
+export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null; /** A command whose start is not known: no time is made up for it. */ noTime?: true } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
   // Thinking is timed from the first of the thoughts it is at, one after another; the words it thinks in are not written.
   let from = entries.length;
@@ -274,7 +275,7 @@ export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; do
   if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在想", target: "", since: at ? null : thought };
   const kind = stepKind(at);
   if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
-  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null };
+  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: kind === "thought" ? "" : stepTarget(at), since: kind === "command" ? at.occurredAt : kind === "thought" ? thought : null, ...kind === "command" && !at.occurredAt && { noTime: true } };
 }
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
@@ -401,7 +402,9 @@ export function rowBuilder() {
             const running = working && current && entry.state === "running" && turn?.state === "running" && !turn.failure;
             push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke, running }, entry.occurredAt);
           }
-          else push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null, ...entry.kind === "plan" && { open: opened.open.has(entry.id) } }, entry.occurredAt);
+          // Each word that passes between it and a helper is a record of its own, and they say the same: one line for those one after another.
+          else if (!(entry.kind === "notice" && entry.label === "Subagent activity" && saysHelper(rows.at(-1))))
+            push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null, ...entry.kind === "plan" && { open: opened.open.has(entry.id) } }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
         }

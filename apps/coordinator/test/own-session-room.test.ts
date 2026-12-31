@@ -57,7 +57,7 @@ test("one put aside takes no slot; taking it up needs one, whichever way it is d
   for (const [n, [path, body]] of ways.entries()) {
     await ok(path, body); assert.equal(await state(first), "open", path); if (n === 1 || n === 3) await over(first);
     // What became of the pull request is written a moment later.
-    if (n === 3) assert.equal((await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem)).problem, "没建成 PR：这条分支还没有开着的 PR。");
+    if (n === 3) assert.equal((await until("answered", () => ok(`/own-sessions/${first}`), view => !!view.problem)).problem, "没建成 PR：远端 origin 是这台电脑上的文件夹，不是 GitHub。");
     full(await mine("/own-sessions", making("没位置")), /最多同时开 2 个/);
     await ok(path, body);
     await end(first, "keep");

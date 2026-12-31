@@ -14,6 +14,7 @@ import { OwnSessionNames } from "../own-sessions/naming.js";
 import type { OwnSessionSnapshot } from "../own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "../own-sessions/acceptor.js";
 import { onlyMainAdded } from "../own-sessions/git.js";
+import { mayTell } from "../own-sessions/pull-request-why.js";
 import { PullRequestWork } from "../own-sessions/work.js";
 import type { acceptanceCapabilityProblemsFor } from "../acceptance-relay/capability.js";
 import { openQuestions } from "@evoloop/adapter-postgres/own-session-questions";
@@ -136,6 +137,9 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       preflightModel: (principal, command) => runner.preflightExecutionProfileRevision(principal, command), answered: async (projectId, sessionId, nativeTurnId) => {
         const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId));
         return !!session && await runner.answeredIn(session, nativeTurnId);
+      }, commands: async (projectId, sessionId, nativeTurnId) => {
+        const session = await uow.read(projectId, reader => reader.getRuntimeSession(sessionId));
+        return session ? await runner.commandsIn(session, nativeTurnId, mayTell) : { commands: [], all: false };
       } } : {}),
     unsay: (principal, projectId, seatId, messageId, request) => seatService.cancel(principal, projectId, seatId, messageId, request),
     refresh: ownSessionSnapshot.refresh, records: async () => { await ownSessionSnapshot.refresh(); return [...ownSessionSnapshot.records()]; },
