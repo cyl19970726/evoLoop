@@ -1126,16 +1126,23 @@ export class OwnSessionService {
     });
   }
 
-  /** What the Turn the words `messageId` were said in, or else the last one, tells of why it did not get there. Null when that cannot be read: it says no more then. */
+  /** What the Turn the words `messageId` were said in tells of why it did not get there; without them the last one that tried, of the newest few: more than one may have ended since it was
+   * looked at. Null when that cannot be read: it says no more then. */
   private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string): Promise<ReturnType<typeof whyNotDone> | null> {
     if (!lacks || !this.deps.commands) return null;
     try {
-      const turn = await this.read(record.projectId, async (records, reader) => {
+      const turns = await this.read(record.projectId, async (records, reader) => {
         const said = messageId ? await reader.seats?.message(messageId) : null;
         const own = said?.sessionMessageId && said.delivery !== "interjected" ? (await reader.sessionMessages?.getSessionMessageProcessing(said.sessionMessageId))?.nativeTurnId : null;
-        return own ?? (await records.turnsSince(record.sessionId, record.createdAt)).find(value => value.nativeTurnId)?.nativeTurnId;
+        return own ? [own] : (await records.turnsSince(record.sessionId, record.createdAt)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
       });
-      return turn ? whyNotDone(await this.deps.commands(record.projectId, record.sessionId, turn), lacks) : null;
+      let last: ReturnType<typeof whyNotDone> | null = null;
+      for (const turn of turns) {
+        const found = whyNotDone(await this.deps.commands(record.projectId, record.sessionId, turn), lacks);
+        if (found.says || found.tried) return found;
+        last ??= found;
+      }
+      return last;
     } catch (error) { console.warn(`Why an own Session's pull request is not there could not be read: ${said(error)}`); return null; }
   }
 

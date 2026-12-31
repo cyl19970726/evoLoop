@@ -11,7 +11,7 @@ import { checkOf } from "../chat-media/pull-requests.js";
 import { NO_INDEX } from "../scene/git.js";
 import { makePlain, plainDirectory, readPlain, writePlain } from "../scene/plain-files.js";
 import { linkAbove } from "../scene/shadow.js";
-import { whyServiceFailed } from "./pull-request-why.js";
+import { NOT_GITHUB, whyServiceFailed } from "./pull-request-why.js";
 
 /**
  * Git, `gh` and `prepare` for own Sessions. Git and `gh` are argument lists without a shell; a branch name is a string the user
@@ -842,7 +842,7 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   let unreached = "";
-  const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, (error: Error & { stderr?: string }) => { unreached = whyServiceFailed(error.stderr ?? "")?.says ?? UNREACHED; return null; });
+  const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, (error: Error & { stderr?: string }) => { unreached = whyServiceFailed(error.stderr ?? "", "git")?.says ?? UNREACHED; return null; });
   if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing(unreached, null, false) : nothing(NO_REMOTE);
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
@@ -853,8 +853,8 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }
   catch (error) {
     const why = await whyNoGitHub(error, cwd);
-    // Asked again it says the same: there can be none. Where one was recorded it is only not found.
-    return why?.reason === "wrong_repository" && recorded === null ? nothing(why.says, "none") : nothing(why ? NOT_FOUND + why.says : UNREAD, "unread", false);
+    // There can be none, whoever asks. That this login does not see the repository says nothing of the Session's, which may have opened one.
+    return why?.says === NOT_GITHUB && recorded === null ? nothing(why.says, "none") : nothing(why ? NOT_FOUND + why.says : UNREAD, "unread", false);
   }
   if (pullRequest) return { pullRequest, missing: null, mark: state.mark, left, pushed: null, known: true, lacks: null };
   const address = await attempt(cwd, ["remote", "get-url", "origin"]) ?? "";
@@ -864,7 +864,7 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
 /** Why `gh` could not be asked, by how it ended and what it wrote; null when that says nothing. It answers 4 where it is not logged in. */
 async function whyNoGitHub(error: unknown, cwd: string) {
   const { code, message } = error as { code?: unknown; message: string };
-  return whyServiceFailed(code === 4 ? "gh auth login" : code === "ENOENT" && await directoryExists(cwd) ? "gh: command not found" : message);
+  return whyServiceFailed(code === 4 ? "You are not logged into any GitHub hosts." : code === "ENOENT" && await directoryExists(cwd) ? "gh: command not found" : message, "gh");
 }
 
 /** What `gh` says of a pull request now. */

@@ -115,6 +115,8 @@ export function because({ missing, lacks }: Pick<Awaited<ReturnType<typeof pullR
   const begins = [NOT_MADE, NOT_UPDATED].find(begin => before?.startsWith(begin)), was = begins && !turn?.tried ? before!.slice(begins.length) : "", of = was.startsWith(NOT_PUSHED);
   if (of === push && LASTING.has(reasonOf(of ? was.slice(NOT_PUSHED.length) : was))) return was;
   if (before === undefined ? turn?.tried === false : was.startsWith(UNSEEN + (push ? "推" : "开"))) return push ? `${UNSEEN}推，${there}` : `${UNSEEN}开 PR。`;
+  // Nor was it found out since: that it was tried and failed is still so.
+  if (push && was.startsWith(NOT_PUSHED + NO_REASON)) return `${NOT_PUSHED}${NO_REASON}，${there}`;
   return !push ? `${words.replace(/。$/, "")}，${NO_REASON}。` : before === undefined ? `${NOT_PUSHED}${NO_REASON}，${there}` : there;
 }
 
@@ -153,6 +155,8 @@ export async function problemNow(problem: string | null, { cwd, branch, files, n
   const pushed = problem?.startsWith(PUSHED), older = isOlder(problem);
   if (!pushed && !older) return problem;
   const ahead = branch ? await aheadOfRemote(cwd, branch) : null;
+  // What is known of why it did not get there says more than that something was changed since.
+  if (older && ahead !== 0 && LASTING.has(reasonOf(problem!.slice(NOT_UPDATED.length + NOT_PUSHED.length)))) return problem;
   // None ahead: it got there since, without being asked for again.
   if (files) return pushed || ahead === 0 ? `${PUSHED}后来又改了 ${files} 个文件，还没推。` : `${NOT_UPDATED}GitHub 上还是旧的一版，后来又改了 ${files} 个文件。`;
   if (pushed) return ahead ? `${PUSHED}后来又有新的提交，还没推。` : problem;

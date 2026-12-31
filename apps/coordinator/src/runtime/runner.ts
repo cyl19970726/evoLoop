@@ -334,13 +334,14 @@ export class RuntimeRunner {
       const page=await read(binding,{turnId:nativeTurnId,limit:50,...(cursor?{cursor}:{})});
       for(const entry of page.entries.reverse()){
         if(entry.kind!=="tool"||!entry.nativeItemId)continue;
-        if(entry.nativeKind!=="commandExecution"){if(/github/i.test(entry.name))all=false;continue;}
+        // A helper runs commands of its own, and none of them is in this Turn.
+        if(entry.nativeKind!=="commandExecution"){if(entry.nativeKind==="collabAgentToolCall"||/github|^(?:Agent|Task)$/i.test(entry.name))all=false;continue;}
         const preview=entry.preview??"";
         // One that was cut may go on with it.
         if(!wanted(preview)&&!preview.includes("…"))continue;
         if(commands.length>=12||looked>=40){all=false;break;}
         looked+=1;
-        const whole=(await read(binding,{turnId:nativeTurnId,itemId:entry.nativeItemId,detail:true})).entries[0];
+        const whole=(await read(binding,{turnId:nativeTurnId,itemId:entry.nativeItemId,detail:true}).catch(()=>null))?.entries[0];
         const detail=whole?.kind==="tool"?whole.detail:undefined;
         if(!detail?.input){all=false;continue;}
         if(wanted(detail.input))commands.unshift({text:detail.input,output:[detail.output,detail.error].filter(Boolean).join("\n"),exitCode:entry.exitCode??null});

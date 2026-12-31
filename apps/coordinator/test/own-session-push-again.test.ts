@@ -48,7 +48,7 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
   const said = async () => (await view()).problem, stored = async () => (await rows<{ problem: string }>("SELECT problem FROM own_session WHERE own_session_id=$1", [id]))[0]!.problem;
   // Changed again since: it says so. Then the agent, or its owner by hand, gets it there without being asked: nothing is out of date any more.
   writeFileSync(join(cwd, "more.txt"), "又又改了一处\n"); writeFileSync(join(cwd, "extra.txt"), "多一个\n");
-  assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 2 个文件。");
+  assert.equal(await said(), stale.problem, "why it did not get there is still so");
   assert.equal((await ok("/own-sessions")).find((item: { id: string }) => item.id === id).problem, await said(), "the list says the same");
   const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore" });
   git("add", "-A"); git("commit", "-q", "-m", "手工提交");
