@@ -927,11 +927,11 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
 
   // At it: said so whatever GitHub still says of the commit before.
   await become({ checks: checks(["failure", "success"]), pullRequestFix: fix(), activity: "working" });
-  await status("在改");
-  await tab.getByText("在修，改完推上去再检查", { exact: true }).waitFor();
+  await status("在修");
+  await tab.getByText("在修，修完推上去再检查", { exact: true }).waitFor();
   await tab.getByText("检查第 2 遍，最多 3 遍", { exact: true }).waitFor();
   assert.equal(await button(/让它/).count(), 0);
-  await button("别接着修").click();
+  await button("停下").click();
   assert.equal((await calls(page, "stopPullRequestFix")).length, 1);
   // Pushed: which run of the checks these are.
   await become({ checks: checks(["pending", "success"], { head: "b".repeat(40) }), pullRequestFix: fix({ state: "checking", head: "b".repeat(40) }) });
@@ -943,7 +943,11 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", round: 3, rest: "limit" }) });
   await tab.getByText("检查跑了三遍还没过，你来定", { exact: true }).waitFor();
   await button("让它去修").waitFor();
-  assert.equal(await button("别接着修").count(), 0);
+  assert.equal(await button("停下").count(), 0);
+  await status("等你");
+  // Stopped while it is still at this one: that one is finished.
+  await become({ checks: checks(["failure", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }), activity: "working" });
+  await tab.getByText("这一遍做完就停", { exact: true }).waitFor();
   await become({ checks: checks(["success", "success"]), pullRequestFix: fix({ state: "over", rest: "stopped" }) });
   await status("等你");
   assert.deepEqual([await tab.getByText(/停下了/).count(), await button(/让它/).count()], [0, 0]);

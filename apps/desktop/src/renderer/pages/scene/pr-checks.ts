@@ -71,6 +71,8 @@ const fixRest = { unchanged: "它没推新的", stopped: "停下了，没再往�
 export interface FixShown {
   /** Said on a line of its own, with what goes with it; `going`: something still comes by itself, and can be stopped. */
   words: string | null; under: string | null; going: boolean;
+  /** It came to nothing more by itself and something is still wrong: the owner's turn. */
+  yours: boolean;
   /** What can be had put right, and why not now. */
   offer: "checks" | "conflict" | null; still: string | null;
 }
@@ -79,10 +81,12 @@ export function fixShown(own: OwnSession): FixShown | null {
   const fix = own.pullRequestFix, checks = own.checks;
   if (fix === undefined || own.pullRequest?.state !== "open" || own.state === "ended") return null;
   const conflict = checks?.conflict === "conflict", wrong = checks?.at ? counted(checks).failed : 0, going = !!fix && fix.state !== "over";
-  const words = going ? fix.what === "conflict" ? fix.state === "changing" ? "在解决冲突" : "推上去了，在看还有没有冲突" : fix.state === "changing" ? "在修，改完推上去再检查" : "推上去了，在等检查"
+  const words = going ? fix.what === "conflict" ? fix.state === "changing" ? "在解决冲突" : "推上去了，在看还有没有冲突" : fix.state === "changing" ? "在修，修完推上去再检查" : "推上去了，在等检查"
     // Why it stopped is said while what it was about is still so.
-    : fix?.rest && (fix.rest === "unseen" || (fix.what === "conflict" ? conflict : wrong > 0)) ? fixRest[fix.rest] : null;
-  return { words, going, under: going && fix.what === "checks" ? `检查第 ${fix.round} 遍，最多 3 遍` : null,
+    : fix?.rest && (fix.rest === "unseen" || (fix.what === "conflict" ? conflict : wrong > 0))
+      // Stopping leaves what it is doing now to it.
+      ? fix.rest === "stopped" && own.activity === "working" ? "这一遍做完就停" : fixRest[fix.rest] : null;
+  return { words, going, yours: fix?.rest === "limit" && words !== null, under: going && fix.what === "checks" ? `检查第 ${fix.round} 遍，最多 3 遍` : null,
     offer: going || !checks?.at || checks.unread ? null : conflict ? "conflict" : wrong ? "checks" : null,
     still: own.state === "kept" ? "这个会话先留着了，接回来再让它修。" : own.state !== "open" ? "这个会话现在不能接着干。" : own.activity === "working" ? "它还在干活，停下来再让它修。" : null };
 }

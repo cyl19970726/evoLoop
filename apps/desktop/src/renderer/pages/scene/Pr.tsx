@@ -211,7 +211,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const retry = <Button variant="secondary" size="compact" className="flex-none" aria-disabled={asking || undefined} onClick={() => { if (!asking) void again(); }}>
     {asking && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{asking ? "正在读" : "重试"}</Button>;
   // While it is at it that is how the pull request stands, whatever GitHub still says of the commit before.
-  const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在改", tone: "running" as const } : view;
+  const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在修", tone: "running" as const }
+    : fix?.yours ? { words: "等你", tone: "yours" as const } : view;
   // Which run of the checks these are, where they are the ones of what it pushed.
   const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
   const waiting = fixSent === "sending" || fixSent === own;
@@ -229,7 +230,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}
         {fix?.words && <Line sign={<Dot tone={fix.going ? "running" : "yours"} />} words={fix.words} under={fix.under}>
-          {fix.going && <Button variant="secondary" size="compact" className="flex-none" onClick={() => void noMore()}>别接着修</Button>}
+          {fix.going && <Button variant="secondary" size="compact" className="flex-none" onClick={() => void noMore()}>停下</Button>}
         </Line>}
         {view.line === "none_yet" && <Line sign={<Ring mark={null} />} words="检查还没开始" />}
         {view.line === "conflict_unknown" && <Line sign={<Dot tone="running" />} words="在看有没有冲突" under={`${counted(checks!).total} 项都过了`} />}
