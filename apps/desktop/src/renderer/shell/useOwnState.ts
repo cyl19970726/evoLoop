@@ -9,6 +9,7 @@ import { useResources } from "../data/hooks";
 import { stoppedByYou } from "../pages/today/useStops";
 import { comingOn, ownState, sessionStates } from "./state";
 
+/** The service says it is coming back by itself, as the head of its page says it. Not read is not "will not". */
 export const returns = (known: ResourceTypes["recovery"] | null): boolean => !!known && comingBack(known.gate?.phase, known.gate?.phase === "blocked", known.hold?.recovers);
 
 export function useOwnState(items: readonly OwnSession[]): typeof ownState {

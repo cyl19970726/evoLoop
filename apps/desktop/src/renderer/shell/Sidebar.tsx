@@ -46,7 +46,6 @@ function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: {
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 
-/** The service says it is coming back by itself, as the head of its page says it. Not read is not "will not". */
 /** Of those the team says are stopped, the Sessions that are coming back. */
 function useReturning(members: readonly TeamMember[]): ReadonlySet<string> {
   const held = members.flatMap(member => member.state === "blocked" && member.sessionId ? [member.sessionId] : []), reads = useResources("recovery", held);
