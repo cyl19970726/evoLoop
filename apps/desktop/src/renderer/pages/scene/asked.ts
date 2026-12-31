@@ -39,6 +39,13 @@ export function prButton(own: Pick<OwnSession, "problem" | "version">, sent: boo
 export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, sent: boolean, pressed: boolean, again: boolean): boolean =>
   own.pullRequest?.state !== "open" && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || sent || again || (pressed && !own.pullRequest));
 
+/** Commits made here that the open pull request does not have, where the service says so (`checks.unpushed`; a service from before gives no such field). Not while
+ * the Session works or is putting something right: what it has just committed it may be about to push. Nor where its working directory cannot be read: nothing
+ * could push from there. */
+export const unpushedOf = (own: Pick<OwnSession, "activity" | "pullRequest" | "checks" | "changes" | "pullRequestFix">): boolean =>
+  own.activity !== "working" && own.pullRequest?.state === "open" && !!own.changes && !(own.pullRequestFix && own.pullRequestFix.state !== "over")
+    && !!(own.checks as { unpushed?: true } | null | undefined)?.unpushed;
+
 /** What the foot of 改动 says of the pull request once one was asked for: being made, not made or not brought up to date, all in it, or
  * files that are not. Null before that, and after one was merged or closed: there is only the button then. */
 export type Request =
@@ -46,16 +53,18 @@ export type Request =
   /** `stale`: one is there without what was to go into it. */
   | { at: "not_done"; unknown: boolean; stale: boolean; words: string }
   | { at: "in" }
+  /** All is committed, and not all of that is on it. */
+  | { at: "unpushed" }
   | { at: "changed"; files: number; left: boolean };
 
-export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "changes" | "problem">, sent: boolean, again: boolean): Request | null {
+export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "changes" | "problem" | "activity" | "checks" | "pullRequestFix">, sent: boolean, again: boolean): Request | null {
   if (own.mode !== "branch_new" && own.mode !== "branch_existing") return null;
   const problem = own.problem ?? "", open = own.pullRequest?.state === "open";
   // Pushed and then changed, with the pull request there: news of the files, not of something that failed.
   if (again && !(open && problem.startsWith("推上去了，但后来又改了"))) return { at: "not_done", unknown: problem.startsWith("还不知道"), stale: problem.startsWith("PR 没更新成"), words: problem.replace(/^(没建成 PR|PR 没更新成)：/, "") };
   if (sent) return { at: "opening" };
   if (!open || !own.changes) return null;
-  return own.changes.files ? { at: "changed", files: own.changes.files, left: problem.startsWith("PR 开好了") } : { at: "in" };
+  return own.changes.files ? { at: "changed", files: own.changes.files, left: problem.startsWith("PR 开好了") } : unpushedOf(own) ? { at: "unpushed" } : { at: "in" };
 }
 
 /** What is read of the Session to tell whether a press is over. */

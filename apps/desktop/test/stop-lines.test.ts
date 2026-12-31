@@ -5,11 +5,11 @@ import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import { planOf } from "../src/renderer/pages/agent/plan";
 import { stopLines, stoppedAt } from "../src/renderer/pages/agent/stopLines";
 
-const tool = (more: object) => ({ kind: "tool", name: "Command", nativeKind: "commandExecution", summary: "Command", preview: "cat a/b.ts && rm -rf x", state: "unknown", exitCode: null, ...more }) as unknown as WorkspaceEntry;
+const tool = (more: object) => ({ kind: "tool", name: "Command", nativeKind: "commandExecution", summary: "Command", preview: "", state: "unknown", exitCode: null, ...more }) as unknown as WorkspaceEntry;
 const edit = (paths: Array<string | null>, more: object = {}) => tool({ name: "File change", nativeKind: "fileChange", preview: `${paths.length} 个文件`, summary: "Changed x", files: paths.map(path => ({ path, kind: "update", added: 1, removed: 0 })), ...more });
 const says = (entry: WorkspaceEntry | null) => { const at = stoppedAt(entry); return at && `${at.before}${at.file ? ` ${at.file}` : ""}${at.after}`; };
 
-test("where it stopped: which kind of step and the file's name, never a command and never a whole path", () => {
+test("where it stopped: which kind of step and the file's name, never a whole path", () => {
   assert.equal(says(edit(["shop/pages/orders.html"])), "停在改 orders.html，可能只改了一半");
   assert.equal(says(tool({})), "停在跑一条命令，没跑完");
   assert.equal(says(tool({ state: "interrupted" })), "停在跑一条命令，没跑完");
@@ -63,24 +63,32 @@ test("stopped at a picture it was drawing: that, and how far it had got as far a
     ["停在画图，没画完", "停在画图，没成", "停在画完一张图以后", "停在画图", "停在画完一张图以后", "停在画图，没成"]);
 });
 
-const at = { before: "停在改", file: "orders.html", after: "，可能只改了一半" }, body = (...states: string[]) => states.map((state, index) => `${index + 1}. [${state}] 第 ${index + 1} 步`).join("\n");
-const drawn = (plan: string | null, said = "正在改", where: typeof at | null = at) => stopLines(plan, said, where).map(line => `${line.state} ${line.words}${line.at ? " @" : ""}`);
+test("a command is told by what it does, as the terminal's list calls it, not as typed", () => {
+  const ran = (preview: string, more: object = {}) => says(tool({ preview, ...more }));
+  assert.equal(ran("npm test"), "停在跑全部测试，没跑完");
+  assert.equal(ran("npm test", { state: "completed", exitCode: 0 }), "停在跑全部测试以后");
+  assert.equal(ran("npx tsc --noEmit", { state: "completed", exitCode: 0 }), "停在查类型以后");
+  assert.equal(ran("git status --short", { state: "completed", exitCode: 0 }), "停在跑完 git status 以后");
+  assert.equal(ran("git status --short", { state: "failed", exitCode: 2 }), "停在跑 git status，没成");
+  assert.equal(ran("cd shop && git log -3", { commandStart: "cd shop\ngit push origin main" }), "停在跑 git push，没跑完", "the start of the line as it was typed comes first");
+});
 
-test("what it had listed: done, at, left; and not what it said last, which stands just above", () => {
+const at = { before: "停在改", file: "orders.html", after: "，可能只改了一半" }, body = (...states: string[]) => states.map((state, index) => `${index + 1}. [${state}] 第 ${index + 1} 步`).join("\n");
+const drawn = (plan: string | null, where: typeof at | null = at) => stopLines(plan, where).map(line => `${line.state} ${line.words}${line.at ? " @" : ""}`);
+
+test("what it had listed: done, at, left; and not what it said last, which stands above", () => {
   assert.deepEqual(drawn(body("completed", "inProgress", "pending")), ["done 第 1 步", "here 第 2 步 @", "left 第 3 步"]);
   // None marked as being done: the first that is not done.
   assert.deepEqual(drawn(body("completed", "pending", "unknown")), ["done 第 1 步", "here 第 2 步 @", "left 第 3 步"]);
   // All ticked and stopped all the same: where, on a line of its own.
   assert.deepEqual(drawn(body("completed", "completed")), ["done 第 1 步", "done 第 2 步", "here  @"]);
-  assert.deepEqual(drawn(body("completed", "completed"), "", null), ["done 第 1 步", "done 第 2 步"]);
+  assert.deepEqual(drawn(body("completed", "completed"), null), ["done 第 1 步", "done 第 2 步"]);
 });
 
-test("nothing listed: the last it said, and where; what is left is not made up", () => {
-  assert.deepEqual(drawn(null), ["here 正在改 @"]);
-  assert.deepEqual(drawn("只有一段话，没有步骤"), ["here 正在改 @"]);
-  assert.deepEqual(drawn(null, ""), ["here  @"]);
-  assert.deepEqual(drawn(null, "正在改", null), ["here 正在改"]);
-  assert.deepEqual(drawn(null, "", null), []);
+test("nothing listed: only where; what it wrote is not copied, and what is left is not made up", () => {
+  assert.deepEqual(drawn(null), ["here  @"]);
+  assert.deepEqual(drawn("只有一段话，没有步骤"), ["here  @"]);
+  assert.deepEqual(drawn(null, null), []);
 });
 
 test("a plan is read as the service writes it: its steps, and the words beside them", () => {

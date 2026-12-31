@@ -27,11 +27,11 @@ import { byService } from "./helping";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
-import { FileButton, Markdown } from "./Markdown";
+import { FileButton, InlineCode, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
-import { duration, failed, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, nothingFound, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -217,6 +217,7 @@ function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
   if (failed(step)) return { node: <X size={16} className="text-text-secondary" />, word: "失败" };
   if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={16} className="text-text-secondary" />, word: "结果未确认" };
+  if (nothingFound(step)) return { node: <Check size={16} className="text-text-secondary" />, word: "没找到" };
   return { node: <Check size={16} className="text-(--role-green)" />, word: "完成" };
 }
 
@@ -234,7 +235,8 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
       {trouble && <span className="flex-none text-caption text-destructive">{trouble}</span>}
       {step.kind === "tool" && kind === "command" && step.changeTotals && <span className="flex-none text-caption text-muted-foreground">改了 {step.changeTotals.files} 个文件</span>}
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
-      {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
+      {nothingFound(step) ? <span className="flex-none text-caption text-muted-foreground">没找到</span>
+        : step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
       {row.live && timed(step) && <Elapsed since={step.occurredAt} />}
       {openable ? <ChevronRight size={16} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-4 flex-none" />}
@@ -380,12 +382,12 @@ function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" 
   const { turn } = row, { byYou } = useChatActions(), settles = useSettles();
   const box = "my-2.5 flex flex-col gap-3.5 rounded-lg border border-line-strong p-4";
   if (docked) return docked.title ? <p ref={settles} className="flex min-h-8 items-center text-label text-muted-foreground">{docked.title}</p> : null;
-  // An older one is history: what it was about in one line, and nothing to do or to wait for. What it had listed stands in the conversation again.
-  if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} now={false} /></section>;
+  // An older one is history: what it was about in one grey line, and nothing to do or to wait for.
+  if (!latest) return <section aria-label="这一轮停了" className="flex min-h-8 items-center text-label text-muted-foreground">{cardOf(null, row, byYou.has(turn.id))!.title}</section>;
   const { card, hold } = latest;
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
-      <CardHead card={card} go={latest.go} now still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
+      <CardHead card={card} go={latest.go} still={longAgo(turn.completedAt)} told={hold?.state === "released"} />
       <StopBody row={row} latest={latest} />
     </section>
   );
@@ -400,7 +402,7 @@ export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" 
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <>
-      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at, byYou.has(turn.id)))} />}
+      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, stoppedAt(row.at, byYou.has(turn.id)))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -434,10 +436,10 @@ function Held({ latest }: { latest: Latest }) {
   // Found held, it does not move; when it stopped may be read a moment after that it did.
   const [seen] = useState(() => Date.now()), still = !hold?.since || seen - Date.parse(hold.since) > 10_000;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
-  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} now /></div>;
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 rounded-lg border border-line-strong p-4">
-      <CardHead card={card} go={go} now still={still} told={hold?.state === "released"} />
+      <CardHead card={card} go={go} still={still} told={hold?.state === "released"} />
     </section>
   );
 }
@@ -492,8 +494,8 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
   return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />
-      <span className="min-w-0 flex-1 truncate text-text-secondary">{receipt.question}</span>
-      <span className="flex-none font-semibold">{receipt.answer}</span>
+      <span className="min-w-0 flex-1 truncate text-text-secondary"><InlineCode source={receipt.question} /></span>
+      <span className="flex-none font-semibold"><InlineCode source={receipt.answer} /></span>
       <time className="flex-none text-caption text-muted-foreground" dateTime={receipt.at}>{readTime(receipt.at, zone)}</time>
     </div>
   );

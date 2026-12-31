@@ -5,9 +5,9 @@
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, useSyncExternalStore } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useDraft, useOperations, useResource, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
@@ -20,6 +20,7 @@ import { digitKey } from "./keys";
 import { useSettles } from "./settle";
 import { refusalWords } from "./words";
 import { useTrust } from "../trust";
+import { InlineCode, plainCodeText } from "./Markdown";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -170,9 +171,22 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     if (before) document.execCommand("insertText", false, before);
   };
 
+  // In a chat, pressed, the card folds at once into the line that stays behind (board 145): what was asked and what was said, and a mark that turns
+  // until the service has it. It opens again where nothing was taken, or nobody knows yet.
+  const folded = !head && !foot && sending !== null && !trouble && !unsaid && online;
+  const card = useRef<HTMLElement | null>(null), tall = useRef(0);
+  const hold = useCallback((element: HTMLElement | null) => { card.current = element; const settled = settles(element); return () => { card.current = null; settled?.(); }; }, [settles]);
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    const height = element.getBoundingClientRect().height, was = tall.current;
+    tall.current = height;
+    if (was && Math.abs(was - height) > 1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) element.animate([{ height: `${was}px` }, { height: `${height}px` }], { duration: 200, easing: "cubic-bezier(.2,0,0,1)" });
+  }, [folded]);
+  useLayoutEffect(() => { if (card.current) tall.current = card.current.getBoundingClientRect().height; });
   const line = foot ? "text-label" : "border-t border-border px-3 py-2 text-label";
   const notices = <>
-    {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground">{sending}</span></p>}
+    {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground"><InlineCode source={sending} /></span></p>}
     {trouble && <p role="alert" className={`${line} ${trouble === checking || trouble === lost ? "text-text-secondary" : "text-destructive"}`}>{trouble}</p>}
     {unsaid && <p role="alert" className={`${line} text-destructive`}>{unsaid}</p>}
     {!online && trouble !== unsent && <p role="status" className={`${line} text-text-secondary`}>离线，接上以后才能选</p>}
@@ -180,9 +194,16 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
-    <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
+    // Its edge stays yellow where a press or a strip brought the focus: a ring is for the keys (board 145).
+    <section ref={hold} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
-      className={`appear overflow-clip rounded-lg border border-warning outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
+      className={`overflow-clip rounded-lg border outline-none focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:outline-solid focus-visible:-outline-offset-2 ${folded ? "my-2 border-border" : `appear border-warning ${className}`}`}>
+      {folded ? <p role="status" className="flex items-center gap-2.5 px-3 py-2">
+        <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin text-muted-foreground motion-reduce:animate-none" />
+        <span className="sr-only">正在送出：</span>
+        <span className="min-w-0 flex-1 truncate text-text-secondary"><InlineCode source={parts.map(part => part.title).join(" / ")} /></span>
+        <span className="min-w-0 max-w-[60%] truncate font-semibold" title={plainCodeText(sending)}><InlineCode source={sending} /></span>
+      </p> : <>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && !old && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online || old} onChoose={label => choose(part, label)} />)}</div>
@@ -191,6 +212,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
         <Instead ask={pendingId(pending)} title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
       {/* Beside the button and no higher than its row: what is said of a press makes the card no taller. */}
       {foot && <div className="flex min-h-12 items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
+      </>}
     </section>
   );
 }
@@ -235,9 +257,9 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
   return (
     <div className="border-t border-border px-3 py-[3px]">
       {kept ? <p role="status" className="flex min-h-8 min-w-0 items-center gap-1 text-label text-text-secondary">
-        <span className="flex-none">{online && !doubt ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground">{kept.said[0]}</span>
+        <span className="flex-none">{online && !doubt ? "正在发：" : "还没确认它收到："}</span><span className="truncate text-foreground"><InlineCode source={kept.said[0] ?? ""} /></span>
       </p> : open ?? words !== "" ? <form onSubmit={event => void send(event)} className="flex items-center gap-3">
-        <input autoFocus={open === true} aria-label={`${title}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
+        <input autoFocus={open === true} aria-label={`${plainCodeText(title)}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
           className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
@@ -251,6 +273,7 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
 
 function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: string; part: Part; chosen: string | undefined; marked: string | undefined; disabled: boolean; onChoose: (label: string) => void }) {
   const [own, setOwn] = useDraft(askWordsKey(ask, part.id));
+  const title = plainCodeText(part.title);
   // Two short choices stand side by side; more, or longer ones, one below the other.
   const beside = part.options.length === 2 && part.options.every(option => option.shown.length <= 16 && !option.note);
   const send = (event: FormEvent) => { event.preventDefault(); if (own.trim()) onChoose(own.trim()); };
@@ -258,21 +281,21 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
     <div className="border-t border-border first:border-t-0">
       <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold">
         <span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" />
-        <span className="min-w-0 flex-1 select-text">{part.title}</span>
+        <span className="min-w-0 flex-1 select-text"><InlineCode source={part.title} /></span>
       </h3>
-      {part.facts?.length ? <ul className="list-disc select-text px-3 pb-2.5 pl-[45px] text-text-secondary">{part.facts.map(fact => <li key={fact}>{fact}</li>)}</ul> : null}
+      {part.facts?.length ? <ul className="list-disc select-text px-3 pb-2.5 pl-[45px] text-text-secondary">{part.facts.map(fact => <li key={fact}><InlineCode source={fact} /></li>)}</ul> : null}
       {part.detail && (part.facts ? <details className="group/full px-3 pb-2.5 pl-[29px]">
         <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">看详情<ChevronRight size={16} aria-hidden="true" className="transition-transform duration-150 group-open/full:rotate-90" /></summary>
-        <p className="mt-1.5 select-text whitespace-pre-wrap text-text-secondary">{part.detail}</p>
-      </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{part.detail}</p>)}
-      <div role="group" aria-label={part.title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
+        <p className="mt-1.5 select-text whitespace-pre-wrap text-text-secondary"><InlineCode source={part.detail} /></p>
+      </details> : <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary"><InlineCode source={part.detail} /></p>)}
+      <div role="group" aria-label={title} className={beside ? "grid grid-cols-2" : "flex flex-col"}>
         {part.options.map((option, index) => {
           const picked = chosen === option.label, chosenByKey = marked === option.label;
           return (
             <button key={option.label} type="button" disabled={disabled} aria-pressed={picked || chosenByKey} onClick={() => onChoose(option.label)}
               className={`flex min-h-8 items-center gap-3 border-t border-border px-3 py-1.5 text-left transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:aria-[pressed=false]:opacity-50 ${beside && index ? "border-l" : ""} ${picked || chosenByKey || option.advised && !chosen && !marked ? "bg-selected" : ""} ${chosenByKey ? "shadow-[var(--focus-ring)]" : ""}`}>
               <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{index + 1}</span>
-              <span className="min-w-0 flex-1">{option.shown}{option.note && <span className="block text-label text-text-secondary">{option.note}</span>}</span>
+              <span className="min-w-0 flex-1"><InlineCode source={option.shown} />{option.note && <span className="block text-label text-text-secondary"><InlineCode source={option.note} /></span>}</span>
               {option.advised && <span className="flex-none text-label text-text-secondary">建议</span>}
               {chosenByKey && <kbd aria-hidden="true" className="flex-none rounded-sm border border-line-strong px-1.5 text-label">⏎</kbd>}
             </button>
@@ -282,7 +305,7 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
       {part.other && (
         <form onSubmit={send} className="flex items-center gap-3 border-t border-border px-3 py-1">
           <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{part.options.length ? "✎" : ""}</span>
-          <input aria-label={`${part.title}：自己写回答`} value={own} onChange={event => setOwn(event.target.value)} placeholder="自己写" disabled={disabled}
+          <input aria-label={`${title}：自己写回答`} value={own} onChange={event => setOwn(event.target.value)} placeholder="自己写" disabled={disabled}
             className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
           {own.trim() && <button type="submit" disabled={disabled} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">回答</button>}
         </form>

@@ -21,6 +21,7 @@ import { useStands } from "./goals/useStands";
 import { notThere, useTrust } from "./trust";
 import { maybeStuck, ownState, sessionStates, stateNow } from "../shell/state";
 import { useElsewhere } from "./agent/elsewhere";
+import { InlineCode } from "./agent/Markdown";
 import { useHeld } from "./today/held";
 import { askedOf, countable, progressOf, since, tasksUnread, waitingId, waitingInOrder } from "./today/order";
 import { useWaitingTasks } from "./today/useWaitingTasks";
@@ -390,8 +391,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
                   {(allSaid ? saidToday : saidToday.slice(0, saidShown)).map(item => (
                     <li key={item.id} className="flex min-h-12 items-center gap-3 border-t border-border px-3.5 first:border-t-0">
-                      <span className="min-w-0 flex-1 truncate text-text-secondary">{item.title}</span>
-                      <span className="max-w-[50%] flex-none truncate font-semibold">{item.answer}</span>
+                      <span className="min-w-0 flex-1 truncate text-text-secondary">{item.id.startsWith("stop:") ? item.title : <InlineCode source={item.title} />}</span>
+                      <span className="max-w-[50%] flex-none truncate font-semibold"><InlineCode source={item.answer} /></span>
                     </li>
                   ))}
                 </ul>

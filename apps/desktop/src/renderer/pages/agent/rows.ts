@@ -10,8 +10,8 @@ import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRec
 import type { ChatSegment, ChatTurn, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { did } from "../../../shared/did";
-import { lastWords } from "../../../shared/docs";
 import { isDrawing } from "./drawn";
+import { foundNothing } from "../scene/command-name";
 import { byService } from "./helping";
 import { planOf } from "./plan";
 
@@ -64,7 +64,10 @@ export function stepTarget(step: Step): string {
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
 
-export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
+/** A search that found nothing ends with 1 and did not fail: the same as the list of commands says of it (scene/command-name.ts). */
+export const nothingFound = (step: Step): boolean => step.kind === "tool" && isCommand(step)
+  && foundNothing(step.commandStart?.replaceAll("\n", "\t") ?? step.preview ?? step.summary, step.exitCode);
+export const failed = (step: Step): boolean => step.kind === "tool" && !nothingFound(step) && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
 /** A command with a patch in it that did not go in: it is not told by how the command ended. */
 export const patchTrouble = (step: Step): string | null => step.kind !== "tool" || !step.patch ? null : step.patch === "failed" ? "补丁没打上" : "补丁没全打上";
@@ -237,7 +240,7 @@ export type Row =
   /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
    * `changed`: how many files the Turn changed. `tries`: how many times these words were sent to the model so far; null: not known. `again`: the saved
    * message the service sends again by itself, null for none; `retryAt`: when, null: not said. */
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number; tries: number | null; again: string | null; retryAt: string | null; done: boolean }
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; changed: number; tries: number | null; again: string | null; retryAt: string | null; done: boolean }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -422,14 +425,13 @@ export function rowBuilder() {
             const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from && badly(item)).length : null;
             const done = !!from && segment.turns.some(item => wordsOf(item) === from && item.state === "completed" && !badly(item) && (item.startedAt ?? "") > (turn.startedAt ?? ""));
             const its = segment.entries.filter(item => item.turnId === turn.id), tools = its.filter(item => item.kind === "tool"), last = tools.at(-1) ?? null;
-            const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
             // A command or a picture left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
             // What it did last comes first, where that was cut off itself.
             const end = its.findLast(did), broken = end?.kind === "tool" && (killed(end) || unfinished(end) && stepKind(end) !== "web");
             const at = (turn as ChatTurn).cutAt ?? (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
-              said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
+              changed: changedBy(turn, tools),
               tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);
           }
         }

@@ -1111,7 +1111,9 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
       await stood(page);
       if (said) await page.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
       else assert.equal(await page.getByText(/还在跑/).count(), 0, reason);
-      assert.equal(await page.getByRole("region", { name: "这一轮停了" }).getByText(/npm test|git status/).count(), 0, "no command is on the card");
+      assert.equal(await page.getByRole("status").filter({ hasText: /npm test|git status|全部测试/ }).count(), 0, "which command still runs is not said");
+      // Where it stopped, the command is told by what it does.
+      await page.getByRole("region", { name: "这一轮停了" }).getByText(last === cut ? "停在跑全部测试，没跑完" : "停在跑完 git status 以后", { exact: true }).waitFor({ timeout: 3_000 });
     }
   });
 

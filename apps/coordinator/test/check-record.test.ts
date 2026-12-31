@@ -155,6 +155,50 @@ test("in the service: on the same code a check that passes does not cover one th
   run("npm run build", 0); assert.deepEqual(await check(), ["npm run lint", null]); run("npm run lint", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm run lint", null], "that was another directory"); assert.deepEqual(w.notes, []);
 });
 
+test("in the service: a check of the state before, put beside the code to compare with, says nothing of the code; whatever may be the code does", async t => {
+  const w = await world(t), id = "turn"; let n = 0;
+  const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
+  const run = (command: string, exitCode: number, more: object = {}) => { const item = { id: `c${++n}`, type: "commandExecution", command, cwd: w.wt, ...more }; w.said("item/started", id, item, own); w.said("item/completed", id, { ...item, status: exitCode ? "failed" : "completed", exitCode }, own); };
+  const files = ["web/test/a.test.js", "api/test/a.test.js", "dist/web/test/a.test.js", "dist/package.json", ".local/try/package.json", ".local/try.test.js", ".local/web/test/a.test.js", "web/test.sh", "node_modules/a.js", ".local/look/before.log", ".local/look/before.tap", "package.json", "tsconfig.json"];
+  w.put(".gitignore", ".local/\ndist/\n"); for (const file of files) w.put(file, "");
+  const copy = ".local/look/before", put = (dir: string) => { for (const file of ["web/test/a.test.js", "package.json"]) w.put(`${dir}/${file}`, ""); };
+  put(copy); put("web/part"); put(".local/tree"); put(".local/other"); w.put(".local/bare/web/test/a.test.js", "");
+  // Before anybody said that this is a copy, it is none.
+  run(`node --test ${copy}/web/test/a.test.js`, 1); assert.deepEqual(await check(), [`node --test ${copy}/web/test/a.test.js`, false]); run(`node --test ${copy}/web/test/a.test.js`, 0);
+  run(`mkdir -p ${copy} && git archive HEAD web package.json | tar -x -C ${copy}`, 0); run("git worktree add --detach .local/tree HEAD", 0); run("git clone -q --depth 1 . .local/other", 0); run("git archive HEAD web | tar -xC .local/bare", 0); run("git archive HEAD | tar -xC web/part", 0); run("git archive HEAD | tar -x -C .", 0); assert.deepEqual(w.notes, []);
+  // Not surely one: made elsewhere in the archive, packed and not unpacked, unpacked from a file, or on a line that may have gone on without it.
+  for (const [n, line] of ["git archive --prefix=web/ HEAD | tar -x -C DIR", "git archive HEAD | tar -c -C DIR .", "git archive -o /tmp/a.tar HEAD && tar -xf /tmp/a.tar -C DIR", "git archive HEAD | cat && tar -xf /tmp/b.tar -C DIR", "git archive HEAD | tar -x -C dist -C ../DIR", "git -C web worktree add DIR HEAD",
+    "git worktree add DIR HEAD || true", "git worktree add DIR HEAD; true", "(git worktree add DIR HEAD)", "if true; then git worktree add DIR HEAD; fi", "git worktree add DIR HEAD &"].entries()) { const dir = `.local/unsure${n}`; put(dir); run(line.replace("DIR", dir), 0);
+    const it = `node --test ${dir}/web/test/a.test.js`; run(it, 1); assert.deepEqual(await check(), [it, false], line); run(it, 0); }
+  put(".local/failed"); run("git worktree add .local/failed HEAD", 128); run("node --test .local/failed/web/test/a.test.js", 1); assert.deepEqual(await check(), ["node --test .local/failed/web/test/a.test.js", false]); run("node --test .local/failed/web/test/a.test.js", 0);
+  run("npm test", 0); const passed = ["npm test", true];
+  for (const line of [`node --test ${copy}/web/test/a.test.js`, `X=1 node --import tsx --test --test-name-pattern 'two looking' ./${copy}/web/test/*.test.js`, `node --test ${w.wt}/${copy}/web/test/a.test.js`, `cd ${copy} && npm test`, `cd ${copy} && node --test web/test/a.test.js`,
+    `cd ${copy}/web && npm run lint`, `npx tsc -p ${copy}/tsconfig.json`, `cd ${copy} && npm test web/test/a.test.js`, `PATH=/opt/bin:$PATH NODE_PATH=${w.wt}/node_modules DB=postgres://a@b/c /usr/bin/env node -r ./.local/try.test.js --test ${copy}/web/test/a.test.js`, "node --test .local/tree/web/test/a.test.js", "cd .local/other && npm test", `cd ${copy} && node --test --test-name-pattern='a/b|$c' --test-reporter=spec --test-reporter-destination=../before.log web/test/a.test.js`,
+    `node --test --test-reporter tap --test-reporter-destination .local/look/before.tap ${copy}/web/test/a.test.js`, `node --import ./.local/try.test.js --test ${copy}/web/test/a.test.js`]) { run(line, 1); assert.deepEqual(await check(), passed, line); }
+  // Whatever may be the code is the code: what was built from it, one's own script beside it, a part of the tree that was written over, and one the line does not tell the place of.
+  for (const line of ["node --test dist/web/test/a.test.js", "node --test dist/web/test/*.test.js", "cd dist && npm test", "cd .local/try && npm test", "node --test .local/try.test.js", "node --test .local/web/test/a.test.js", "node --test web/part/web/test/a.test.js",
+    `node --test web/ ${copy}/web/test/a.test.js`, `node --test web ${copy}/web/test/a.test.js`, `prettier --check package.json ${copy}/package.json`, `node --test ${copy}/web/test/a.test.js missing/b.test.js`, `node --test "$DIR/a.test.js" ${copy}/web/test/a.test.js`,
+    `cd "$ROOT/web" && node --test ../api/test/a.test.js`, `cd "$ROOT" && node --test ${copy}/web/test/a.test.js`, `node --test ':!x/a.test.js' web/test/a.test.js`, `npx tsc -p tsconfig.json --outDir ${copy}/dist`, `npx tsc --outDir ${copy}/dist`,
+    // What an option was given with `=`, or what it writes, reports or keeps; a script of the code run on the copy; and a copy without a package of its own, where npm goes on to that of the code.
+    `npx eslint --config=./tsconfig.json ${copy}/web/test/a.test.js`, `npx vitest run --root=web ${copy}/web/test/a.test.js`, `npx eslint --cache-location ${copy}/x`, `npx eslint --report web ${copy}/web/test/a.test.js`, `./web/test/a.test.js ${copy}/web/test/a.test.js`,
+    `node --test ${copy}/{web,../../../web}/test/a.test.js`, "cd .local/bare && npm test",
+    // A script of the project looks at what is written in it, whatever else it is given; and what is said beside a file may still lead back to the code.
+    `npm test -- ${copy}/web/test/a.test.js ${copy}/web/test/b.test.js`, `npm run lint ${copy}/web`, `pnpm test ${copy}/web/test/a.test.js`, `make lint ${copy}/web`, "cd .local/bare && npm test web/test/a.test.js",
+    `cd ${copy} && npx vitest run -r ../../../web`, `cd ${copy} && ${w.wt}/web/test.sh`, `cd ${copy} && make test ROOT=../../../web`, `cd ${copy} && make -C../../../web test`, `cd ${copy} && npx --prefix=../../../web vitest run`]) { run(line, 1); const name = line.replace(/^cd .*? && /, ""); assert.deepEqual(await check(), [name, false], line); run(line, 0); assert.deepEqual(await check(), [name, true], line); }
+  // Both in one line, and it did not pass: which of them is not known, unless they say it themselves.
+  const both = `node --test ${copy}/web/test/a.test.js && node --test web/test/a.test.js`, tally = (pass: number, fail: number) => `ℹ tests ${pass + fail}\nℹ suites 0\nℹ pass ${pass}\nℹ fail ${fail}\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 5\n`;
+  run(both, 1); assert.deepEqual(await check(), [both, null]); run("node --test web/test/a.test.js", 0); run(both, 1, { aggregatedOutput: tally(2, 0) + tally(1, 1) }); assert.deepEqual(await check(), [both, false]); run("node --test web/test/a.test.js", 0);
+  // What passed is named, and not what did not and is no concern of this code.
+  run(`node --test web/test/a.test.js | cat; node --test ${copy}/web/test/a.test.js`, 1, { aggregatedOutput: tally(2, 0) + tally(1, 1) }); assert.deepEqual(await check(), ["node --test web/test/a.test.js", true]);
+  run(`node --test web/test/a.test.js && node --test ${copy}/web/test/a.test.js | tail -5`, 0, { aggregatedOutput: tally(2, 0) + tally(1, 1) }); assert.deepEqual(await check(), ["node --test web/test/a.test.js", true]);
+  { const line = `cd ${copy} && ROOT=../../../web npm test`; run(line, 1); assert.deepEqual(await check(), ["npm test", false]); run(line, 0); }
+  // Another directory in the place of a copy is none.
+  rmSync(join(w.wt, copy), { recursive: true }); put(copy); run(`node --test ${copy}/web/test/a.test.js`, 1); assert.deepEqual(await check(), [`node --test ${copy}/web/test/a.test.js`, false]); run(`node --test ${copy}/web/test/a.test.js`, 0);
+  // However long a path is, it is only one that is not known.
+  for (const line of [`node --test ${"a/".repeat(90_000)}b.test.js`, `node --test ${"*".repeat(100_000)}'\r'/b.test.js`]) { const from = Date.now(); run(line, 1); assert.equal((await check())![1], false); run(line, 0); assert.ok(Date.now() - from < 10_000); }
+  assert.deepEqual(w.notes, []);
+});
+
 test("in the service: a check outside the working tree says nothing of it, nor does Claude's `set -e`", async t => {
   const w = await world(t), id = "turn"; let n = 0;
   const check = async () => { await w.state.scene.uncommitted(w.wt); const { check } = (await w.get<SceneProcesses>("processes")).body; return check && [check.command, check.passed]; };
