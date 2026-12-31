@@ -993,6 +993,39 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   await reasonOf(page, button("让它去修"), "这个会话先留着了，接回来再让它修。");
 });
 
+test("commits it made and did not push: said on both pages with 更新 PR, and nothing is offered to be put right on the version before", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  const made = { ...own, state: "open", title: "登录页修一下", version: 1, activity: "idle", pullRequest: pull, changes: { files: 0, added: 0, removed: 0 }, pullRequestFix: null };
+  const checks = (more: Record<string, unknown> = {}) => ({ at: "2020-01-01T02:19:00Z", head: "a".repeat(40), more: 0, conflict: "conflict", items: [{ name: "unit", status: "failure", detailsUrl: null }], ...more });
+  const page = await open(t, scene({ tab: "pr", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const tab = page.getByRole("region", { name: "PR" }), update = tab.getByRole("button", { name: "更新 PR", exact: true });
+  await tab.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await update.waitFor();
+  assert.equal(await tab.getByRole("button", { name: /让它/ }).count(), 0);
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, ...more }); };
+  // While it works it may be about to push; a service that does not say so offers nothing new.
+  await become({ checks: checks({ unpushed: true }), activity: "working" });
+  await update.waitFor({ state: "detached" });
+  await become({ checks: checks() });
+  await tab.getByRole("button", { name: "让它解决冲突" }).waitFor();
+  assert.deepEqual([await update.count(), await tab.getByText("新改的还没推上去").count()], [0, 0]);
+  await become({ checks: checks({ unpushed: true }), pullRequestFix: { what: "conflict", state: "changing", round: 1, head: null, rest: null } });
+  await tab.getByRole("button", { name: "停下" }).waitFor();
+  assert.equal(await update.count(), 0);
+  await become({ checks: checks({ unpushed: true }) });
+  await update.click();
+  await until(async () => (await calls(page, "pullRequest")).length === 1, "not sent");
+  await tab.getByRole("button", { name: "已经让它去做" }).waitFor();
+
+  // The same on 改动, on a page of its own so that nothing was asked for yet.
+  const changes = await open(t, scene({ tab: "changes", own: { ...made, checks: checks({ unpushed: true }) } }));
+  const line = changes.getByRole("group", { name: "PR 走到哪" });
+  await line.getByText("新改的还没推上去", { exact: true }).waitFor();
+  await changes.getByRole("button", { name: "看 PR #7" }).waitFor();
+  await changes.getByRole("button", { name: "更新 PR", exact: true }).click();
+  await until(async () => (await calls(changes, "pullRequest")).length === 1, "not sent");
+});
+
 test("a check that failed is opened on this page: its last lines read then, waited for in their place, and said when they cannot be", { skip, timeout: 60_000 }, async t => {
   const address = "https://example.test/checks/1";
   const own_ = { ...own, title: "登录页修一下", version: 1, activity: "idle", changes: { files: 0, added: 0, removed: 0 }, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" },
@@ -1101,6 +1134,22 @@ test("terminal: a command nobody knows the end of is not said to have failed or 
   // Opened, its output says nothing of how it came out either.
   await left.getByRole("button", { name: /全部测试/ }).click();
   assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|过了/);
+});
+
+test("terminal: a command is named and shown by its whole words where they are given, and one not given whole stands alone", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
+  const long = "TMPDIR=\"$PWD/.local/tmp-current\" BROWSER_TEST_REQUIRED=1 BROWSER_TEST_PLAYWRIGHT_MODULE=…";
+  const commands = [one("a", long, { check: true, text: `${long.slice(0, -1)}"$PWD/x.js" node --test login.test.ts` }),
+    ...["b", "c"].map(id => one(id, "python3 -\t…", { text: "python3 - <<'PY'\nprint(1)", textCut: true }))];
+  const page = await open(t, { ...scene({ tab: "terminal" }, { processes: { ...processes, commands, services: [] } }), outputs: { a: { output: "done\n", cut: false }, b: { output: "", cut: false }, c: { output: "", cut: false } } });
+  const left = page.getByRole("navigation", { name: "终端" }), output = page.getByRole("region", { name: "命令的输出" });
+  await left.getByRole("button", { name: /测 login/ }).click();
+  assert.match(await output.getByRole("button", { name: "看全原话" }).innerText(), /node --test login\.test\.ts$/);
+  const python = left.getByRole("button", { name: /跑一段 Python/ });
+  assert.equal(await python.count(), 2);
+  await python.first().click();
+  await output.getByRole("button", { name: "看全原话" }).click();
+  assert.equal(await output.getByRole("button", { name: "只看一行原话" }).innerText(), "python3 - <<'PY'\nprint(1)…");
 });
 
 test("terminal: three lists, the latest first; the same thing run again is one line, and an earlier run of it can be looked at", { skip, timeout: 60_000 }, async t => {

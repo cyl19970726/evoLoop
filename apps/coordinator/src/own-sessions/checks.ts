@@ -18,12 +18,12 @@ export class PullRequestChecks {
   /** The branch it goes into; null until GitHub said so. */
   base(key: string, number: number): string | null { const known = this.told.get(key); return known?.number === number ? known.base : null; }
   /** Says whether anything but the time is new. No checks because this login may not see them is no answer to what they say. */
-  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "base">, at: string): boolean {
+  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt" | "base">, at: string): boolean {
     if (!now.latest) return this.unread(key, number);
     const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
       .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
     return this.put(key, number, { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED),
-      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict" }, now.base || null);
+      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} }, now.base || null);
   }
   /** GitHub did not answer: what was said stands, with the time it was said. */
   unread(key: string, number: number): boolean { return this.put(key, number, { ...this.shown(key, number), unread: true }); }

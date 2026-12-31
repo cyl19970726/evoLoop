@@ -9,6 +9,7 @@ import { topicValue, watchTopic } from "../../data/store";
 import type { AppView } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { Question } from "../agent/Question";
+import { InlineCode, plainCodeText } from "../agent/Markdown";
 import { Kept, Line, Place, unseen, type Seen, type Slots } from "./slots";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { Stop } from "./useStops";
@@ -157,10 +158,10 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
     );
     const foot = member ? <button type="button" className={`${action} flex-none`} onClick={() => onOpenAgent(member.id)}>去聊天</button> : null;
     if (item.kind === "other") return (
-      <section key={waitingId(item)} aria-label={item.item.title} tabIndex={-1} className="appear flex flex-col overflow-hidden rounded-lg border border-warning">
+      <section key={waitingId(item)} aria-label={plainCodeText(item.item.title)} tabIndex={-1} className="appear flex flex-col overflow-hidden rounded-lg border border-warning">
         {head}
-        <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text">{item.item.title}</span></h3>
-        {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{item.item.detail}</p>}
+        <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text"><InlineCode source={item.item.title} /></span></h3>
+        {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary"><InlineCode source={item.item.detail} /></p>}
         <p className="mt-auto border-t border-border px-3 py-2 text-label">要到工作台里处理</p>
       </section>
     );
@@ -176,12 +177,12 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
     const about = (line: string): string | undefined => isStop(id) && line.startsWith(name) ? undefined : name;
     if (pin?.doneAt) {
       const line = elsewhere ? `已经定了：${elsewhere}` : pins.line(id);
-      return <Kept about={about(line)} line={line} height={pin.height} doneAt={pin.doneAt} held={held} onLeave={() => { pins.leave(id); cards.put(id); }} />;
+      return <Kept about={about(line)} line={line} code={!isStop(id)} height={pin.height} doneAt={pin.doneAt} held={held} onLeave={() => { pins.leave(id); cards.put(id); }} />;
     }
     const stop = everyStop.find(item => item.id === id), item = byId.get(id);
     if (isStop(id) ? stop : item) return isStop(id) ? renderStop(stop!) : card(item!);
     const line = gone(id, name);
-    return <Line about={about(line)}>{line}</Line>;
+    return <Line about={about(line)} code={!isStop(id)}>{line}</Line>;
   };
   const place = (id: string): ReactNode => <Place key={id} held={held} register={slotsOf(id).slot(id)}>{content(id)}</Place>;
   const task = (key: string): ReactNode => {
@@ -208,7 +209,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
               <li key={id} className="min-w-0">
                 <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-12 w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
                   {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={16} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
-                  <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
+                  <span className="min-w-0 flex-1 truncate text-label font-semibold"><InlineCode source={titles.get(id) ?? ""} /></span>
                   {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
                 </button>
               </li>
