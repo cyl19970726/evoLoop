@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RuntimeBinding } from "@evoloop/contracts/runtime";
-import { mapWorkspaceItem, redactSecrets } from "../src/workspace-map.js";
+import { mapFileChanges, mapWebSearch, mapWorkspaceItem, redactSecrets, shownText } from "../src/workspace-map.js";
 
 const binding = { nativeThreadId: "thread", sessionId: "session", projectId: "project", cwd: "/project" } as unknown as RuntimeBinding;
 /** As the engine writes it down: the line in single quotes behind the shell. */
@@ -118,6 +118,19 @@ test("a line nobody would write is read in no time", () => {
 
 test("a key with something invisible in it is told as well", () => {
   const key = `ghp_${"aB3".repeat(12)}`; for (const at of [2, 9]) assert.doesNotMatch(preview(engine(`echo ${key.slice(0, at)}\u200B${key.slice(at)}`))!, /hp_|aB3/);
+});
+
+test("a shown text: what hides a credential goes first, and the cut comes last", () => {
+  const key = `ghp_${"aB3".repeat(12)}`, none = (text: string) => assert.doesNotMatch(text, /ghp_a|aB3/, text.slice(-80));
+  for (const text of [`${"x".repeat(485)} ${key}`, `done\r${key}`, `key\u200B${key}`, `${key.slice(0, 9)}\u200B${key.slice(9)}`, `a\u0007${key}`]) none(shownText(text, 500));
+  // The cut that keeps a very long text quick may not leave half of one either, also where little is left before it.
+  none(shownText(`${"\u200B".repeat(19_980)} ${key}`, 500)); none(shownText(`${`A_TOKEN=${"z".repeat(300)} `.repeat(64)}${" ".repeat(224)}${key}`, 20_000));
+  assert.equal(shownText("一\r\n二\t三", 500), "一 \n二\t三"); assert.equal(shownText("abc", 2), "ab");
+  none(JSON.stringify(mapWebSearch({ type: "webSearch", query: `${"y".repeat(290)} ${key}`, action: { type: "openPage" } })));
+  // A file cut in the middle of one keeps no half of it, and what was cut is said.
+  const [file] = mapFileChanges([{ path: "/p/a.env", kind: { type: "update" }, diff: `+${"line\n+".repeat(3331)}${" ".repeat(20_000 - 1 - 6 * 3331 - 9)}${key}\n` }], "/p", true).files;
+  none(file!.diff!); assert.equal(file!.diffTruncated, true); assert.ok(file!.diff!.length > 19_900);
+  const began = performance.now(); for (const long of ["a-", "eyJ", "://", "a_TOKEN", "gh", "x", "ghs_1_"]) shownText(long.repeat(20_000 / long.length), 500); assert.ok(performance.now() - began < 1000);
 });
 
 test("keys are told by their shape as well, and what only looks like one stays", () => {

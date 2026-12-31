@@ -60,12 +60,17 @@ const previewText=(text:string):string=>{
 };
 /** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address. */
 export const redactSecrets=(text:string):string=>text
-  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
-  .replace(/\b(?:ghs_\d{1,20}_[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
+  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|[\w-]{0,200}(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY)=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
+  .replace(/(?:ghs_\d{1,20}_[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|\bA(?:KIA|SIA)[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|\beyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
   .replace(/(:\/\/[^\s/:@"',]{0,200}:)[^\s/@"',]{1,500}@/g,'$1[redacted]@');
-/** Without what nobody sees, which would hide a credential from `redactSecrets`. That comes first, and any cut after it: half a credential has no shape. */
+/** Characters nobody sees would hide a credential from `redactSecrets`. */
 const unhidden=(text:string):string=>text.replace(/\p{Cf}+/gu,'');
+/** Without the last word, which a cut may have gone through: half a credential has no shape. None is longer than this. */
+const wholeWords=(text:string):string=>{let end=text.length;while(end>0&&text.length-end<8_000&&!/\s/.test(text[end-1]!))end-=1;return text.slice(0,end);};
 const LOOKED=20_000;
+/** What is shown of a text somebody else wrote: what nobody sees goes, then the credentials, and only then it is cut. Lines and tabs stay; other control characters are blanks. */
+export const shownText=(text:string,most:number):string=>
+  redactSecrets(unhidden(text.length>LOOKED?wholeWords(text.slice(0,LOOKED)):text).replace(/[^\P{Cc}\n\t]/gu,' ')).slice(0,most);
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
@@ -132,7 +137,7 @@ export function mapFileChanges(changes:unknown,cwd:string,detail:boolean):{files
     if(moved)file.movedTo=path(moved,cwd);
     if(detail&&diff){
       const cut=clipped(diff,Math.max(0,Math.min(FILE_DIFF_BYTES,budget)));
-      file.diff=redactSecrets(cut.value);file.diffTruncated=cut.truncated;
+      file.diff=redactSecrets(cut.truncated?wholeWords(cut.value):cut.value);file.diffTruncated=cut.truncated;
       budget-=Buffer.byteLength(cut.value,'utf8');
       if(cut.truncated)truncated=true;
     }
@@ -147,7 +152,7 @@ const cleanUrl=(value:unknown):string|null=>{
 /** What a native `webSearch` Item searched or opened; the terms are kept (bounded, credentials removed), a URL loses its query string. */
 export function mapWebSearch(item:Record<string,unknown>):WorkspaceWebSearch{
   const action=obj(item.action);const type=str(action?.type);
-  const text=(value:unknown,max=300):string|null=>{const raw=unhidden(str(value)?.slice(0,LOOKED)??'').replace(/\p{Cc}+/gu,' ').trim();return raw?clipped(redactSecrets(raw),max).value:null;};
+  const text=(value:unknown,max=300):string|null=>{const raw=shownText(str(value)??'',LOOKED).replace(/\s+/gu,' ').trim();return raw?clipped(raw,max).value:null;};
   if(type==='openPage')return {action:'open_page',query:text(item.query),url:cleanUrl(action?.url)};
   if(type==='findInPage')return {action:'find_in_page',query:text(item.query),url:cleanUrl(action?.url),pattern:text(action?.pattern,160)};
   const queries=Array.isArray(action?.queries)?action!.queries.flatMap(q=>{const t=text(q);return t?[t]:[]}).slice(0,5):[];
@@ -281,7 +286,7 @@ function turnFailureOf(t:Record<string,unknown>,turnState:WorkspaceState,complet
   const error=obj(t.error);
   if(error){
     const classified=turnFailure(error,completedAt?new Date(completedAt):null);
-    const message=clipped(redactSecrets(unhidden(str(error.message)?.slice(0,LOOKED)??'').replace(/\p{Cc}+/gu,' ')),600).value.trim();
+    const message=clipped(shownText(str(error.message)??'',LOOKED).replace(/\s+/gu,' ').trim(),600).value;
     return {category:classified?.category??'native_failure',summary:classified?.summary??'Native turn failed',message:message||null,
       httpStatus:classified?.httpStatus??null,providerCode:classified?.providerCode??null};
   }

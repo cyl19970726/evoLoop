@@ -68,7 +68,7 @@ test("what stands where the copy was is not taken for it: nothing is stopped or 
 });
 
 test("what is kept of its words has no credentials, and nothing the database refuses", () => {
-  assert.equal(kept("令牌 API_KEY=abc123 \u0000写进了日志", 100), "令牌 [redacted] 写进了日志"); assert.equal(kept("好😀", 2), "好"); assert.equal(kept("😀\n行", 10), "😀\n行");
+  assert.equal(kept("令牌 API_KEY=abc123 \u0000写进了日志", 100), "令牌 [redacted]  写进了日志"); assert.equal(kept("好😀", 2), "好"); assert.equal(kept("😀\n行", 10), "😀\n行");
   // A line without a gap: looked through whole, this one takes half a minute, and the service answers nobody meanwhile.
   const long = "a-".repeat(100_000), began = Date.now(), secret = "TOKEN=abc;";
   assert.equal(kept(long, 500), long.slice(0, 500)); assert.deepEqual(rowsLike([long, "b", secret, long], long.slice(0, 500), 500), [1, 4]); assert.deepEqual(rowsLike(["b", secret], kept(secret, 500), 500), [2]);
