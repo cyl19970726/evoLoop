@@ -189,7 +189,7 @@ export function foundNothing(command: string, exitCode: number | null): boolean 
   const { text, cut } = typedAs(command);
   // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe; the code of
   // `v=$(…)` is that of what ran in it.
-  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail|\w=(?:\$\(|`)/.test(text)) return false;
+  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail|\w=["']?(?:\$\(|`)/.test(text)) return false;
   const whole = done(text), kept = telling(whole), [one] = kept;
   if (kept.length !== 1 || !one) return false;
   const at = whole.indexOf(one), program = (part: Part) => base(part.words[0]!);

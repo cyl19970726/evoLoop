@@ -128,7 +128,7 @@ test("a search that found nothing did not fail, where the exit code is surely it
   for (const command of ["grep -rn passed src", "cd apps && rg -n TODO", "zsh -lc 'grep x a.txt'", "bash -lc \"git -C web grep x\"", "cat a | grep x", "git -C web log | grep x", "grep x a && echo found", "rg x | grep -v y"]) assert.equal(foundNothing(command, 1), true, command);
   for (const command of ["npm test", "grep x a | head", "grep x a; test -f b", "git commit -m grep", "! grep x a", "zsh -lc '! grep x a'", "cd a\t! grep x b", "time ! grep x a", "{ ! grep x a; }", "grep x a && npm test",
     "test -f a && grep x a", "[ -d dist ] && grep -r x dist", "source .env && grep x a", "set -o pipefail; cat a | grep x", "node migrate.js 2>&1 | grep -i done", "curl -sf https://example.test/health | grep ok",
-    "v=$(cat nofile) && grep x a", "git push 2>&1 | grep main", `grep ${"x".repeat(130)} a\t…`]) assert.equal(foundNothing(command, 1), false, command);
+    "v=$(cat nofile) && grep x a", "v=\"$(cat nofile)\" && grep x a", "git push 2>&1 | grep main", `grep ${"x".repeat(130)} a\t…`]) assert.equal(foundNothing(command, 1), false, command);
   assert.equal(foundNothing("grep x a", 2), false);
   assert.equal(foundNothing("grep x a", null), false);
 });
