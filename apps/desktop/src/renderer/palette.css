@@ -31,6 +31,8 @@
   /* The ground of a card that waits for the person: in the dark, the page's own. */
   --waiting-card: transparent;
   --on-warning: var(--background);
+  /* Words on a fill of the colour of work going on. */
+  --on-running: black;
   --danger: #e0717a;
   --role-green: #5fb287;
   --role-blue: #6b9cf0;
@@ -39,7 +41,7 @@
   --role-amber: #cfa04c;
   --idle: #4a4f58;
   /* A step's square before it is begun. */
-  --unstarted: #5a5f69;
+  --unstarted: var(--idle);
   --buddy: #2f6bea;
   /* The block of 环环's own blue that holds its strip and the box (board 151): the ground, the lines on it, and the grey edge of a button on it.
      Used nowhere else. */
@@ -101,6 +103,7 @@
   --danger-soft: #fde9e9;
   --waiting-card: #fff8e5;
   --on-warning: var(--text);
+  --on-running: #ffffff;
   --danger: #b92c39;
   --done: #484e59;
   --done-soft: #f6f7f9;
@@ -163,6 +166,9 @@
   --diff-add: #1fa36324;
   --diff-del: #e5484d1f;
   --backdrop: rgb(255 255 255 / 96%);
+  /* In the dark these two are the screen's own white and black. */
+  --terminal-cursor: #16181d;
+  --terminal-cursor-ink: #ffffff;
   /* The keyboard's ring is black here. */
   --focus-ring: inset 0 0 0 2px var(--text), inset 0 0 0 4px var(--background);
   /* The arrow that cannot send yet. */
@@ -170,7 +176,7 @@
   --send-off-mark: #747b88;
 }
 
-:root[data-theme="light"] :focus-visible { outline-color: var(--text); }
+:root[data-theme="light"] :focus-visible:not([aria-invalid="true"]) { outline-color: var(--text); }
 
 /* Corners and heights, the same in both. */
 :root[data-theme] {

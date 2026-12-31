@@ -127,8 +127,8 @@ interface Held { id: string; state: string; slow: boolean }
 
 /** The colours of the live screen, from the palette. The dark ones leave a program's sixteen colours as the screen draws them. */
 function terminalColours(colour: (name: string) => string): Record<string, string> {
-  const colours: Record<string, string> = { background: colour("--terminal-background"), foreground: colour("--text"), cursor: colour("--text"),
-    cursorAccent: colour("--terminal-background"), selectionBackground: colour("--terminal-selection") };
+  const colours: Record<string, string> = { background: colour("--terminal-background"), foreground: colour("--text"), selectionBackground: colour("--terminal-selection") };
+  if (colour("--terminal-cursor")) Object.assign(colours, { cursor: colour("--terminal-cursor"), cursorAccent: colour("--terminal-cursor-ink") });
   for (const name of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]) {
     const bright = `bright${name[0]!.toUpperCase()}${name.slice(1)}`;
     if (colour(`--ansi-${name}`)) colours[name] = colour(`--ansi-${name}`);

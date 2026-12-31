@@ -392,7 +392,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
-            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-6 shadow-[var(--shadow-overlay)]">
+            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-popover px-4 py-3.5 text-body leading-6 shadow-[var(--shadow-overlay)]">
             <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
             <span id="outside-words">它能连外网，也可能读到你别的网页的登录。</span>
             <div className="flex justify-end gap-2.5">
@@ -427,7 +427,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
                 {picking && marked && (
                   <>
                     <div aria-hidden="true" className="pointer-events-none absolute border-2 border-running" style={{ left: marked.rect.x * scale, top: marked.rect.y * scale, width: marked.rect.width * scale, height: marked.rect.height * scale }} />
-                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-background" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
+                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-(--on-running)" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
                       {shownName(pointedFromElement("", still.width, marked))} {Math.round(marked.rect.width)} × {Math.round(marked.rect.height)}
                     </span>
                   </>
