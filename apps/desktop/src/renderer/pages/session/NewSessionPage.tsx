@@ -10,6 +10,7 @@ import { dropped, useHanging } from "../../data/tray";
 import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
+import { Buddy } from "../agent/Buddy";
 import { PageHead } from "../../shell/PageHead";
 import { Reading, Spoken } from "../../shell/Reading";
 import { EngineMark, HowHard } from "../agent/Answering";
@@ -154,6 +155,11 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
+      {/* 环环 stands on the box from here on (board 145). */}
+      <div data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
+        <Buddy mood="rest" still />
+        <p role="status" className="text-label font-semibold">等你开口</p>
+      </div>
       <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
