@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apart, namedCommand } from "../src/renderer/pages/scene/command-name";
+import { apart, foundNothing, namedCommand } from "../src/renderer/pages/scene/command-name";
 
 const name = (command: string) => namedCommand(command).name;
 
@@ -42,11 +42,13 @@ test("a command is called by what it does", () => {
 
 test("what cannot be told for sure is said as typed: the program and the first word to it", () => {
   for (const [command, called] of [
-    ["pg_ctl -D var/pg -o \"-p 64452\" start", "pg_ctl var/pg"],
     ["npm run db:seed", "npm run db:seed"],
     ["node scripts/docs/cli.js check", "node cli.js check"],
     ["python3 tools/report.py", "python3 report.py"],
-    ["curl -s http://localhost:4000/health", "curl http://localhost:4000/health"],
+    ["curl -s http://localhost:4000/health", "curl localhost:4000/health"],
+    ["curl -sS -X POST https://user:pw@example.test/api/a?key=1", "curl example.test/api/a"],
+    ["pg_ctl -D var/pg -o \"-p 64452\" start", "pg_ctl start"],
+    ["docker -H tcp", "docker"],
     ["true", "true"],
   ] as const) {
     assert.equal(name(command), called, command);
@@ -119,4 +121,11 @@ test("some of the tests are not all of them, and asking about a program is no ch
     ["zsh -lc 'npm run build' | head", "打包"], ["git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\" && npm test", "全部测试"],
   ] as const) assert.equal(name(command), called, command);
   assert.equal(namedCommand("zsh -lc 'cat a.log' | python3 x.py").name, "python3 x.py");
+});
+
+test("a search that found nothing did not fail, where the exit code is surely its own", () => {
+  for (const command of ["grep -rn passed src", "cd apps && rg -n TODO", "zsh -lc 'grep x a.txt'", "bash -lc \"git -C web grep x\"", "cat a | grep x", "grep x a && echo found", "rg x | grep -v y"]) assert.equal(foundNothing(command, 1), true, command);
+  for (const command of ["npm test", "grep x a | head", "grep x a; test -f b", "git commit -m grep", "! grep x a", "zsh -lc '! grep x a'", "grep x a && npm test", `grep ${"x".repeat(130)} a\t…`]) assert.equal(foundNothing(command, 1), false, command);
+  assert.equal(foundNothing("grep x a", 2), false);
+  assert.equal(foundNothing("grep x a", null), false);
 });

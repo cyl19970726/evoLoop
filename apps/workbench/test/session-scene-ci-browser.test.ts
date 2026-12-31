@@ -2876,7 +2876,7 @@ test("what was found can be had changed, one place or all; while that goes on it
   // Three looks and still something: leave it, or have it changed as said. Pressed, it is decided.
   const last = (findings = two()) => asReviews(found({ id: "r3", round: 3, rest: "limit" }, findings));
   await stand(last());
-  await bar.getByText(/^审了三遍还有，你来定；/).waitFor();
+  await bar.getByText("改了三遍还有，你来定", { exact: true }).waitFor();
   assert.deepEqual([await button("都让它改").count(), await white("照 GPT 说的改")], [0, true]);
   await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last(two({ sent: true })));
   await button("照 GPT 说的改").click();
