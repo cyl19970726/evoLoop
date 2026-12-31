@@ -3,9 +3,10 @@ import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
 import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
+import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronDown, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -45,7 +46,7 @@ export function RowView({ row, latest, docked = null }: { row: Row; latest: Late
 function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
   const { me, agentName } = useChatActions(), { entry, at } = row, called = useCalled();
   const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
-  const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body));
+  const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) || ownSessionReviewFixPlaces(entry.body) !== null : !!dispatch.exec(entry.body));
   if (!entry.body.trim() || sent) return children;
   const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
@@ -153,6 +154,9 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   </>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
+  // The service's words for what was found: the first time for a press, and by itself after that, so it is not said whose doing it was.
+  const back = ownSessionReviewFixPlaces(entry.body);
+  if (back !== null) return <><Sent line={`审出来的 ${back} 处，发回去让它改`} at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
@@ -460,10 +464,23 @@ function StillRunning({ sessionId, last }: { sessionId: string; last: Extract<Ro
   </p>;
 }
 
+/** A line of what became of the work, with when; pressed, the page that says the whole of it. */
+function NotedRow({ noted, at }: { noted: NonNullable<Receipt["noted"]>; at: string }) {
+  const zone = useZone(), open = useContext(OpenFile);
+  const said = <>
+    {noted.found ? <CircleX size={16} aria-hidden="true" className="flex-none text-destructive" /> : <CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" />}
+    <span className="min-w-0 flex-1 truncate">{noted.words}</span>
+    <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>
+  </>;
+  const frame = "my-2 flex min-h-11 w-full items-center gap-3 rounded-lg border border-border px-3.5 py-2 text-left";
+  return open ? <button type="button" className={`${frame} hover:bg-selected`} onClick={() => open(null)}>{said}</button> : <div className={frame}>{said}</div>;
+}
+
 function ReceiptRow({ receipt }: { receipt: Receipt }) {
   const zone = useZone();
   if (receipt.withdrawn) return <Bubble tone="gone" below={<p className="text-caption text-muted-foreground">已撤回</p>}><Said text={receipt.question} /></Bubble>;
-  const { undone } = receipt;
+  const { undone, noted } = receipt;
+  if (noted) return <NotedRow noted={noted} at={receipt.at} />;
   if (undone) return (
     <div className="my-2 flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
       <Undo2 size={16} aria-hidden="true" className="flex-none text-text-secondary" />
