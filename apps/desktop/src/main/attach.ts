@@ -25,6 +25,13 @@ export async function uploadToSeat(api: Api, projectId: string, seatId: string, 
   return { mediaId: made.id, sessionId: made.sessionId, kind: made.kind, name: made.name, byteSize: made.byteSize, width: made.width, height: made.height };
 }
 
+/** One for the first words of a session that is not there yet. */
+export async function uploadFirst(api: Api, projectId: string, file: Upload): Promise<Attached> {
+  const made = await api.write<Omit<SessionMediaRecord, "sessionId">>(projectPath(projectId, "/own-sessions/attachments"),
+    { name: fitName(file.name), ...file.mediaType ? { mediaType: file.mediaType } : {}, dataBase64: Buffer.from(file.bytes).toString("base64") }, uploadMs);
+  return { mediaId: made.id, sessionId: "", kind: made.kind, name: made.name, byteSize: made.byteSize, width: made.width, height: made.height };
+}
+
 /** What one seat is given goes up one after the other, in the order it was asked: an engine reads pictures in the order they were uploaded. */
 export function inTurn(): <T>(key: string, work: () => Promise<T>) => Promise<T> {
   const last = new Map<string, Promise<unknown>>();
