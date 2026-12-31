@@ -2,7 +2,7 @@
 // own-session-pull-request-fix-service.test.ts.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OwnSessionPullRequestFixRecord } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionPullRequestFixRecord, OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionChecks } from "@evoloop/contracts/own-sessions";
 import { checksFixAsked, conflictFixAsked, PullRequestFixes, verdict, type PullRequestFixesDeps } from "../src/own-sessions/pull-request-fixes.js";
 
@@ -33,19 +33,25 @@ function oneTold(t: { mock: typeof test.mock }, state: "changing" | "checking") 
   const start = Date.parse("2026-12-31T00:00:00.000Z"), iso = () => new Date().toISOString(); t.mock.timers.enable({ apis: ["Date"], now: start });
   const known = { projectId: "p", id: "s", sessionId: "s1", state: "open", branch: "own/a", pullRequest: { number: 7, state: "open", url: "u" }, repository: {} };
   const row = { projectId: "p", id: "f1", ownSessionId: "s", number: 7, what: "checks", round: 2, state, fromHead: "1", head: state === "checking" ? "2" : null, rest: null, createdAt: iso(), updatedAt: iso() } as OwnSessionPullRequestFixRecord;
-  const it = { fixes: [row], checks: { ...checks([]), head: "1" } as OwnSessionChecks, answers: true, asked: 0, said: [] as string[], turns: [] as { messageId: string; stopped: boolean; state: string }[], logs: async () => ({ lines: ["坏了"], cut: false }), pass: async (seconds: number) => {
+  const it = { fixes: [row], checks: { ...checks([]), head: "1" } as OwnSessionChecks, answers: true, tried: false, asked: 0, said: [] as string[], turns: [] as { messageId: string; stopped: boolean; state: string }[], logs: async () => ({ lines: ["坏了"], cut: false }), pass: async (seconds: number) => {
     for (let n = 0; n < seconds; n += 4) { t.mock.timers.setTime(Date.now() + 4_000); if (n % 60 === 56 && it.answers) it.checks = { ...it.checks, at: iso() }; await one.look(); } return it.fixes.at(-1)!; } };
   const reader = { ownSessions: { get: async () => known, activity: async () => "idle", turnsSince: async () => it.turns, pullRequestFix: async () => it.fixes.at(-1), addPullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => !!it.fixes.push(fix),
     updatePullRequestFix: async (fix: OwnSessionPullRequestFixRecord) => { it.fixes = it.fixes.map(one => one.id === fix.id ? fix : one); return true; } }, seats: { message: async () => ({ state: "sent", sessionMessageId: "m1" }) }, sessionMessages: { getSessionMessage: async () => ({ state: "delivered" }) } };
   const one: PullRequestFixes = new PullRequestFixes({ uow: { read: async (_: string, run: (r: typeof reader) => unknown) => run(reader), transaction: async (_: string, run: (r: typeof reader) => unknown) => run(reader) }, now: iso, newId: () => `f${it.fixes.length + 1}`, canWrite: () => true,
     principal: async () => ({}), say: async (_p: unknown, _r: unknown, _id: string, text: string, along: { write(tx: typeof reader): Promise<void> }) => { await along.write(reader); it.said.push(text); }, asked: async () => "over", rests: async () => true, checks: () => it.checks,
-    askChecks: async () => { it.asked += 1; it.checks = it.answers ? { ...it.checks, at: iso(), unread: undefined } : { ...it.checks, unread: true }; }, log: () => it.logs(), goesInto: async () => "main", tried: async () => false, again: async () => undefined, underWay: async () => it.fixes.filter(fix => fix.state !== "over") } as unknown as PullRequestFixesDeps);
+    askChecks: async () => { it.asked += 1; it.checks = it.answers ? { ...it.checks, at: iso(), unread: undefined } : { ...it.checks, unread: true }; }, log: () => it.logs(), goesInto: async () => "main", tried: async () => it.tried, again: async () => undefined, underWay: async () => it.fixes.filter(fix => fix.state !== "over") } as unknown as PullRequestFixesDeps);
   return Object.assign(it, { one });
 }
 
 test("GitHub is asked now and then what came of its words, and where it gives no answer hardly ever, for others wait for the same", async t => {
   const it = oneTold(t, "changing"); it.answers = false; assert.equal((await it.pass(1_800)).state, "changing"); assert.ok(it.asked <= 7, `${it.asked} times in half an hour`);
   it.answers = true; it.checks = { ...it.checks, head: "2" }; assert.equal((await it.pass(320)).state, "checking");
+});
+
+test("a Session says of it only where it can be asked for: null when it never was", async t => {
+  const it = oneTold(t, "changing"), of = (more = {}) => it.one.brief({ projectId: "p", id: "s", branch: "own/a", pullRequest: { number: 7, state: "open", url: "u" }, ...more } as unknown as OwnSessionRecord);
+  assert.deepEqual(await of(), { what: "checks", state: "changing", round: 2, head: null, rest: null }); assert.equal(await of({ pullRequest: { number: 8, state: "open", url: "u" } }), null, "that was another pull request");
+  assert.deepEqual([await of({ pullRequest: null }), await of({ pullRequest: { number: 7, state: "merged", url: "u" } })], [undefined, undefined]); it.tried = true; assert.equal(await of(), undefined, "the service has it put right by itself");
 });
 
 test("a push that is not seen for twenty seconds was none", async t => { const it = oneTold(t, "changing"), last = await it.pass(40); assert.deepEqual([last.state, last.rest, it.asked <= 4], ["over", "unchanged", true]); });

@@ -28,7 +28,7 @@ const told = (id: string) => rows<{ content: string }>("SELECT m.content FROM ag
 const now = (id: string, state: string, round: number, look = view) => until(`${state} in round ${round}`, async () => { await wait(300); return look(id); }, value => value.pullRequestFix?.state === state && value.pullRequestFix.round === round).then(value => value.pullRequestFix!);
 
 test("checks that failed go back with their logs, and again after each push, until it was three times; the service may be killed in between", async () => {
-  const one = await opened(21); says(21, "1", "FAILURE");
+  const one = await opened(21); says(21, "1", "FAILURE"); assert.equal(one.pullRequestFix, null, "it can be asked for, and was not yet");
   await until("it is known", () => seen(one.id), value => value.checks?.items[0]?.status === "failure");
   assert.equal((await fix(one.id, "conflict")).status, 409, "there is none"); assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks/fix`, { operationId: randomUUID(), what: "checks" })).status, 404);
   // Somebody looked at what was changed: that one looks again once more is.

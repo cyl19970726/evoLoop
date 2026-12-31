@@ -78,8 +78,9 @@ export class PullRequestFixes {
   private looking = false; private stopped = false;
   constructor(private readonly deps: PullRequestFixesDeps) {}
 
-  async brief(record: OwnSessionRecord): Promise<OwnSessionPullRequestFix | null> {
-    if (record.pullRequest?.state !== "open") return null;
+  /** Null when it was never asked for; undefined where it cannot be: no open pull request, or the service itself has the Session put it right. */
+  async brief(record: OwnSessionRecord): Promise<OwnSessionPullRequestFix | null | undefined> {
+    if (record.pullRequest?.state !== "open" || !record.branch || await this.deps.tried(record.projectId)) return undefined;
     const fix = await this.deps.uow.read(record.projectId, reader => store(reader).pullRequestFix(record.id));
     return fix?.number === record.pullRequest.number ? { what: fix.what, state: fix.state, round: fix.round, head: fix.head, rest: fix.rest } : null;
   }
