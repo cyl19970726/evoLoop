@@ -8,6 +8,8 @@ import { NotDone } from "../../shell/NotDone";
 import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { counted, failed, passed, prShown, type Mark, type Tone } from "./pr-checks";
+import { prReview, stageOf } from "./reviewed";
+import { Ring } from "./Ring";
 import { useSteadyRead } from "./steady";
 
 const tones: Record<Tone, [text: string, dot: string]> = {
@@ -16,28 +18,16 @@ const tones: Record<Tone, [text: string, dot: string]> = {
 };
 const Dot = ({ tone }: { tone: Tone }) => <i aria-hidden="true" className={`size-2 flex-none rounded-full ${tones[tone][1]}`} />;
 
-const looks: Record<NonNullable<Mark> | "none", string> = { done: "text-(--role-green)", now: "text-running", red: "text-destructive", none: "text-line-strong" };
-/** The ring of 18, drawn whole with what is in it. */
-function Ring({ mark, label }: { mark: Mark; label?: string }) {
-  return (
-    <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={`flex-none ${looks[mark ?? "none"]}`}
-      {...label ? { role: "img", "aria-label": label } : { "aria-hidden": true }}>
-      <circle cx="9" cy="9" r="8.25" fill={mark === "red" ? "currentColor" : "none"} />
-      {mark === "done" && <path d="M5.75 9.25 8 11.5l4.25-4.75" />}
-      {mark === "red" && <path d="m6.5 6.5 5 5m0-5-5 5" className="stroke-background" />}
-      {mark === "now" && <circle cx="9" cy="9" r="3.5" fill="currentColor" stroke="none" />}
-    </svg>
-  );
-}
 const said: Record<NonNullable<Mark>, string> = { done: "完", now: "在看", red: "没过" };
 
-interface Step { name: string; mark: Mark; note: string; press?: (() => void) | undefined }
+/** `said`: what the mark is read as, where its own word would not do. */
+interface Step { name: string; mark: Mark; note: string; said?: string; press?: (() => void) | undefined }
 function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
-      {steps.map(({ name, mark, note, press }, at) => {
+      {steps.map(({ name, mark, note, said: word, press }, at) => {
         const inside = <>
-          <Ring mark={mark} {...mark ? { label: `${name}：${mark === "now" && note || said[mark]}` } : {}} />
+          <Ring mark={mark} {...mark ? { label: `${name}：${word || mark === "now" && note || said[mark]}` } : {}} />
           <span className="text-small font-semibold">{name}</span>
           <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
         </>;
@@ -153,9 +143,9 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="min-w-0 select-text text-heading font-semibold wrap-anywhere">{own.title || own.branch}</h2>
             <span className="flex-none font-mono text-caption text-text-secondary">PR #{pr.number}</span>
-            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words}</span></p>
+            <p role="status" className="ml-auto flex flex-none items-center gap-2 text-small"><Dot tone={view.tone} /><span className={tones[view.tone][0]}>{view.words === "都过了" && stageOf(own.review) === "found" ? "检查都过了" : view.words}</span></p>
           </div>
-          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", mark: null, note: "没审", press: ended ? undefined : toChanges },
+          <Steps steps={[{ name: "做", mark: "done", note: files ? `${files.length} 个文件` : "" }, { name: "审", ...prReview(own.review), press: ended ? undefined : toChanges },
             { name: "检查", mark: view.marks[0], note: view.notes[0] }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}

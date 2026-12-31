@@ -4,6 +4,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, X, LoaderCircle } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
+import type { OwnSessionReviewFinding } from "@evoloop/contracts/own-session-review";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
@@ -18,6 +19,8 @@ import { lineLimit, Rest, useWhole } from "./long";
 import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
+import { placed, stageOf, whereOf, type Reviewing } from "./reviewed";
+import { Ask, AskTrouble, Finding, ReviewBar } from "./Review";
 import { useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -26,9 +29,11 @@ type Row =
   | { type: "line"; key: string; path: string; at: number; line: DiffLine }
   | { type: "note"; key: string; path: string; text: string }
   | { type: "say"; key: string; path: string }
+  /** A place another AI named; path "" where the file it is about is not among these. */
+  | { type: "finding"; key: string; path: string; finding: OwnSessionReviewFinding; /** Under the very line it is about. */ on: boolean }
   /** A file, or a folder, that could not be read: it stands with the rest, marked. */
   | { type: "unread"; key: string; path: string };
-const heights: Record<Row["type"], number> = { file: 32, line: 24, note: 32, say: 62, unread: 32 };
+const heights: Record<Row["type"], number> = { file: 32, line: 24, note: 32, say: 62, unread: 32, finding: 112 };
 const heightOf = (row: Row) => row.type === "line" && row.line.kind === "hunk" ? 12 : heights[row.type];
 const keyOf = (row: Row) => row.key;
 const pathOf = (row: Row): string => row.type === "file" ? row.file.path : row.path;
@@ -54,17 +59,21 @@ const tags = { add: "新", delete: "删", rename: "改名", update: null } as co
 const unreadOf = (data: SceneChanges | null): readonly string[] => (data as (SceneChanges & { unread?: string[] }) | null)?.unread ?? [];
 const missed = (unread: readonly string[], path: string) => unread.some(entry => entry === path || entry.endsWith("/") && path.startsWith(entry));
 
-function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnType<typeof diffLines>>, shut: ReadonlySet<string>, said: Range | null, unread: readonly string[]): Row[] {
-  const all: Row[] = [];
+function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnType<typeof diffLines>>, shut: ReadonlySet<string>, said: Range | null, unread: readonly string[], findings: readonly OwnSessionReviewFinding[]): Row[] {
+  const { loose, byFile } = placed(findings, files, lines);
+  const put = (path: string, these: readonly OwnSessionReviewFinding[] = [], on = false) => these.map((finding): Row => ({ type: "finding", key: `r:${finding.id}`, path, finding, on }));
+  const all: Row[] = put("", loose);
   for (const file of files) {
     const { path } = file, open = !shut.has(path);
     all.push({ type: "file", key: `f:${path}`, file, open, unread: missed(unread, path) });
     if (!open) continue;
-    const read = lines.get(path)!;
+    const read = lines.get(path)!, its = byFile.get(path);
+    all.push(...put(path, its?.top));
     // Between two hunks a gap; before the first nothing.
     for (const [at, line] of read.lines.entries()) {
       if (!(line.kind === "hunk" && at === 0)) all.push({ type: "line", key: `l:${path}:${at}`, path, at, line });
       if (said?.group === path && said.to === at) all.push({ type: "say", key: `s:${path}`, path });
+      all.push(...put(path, its?.at.get(at), true));
     }
     const note = read.binary ? "二进制文件，不显示内容" : file.patch === null ? "这个文件的改动太大，没带内容" : file.patchTruncated ? "后面还有，太大没带全"
       : !read.lines.length ? file.change === "rename" ? "只改了名字" : "没有内容变化" : null;
@@ -74,8 +83,8 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
   return all;
 }
 
-export function Changes({ props, range, picked, bare, choose, read: fresh, focus }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
-  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null }) {
+export function Changes({ props, range, picked, bare, choose, read: fresh, focus, review }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
+  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null; /** Null: nobody can be asked about this Session here. */ review: Reviewing | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
   const [opened, setOpened] = useState<{ path: string } | null>(null);
@@ -84,7 +93,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const [atTop, setAtTop] = useState<string | null>(null), [held, setHeld] = useState(false);
   if (focus !== opened) { setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
-  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff> ; focus: boolean } | null>(null);
+  const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff>; findings: readonly OwnSessionReviewFinding[]; focus: boolean } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
   const data = saying ? pick.on : fresh.data;
   // The span of what is on screen: it may have moved on by itself under a pick.
@@ -124,7 +133,12 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const lines = useMemo(() => new Map((data?.files ?? []).map(file => [file.path, diffLines(file)])), [data]);
   const under = saying && !props.away ? pick.range : null;
   useBoxed(props, !!under && !shut.has(under.group));
-  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under, unreadOf(data)), [data, lines, shut, under]);
+  // Beside lines that are held still the places are where they were too; which are set aside is as it is now.
+  const named = review?.done?.findings, at = saying ? pick.findings : named;
+  const findings = useMemo(() => (at ?? []).map(one => ({ ...one, skipped: named?.find(now => now.id === one.id)?.skipped ?? one.skipped })), [at, named]);
+  const list = useMemo(() => rows(data?.files ?? [], lines, shut, under, unreadOf(data), findings), [data, lines, shut, under, findings]);
+  const [talls, setTalls] = useState<ReadonlyMap<string, number>>(new Map());
+  const roomOf = useCallback((row: Row) => row.type === "finding" ? talls.get(row.key) ?? heights.finding : heightOf(row), [talls]);
   const { isCut, show, whole } = useWhole<string>();
   const width = useMemo(() => {
     let widest = 0;
@@ -138,7 +152,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     const chosen = file.lines.slice(picked.from, picked.to + 1).filter(line => line.kind === "add" || line.kind === "del" || line.kind === "same");
     if (!chosen.length) return;
     const pointed = pointedFromDiff(picked.group, chosen, showing);
-    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber });
+    setPick({ range: picked, on: data, of: showing, pointed, focus: byNumber, findings });
     props.point(pointed);
   });
   const chosen = dragging ?? (saying ? pick.range : null);
@@ -149,7 +163,10 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const beyond = data && known !== undefined && known > data.files.length ? known - data.files.length : 0;
   const more = !data?.truncated ? null : beyond ? `还有 ${beyond} 个文件` : data.files.length >= TURN_DIFF_LIMITS.files ? "还有" : null;
 
+  const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
   const render = useCallback((row: Row) => {
+    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} skip={skip => review?.skip(row.finding.id, skip)}
+      tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">
         <div role="note" tabIndex={0} aria-label={`${row.path}，没读到`} className="sticky left-0 flex h-full w-[100cqw] items-center gap-2 border-y border-border bg-raised px-3 outline-none focus-visible:shadow-[var(--focus-ring)]">
@@ -188,11 +205,11 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {isCut(`${path}:${at}`, line.text) && <Rest length={line.text.length} show={() => show(`${path}:${at}`)} />}
       </div>
     );
-  }, [props, chosen, whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props, chosen, whole, review, still]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
-  const files = useMemo(() => list.flatMap((row): Listed[] => row.type === "file" ? [{ path: row.file.path, added: row.file.added, removed: row.file.removed, unread: row.unread }]
-    : row.type === "unread" ? [{ path: row.path, added: 0, removed: 0, unread: true }] : []), [list]);
+  const files = useMemo(() => list.flatMap((row): Listed[] => row.type === "file" ? [{ path: row.file.path, added: row.file.added, removed: row.file.removed, unread: row.unread, wrong: findings.some(one => one.file === row.file.path && !one.skipped) }]
+    : row.type === "unread" ? [{ path: row.path, added: 0, removed: 0, unread: true }] : []), [list, findings]);
   const many = !!data && !data.unavailable && files.length > 1;
   const pinned = held ? went?.path ?? focus?.path : undefined;
   const lit = many ? (files.some(file => file.path === pinned) ? pinned! : atTop) ?? files[0]!.path : null;
@@ -209,6 +226,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const hand = () => { byHand.current = true; };
   const [measured, wide] = useWide();
   const total = data && !data.unavailable && !data.truncated && !unread.length ? data.files.reduce((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 }) : null;
+  // Whether there is anything to look at: listed here, counted by the service, or in a pull request.
+  const something = !!data && !data.unavailable && (!!data.files.length || !!unread.length) || !!props.own?.changes?.files || props.own?.pullRequest?.state === "open";
   return (
     <section ref={measured} aria-label="改动" className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-12 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
@@ -232,19 +251,22 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
+      {review && props.own && <ReviewBar review={review} own={props.own} something={something} />}
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>
-        : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
-        : !data.files.length && !unread.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small">没有改动</p>
+        : data.unavailable && !list.length ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
+        : !list.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small">没有改动</p>
         : <div className="flex min-h-0 flex-1">
           {many && wide && <FileColumn files={files} at={lit} go={go} />}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" {...handlers} onWheelCapture={hand} onPointerDownCapture={hand} onKeyDownCapture={hand}>
-            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={went ?? top} sought={sought} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row))} onMoved={() => { if (byHand.current) setHeld(false); }} />
+            {/* What another AI named of files that are not among these is there all the same. */}
+            {data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p> : !data.files.length && !unread.length && <p className="px-4 py-3 text-small">没有改动</p>}
+            <Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={roomOf} placeOf={placeOf} render={render} width={width} to={went ?? top} sought={sought} className="[container-type:inline-size]" onTop={row => setAtTop(pathOf(row) || null)} onMoved={() => { if (byHand.current) setHeld(false); }} />
           </div>
         </div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}
-      <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
+      <Foot props={props} data={fresh.data ?? data} again={fresh.again} review={something ? review : null} />
     </section>
   );
 }
@@ -267,7 +289,7 @@ function goingBack({ paths = [], moved = [] }: Offered): { label: string; names:
 }
 
 /** The check, 撤销本轮 or 恢复, and 提交并创建 PR. */
-function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | null; again(): void }) {
+function Foot({ props, data, again, review }: { props: SceneProps; data: SceneChanges | null; again(): void; review: Reviewing | null }) {
   const io = useIO();
   const processes = useSteadyRead("scene.processes", {}).data, check = processes?.check ?? null;
   // The command that was run, once asked for.
@@ -394,12 +416,19 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // Not run since the files changed is a ring with nothing in it: a dash is for one that ran and does not tell.
   const sign = !ran ? <span aria-hidden="true" data-not-run="" className="size-4 flex-none rounded-full border-[1.5px] border-idle" />
     : <Sign size={16} aria-hidden="true" className={`flex-none ${ran.passed === true ? "text-[var(--role-green)]" : ran.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed && !request) return null;
+  // Asked for here until somebody looked; from then on it stands over the files. Where only its own maker can be asked, that is said and asked there.
+  const stage = stageOf(review?.brief), askable = stage === "none" && !!review?.data && !review.onlyOwn && (!!review.data.reviewers.length || !!review.blocked);
+  // One white button: to have it looked at, before that is done; else to send it off. With nobody else to ask, sending it off stays white.
+  const asks = askable && !!review.data!.reviewers.length && !request;
+  const sends = !review?.data || stage === "clear" || !asks && stage === "none" || stage !== "found" && (review.onlyOwn || !review.data.reviewers.length);
+  const white = sends ? "primary" as const : "secondary" as const;
+  if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed && !request && !askable) return null;
   const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
     <div className="flex-none border-t border-border">
       {!asked && waiting && <div className="px-4">{waiting}</div>}
       {closed && <NotDone unknown={closed.unknown} className="px-4 pt-2 text-small">{closed.words}</NotDone>}
+      {review?.trouble?.at === "foot" && <AskTrouble trouble={review.trouble} className="px-4 pt-2 text-small" />}
       {trouble && trouble !== held && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
@@ -449,8 +478,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
             : !asked && (undo || withheld && request?.at !== "in" && request?.at !== "opening") && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
           {request && request.at !== "opening" && openPr && <Button variant="secondary" size="compact" onClick={() => props.onTab("pr")}>看 PR #{openPr.number}<ChevronRight aria-hidden="true" /></Button>}
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
-            : request.at !== "in" && <Button variant="primary" size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
-            : canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
+            : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
+            : canCommit && pr && <Button variant={white} size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
+          {askable && <Ask review={review} own={own!} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
         </span>
       </div>
     </div>

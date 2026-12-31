@@ -15,6 +15,7 @@ import { workShown } from "../../../shared/work";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
 import { useIO } from "./io";
+import { useReview } from "./reviewed";
 import type { Tabbed } from "./narrow";
 import { Moved, useSteadyRead } from "./steady";
 
@@ -86,6 +87,8 @@ function Side(props: Props) {
   const range = bare ? wanted ?? "uncommitted" : shownRange(wanted, waiting);
   const other = useSteadyRead("scene.changes", reading && range !== "uncommitted" ? { range } : null);
   const listed = range === "uncommitted" ? uncommitted : other;
+  // Also over the other tabs, so that who was picked is still picked on coming back.
+  const review = useReview(props.own, reading, listed.data?.tree ?? null);
   // The span picked holds for the changes, over other tabs too. The files are as they are now whatever it is: a turn's list is of how they were
   // when it ended.
   const present = bare ? "uncommitted" : shownRange(null, waiting);
@@ -138,7 +141,7 @@ function Side(props: Props) {
       {put && <div ref={panel} role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className={`flex min-h-0 flex-1 flex-col${chatting ? " invisible" : ""}`}>
         {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={shown} port={port} setPort={setPort} unseen={chatting} />}
-          {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
+          {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} review={review} />}
           {tab === "terminal" && <TerminalTab called={called} leaveCursor={view.widened} props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}

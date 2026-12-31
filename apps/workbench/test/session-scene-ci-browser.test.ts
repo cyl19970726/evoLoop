@@ -2474,3 +2474,264 @@ test("the foot and the tabs are as drawn: a ring for a check not run, 撤销本�
     assert.equal(await cut(), 0, `${width} wide: none cut off`);
   }
 });
+
+// ---- Another AI looks at the changes (board 146) ----
+
+const whos = [{ model: "gpt", name: "GPT", runtime: "codex", maker: "gpt", same: false, default: true }, { model: "claude", name: "Claude", runtime: "claude", maker: "claude", same: false, default: false },
+  { model: "kimi", name: "Kimi", runtime: "codex", maker: "kimi", same: true, default: false }];
+const place = (id: string, more: Record<string, unknown> = {}) => ({ id, says: `毛病 ${id}`, how: "让它跑超时，页面上是绿的", file: "src/login/login.css", line: 20, changed: false, skipped: false, ...more });
+const looked = (more: Record<string, unknown> = {}, findings: any[] = []) => ({ id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: new Date(Date.now() - 150_000).toISOString(), endedAt: null, changedSince: 0,
+  files: 9, commands: 4, untried: [], problem: null, findings, found: findings.length, open: findings.filter(one => !one.skipped).length, ...more });
+const asReviews = (review: unknown, more: Record<string, unknown> = {}) => ({ review, before: null, reviewers: whos, blocked: null, ...more });
+const written = { ...own, state: "open", activity: "idle", version: 1, model: { model: "kimi", name: "Kimi", runtime: "codex" } };
+/** A Session's page with its review; `stand` changes how it stands, in the list of Sessions too. */
+async function reviewing(t: TestContext, reviews: any, more: Record<string, unknown> = {}, reads: Record<string, unknown> = {}) {
+  const page = await open(t, scene({ own: { ...written, ...reviews.review ? { review: reviews.review } : {} }, ...more }, { "changes:uncommitted": changes([css, tsx]), reviews, ...reads }));
+  const stand = (next: any, change: Record<string, unknown> = {}) => page.evaluate(([value, ownNow]: any[]) => { const h = (window as any).h; h.set("reviews", value); h.setProps({ own: ownNow }); }, [next, { ...written, ...next.review ? { review: next.review } : {}, ...change }]);
+  // A button's colour changes over a moment.
+  const white = async (name: string | RegExp) => { await page.mouse.move(0, 0); await page.waitForTimeout(250); return page.getByRole("button", { name, exact: typeof name === "string" }).evaluate((element: Element) => {
+    const probe = document.createElement("i"); probe.style.color = "var(--brand)"; document.body.append(probe); const ink = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(element).backgroundColor === ink; }); };
+  return { page, stand, white, bar: page.getByRole("group", { name: "审得怎样" }), button: (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }) };
+}
+
+test("another AI is asked at the foot: who is picked there and kept, one white button, and not while the session works", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(null));
+  await button("请 GPT 审一遍").waitFor();
+  assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await button("提交并创建 PR").isEnabled(), await bar.count()], [true, false, true, 0]);
+  await button("换谁来审").click();
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议，换一家看", "Claude", "Kimi 写的就是它"]);
+  // Picking asks nobody yet.
+  await page.getByRole("menuitem", { name: "Claude" }).click();
+  await button("请 Claude 审一遍").waitFor();
+  assert.deepEqual([await calls(page, "reviewer"), await calls(page, "review.ask")], [[["claude"]], []]);
+  await page.evaluate(() => { (window as any).h.holdReview = true; (window as any).h.refuseReview = { message: "已经在审了。" }; });
+  await button("请 Claude 审一遍").click();
+  await button("正在请").click({ force: true });
+  assert.deepEqual(await calls(page, "review.ask"), [["claude", null]], "a second press");
+  await page.evaluate(() => (window as any).h.answerReview());
+  await page.getByRole("alert").filter({ hasText: "已经在审了。" }).waitFor();
+  // At work it cannot be asked, by the list of Sessions alone, before the review is read again.
+  await stand(asReviews(null), { activity: "working" });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await reasonOf(page, button("请 Claude 审一遍"), "它还在干活，停下来再审。");
+  await button("请 Claude 审一遍").click({ force: true });
+  assert.equal((await calls(page, "review.ask")).length, 1);
+  // Also after the pull request is there, where sending off what was changed keeps the white.
+  await stand(asReviews(null), { pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" } });
+  await button("提交并更新 PR").waitFor();
+  assert.deepEqual([await white("提交并更新 PR"), await white("请 Claude 审一遍")], [true, false]);
+});
+
+test("the one picked last is picked in the next session, but not to look at its own work; a service from before says nothing of it", { skip, timeout: 60_000 }, async t => {
+  await (await reviewing(t, asReviews(null), { reviewer: "claude" })).button("请 Claude 审一遍").waitFor();
+  await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 GPT 审一遍").waitFor();
+  const page = await open(t, scene({ own: written }));
+  await page.getByRole("button", { name: "提交并创建 PR" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /审/ }).count(), 0);
+});
+
+test("only its own maker can be asked: that is said, and sending it off stays white; nobody at all: why, on the button", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [{ ...whos[2], default: true }] }));
+  await bar.getByText("没有别家能审", { exact: true }).waitFor();
+  await bar.getByText("Kimi 审自己写的，容易漏掉同一处").waitFor();
+  assert.deepEqual([await white("还是请 Kimi 审"), await white("提交并创建 PR"), await button(/审一遍/).count()], [false, true, 0]);
+  await button("还是请 Kimi 审").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["kimi", null]]);
+  // Also after one that came to nothing, and after the files changed: never white for whoever wrote it.
+  await stand(asReviews(looked({ id: "r5", state: "failed", problem: "断了。", by: { model: "kimi", name: "Kimi" } }), { reviewers: [{ ...whos[2], default: true }] }));
+  await button("再审一次").waitFor();
+  assert.deepEqual([await white("再审一次"), await white("提交并创建 PR")], [false, true]);
+  const why = "这台电脑还没装好审的时候用的笼子。";
+  await stand(asReviews(null, { reviewers: [], blocked: why }));
+  await bar.waitFor({ state: "detached" });
+  await reasonOf(page, button("请别的 AI 审一遍"), why);
+  assert.deepEqual([await white("提交并创建 PR"), await button("换谁来审").count()], [true, 0]);
+  // Nothing changed: nothing to look at, and nothing said.
+  await page.evaluate((none: unknown) => { for (const range of ["uncommitted", "branch"]) (window as any).h.set(`changes:${range}`, none); }, changes([]));
+  await stand(asReviews(null), { changes: { files: 0, added: 0, removed: 0 } });
+  await page.getByText("没有改动", { exact: true }).waitFor();
+  assert.equal(await button(/审/).count(), 0);
+});
+
+test("how the review stands is over the files: waiting, looking, stopped, not finished, and what was changed since", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(looked({ state: "waiting", files: null, commands: null })));
+  const says = async (words: string) => { await bar.getByText(words, { exact: true }).waitFor(); };
+  await says("等 GPT 来审");
+  await stand(asReviews(looked({ state: "looking", files: null, commands: null })));
+  await says("GPT 在审");
+  await says("2 分钟");
+  assert.deepEqual([await white("提交并创建 PR"), await button(/审一遍/).count(), await page.getByText(/没挑出|挑出/).count()], [false, 0, 0]);
+  await button("停下").click();
+  assert.deepEqual(await calls(page, "review.stop"), [["r1"]]);
+  await stand(asReviews(looked({ state: "stopped", files: null, commands: null })));
+  await says("停了，没审完");
+  await button("再审一次").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["gpt", "r1"]]);
+
+  // Not finished: never as if nothing was found. What the one before found is still there.
+  await stand(asReviews(looked({ state: "failed", problem: "GPT 的额度用完了。", files: null, commands: null }), { before: looked({ id: "r0" }, [place("旧")]) }));
+  await says("GPT 没审成");
+  await says("GPT 的额度用完了。");
+  assert.deepEqual([await white("换 Claude 审"), await white("提交并创建 PR"), await page.getByText("没挑出毛病").count(), await page.getByRole("group", { name: "毛病 旧" }).count()], [true, false, 0, 1]);
+  await button("不用改").click();
+  assert.deepEqual(await calls(page, "review.skip"), [["r0", "旧", true]]);
+  // Picked by hand it is who was picked.
+  await button("换谁来审").click();
+  await page.getByRole("menuitem", { name: /Kimi/ }).click();
+  await button("请 Kimi 审").waitFor();
+  await stand(asReviews(looked({ id: "r2", state: "failed", problem: "GPT 审到一半断了。", files: null, commands: null })));
+  await button("再审一次").waitFor();
+
+  await stand(asReviews(looked({ id: "r3", changedSince: 2 }, [place("一")])));
+  await says("审过以后，又改了 2 个文件");
+  await page.getByRole("group", { name: "毛病 一" }).waitFor();
+  assert.deepEqual([await white("审新改的"), await white("提交并创建 PR")], [true, false]);
+  await button("审新改的").click();
+  assert.deepEqual((await calls(page, "review.ask")).at(-1), ["gpt", "r3"]);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await stand(asReviews(looked({ id: "r3", changedSince: 2 })), { activity: "working" });
+  await reasonOf(page, button("审新改的"), "它还在干活，停下来再审。");
+});
+
+test("nothing found is said with what was not tried, and what the engine did not say is left out", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, white, bar } = await reviewing(t, asReviews(looked({ untried: ["窄窗口里终端那一页", "断网"] })));
+  await bar.getByText("GPT 没挑出毛病", { exact: true }).waitFor();
+  await bar.getByText("读了 9 个文件，自己跑了 4 条命令").waitFor();
+  assert.deepEqual(await bar.getByRole("list", { name: "没试到的" }).getByRole("listitem").allInnerTexts(), ["窄窗口里终端那一页", "断网"]);
+  assert.deepEqual([await white("提交并创建 PR"), await page.getByText(/保证|没问题/).count(), await page.getByRole("button", { name: /审/ }).count()], [true, 0, 0]);
+  await stand(asReviews(looked({ files: null, commands: null })));
+  await bar.getByText(/个文件|条命令|命令/).waitFor({ state: "detached" });
+  // It could not be read: what the list of Sessions says stands, and it can be read once more.
+  await stand({ refused: { code: "INTERNAL", message: "读不到。" } }, { review: looked({}, [place("一")]) });
+  await bar.getByText("GPT 审完，挑出 1 处", { exact: true }).waitFor();
+  await bar.getByRole("button", { name: "重试" }).click();
+  assert.ok((await calls(page, "again")).some(([key]) => key === "reviews"));
+});
+
+test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
+  const all = [place("行"), place("只读", { how: null, line: null }), place("改过", { changed: true }), place("远", { line: 400 }), place("别处", { file: "server/api.ts", line: 7 }), place("说不上", { file: null, line: null })];
+  const { page, stand, bar, button } = await reviewing(t, asReviews(looked({}, all)));
+  await bar.getByText("GPT 审完，挑出 6 处", { exact: true }).waitFor();
+  const card = (id: string) => page.getByRole("group", { name: `毛病 ${id}` });
+  const under = async () => page.locator("[data-finding], [data-line], button[aria-expanded]:has([title])").evaluateAll((rows: Element[]) => rows.map(row => ({ top: row.getBoundingClientRect().top, id: row.getAttribute("data-finding") ?? row.textContent! })).sort((a, b) => a.top - b.top).map(row => row.id));
+  await card("行").waitFor();
+  const order = await under(), at = (words: string) => order.findIndex((row: string) => row.includes(words));
+  assert.ok(at("别处") < at("login.css") && at("说不上") < at("login.css"), `over the files: ${order.join(" | ")}`);
+  assert.ok(at("login.css") < at("只读") && at("改过") < at("display: flex") && at("远") < at("display: flex"), "at the top of the file");
+  assert.equal(at("行"), at("min-height: 100dvh") + 1, "under its line");
+  await card("行").getByText("试过：让它跑超时，页面上是绿的", { exact: true }).waitFor();
+  assert.equal(await card("行").getByText(/第 \d+ 行/).count(), 0, "it stands on it");
+  await card("远").getByText("第 400 行", { exact: true }).waitFor();
+  await card("只读").getByText("读出来的，没试", { exact: true }).waitFor();
+  await card("改过").getByText("这行改过了", { exact: true }).waitFor();
+  await card("别处").getByText("server/api.ts，第 7 行", { exact: true }).waitFor();
+  // What cannot be done from here is not offered.
+  assert.equal(await button(/让它改/).count(), 0);
+  const list = page.getByRole("navigation", { name: "改了哪些文件" }), crossed = (name: RegExp) => list.getByRole("button", { name }).getByRole("img", { name: "有挑出来的" }).count();
+  assert.deepEqual([await crossed(/login\.css/), await crossed(/LoginPage/)], [1, 0]);
+  // Nothing lies on what comes after it, whatever room the words take.
+  await page.setViewportSize({ width: 420 + 700, height: 900 });
+  await stand(asReviews(looked({}, [place("行", { says: "很长的一句话，".repeat(30) })])));
+  const long = page.locator("[data-finding]"), next = page.locator("[data-line]", { hasText: "padding: 24px;" }).first();
+  await until(async () => { const box = await long.boundingBox(), row = await next.boundingBox(); return box && row && box.height > 130 && Math.abs(box.y + box.height - row.y) < 1; }, "the line after it is not right under it");
+
+  const mine = [place("行"), place("别处", { file: "server/api.ts", line: 7 })];
+  await stand(asReviews(looked({}, mine)));
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(looked({}, [{ ...mine[0], skipped: true }, mine[1]])));
+  await card("行").getByRole("button", { name: "不用改" }).click();
+  assert.deepEqual(await calls(page, "review.skip"), [["r1", "行", true]]);
+  // The answer to the press is enough.
+  await button("反悔：毛病 行").waitFor();
+  await bar.getByText("GPT 审完，还有 1 处", { exact: true }).waitFor();
+  assert.deepEqual([await crossed(/login\.css/), await card("行").count()], [0, 0]);
+  await button("反悔：毛病 行").click();
+  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r1", "行", false]);
+  await stand(asReviews(looked({}, mine.map(one => ({ ...one, skipped: true })))));
+  await bar.getByText("GPT 审完，你说了都不用改", { exact: true }).waitFor();
+  // Another one under way was told already what needs no change.
+  await stand(asReviews(looked({ id: "r2", state: "looking", files: null, commands: null }), { before: looked({}, mine) }));
+  await reasonOf(page, card("行").getByRole("button", { name: "不用改" }), "正在审，审完再说。");
+  await card("行").getByRole("button", { name: "不用改" }).click({ force: true });
+  assert.equal((await calls(page, "review.skip")).length, 2);
+  // With no change listed at all, what was found is still there.
+  await page.evaluate((none: unknown) => { for (const range of ["uncommitted", "branch"]) (window as any).h.set(`changes:${range}`, none); }, changes([]));
+  await page.getByText("没有改动", { exact: true }).waitFor();
+  await card("行").waitFor();
+});
+
+test("changes: the place being read does not move while the room of what was found over it becomes known", { skip, timeout: 60_000 }, async t => {
+  const patch = patchOf(1, Array.from({ length: 200 }, (_, n) => `+line ${n + 1}`)), big = file("src/big.ts", patch, { change: "add" });
+  const long = Array.from({ length: 12 }, (_, n) => place(`长${n}`, { file: "src/big.ts", line: 10 * (n + 1), says: "说得很长的一处，".repeat(24) }));
+  const { page } = await reviewing(t, asReviews(looked({}, long)), {}, { "changes:uncommitted": changes([big]) });
+  const list = page.getByRole("region", { name: "改了哪些行" });
+  await list.evaluate((element: Element) => { element.scrollTop = 3400; });
+  await page.waitForTimeout(300);
+  const line = await page.locator("[data-line]").evaluateAll((rows: Element[]) => rows.find(row => row.getBoundingClientRect().top > 200)!.getAttribute("data-line"));
+  const seen = page.locator(`[data-line="${line}"]`), before = (await seen.boundingBox())!.y;
+  for (let step = 0; step < 6; step += 1) { await list.evaluate((element: Element) => { element.scrollTop -= 100; }); await page.waitForTimeout(80); }
+  // Drawn only now, the ones over it turn out taller: scrolled back by 600, what was in sight is 600 lower, no more.
+  const after = await seen.boundingBox();
+  assert.ok(after && Math.abs(after.y - before - 600) < 2, `moved ${after ? after.y - before : "away"}`);
+});
+
+test("the PR tab: who looked and what came of it, and to the changes from there", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  const { page, stand } = await reviewing(t, asReviews(looked({}, [place("一")])), { tab: "pr" });
+  const tab = page.getByRole("region", { name: "PR" }), steps = tab.getByRole("list", { name: "走到哪" });
+  await stand(asReviews(looked({}, [place("一")])), { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } });
+  await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
+  await steps.getByRole("img", { name: "审：GPT，挑出 1 处" }).waitFor();
+  await stand(asReviews(looked()), { pullRequest: pull });
+  await steps.getByRole("img", { name: "审：GPT，没挑出毛病" }).waitFor();
+  await stand(asReviews(looked({ state: "failed", problem: "断了。" })), { pullRequest: pull });
+  await steps.getByText("GPT 没审成", { exact: true }).waitFor();
+  assert.equal(await steps.getByRole("img", { name: /^审/ }).count(), 0, "not finished is not looked at");
+  await steps.getByRole("button", { name: /审/ }).click();
+  await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
+  await page.getByRole("group", { name: "审得怎样" }).waitFor();
+});
+
+test("in the narrowest window the review can be asked for, stopped and picked", { skip, timeout: 60_000 }, async t => {
+  const { page, stand, button } = await reviewing(t, asReviews(null), {}, { "changes:uncommitted": changes([css], { undo: { available: true, turnId: "turn-1", files: 1, kept: [] } }) });
+  // As narrow as this half comes beside the chat.
+  await page.setViewportSize({ width: 420 + 320, height: 700 });
+  const whole = async (name: string | RegExp) => { await until(async () => { const at = await button(name).boundingBox(); return !!at && at.x >= 420 && at.x + at.width <= 740; }, `${name} is cut off`); };
+  for (const name of ["撤销本轮", "提交并创建 PR", "请 GPT 审一遍", "换谁来审"]) await whole(name);
+  await stand(asReviews(looked({ state: "looking" })));
+  await whole("停下");
+  await stand(asReviews(looked({ state: "failed", problem: "GPT 的额度用完了。" })));
+  await whole("换 Claude 审");
+  await whole("换谁来审");
+  await stand(asReviews(looked({}, [place("一", { says: "很长的一句话，".repeat(12) })])));
+  await whole("不用改");
+});
+
+test("in the application: a review is read through the bridge, asked for, set aside and stopped as the service takes them, and who was picked is kept", { skip, timeout: 120_000 }, async t => {
+  const session = (review: any) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "登录页修一下", mode: "branch_new",
+    repository: { id: "r", name: "示例仓库" }, branch: "fix/login-mobile", model: { model: "kimi", name: "Kimi", runtime: "codex" }, state: "open", problem: null, firstMessage: null,
+    activity: "idle", waitingYou: false, changes: { files: 1, added: 2, removed: 2 }, pullRequest: null, createdAt: at(0), lastAt: at(0), version: 1, ...review ? { review } : {} });
+  const app = async (reviews: any) => {
+    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
+      resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session(reviews.review)]) } });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    return { page, sent };
+  };
+  const shape = (input: Record<string, unknown>) => ({ ...input, operationId: /^[0-9a-f-]{36}$/.test(String(input.operationId)), spaceId: undefined });
+  const never = await app(asReviews(null));
+  await never.page.getByRole("button", { name: "换谁来审" }).click();
+  await never.page.getByRole("menuitem", { name: "Claude" }).click();
+  await never.page.getByRole("button", { name: "请 Claude 审一遍" }).click();
+  await until(async () => (await never.sent("own.askReview")).length === 1, "not asked");
+  assert.deepEqual(shape((await never.sent("own.askReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true, model: "claude" });
+  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ["claude"]);
+  // Read again after the press, without waiting to be told.
+  await until(async () => (await never.sent("own.review")).length > 1, "not read again");
+  const found = await app(asReviews(looked({ id: uuid(900) }, [place(uuid(901))])));
+  await found.page.getByRole("button", { name: "不用改" }).click();
+  await until(async () => (await found.sent("own.skipReview")).length === 1, "not set aside");
+  assert.deepEqual(shape((await found.sent("own.skipReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true, reviewId: uuid(900), findings: [uuid(901)], skip: true });
+  const looking = await app(asReviews(looked({ id: uuid(900), state: "looking" })));
+  await looking.page.getByRole("button", { name: "停下", exact: true }).click();
+  await until(async () => (await looking.sent("own.stopReview")).length === 1, "not stopped");
+  assert.deepEqual(shape((await looking.sent("own.stopReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true });
+});
