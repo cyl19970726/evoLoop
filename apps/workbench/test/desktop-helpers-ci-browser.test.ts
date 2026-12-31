@@ -127,7 +127,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
       await asks(page, "own.stopHelpers");
       await says(page, over());
       await push(page, "resource:ownSessions", lists(helped()));
-      await line(page).filter({ hasText: "帮手还在干" }).waitFor({ timeout: 5_000 });
+      await line(page).filter({ hasText: "正在停" }).waitFor({ timeout: 5_000 });
       assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1, found);
       assert.equal(await page.locator("[data-dock]").getByRole("alert").count(), 0, found);
       assert.deepEqual([(await sent("turn.stop")).length, (await sent("own.stopHelpers")).length], [1, 1], found);
