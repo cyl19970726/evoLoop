@@ -30,7 +30,7 @@ export function Stopped({ row, latest, said, note, halting, folded, fold }: { ro
     <Dock unfolded={unfolded}>
       <section ref={settles} aria-label={row ? "这一轮停了" : card.title ? "停住了" : undefined} className="flex min-h-0 flex-col">
         {/* It unfolds upward where it is come to as it stops; one that stopped long ago is found standing. */}
-        {unfolded && <div className={`grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none ${still ? "" : "starting:grid-rows-[0fr]"}`}>
+        {unfolded && <div className={`grid min-h-0 grid-rows-[1fr] has-[>div:empty]:hidden border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none ${still ? "" : "starting:grid-rows-[0fr]"}`}>
           <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto p-4 empty:hidden *:flex-none" tabIndex={0}>
             <StopBody row={row} latest={latest} />
           </div>

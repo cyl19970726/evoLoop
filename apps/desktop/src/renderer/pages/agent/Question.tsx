@@ -201,7 +201,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
         <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin text-muted-foreground motion-reduce:animate-none" />
         <span className="sr-only">正在送出：</span>
         <span className="min-w-0 flex-1 truncate text-text-secondary">{parts.map(part => part.title).join(" / ")}</span>
-        <span className="flex-none font-semibold">{sending}</span>
+        <span className="min-w-0 max-w-[60%] truncate font-semibold" title={sending}>{sending}</span>
       </p> : <>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}

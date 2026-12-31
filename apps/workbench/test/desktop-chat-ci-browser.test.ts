@@ -1239,8 +1239,10 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
   await t.test("after an answer the thought is timed from it, not from before the wait", async t => {
     const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
     const thought = { id: "r1", turnId: "t1", nativeItemId: "r1", kind: "reasoning", readable: false, body: "", state: "running", occurredAt: ago(90), origin: null };
+    const answered = { id: uuid(820), sessionId, version: 2, turnId: "t1", itemId: null, questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: null }],
+      isBlocking: true, state: "answered", source: null, canReply: false, reason: null, response: { savedAt: ago(2), answers: { where: ["页面顶部"] } }, createdAt: at(1), updatedAt: at(1) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), thought], [turn({ state: "running", completedAt: null })], { session: "working" }),
-      resources: { "resource:decisions": read({ items: [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [{ id: uuid(400), title: "搜索框放哪里", answer: "页面顶部", at: ago(2), state: "answered", sessionId }], recentlyExpired: [] }) } });
+      resources: { [`resource:inputs:${sessionId}`]: read([answered]) } });
     await page.locator("[data-dock]").getByText(/^，[2-9] 秒$/).waitFor({ timeout: 4_000 });
   });
 

@@ -170,7 +170,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
   }, [decisions, inputs, mine, pending, memo, memo.receipts.length, late, spaceId]);
 
-  const answeredAt = receipts.reduce((last, item) => item.answer && !("undone" in item && item.undone) ? Math.max(last, Date.parse(item.at) || 0) : last, 0);
+  // Of its own Turn's questions only: a decision answered beside a Turn that goes on was not waited for.
+  const answeredAt = (inputs ?? []).reduce((last, input) => input.response && !input.response.by ? Math.max(last, Date.parse(input.response.savedAt) || 0) : last, 0);
 
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
