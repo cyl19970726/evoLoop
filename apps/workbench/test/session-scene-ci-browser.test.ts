@@ -746,7 +746,7 @@ test("the PR tab: how far it is, one square for each check, those that failed by
 
   await status("2 项没过");
   await tab.getByRole("heading", { name: "登录页修一下" }).waitFor();
-  assert.deepEqual(await marks(), ["做：完", "审：没审", "检查：没过", "合进主线：还没到"]);
+  assert.deepEqual(await marks(), ["做：完", "检查：没过"]);
   await tab.getByRole("img", { name: "5 项检查：2 项没过，1 项在跑，2 项过了" }).waitFor();
   assert.deepEqual(await tab.locator("[data-check]").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("data-check"))), ["failure", "cancelled", "pending", "success", "skipped"]);
   // Only what failed is listed, one cancelled among them; the rest is one line until it is opened.
@@ -778,13 +778,15 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   assert.deepEqual([await tab.getByText(/没冲突|等你/).count(), await primary()], [0, false]);
   await become({ checks: checks(["success", "success"], { conflict: "conflict" }) });
   await status("有冲突");
-  assert.deepEqual(await marks(), ["做：完", "审：没审", "检查：完", "合进主线：没过"]);
+  assert.deepEqual(await marks(), ["做：完", "检查：完", "合进主线：没过"]);
+  // All passed is not said to be the person's turn: whether all was pushed is not known.
   await become({ checks: checks(["success", "success"]) });
-  await status("等你");
-  await until(primary, "the one thing left to do is not the white button");
-  // At work again, it is not yet anybody's to merge.
-  await become({ activity: "working", checks: checks(["success", "success"]) });
   await status("都过了");
+  assert.deepEqual([await tab.getByText(/等你/).count(), await primary()], [0, false]);
+  // Said not to have got there: what this machine counts is not the pull request's.
+  await become({ problem: "PR 没更新成：推送被拒绝了。", checks: checks(["success", "success"]) });
+  await tab.getByText("改动", { exact: true }).waitFor();
+  assert.equal(await tab.getByText(/个文件/).count(), 0);
 
   // Not read: the old stays, with its time, and it can be asked for once more.
   await become({ checks: checks(["failure", "success"], { unread: true }) });
@@ -798,6 +800,12 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await page.evaluate(() => { (window as any).h.refuseChecks = "现在连不上服务，没有做。"; (window as any).h.answerChecks(); });
   await tab.getByRole("alert").filter({ hasText: "现在连不上服务" }).waitFor();
   await button("重试").waitFor();
+  // Read since: the refusal does not come back the next time the reading fails.
+  await become({ checks: checks(["success"]) });
+  await status("都过了");
+  await become({ checks: checks(["success"], { unread: true }) });
+  await status("没读到");
+  assert.equal(await tab.getByRole("alert").count(), 0);
   // Just started, or a service from before it said: not read, and never all passed.
   await become({ checks: checks([], { at: null, conflict: "unknown" }) });
   await tab.getByText("还没读到检查", { exact: true }).waitFor();

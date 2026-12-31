@@ -21,8 +21,8 @@ export function counted({ items, more }: Pick<OwnSessionChecks, "items" | "more"
 }
 
 /** null: not come to, or not known. */
-export type Mark = "done" | "now" | "red" | "yours" | null;
-export type Tone = "running" | "yours" | "done" | "failed" | "quiet";
+export type Mark = "done" | "now" | "red" | null;
+export type Tone = "running" | "done" | "failed" | "quiet";
 export interface PrShown {
   words: string; tone: Tone;
   /** 检查, 合进主线. */
@@ -30,13 +30,14 @@ export interface PrShown {
   notes: [string, string];
   /** What stands in a line of its own: nothing begun; whether it conflicts still being worked out; not read, or never read since the service was started. */
   line: "none_yet" | "conflict_unknown" | "unread" | "not_yet" | "unsaid" | null;
-  /** All that is known to be needed is there: the rest is the person's. */
-  ready: boolean;
 }
 
-/** `settled`: nobody is at work on it, and what was changed is in the pull request. */
-export function prShown(state: "open" | "merged" | "closed", checks: OwnSession["checks"], settled: boolean): PrShown {
-  const shown = (words: string, tone: Tone, marks: PrShown["marks"] = [null, null], notes: PrShown["notes"] = ["", ""], line: PrShown["line"] = null, ready = false): PrShown => ({ words, tone, marks, notes, line, ready });
+/**
+ * All passed with no conflict is said as just that, not as the person's turn: the service does not say whether all
+ * the branch has committed was pushed, and what was not pushed would be left behind by a merge.
+ */
+export function prShown(state: "open" | "merged" | "closed", checks: OwnSession["checks"]): PrShown {
+  const shown = (words: string, tone: Tone, marks: PrShown["marks"] = [null, null], notes: PrShown["notes"] = ["", ""], line: PrShown["line"] = null): PrShown => ({ words, tone, marks, notes, line });
   if (state === "merged") return shown("合了", "done", [null, "done"]);
   if (state === "closed") return shown("关了", "quiet");
   if (!checks) return shown("开着", "running", [null, null], ["没读到", ""], "unsaid");
@@ -45,15 +46,15 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   const wrong = `${n.atLeast ? "至少 " : ""}${n.failed} 项没过`;
   const mark: Mark = n.failed ? "red" : !n.total ? null : n.pending ? "now" : n.passed === n.total ? "done" : null;
   const note = n.failed ? `${n.total} 项，${wrong}` : !n.total ? "" : n.pending ? "在跑" : mark ? `${n.total} 项都过了` : `${n.total} 项`;
-  const say = (words: string, tone: Tone, merge: Mark = null, mergeNote = "", line: PrShown["line"] = null, ready = false) =>
+  const say = (words: string, tone: Tone, merge: Mark = null, mergeNote = "", line: PrShown["line"] = null) =>
     // Not read this time: what was read stays, and nothing is said to be going on, or to be waited for, now.
     checks.unread ? shown("没读到", "quiet", [mark === "now" ? null : mark, conflict ? "red" : null], [mark === "now" ? "" : note, conflict ? "合不进去" : ""], "unread")
-      : shown(words, tone, [mark, merge], [note, mergeNote], line, ready);
+      : shown(words, tone, [mark, merge], [note, mergeNote], line);
   if (conflict) return say("有冲突", "failed", "red", "合不进去");
   if (n.failed) return say(wrong, "failed");
   if (!n.total) return say("还没开始", "quiet", null, "", "none_yet");
   if (n.pending) return say("在检查", "running");
   if (mark !== "done") return say("开着", "running");
   if (checks.conflict !== "none") return say("在看冲突", "running", "now", "", "conflict_unknown");
-  return settled ? say("等你", "yours", "yours", "等你", null, true) : say("都过了", "done");
+  return say("都过了", "done");
 }

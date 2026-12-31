@@ -1,5 +1,5 @@
 /** PR (canvas board 146): how far the pull request of this Session has come, what its checks found, and whether it conflicts; or the way to ask for one. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
@@ -11,12 +11,12 @@ import { counted, failed, passed, prShown, type Mark, type Tone } from "./pr-che
 import { useSteadyRead } from "./steady";
 
 const tones: Record<Tone, [text: string, dot: string]> = {
-  running: ["text-running", "bg-running"], yours: ["text-warning", "bg-warning"], done: ["text-(--role-green)", "bg-(--role-green)"],
+  running: ["text-running", "bg-running"], done: ["text-(--role-green)", "bg-(--role-green)"],
   failed: ["text-destructive", "bg-destructive"], quiet: ["text-text-secondary", "border-[1.5px] border-idle"],
 };
 const Dot = ({ tone }: { tone: Tone }) => <i aria-hidden="true" className={`size-2 flex-none rounded-full ${tones[tone][1]}`} />;
 
-const looks: Record<NonNullable<Mark> | "none", string> = { done: "text-(--role-green)", now: "text-running", red: "text-destructive", yours: "text-warning", none: "text-line-strong" };
+const looks: Record<NonNullable<Mark> | "none", string> = { done: "text-(--role-green)", now: "text-running", red: "text-destructive", none: "text-line-strong" };
 /** The ring of 18, drawn whole with what is in it. */
 function Ring({ mark, label }: { mark: Mark; label?: string }) {
   return (
@@ -25,11 +25,11 @@ function Ring({ mark, label }: { mark: Mark; label?: string }) {
       <circle cx="9" cy="9" r="8.25" fill={mark === "red" ? "currentColor" : "none"} />
       {mark === "done" && <path d="M5.75 9.25 8 11.5l4.25-4.75" />}
       {mark === "red" && <path d="m6.5 6.5 5 5m0-5-5 5" className="stroke-background" />}
-      {(mark === "now" || mark === "yours") && <circle cx="9" cy="9" r="3.5" fill="currentColor" stroke="none" />}
+      {mark === "now" && <circle cx="9" cy="9" r="3.5" fill="currentColor" stroke="none" />}
     </svg>
   );
 }
-const said: Record<NonNullable<Mark>, string> = { done: "完", now: "在做", red: "没过", yours: "等你" };
+const said: Record<NonNullable<Mark>, string> = { done: "完", now: "在看", red: "没过" };
 
 interface Step { name: string; mark: Mark; note: string; press?: (() => void) | undefined }
 function Steps({ steps }: { steps: Step[] }) {
@@ -37,9 +37,9 @@ function Steps({ steps }: { steps: Step[] }) {
     <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
       {steps.map(({ name, mark, note, press }, at) => {
         const inside = <>
-          <Ring mark={mark} label={`${name}：${mark ? said[mark] : note || "还没到"}`} />
+          <Ring mark={mark} {...mark ? { label: `${name}：${said[mark]}` } : {}} />
           <span className="text-small font-semibold">{name}</span>
-          <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "yours" ? "text-warning" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
+          <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
         </>;
         const box = "flex w-full min-w-0 flex-col items-center gap-1 text-center";
         return (
@@ -110,6 +110,9 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   const pr = own.pullRequest, button = prButton(own, sent, pressed);
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
+  const { checks } = own, view = pr ? prShown(pr.state, checks) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
+  // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
+  useEffect(() => { if (!retriable) setUnasked(null); }, [retriable]);
   const ask = async () => {
     setBusy(true); setTrouble(null);
     const result = await io.pullRequest();
@@ -122,7 +125,7 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
     setAsking(false);
   };
   const press = <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button>;
-  if (!pr) {
+  if (!pr || !view) {
     // Not read is said as such: it is not "no files".
     const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
     return (
@@ -133,11 +136,9 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
       </section>
     );
   }
-  const { checks } = own, open = pr.state === "open", ended = own.state === "ended";
-  const request = requestAt(own, sent, button.again), still = own.activity !== "working" && own.activity !== "starting" && !own.helpersAtWork;
-  const view = prShown(pr.state, checks, still && (!request || request.at === "in"));
-  // What the branch changes is what the pull request does only with nothing beside it that was never committed.
-  const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files ? branch.files : null;
+  const open = pr.state === "open", ended = own.state === "ended", request = requestAt(own, sent, button.again);
+  // What the branch changes is what the pull request does only with nothing beside it: uncommitted, on its way there, or said not to have got there.
+  const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files && (!request || request.at === "in") ? branch.files : null;
   const sum = (of: "added" | "removed") => files!.reduce((all, file) => all + (file[of] ?? 0), 0);
   const seen = checks?.at ? readTime(checks.at, zone) : "", listed = open && checks?.at ? checks : null;
   // That one is over; what was changed since goes into another.
@@ -162,7 +163,7 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
         {view.line === "unsaid" && <Line sign={<Dot tone="quiet" />} words="没读到检查" />}
         {view.line === "not_yet" && <Line sign={<Dot tone="quiet" />} words="还没读到检查">{retry}</Line>}
         {view.line === "unread" && <Line sign={<Dot tone="quiet" />} words="没读到检查" under={seen && `看到的是 ${seen} 的`}>{retry}</Line>}
-        {unasked && (view.line === "unread" || view.line === "not_yet") && <NotDone unknown={unasked.unanswered} className="pb-3 text-small">{unasked.message}</NotDone>}
+        {unasked && retriable && <NotDone unknown={unasked.unanswered} className="pb-3 text-small">{unasked.message}</NotDone>}
         {!!listed?.items.length && <Checks checks={listed} />}
         <div className="flex min-h-12 flex-wrap items-center gap-x-3 border-t border-border py-2 text-small">
           <GitBranch size={16} aria-hidden="true" className="ml-px flex-none text-text-secondary" />
@@ -174,7 +175,7 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
       <div className="flex-none border-t border-border px-4 py-3 @min-[480px]:px-6">
         {trouble && <NotDone unknown={trouble.unanswered} className="pb-2 text-small">{trouble.message}</NotDone>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant={view.ready ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          <Button variant="secondary" size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
           {offered && press}
         </div>
       </div>
