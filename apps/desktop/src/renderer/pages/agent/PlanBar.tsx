@@ -45,8 +45,9 @@ function useStays(given: AtWork, now: boolean): AtWork {
 /** The frame on the box, as wide as the box. Unfolded it takes half of what it shares with the conversation at most, and in a small window gives way down to its row. */
 export function Dock({ unfolded, children }: { unfolded: boolean; children: ReactNode }) {
   return (
-    <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 pb-1 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
-      <div className="flex min-h-0 flex-col rounded-lg border border-border bg-raised">{children}</div>
+    // The upper half of the block; the lower is round the box (Composer.tsx). 6 beyond the box on every side.
+    <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
+      <div className="buddy-ground -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5 pb-0.5 pt-1.5">{children}</div>
     </div>
   );
 }
