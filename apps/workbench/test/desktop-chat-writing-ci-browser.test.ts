@@ -29,7 +29,8 @@ test("a partial answer stays readable after stopping or losing the connection", 
   assert.equal((await sent("turn.stop")).length, 1);
   const stopped = chat(body, "interrupted");
   await push(page, `resource:recovery:${sessionId}`, read(recovery));
-  await push(page, "chat", { kind: "patches", patches: [{ op: "turn", sessionKey, turn: turn({ state: "interrupted" }) }] });
+  // The app sends how the Session stands along with the Turn; the card of a stop is not shown while it is still taken to be at work.
+  await push(page, "chat", { kind: "patches", patches: [{ op: "view", set: { session: "blocked" } }, { op: "turn", sessionKey, turn: turn({ state: "interrupted" }) }] });
   await page.getByRole("heading", { name: "你让它停下了", exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await reply.locator("[data-words]").textContent(), body);
   assert.equal(await reply.getAttribute("aria-busy"), "false");

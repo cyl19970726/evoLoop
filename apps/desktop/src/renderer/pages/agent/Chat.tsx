@@ -173,6 +173,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
   }, [decisions, inputs, mine, pending, memo, memo.receipts.length, late, spaceId]);
 
+  // Of its own Turn's questions only: a decision answered beside a Turn that goes on was not waited for.
+  const answeredAt = (inputs ?? []).reduce((last, input) => input.response && !input.response.by ? Math.max(last, Date.parse(input.response.savedAt) || 0) : last, 0);
+
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
   // With no connection nothing is known to be going on.
@@ -247,11 +250,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const latest: Latest | null = card && { hold, card, go, another };
   // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
   // and how the Session is are read apart, and one can be behind the other.
-  // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.
-  const listed = hold?.state === "resuming" ? null : failure?.plan ?? null;
-  // What it wrote beside its steps the card does not say: that stays where it was.
-  const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
-  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
+  // What it had listed stays where it was said (board 145): the words above do not move as the card comes.
+  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : [row]) : rows;
   const listedRows = alone && !boxed ? withHeld(settled) : settled;
   // What it is doing stands on the box, not among the words: the line of it is taken out of the list, and the strip shows it.
   const work = listedRows.find((row): row is Extract<Row, { kind: "working" }> => row.kind === "working");
@@ -299,7 +299,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
     // Asked for and not there: nothing is said to be done over that.
-    if (work && !(prFailed && work.state === "done")) return { ...work, timed: true };
+    // The wait for an answer is not thinking: after one, the thought is timed from it (board 145).
+    if (work && !(prFailed && work.state === "done")) return { ...work, ...work.state === "thinking" && work.since !== null && Date.parse(work.since) < answeredAt && { since: new Date(answeredAt).toISOString() }, timed: true };
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
     // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
@@ -360,7 +361,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
 
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : halts && !stopped && recovery?.gate?.phase !== "blocked" && row.id === stop?.id ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
+    // That it stopped is said once it has: not ahead of it, while the stop is on its way (board 145).
+    : halts && (boxed || recovery?.gate?.phase !== "blocked") && row.id === stop?.id ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
