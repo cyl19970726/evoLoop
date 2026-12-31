@@ -109,23 +109,22 @@ export function GoButton({ go }: { go: Go }) {
 }
 
 /** Their own stop: nothing went wrong, it rests. Any other is a stop. */
-export function Mark({ mark, title, now, still, size = 52 }: { mark: Card["mark"]; title: string; now: boolean; still: boolean; size?: number }) {
+export function Mark({ mark, title, still, size = 52 }: { mark: Card["mark"]; title: string; still: boolean; size?: number }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />
   </span>;
-  if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={size} still={still} />;
-  return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
+  return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={size} still={still} />;
 }
 
-/** `now`: it is stopped at this card; an older one is history, and has a dot. `still`: it stopped before anybody looked. `told`: its line is read out as it comes. */
-export function CardHead({ card, go, now, still = false, told = false }: { card: Card; go: Go | null; now: boolean; still?: boolean; told?: boolean }) {
-  const large = now && card.mark !== "spin";
+/** The head of the card it is stopped at; an older stop is one line (RowView.tsx). `still`: it stopped before anybody looked. `told`: its line is read out as it comes. */
+export function CardHead({ card, go, still = false, told = false }: { card: Card; go: Go | null; still?: boolean; told?: boolean }) {
+  const large = card.mark !== "spin";
   return <>
     <div className={`flex items-center ${large ? "gap-3.5" : "min-h-8 gap-2.5"}`}>
-      <Mark mark={card.mark} title={card.title} now={now} still={still} />
+      <Mark mark={card.mark} title={card.title} still={still} />
       <div className="min-w-0 flex-1">
         <h3 className={`truncate font-semibold ${large ? "text-body leading-6" : ""}`} title={card.title || undefined}>{card.title}</h3>
-        {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-6">{card.line}</p>}
+        {card.line && <p role={told ? "status" : undefined} className="text-small leading-6">{card.line}</p>}
       </div>
       {go && <GoButton go={go} />}
     </div>

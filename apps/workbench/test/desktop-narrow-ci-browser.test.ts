@@ -45,6 +45,12 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await push(page, "scene", { what: ["processes"] });
     await settle(page);
   }
+  /** What runs has changed, and the Turn is over with it still running: when a server that no reply gives is turned to. */
+  async function left(page: any, processes: unknown) {
+    await serve(page, processes);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat([turn({ completedAt: at(3) })])) });
+    await settle(page);
+  }
   const strip = (page: any) => page.getByRole("tablist", { name: "现场页签" }).getByRole("tab");
   const names = async (page: any): Promise<string[]> => (await strip(page).allInnerTexts()).map((text: string) => text.replace(/\s+/g, ""));
   const tab = (page: any, name: string | RegExp, selected?: boolean) => page.getByRole("tab", { name, exact: typeof name === "string", ...selected === undefined ? {} : { selected } });
@@ -137,7 +143,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
 
   await t.test("a page that is ready does not turn there by itself: 预览 is marked, and pressing it goes there", async t => {
     const { page, sent } = await entered(t, 760, { tab: "preview" });
-    await serve(page, listening([3000, 1]));
+    await left(page, listening([3000, 1]));
     await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
     await tab(page, "对话", true).waitFor({ timeout: 5_000 });
     assert.deepEqual(await sent("preview.go"), []);
@@ -180,7 +186,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     const { page, sent } = await entered(t, 1280, { tab: "preview" }, [], listening([3000, -30]));
     const before = Date.now() - 30_000;
     await push(page, "preview", { ...own.preview, port: 3000, loadedAt: before, usedAt: before, typedAt: before });
-    await serve(page, listening([3000, -30], [3001, 1]));
+    await left(page, listening([3000, -30], [3001, 1]));
     const waiting = page.getByRole("button", { name: "重新读取，有新的" });
     await waiting.waitFor({ timeout: 5_000 });
     // Not on screen, it is the tab that says it.
