@@ -2701,7 +2701,15 @@ test("what was found can be had changed, one place or all; while that goes on it
   await card("行").getByText("让它改了", { exact: true }).waitFor();
   assert.deepEqual(await fixes(), [["r1", ["行"]]]);
   assert.equal(await card("行").getByRole("button", { name: "让它改" }).count(), 0);
-  await until(async () => await card("行").getByRole("button", { name: "不用改" }).evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  await until(async () => await card("行").evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  // A second Enter does not set aside what was just sent.
+  await page.keyboard.press("Enter");
+  assert.equal((await calls(page, "review.skip")).length, 0);
+  // A Session put aside takes nothing: said on the button over all, and no place offers it.
+  await stand(asReviews(found()), { state: "kept" });
+  await reasonOf(page, button("都让它改"), "这个会话先留着了，接回来再让它改。");
+  assert.equal(await card("二").getByRole("button", { name: "让它改" }).count(), 0);
+  await stand(asReviews(found()));
 
   // All of them: it is being changed, and the files changing is not a thing to ask about.
   const going = found({ fixing: true, changedSince: 2 }, two({ sent: true }));
@@ -2716,21 +2724,34 @@ test("what was found can be had changed, one place or all; while that goes on it
   await stand(asReviews(found({ id: "r2", state: "looking", round: 2, fixing: true, files: null, commands: null }, []), { before: found({}, two({ sent: true })) }));
   await bar.getByText("GPT 在审", { exact: true }).waitFor();
   await bar.getByText("第 2 遍，最多 3 遍", { exact: true }).waitFor();
+  // Looked at again, nothing is being changed.
+  await card("行").getByText("让它改了", { exact: true }).waitFor();
 
   // Why it stopped by itself is said, and it can be asked again.
   await stand(asReviews(found({ rest: "unchanged" }, two({ sent: true }))));
   await bar.getByText(/^它这一回没改东西；/).waitFor();
   await button("都让它改").waitFor();
-  // Three looks and still something: leave it, or have it changed as said, once.
-  await stand(asReviews(found({ id: "r3", round: 3, rest: "limit" }, two({ sent: true }))));
+  // Three looks and still something: leave it, or have it changed as said. Pressed, it is decided.
+  const last = (findings = two()) => asReviews(found({ id: "r3", round: 3, rest: "limit" }, findings));
+  await stand(last());
   await bar.getByText(/^审了三遍还有，你来定；/).waitFor();
   assert.deepEqual([await button("都让它改").count(), await white("照 GPT 说的改")], [0, true]);
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last(two({ sent: true })));
   await button("照 GPT 说的改").click();
-  await until(async () => (await fixes()).length === 3, "not sent");
+  await bar.getByText(/^让它改了；/).waitFor();
   assert.deepEqual((await fixes()).at(-1), ["r3", ["行", "二"]]);
-  await stand(asReviews(found({ id: "r3", round: 3, rest: "limit" }, two({ sent: true }))));
+  assert.deepEqual([await button(/让它改|照 GPT|不改了/).count(), await bar.getByText(/你来定/).count()], [0, 0]);
+  // One handed back by itself: what is decided about the rest leaves it alone.
+  await stand(last([place("行", { sent: true }), place("二", { line: null, sent: false })]));
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last([place("行", { sent: true }), place("二", { line: null, sent: false, skipped: true })]));
   await button("不改了").click();
-  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r3", ["行", "二"], true]);
+  await bar.getByText(/^让它改了；/).waitFor();
+  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r3", ["二"], true]);
+  assert.equal(await button(/让它改|照 GPT|不改了/).count(), 0);
+  // All left alone: nothing is said to be waiting for anyone.
+  await stand(last(two({ skipped: true })));
+  await bar.getByText("GPT 审完，你说了都不用改", { exact: true }).waitFor();
+  assert.deepEqual([await bar.getByText(/你来定|让它改了/).count(), await button(/让它改|照 GPT|不改了/).count()], [0, 0]);
 });
 
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {

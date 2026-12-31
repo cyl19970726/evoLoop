@@ -169,7 +169,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
   const render = useCallback((row: Row) => {
     if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} skip={skip => review?.skip([row.finding.id], skip)}
-      fix={review?.done?.fixing === undefined ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
+      fix={review?.done?.fixing === undefined || props.own?.state !== "open" ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">
