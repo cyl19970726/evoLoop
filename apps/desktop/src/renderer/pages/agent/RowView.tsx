@@ -30,7 +30,7 @@ import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
-import { duration, failed, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, nothingFound, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -213,6 +213,7 @@ function mark(step: Step) {
   if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
   if (failed(step)) return { node: <X size={16} className="text-text-secondary" />, word: "失败" };
   if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={16} className="text-text-secondary" />, word: "结果未确认" };
+  if (nothingFound(step)) return { node: <Check size={16} className="text-text-secondary" />, word: "没找到" };
   return { node: <Check size={16} className="text-(--role-green)" />, word: "完成" };
 }
 
@@ -230,7 +231,8 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
       {trouble && <span className="flex-none text-caption text-destructive">{trouble}</span>}
       {step.kind === "tool" && kind === "command" && step.changeTotals && <span className="flex-none text-caption text-muted-foreground">改了 {step.changeTotals.files} 个文件</span>}
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
-      {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
+      {nothingFound(step) ? <span className="flex-none text-caption text-muted-foreground">没找到</span>
+        : step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
       {row.live && timed(step) && <Elapsed since={step.occurredAt} />}
       {openable ? <ChevronRight size={16} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-4 flex-none" />}
