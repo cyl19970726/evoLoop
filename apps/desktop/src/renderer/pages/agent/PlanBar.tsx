@@ -17,7 +17,7 @@ import { moods, type Doing } from "./WorkingLine";
 import { hop } from "../session/landing";
 import { plainCodeText } from "./Markdown";
 
-export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean; noTime?: true; /** Something asked for did not get done: a list ticked off to the end does not say over it that all is done. */ amiss?: true }
+export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean; noTime?: true; /** Something asked for did not get done: a list ticked off to the end does not say over it that all is done. */ amiss?: true; /** Its own second line, where what is said is not of a step of its plan. */ sub?: string }
 export interface Listed { steps: PlanStep[]; times: StepTimes }
 
 /** A square a step, up to this many; more are counted in figures. */
@@ -96,18 +96,18 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const since = at.timed && !done && !waiting ? at.since ?? (at.noTime ? null : seen.current.at) : null, spell = useElapsed(since);
   const long = since !== null && (at.state === "thinking" || Date.now() - Date.parse(since) >= longMs);
   // A stop on its way is the title (board 145): under a step's words it would give way to the count of the helpers, or to what could not be read.
-  const halting = at.state === "stopping", step = done || over || halting || on < 0 ? undefined : steps[on];
+  const halting = at.state === "stopping", step = done || over || halting || on < 0 || at.sub !== undefined ? undefined : steps[on];
   const first = done ? all && !at.amiss ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
-  const second = tally ?? (done ? note ?? "" : waiting ? asked ? `等你答：${plainCodeText(asked)}` : step ? at.doing : "" : step ? activity : "");
+  const second = tally ?? at.sub ?? (done ? note ?? "" : waiting ? asked ? `等你答：${plainCodeText(asked)}` : step ? at.doing : "" : step ? activity : "");
   // Unfolded, the step is in the list: the row says the rest alone.
-  const [title, below] = unfolded && count > 0 && second && !halting ? [second, ""] : [first, second];
+  const [title, below] = unfolded && count > 0 && second && !halting && at.sub === undefined ? [second, ""] : [first, second];
   const from = unfolded && !over && under >= 0 ? plan!.times.from[under] ?? null : null;
   const spent = useElapsed(from === null ? null : new Date(from).toISOString());
   // Done while this was looked at: 环环 settles down. Done before: it is found at rest.
   const worked = useRef(false);
   if (!done) worked.current = true;
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green) transition-colors duration-300 motion-reduce:transition-none"
-    : !done && index === on && waiting ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
+    : !done && index === on && waiting && at.sub === undefined ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
   const buddy = useRef<HTMLSpanElement>(null), mood = moods[at.state], was = useRef(mood);
   // A question, and work of the conversation's that is done, are worth a small jump.
   const jumps = waiting || done && !!at.timed;
