@@ -81,6 +81,16 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   assert.deepEqual([now.items[0].status, now.conflict, now.head, now.pushed], ["failure", "conflict", tip, true]);
   git("update-ref", branch, git("commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "more")); const { checks: ahead } = await ok(`/own-sessions/${one.id}`); assert.deepEqual(["pushed" in ahead, ahead.unpushed], [false, true], "at once, without GitHub being asked"); git("update-ref", branch, tip); assert.equal("unpushed" in (await ok(`/own-sessions/${one.id}`)).checks, false);
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
+  // Once it is merged, what it was merged with stays: nobody asks for it again. Of one that was closed nothing is.
+  const ended = async (number: number, state: "merged" | "closed") => {
+    const it = await opened(number, "SUCCESS"), told = JSON.parse(readFileSync(at(`gh/${number}.json`), "utf8")); await until("it was read", () => ok(`/own-sessions/${it.id}`), value => !!value.checks?.at);
+    writeFileSync(at(`gh/${number}.json`), JSON.stringify({ ...told, state: state.toUpperCase(), mergedAt: state === "merged" ? "2026-01-02T03:04:05Z" : null, mergeable: "UNKNOWN" })); await wait(3000); await ok(`/own-sessions/${it.id}/checks`, { operationId: randomUUID() });
+    await until(`it is known to be ${state}`, () => ok(`/own-sessions/${it.id}`), value => value.pullRequest.state === state);
+    // Two scans later it is still there.
+    await wait(11_000); return (await ok(`/own-sessions/${it.id}`)).checks;
+  };
+  const merged = await ended(14, "merged"); assert.deepEqual([merged.items, merged.conflict, "pushed" in merged, "unpushed" in merged], [[{ name: "unit", status: "success", detailsUrl: job(14) }], "unknown", false, false]);
+  assert.equal(await ended(15, "closed"), undefined);
   // The log of one that is shown, and of no other.
   const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);
   assert.deepEqual([(await log(job(12))).status, (await log(job(11), as(tokens.other))).status], [404, 404]);

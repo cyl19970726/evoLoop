@@ -7,32 +7,39 @@ import type { PullRequestNow } from "./git.js";
 const ORDER: readonly PullRequestCheckStatus[] = ["failure", "cancelled", "pending", "success", "skipped"];
 /** Read with every list of Sessions: more than these are only counted, the worst never among them. */
 const LISTED = 60, NAMED = 200, ADDRESS = 500;
+/** Merged ones are asked for no more, so nothing says when one may be forgotten: of so many the last are known. */
+const MERGED = 500;
 const none: OwnSessionChecks = { at: null, head: null, items: [], more: 0, conflict: "unknown" };
 
 /** What GitHub says of the open pull requests of own Sessions (docs/architecture/own-sessions.md, 检查和冲突), as it was told last, by Session. */
 export class PullRequestChecks {
-  private readonly told = new Map<string, { number: number; checks: OwnSessionChecks; base: string | null }>();
+  private readonly told = new Map<string, { number: number; checks: OwnSessionChecks; base: string | null; merged?: true }>();
 
   /** What is shown of this one. One that was not asked yet says so. */
   shown(key: string, number: number): OwnSessionChecks { const known = this.told.get(key); return known?.number === number ? known.checks : none; }
+  /** What it was merged with, as GitHub said when it told of that. Null where it was not read then, or by a service that ran before this one. */
+  merged(key: string, number: number): OwnSessionChecks | null { const known = this.told.get(key); return known?.merged && known.number === number ? known.checks : null; }
   /** The branch it goes into; null until GitHub said so. */
   base(key: string, number: number): string | null { const known = this.told.get(key); return known?.number === number ? known.base : null; }
   /** Says whether anything but the time is new. No checks because this login may not see them is no answer to what they say. */
-  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "base">, at: string): boolean {
+  heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "base">, at: string, merged = false): boolean {
     if (!now.latest) return this.unread(key, number);
     const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
       .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
     return this.put(key, number, { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED),
-      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict" }, now.base || null);
+      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict" }, now.base || null, merged);
   }
   /** GitHub did not answer: what was said stands, with the time it was said. */
   unread(key: string, number: number): boolean { return this.put(key, number, { ...this.shown(key, number), unread: true }); }
   keys(): Iterable<string> { return this.told.keys(); }
-  keepOnly(seen: ReadonlySet<string>): void { for (const key of this.told.keys()) if (!seen.has(key)) this.told.delete(key); }
+  keepOnly(seen: ReadonlySet<string>): void { 
+    let over = [...this.told.values()].filter(one => one.merged).length - MERGED;
+    for (const [key, { merged }] of this.told) if (merged ? over-- > 0 : !seen.has(key)) this.told.delete(key);
+  }
 
-  private put(key: string, number: number, checks: OwnSessionChecks, base = this.base(key, number)): boolean {
+  private put(key: string, number: number, checks: OwnSessionChecks, base = this.base(key, number), merged = false): boolean {
     const what = (value: OwnSessionChecks) => JSON.stringify({ ...value, at: value.at !== null }), before = what(this.shown(key, number));
-    this.told.set(key, { number, checks, base });
+    this.told.delete(key); this.told.set(key, { number, checks, base, ...merged ? { merged: true as const } : {} });
     return what(checks) !== before;
   }
 }

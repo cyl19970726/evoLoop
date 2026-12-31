@@ -176,6 +176,16 @@ test("the worst checks are listed first and never among those only counted; no a
   assert.equal(checks.shown("one", 8).at, null); checks.keepOnly(new Set()); assert.equal(checks.shown("one", 7).at, null);
 });
 
+test("what one was merged with is kept when it is asked for no more, the last of many; not where it was not read then", () => {
+  const checks = new PullRequestChecks(), now = (latest: [] | null) => ({ headRefOid: "abc", mergeable: null, base: "main", latest }), at = "2026-01-01T00:00:00Z", gone = () => checks.keepOnly(new Set());
+  checks.heard("open", 1, now([]), at); assert.equal(checks.merged("open", 1), null, "it is open yet");
+  checks.heard("one", 7, now([]), at, true); gone(); assert.equal(checks.merged("one", 7)?.head, "abc"); assert.equal(checks.merged("one", 8), null, "another pull request of that Session"); assert.equal(checks.shown("open", 1).at, null);
+  checks.heard("two", 9, now([]), at); checks.heard("two", 9, now(null), at, true); assert.equal(checks.merged("two", 9), null); gone();
+  // The next one of the same Session takes its place.
+  checks.heard("one", 8, now([]), at); assert.deepEqual([checks.merged("one", 7), checks.merged("one", 8), checks.shown("one", 8).at], [null, null, at]); gone();
+  for (let i = 0; i < 502; i++) checks.heard(`many${i}`, 1, now([]), at, true);
+  gone(); assert.deepEqual([0, 1, 2, 501].map(i => !!checks.merged(`many${i}`, 1)), [false, false, true, true]);
+});
 test("a login that may not see the checks still learns whether it was merged, and says that the checks were not read", async () => {
   const gh = join(bin, "gh"), before = readFileSync(gh);
   writeFileSync(gh, `#!/bin/sh\ncase "$*" in *statusCheckRollup*) echo 'GraphQL: Resource not accessible by personal access token (repository.pullRequest.statusCheckRollup)' >&2; exit 1;; esac\ncat '${answer}'\n`);
