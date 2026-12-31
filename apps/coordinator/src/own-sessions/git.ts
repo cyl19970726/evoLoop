@@ -98,6 +98,13 @@ export async function defaultTip(repository: string, defaultBranch: string): Pro
 /** Whether the branch ends in that commit, and the working directory has nothing after it: on no branch, or on another, more may be committed there. */
 export const endsIn = async (repository: string, cwd: string, branch: string, commit: string): Promise<boolean> =>
   (await Promise.all([branchTip(repository, branch), attempt(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"])])).every(tip => tip === commit);
+/** Whether the branch, which the working directory is on, has commits after that one that no push from here took: more is there than on the pull request. False also where that is not known. */
+export async function goesPast(repository: string, cwd: string, branch: string, commit: string): Promise<boolean> {
+  const tip = await branchTip(repository, branch);
+  // Pushed a moment ago it may be that GitHub was not asked since.
+  return !!tip && tip !== commit && await endsIn(repository, cwd, branch, tip) && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`]) !== tip
+    && await attempt(cwd, ["merge-base", "--is-ancestor", commit, tip]) !== null;
+}
 export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
 export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);
 /** A working directory neither there nor removed: its disk may not be connected, or nobody may read it. One that somebody removed leaves the directory around it. */

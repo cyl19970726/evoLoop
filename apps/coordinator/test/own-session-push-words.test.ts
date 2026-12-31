@@ -6,7 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { pullRequestFacts, workingState } from "../src/own-sessions/git.js";
+import { goesPast, pullRequestFacts, workingState } from "../src/own-sessions/git.js";
 import { leftBeside, problemNow, pullRequestProblem } from "../src/own-sessions/pull-request-words.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-push-words-")));
@@ -81,6 +81,21 @@ test("what was written then, said of the working directory as it is now", async 
   for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { ...there, files: 0, names: [] }), problem);
   assert.equal(await problemNow(older, { ...there, files: 1, names: ["money.js"] }), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。");
   assert.equal(git(single, "for-each-ref"), refs);
+});
+
+test("whether there is more here than on the pull request: only what was committed after its commit and that no push took", async () => {
+  const cwd = join(home, "past"), remote = join(home, "past.git"), at = (rev = "HEAD") => git(cwd, "rev-parse", rev).trim(), add = (words: string) => git(cwd, "commit", "-q", "--allow-empty", "-m", words);
+  execFileSync("git", ["init", "-q", "--bare", remote]); execFileSync("git", ["init", "-q", "-b", "work", cwd]); git(cwd, "config", "user.name", "试验"); git(cwd, "config", "user.email", "test@example.test"); git(cwd, "remote", "add", "origin", remote);
+  add("一"); git(cwd, "push", "-q", "origin", "work"); const head = at(), past = (commit = head) => goesPast(cwd, cwd, "work", commit);
+  assert.equal(await past(), false); writeFileSync(join(cwd, "a.txt"), "没提交\n"); assert.equal(await past(), false, "not committed is another matter");
+  add("二"); assert.equal(await past(), true);
+  // Looked at elsewhere it is not known which of the two is meant.
+  git(cwd, "checkout", "-q", "--detach", head); assert.equal(await past(), false); git(cwd, "checkout", "-q", "work");
+  // Pushed, and GitHub not asked since: what it said is still about the commit before.
+  git(cwd, "push", "-q", "origin", "work"); assert.equal(await past(), false); assert.equal(await past(at()), false);
+  // Somebody else pushed more, known here or not; or it was written anew.
+  add("三"); const other = git(cwd, "commit-tree", "HEAD^{tree}", "-p", head, "-m", "别人的").trim(); assert.equal(await past(other), false); assert.equal(await past("f".repeat(40)), false); assert.equal(await past(at("HEAD~1")), true);
+  assert.equal(await goesPast(cwd, cwd, "gone", head), false);
 });
 
 test("what was left beside a pull request is said as it is now, by a few names that cannot break the line", async () => {
