@@ -96,7 +96,9 @@ export interface SceneIO {
   review: {
     /** `after`: the last one there was, so that a press nobody answered is told from one made since. */
     ask(model: string, after: string | null): Promise<OwnSessionReviews | Refused>;
-    skip(reviewId: string, finding: string, skip: boolean): Promise<OwnSessionReviews | Refused>;
+    skip(reviewId: string, findings: string[], skip: boolean): Promise<OwnSessionReviews | Refused>;
+    /** Back to the Session, to be changed. Without `findings`: all nobody set aside, and it is looked at again by itself once changed. */
+    fix(reviewId: string, findings?: string[]): Promise<OwnSessionReviews | Refused>;
     stop(reviewId: string): Promise<OwnSessionReviews | Refused>;
   };
   /** The model last picked to look, kept on this computer. */

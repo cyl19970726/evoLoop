@@ -136,7 +136,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   useBoxed(props, !!under && !shut.has(under.group));
   // Beside lines that are held still the places are where they were too; which are set aside is as it is now.
   const named = review?.done?.findings, same = saying && pick.review === review?.done?.id, at = same ? pick.findings : named;
-  const findings = useMemo(() => (at ?? []).map(one => ({ ...one, skipped: named?.find(now => now.id === one.id)?.skipped ?? one.skipped })), [at, named]);
+  const findings = useMemo(() => (at ?? []).map(one => { const now = named?.find(other => other.id === one.id); return now ? { ...one, skipped: now.skipped, ...now.sent === undefined ? {} : { sent: now.sent } } : one; }), [at, named]);
   // A turn's numbers are of when it ended; and one finished since the lines were held still counts them in files that have moved on.
   const byLine = showing !== "turn" && !(newer && !same);
   const list = useMemo(() => rows(data?.files ?? [], lines, shut, under, unreadOf(data), findings, byLine), [data, lines, shut, under, findings, byLine]);
@@ -168,7 +168,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
 
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
   const render = useCallback((row: Row) => {
-    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} skip={skip => review?.skip(row.finding.id, skip)}
+    if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} skip={skip => review?.skip([row.finding.id], skip)}
+      fix={review?.done?.fixing === undefined || props.own?.state !== "open" ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">

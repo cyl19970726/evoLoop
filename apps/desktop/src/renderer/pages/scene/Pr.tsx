@@ -156,7 +156,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const { checks } = own, request = pr ? requestAt(own, sent, button.again) : null;
   // Nothing of it is left on this machine, as far as that is known, and nobody is at it, another AI looking it over included.
-  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && (!request || request.at === "in");
+  const settled = (own.activity === "idle" || own.activity === "closed") && !own.helpersAtWork && own.changes?.files === 0 && stageOf(reviewed) !== "under_way" && !reviewed?.fixing && (!request || request.at === "in");
   const view = pr ? prShown(pr.state, checks, settled) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
   // A refusal that arrives after that read is over too.

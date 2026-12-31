@@ -30,9 +30,15 @@ export function worse(read: OwnSessionReviewBrief, listed: OwnSessionReviewBrief
 export const cameTo = ({ found, open }: Pick<OwnSessionReviewBrief, "found" | "open">): string =>
   !found ? "没挑出毛病" : !open ? "你说了都不用改" : open === found ? `挑出 ${found} 处` : `还有 ${open} 处`;
 
+/** Why it went no further by itself, as said under what it found. */
+export const restSaid = { unchanged: "它这一回没改东西", stopped: "停下了，没再往下改", failed: "改到一半断了", limit: "审了三遍还有，你来定" } as const;
+/** Which of the three looks it is at; "" from a service that does not say. */
+export const roundSaid = (round: number | undefined): string => round ? `第 ${round} 遍，最多 3 遍` : "";
+
 /** 审, on the PR tab. Green only where it is known that the files are still the ones looked at. */
 export function prReview(review: OwnSessionReviewBrief | undefined): { mark: Mark; note: string; said?: string } {
   const stage = stageOf(review), name = review?.by.name;
+  if (review?.fixing && stage !== "under_way") return { mark: "now", note: "在改，改完再审" };
   switch (stage) {
     case "none": return { mark: null, note: "没审" };
     case "under_way": return { mark: "now", note: review!.state === "waiting" ? `等 ${name} 来审` : `${name} 在审` };
@@ -106,11 +112,13 @@ export interface Reviewing {
   blocked: string | null;
   /** Everyone who can be asked is of the maker that wrote it. */
   onlyOwn: boolean;
-  busy: "ask" | "stop" | "skip" | null;
+  busy: "ask" | "stop" | "skip" | "fix" | null;
   trouble: Trouble | null;
   ask(model: string, at: Trouble["at"]): void;
   stop(): void;
-  skip(finding: string, skip: boolean): void;
+  skip(findings: string[], skip: boolean): void;
+  /** Back to the Session; without `findings` all that stand, and then it is looked at again by itself. */
+  fix(findings?: string[]): void;
 }
 
 /** Who was picked in each Session, over which review. */
@@ -151,6 +159,8 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
   // The list can know of a later one than what was read; and, where reading again failed, more of that one.
   const said = !data || brief && (!told || brief.startedAt > told.startedAt) ? brief : told && brief?.id === told.id && read.error ? worse(told, brief) : told;
   const whole = review && said && review.id === said.id && review.state === said.state ? review : null;
+  /** The one whose places are pressed about. */
+  const standing = () => review?.state === "done" ? review : data?.before;
   return {
     data, brief: said, last: whole, done: said?.state === "done" ? whole : review?.state === "done" ? review : data?.before ?? null, unread: !!read.error, again,
     pick: pickOf(reviewers, here?.model ?? null, before), picked: here?.over ?? null, choose, busy, trouble,
@@ -158,6 +168,7 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
     onlyOwn: !!reviewers.length && reviewers.every(one => one.same),
     ask: (model, where) => void press("ask", where, () => io.review.ask(model, review?.id ?? null)),
     stop: () => { if (review) void press("stop", "bar", () => io.review.stop(review.id)); },
-    skip: (finding, skip) => { const of = review?.state === "done" ? review : data?.before; if (of) void press("skip", "bar", () => io.review.skip(of.id, finding, skip)); },
+    skip: (findings, skip) => { const of = standing(); if (of) void press("skip", "bar", () => io.review.skip(of.id, findings, skip)); },
+    fix: findings => { const of = standing(); if (of) void press("fix", "bar", () => io.review.fix(of.id, findings)); },
   };
 }
