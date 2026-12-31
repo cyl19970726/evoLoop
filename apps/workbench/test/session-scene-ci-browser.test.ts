@@ -232,7 +232,7 @@ test("each of the four picks says while its box stands on the tab, and draws non
 
   await tab("终端");
   await left("another tab");
-  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /npm test -- login/ }).click();
+  await page.getByRole("navigation", { name: "终端" }).getByRole("button", { name: /测 login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   const a = await output.getByText("tests/login.test.ts:58").boundingBox(), b = await output.getByText("差 204 像素").boundingBox();
   await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, b.y + b.height / 2, { steps: 5 }); await page.mouse.up();
@@ -989,28 +989,67 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
 test("terminal: a command nobody knows the end of is not said to have failed or to be done, also where an earlier run of it was", { skip, timeout: 60_000 }, async t => {
   const one = (entryId: string, command: string, more: Record<string, unknown>) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: "n1", ...more });
   const page = await open(t, scene({ tab: "terminal" }, { processes: { ...processes, services: [], check: { command: "npm test", passed: null, staleSinceChange: false }, commands: [
-    one("a", "npm test", {}), one("b", "npm run lint", {}), one("c", "npm run build", { state: "failed", exitCode: 2 }), one("d", "npm run dev", { state: "running", exitCode: null }),
-    one("e", "npm test", { state: "failed", exitCode: null, unsure: true })] } }));
+    one("a", "npm test", { check: true }), one("b", "npm run lint", { check: true }), one("c", "npm run build", { state: "failed", exitCode: 2, check: false }), one("d", "npm run dev", { state: "running", exitCode: null }),
+    one("e", "npm test", { state: "failed", exitCode: null, unsure: true, check: null })] } }));
   const left = page.getByRole("navigation", { name: "终端" }), said = async (name: RegExp) => (await left.getByRole("button", { name }).innerText()).split("\n").at(-1);
-  await left.getByRole("button", { name: /npm test/ }).waitFor();
-  assert.deepEqual([await said(/npm test/), await said(/npm run lint/), await said(/npm run build/), await said(/npm run dev/)], ["结果未确认", "跑完了", "没过", "在跑"]);
-  const dot = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => getComputedStyle([...button.querySelectorAll("span")].find(span => getComputedStyle(span).borderRadius !== "0px")!).backgroundColor);
-  assert.equal(new Set([await dot(/npm test/), await dot(/npm run lint/), await dot(/npm run build/), await dot(/npm run dev/)]).size, 4, "each has its own dot");
+  await left.getByRole("button", { name: /全部测试/ }).waitFor();
+  assert.deepEqual([await said(/全部测试/), await said(/查写法/), await said(/打包/), await said(/npm run dev/)], ["结果未确认", "过了", "没过", "在跑"]);
+  const mark = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => button.firstElementChild!.innerHTML);
+  assert.equal(new Set([await mark(/全部测试/), await mark(/查写法/), await mark(/打包/), await mark(/npm run dev/)]).size, 4, "each has its own mark");
   // Opened, its output says nothing of how it came out either.
-  await left.getByRole("button", { name: /npm test/ }).click();
-  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|跑完了/);
+  await left.getByRole("button", { name: /全部测试/ }).click();
+  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|过了/);
+});
+
+test("terminal: three lists, the latest first; the same thing run again is one line, and an earlier run of it can be looked at", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown> = {}) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, ...more });
+  const at = (minute: number, seconds: number) => ({ startedAt: `2026-01-01T06:${minute}:00Z`, endedAt: `2026-01-01T06:${minute}:${seconds}Z` });
+  const others = [1, 2, 3, 4, 5, 6].map(n => one(`o${n}`, `grep -rn word${n} src`));
+  const commands = [...others, one("w", "pg_ctl -D var start", { state: "failed", exitCode: 1 }), one("s1", "cd apps/x && node --test dist/test/scene.test.js", { check: true, ...at(12, 31) }),
+    one("t", "npx tsc -b", { check: true, ...at(14, 41) }), one("s2", "TEST_DB=1 node --test dist/test/scene.test.js 2>&1 | tail -5", { check: false, ...at(29, 34) }), one("r", "npm run dev", { state: "running", exitCode: null, endedAt: null })];
+  const page = await open(t, { ...scene({ tab: "terminal" }, { processes: { ...processes, commands } }), outputs: { s1: { output: "the first run\n", cut: false }, s2: { output: "the second run\n", cut: false } } });
+  const left = page.getByRole("navigation", { name: "终端" }), names = async (list: string) => (await left.getByRole("group", { name: list }).getByRole("button").allInnerTexts()).map(text => text.split("\n")[0]!.trim());
+  await left.getByRole("button", { name: /测 scene/ }).waitFor();
+  assert.deepEqual(await names("在跑"), ["npm run dev", "开发服务"]);
+  assert.deepEqual(await names("检查"), ["测 scene", "查类型"]);
+  assert.deepEqual(await names("别的命令"), ["pg_ctl var", "找“word6”", "找“word5”", "找“word4”", "找“word3”", "还有 2 条"]);
+  assert.match(await left.getByRole("button", { name: /测 scene/ }).innerText(), /没过，34 秒/);
+  assert.equal(await left.getByRole("button", { name: /pg_ctl/ }).locator("svg.lucide-x").count(), 1);
+  assert.match(await left.getByRole("button", { name: /pg_ctl/ }).innerText(), /没成/);
+  await left.getByRole("button", { name: "还有 2 条" }).click();
+  assert.equal((await names("别的命令")).length, 7);
+
+  await left.getByRole("button", { name: /测 scene/ }).click();
+  const output = page.getByRole("region", { name: "命令的输出" });
+  await output.getByText("the second run").waitFor();
+  // The words as typed: one line over the output, the whole of them on a press.
+  const typed = output.getByRole("button", { name: "看全原话" });
+  assert.match(await typed.innerText(), /^TEST_DB=1 node --test/);
+  await typed.click();
+  await output.getByRole("button", { name: "只看一行原话" }).waitFor();
+  await output.getByRole("button", { name: "第 2 遍" }).click();
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map(text => text.replace(/\s+/g, " ").trim().replace(/ \d\d:\d\d$/, "")), ["第 2 遍 没过，34 秒", "第 1 遍 过了，31 秒"]);
+  await page.getByRole("menuitem", { name: /第 1 遍/ }).click();
+  await output.getByText("the first run").waitFor();
+  // Run once: there is nothing to choose between.
+  await left.getByRole("button", { name: /查类型/ }).click();
+  await output.getByRole("button", { name: "重跑" }).waitFor();
+  assert.equal(await output.getByRole("button", { name: /第 \d 遍/ }).count(), 0);
+  // Another run of the one looked at: the latest again, not the earlier one chosen before.
+  await left.getByRole("button", { name: /测 scene/ }).click();
+  await output.getByText("the second run").waitFor();
 });
 
 test("terminal: what the agent ran, its output to point at, 重跑, and one of the person's own that keeps its keys", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "terminal" }));
   const left = page.getByRole("navigation", { name: "终端" });
-  await left.getByRole("button", { name: /npm test -- login.*没过/s }).waitFor();
-  await left.getByRole("button", { name: /开发服务.*:5173/s }).waitFor();
+  await left.getByRole("button", { name: /测 login.*没成/s }).waitFor();
+  await left.getByRole("button", { name: /开发服务.*端口 5173/s }).waitFor();
   assert.equal(await left.getByText("自己起的").count(), 0);
   // More than one line cannot be typed for the person: no 重跑 for it.
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, commands: [...processes.commands, { ...processes.commands[0], entryId: "e2", command: "cat <<'X'\nline\nX", nativeItemId: "n2" }] });
   await page.getByRole("button", { name: "重跑" }).waitFor({ state: "detached" });
-  await left.getByRole("button", { name: /npm test -- login/ }).click();
+  await left.getByRole("button", { name: /测 login/ }).click();
   const output = page.getByRole("region", { name: "输出内容" });
   await output.getByText("✓ 390 宽，按钮不超出").waitFor();
   await page.getByText("只有末尾的部分").waitFor();
@@ -2675,7 +2714,7 @@ test("how the review stands is over the files: waiting, looking, stopped, not fi
   await says("GPT 的额度用完了。");
   assert.deepEqual([await white("换 Claude 审"), await white("提交并创建 PR"), await page.getByText("没挑出毛病").count(), await page.getByRole("group", { name: "毛病 旧" }).count()], [true, false, 0, 1]);
   await button("不用改").click();
-  assert.deepEqual(await calls(page, "review.skip"), [["r0", "旧", true]]);
+  assert.deepEqual(await calls(page, "review.skip"), [["r0", ["旧"], true]]);
   // Picked by hand it is who was picked.
   await button("换谁来审").click();
   await page.getByRole("menuitem", { name: /Kimi/ }).click();
@@ -2779,6 +2818,84 @@ test("one finished while lines are picked is shown; a turn's lines are not taken
   await card("行").getByText("第 20 行", { exact: true }).waitFor();
 });
 
+test("what was found can be had changed, one place or all; while that goes on it is said, and what three looks left is the owner's to decide", { skip, timeout: 60_000 }, async t => {
+  const two = (more: Record<string, unknown> = {}) => [place("行", { sent: false, ...more }), place("二", { line: null, sent: false, ...more })];
+  const found = (more: Record<string, unknown> = {}, findings = two()) => looked({ round: 1, fixing: false, rest: null, ...more }, findings);
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(found()));
+  const card = (id: string) => page.getByRole("group", { name: `毛病 ${id}` }), fixes = () => calls(page, "review.fix");
+  await button("都让它改").waitFor();
+  assert.deepEqual([await white("都让它改"), await white("提交并创建 PR")], [true, false]);
+  // Not while the Session works: all of it cannot go back to one that is busy.
+  await stand(asReviews(found()), { activity: "working" });
+  await reasonOf(page, button("都让它改"), "它还在干活，停下来再让它改。");
+  await button("都让它改").click({ force: true });
+  assert.equal((await fixes()).length, 0);
+  await stand(asReviews(found()));
+
+  // One place: it says so where its button was, and the keyboard stays on the card.
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(found({}, [place("行", { sent: true }), place("二", { line: null, sent: false })])));
+  await card("行").getByRole("button", { name: "让它改" }).press("Enter");
+  await card("行").getByText("让它改了", { exact: true }).waitFor();
+  assert.deepEqual(await fixes(), [["r1", ["行"]]]);
+  assert.equal(await card("行").getByRole("button", { name: "让它改" }).count(), 0);
+  await until(async () => await card("行").evaluate((element: Element) => element === document.activeElement), "the keyboard was dropped");
+  // A second Enter does not set aside what was just sent.
+  await page.keyboard.press("Enter");
+  assert.equal((await calls(page, "review.skip")).length, 0);
+  // A Session put aside takes nothing: said on the button over all, and no place offers it.
+  await stand(asReviews(found()), { state: "kept" });
+  await reasonOf(page, button("都让它改"), "这个会话先留着了，接回来再让它改。");
+  assert.equal(await card("二").getByRole("button", { name: "让它改" }).count(), 0);
+  await stand(asReviews(found()));
+
+  // Every one handed back one by one, and nothing came of it, which the service does not tell: all of them can still go back.
+  await stand(asReviews(found({}, two({ sent: true }))));
+  await button("都让它改").waitFor();
+  await stand(asReviews(found({}, [place("行", { sent: true }), place("二", { line: null, sent: false })])));
+
+  // All of them: it is being changed, and the files changing is not a thing to ask about.
+  const going = found({ fixing: true, changedSince: 2 }, two({ sent: true }));
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(going));
+  await button("都让它改").click();
+  await bar.getByText("在改，改完自动再审", { exact: true }).waitFor();
+  assert.deepEqual((await fixes()).at(-1), ["r1", null]);
+  await bar.getByText("第 1 遍，最多 3 遍", { exact: true }).waitFor();
+  await stand(asReviews(going), { activity: "working" });
+  await card("行").getByText("在改", { exact: true }).waitFor();
+  assert.deepEqual([await button(/让它改/).count(), await button("审新改的").count(), await button("不用改").count()], [0, 0, 0]);
+  await stand(asReviews(found({ id: "r2", state: "looking", round: 2, fixing: true, files: null, commands: null }, []), { before: found({}, two({ sent: true })) }));
+  await bar.getByText("GPT 在审", { exact: true }).waitFor();
+  await bar.getByText("第 2 遍，最多 3 遍", { exact: true }).waitFor();
+  // Looked at again, nothing is being changed.
+  await card("行").getByText("让它改了", { exact: true }).waitFor();
+
+  // Why it stopped by itself is said, and it can be asked again.
+  await stand(asReviews(found({ rest: "unchanged" }, two({ sent: true }))));
+  await bar.getByText(/^它这一回没改东西；/).waitFor();
+  await button("都让它改").waitFor();
+  // Three looks and still something: leave it, or have it changed as said. Pressed, it is decided.
+  const last = (findings = two()) => asReviews(found({ id: "r3", round: 3, rest: "limit" }, findings));
+  await stand(last());
+  await bar.getByText(/^审了三遍还有，你来定；/).waitFor();
+  assert.deepEqual([await button("都让它改").count(), await white("照 GPT 说的改")], [0, true]);
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last(two({ sent: true })));
+  await button("照 GPT 说的改").click();
+  await bar.getByText(/^让它改了；/).waitFor();
+  assert.deepEqual((await fixes()).at(-1), ["r3", ["行", "二"]]);
+  assert.deepEqual([await button(/让它改|照 GPT|不改了/).count(), await bar.getByText(/你来定/).count()], [0, 0]);
+  // One handed back by itself: what is decided about the rest leaves it alone.
+  await stand(last([place("行", { sent: true }), place("二", { line: null, sent: false })]));
+  await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, last([place("行", { sent: true }), place("二", { line: null, sent: false, skipped: true })]));
+  await button("不改了").click();
+  await bar.getByText(/^让它改了；/).waitFor();
+  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r3", ["二"], true]);
+  assert.equal(await button(/让它改|照 GPT|不改了/).count(), 0);
+  // All left alone: nothing is said to be waiting for anyone.
+  await stand(last(two({ skipped: true })));
+  await bar.getByText("GPT 审完，你说了都不用改", { exact: true }).waitFor();
+  assert.deepEqual([await bar.getByText(/你来定|让它改了/).count(), await button(/让它改|照 GPT|不改了/).count()], [0, 0]);
+});
+
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
   const all = [place("行"), place("只读", { how: null, line: null }), place("改过", { changed: true }), place("远", { line: 400 }), place("别处", { file: "server/api.ts", line: 7 }), place("说不上", { file: null, line: null })];
   const { page, stand, bar, button } = await reviewing(t, asReviews(looked({}, all)));
@@ -2810,13 +2927,13 @@ test("each place found stands on its line, or at the top of its file, or over th
   await stand(asReviews(looked({}, mine)));
   await page.evaluate((value: unknown) => { (window as any).h.reviewed = value; }, asReviews(looked({}, [{ ...mine[0], skipped: true }, mine[1]])));
   await card("行").getByRole("button", { name: "不用改" }).click();
-  assert.deepEqual(await calls(page, "review.skip"), [["r1", "行", true]]);
+  assert.deepEqual(await calls(page, "review.skip"), [["r1", ["行"], true]]);
   // The answer to the press is enough.
   await button("反悔：毛病 行").waitFor();
   await bar.getByText("GPT 审完，还有 1 处", { exact: true }).waitFor();
   assert.deepEqual([await crossed(/login\.css/), await card("行").count()], [0, 0]);
   await button("反悔：毛病 行").click();
-  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r1", "行", false]);
+  assert.deepEqual((await calls(page, "review.skip")).at(-1), ["r1", ["行"], false]);
   await stand(asReviews(looked({}, mine.map(one => ({ ...one, skipped: true })))));
   await bar.getByText("GPT 审完，你说了都不用改", { exact: true }).waitFor();
   // Another one under way was told already what needs no change.

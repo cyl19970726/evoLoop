@@ -2,7 +2,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const newId = (): string => crypto.randomUUID();
 
-export const newToken = (): string => randomBytes(32).toString("base64url");
+/** Never begins with a dash: typed after an option on a command line (`--code`), one that did would be taken for the next option. */
+export const newToken = (bytes: (size: number) => Buffer = randomBytes): string => {
+  for (;;) { const token = bytes(32).toString("base64url"); if (!token.startsWith("-")) return token; }
+};
 
 export const hashToken = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
