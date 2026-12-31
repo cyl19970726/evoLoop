@@ -14,7 +14,7 @@ const tester = "只管任务和文档的席位", sender = "requirements", addres
 const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "utf8"));
 const body = "导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n";
 /** What `gh pr view` answers of it from now on. */
-const says = (number: number, check: string, mergeable = "MERGEABLE") => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
+const says = (number: number, check: string, mergeable = "MERGEABLE", head = String(number % 10).repeat(40)) => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: head, mergedAt: null, isDraft: false,
   title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable, files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
   statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check, detailsUrl: job(number) }] }));
 const job = (number: number) => `${address(number).replace(/pull\/\d+$/, "")}actions/runs/${number}/job/${number}`;
@@ -74,10 +74,12 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   assert.equal("work" in view, false); assert.equal(view.pullRequest.state, "open");
   const { at: when, ...checks } = view.checks;
   assert.deepEqual([typeof when, checks], ["string", { head: "1".repeat(40), items: [{ name: "unit", status: "success", detailsUrl: job(11) }], more: 0, conflict: "none" }]);
-  // Asked for, it is asked at once, and what comes back says it.
-  says(11, "FAILURE", "CONFLICTING"); await wait(3000);
+  // Asked for, it is asked at once, and what comes back says it: also that all that is committed is there, until there is more.
+  const git = (...args: string[]) => execFileSync("git", ["-C", at("app"), "-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { encoding: "utf8" }).trim(), branch = `refs/heads/${view.branch}`, tip = git("rev-parse", branch);
+  says(11, "FAILURE", "CONFLICTING", tip); await wait(3000);
   const now = (await ok(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).checks;
-  assert.deepEqual([now.items[0].status, now.conflict], ["failure", "conflict"]);
+  assert.deepEqual([now.items[0].status, now.conflict, now.head, now.pushed], ["failure", "conflict", tip, true]);
+  git("update-ref", branch, git("commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "more")); assert.equal("pushed" in (await ok(`/own-sessions/${one.id}`)).checks, false); git("update-ref", branch, tip);
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
   // The log of one that is shown, and of no other.
   const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);
