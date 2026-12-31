@@ -376,6 +376,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
           const stood = [(await box.boundingBox())!, (await page.locator("[data-dock]").boundingBox())!];
           // What is written while it is being made stays in the box, which keeps the cursor.
           await box.fill("先写着");
+          await box.press("ArrowLeft");
+          const held = await box.elementHandle();
           await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("first", long)], [turn({ state: "running", completedAt: null })], { session: "working" })) });
           await push(page, "resource:ownSessions", read([{ ...still, state: "open", activity: "working", firstMessage: null, version: 2 }, failed, brief]));
           const conversation = page.getByRole("region", { name: "对话" });
@@ -387,8 +389,10 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
           const now = [(await page.getByRole("textbox", { name: "给它发消息" }).boundingBox())!, (await page.locator("[data-dock]").boundingBox())!];
           assert.ok(Math.abs(now[0]!.x - stood[0]!.x) < 1 && Math.abs(now[0]!.width - stood[0]!.width) < 1 && Math.abs(bottom(now[0]!) - bottom(stood[0]!)) < 1, JSON.stringify([stood, now]));
           assert.ok(Math.abs(now[1]!.x - stood[1]!.x) < 1 && Math.abs(now[1]!.width - stood[1]!.width) < 1);
+          // It is the same box, not one like it: a word being chosen in the input method is not broken off, and the cursor stays where it was.
+          assert.ok(await held!.evaluate((element: any) => element === element.ownerDocument.activeElement));
           await page.keyboard.type("，再补一句");
-          assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).inputValue(), "先写着，再补一句");
+          assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).inputValue(), "先写，再补一句着");
         });
 
         await t.test("failure and its retry stay in reach", async () => {

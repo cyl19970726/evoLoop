@@ -20,6 +20,7 @@ import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
 import { dropped, HangingBox } from "../../data/tray";
+import { land } from "../session/landing";
 import { Media } from "./Media";
 import { WayIcon } from "./HowToSend";
 import { useRise } from "./rise";
@@ -109,7 +110,7 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, marks, composer, opening, footer, area = "", note = null }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, marks, composer, opening, making = false, footer, area = "", note = null }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
   /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
   onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
   /** What else happened here, each a line where it happened. */
@@ -118,6 +119,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   composer?: ComposerExtras;
   /** Drawn while nothing is in the conversation yet, instead of the line that asks for the first words. */
   opening?: ReactNode;
+  /** Its Session is still being made: the opening words stand, the strip says so, and the box takes words that are sent once it is made. */
+  making?: boolean;
   /** Stands where the box does, on a page where nothing can be said now. */
   footer?: ReactNode;
   /** More of how the part above the box is laid out, on a page that lays something over it. */
@@ -267,6 +270,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const comesBack = !busy && (hold?.state === "resuming" || waitsToTry && !waiting);
   const idle = (state: AtWork["state"], doing: string): AtWork => ({ state, doing, target: "", since: null });
   const atWork = ((): AtWork => {
+    // There is nothing of a Turn to say of one not made yet.
+    if (making) return offline ? idle("done", "连不上服务") : idle("writing", "正在准备");
     if (yours) return idle("waiting", "等你定");
     // They are over and it has not said so: not done, whatever the conversation says of its last Turn.
     if (after?.is === "yours") return idle("waiting", `${overWords(helperList)}，等你说一句`);
@@ -299,7 +304,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const refusedGo = !stopped && go?.trouble || more.go?.trouble;
   const said: Line | null = boxSaid?.tone === "bad" ? boxSaid : refusedGo ? { words: refusedGo, tone: refusedGo === unheard ? "unsure" : "bad" }
     // Offline is told at the head. Without the reading, a question of its Turns could be waiting and nothing on this page would say so.
-    : boxSaid ?? (unread && !offline && !stopped?.card.line && atWork.state !== "waiting" ? { words: "没读到它有没有在问你", tone: "quiet" } : null);
+    : boxSaid ?? (unread && !making && !offline && !stopped?.card.line && atWork.state !== "waiting" ? { words: "没读到它有没有在问你", tone: "quiet" } : null);
   const actions = useMemo<ChatActions>(() => ({
     barPlan,
     showPlan: () => { kept(name).open = new Set(kept(name).open).add("plan-bar"); redraw(); },
@@ -373,14 +378,16 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
-    <div className="flex min-h-0 flex-1 flex-col" {...drop}>
+    <div ref={land} className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: comesBack, retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className={`relative flex min-h-0 flex-1 flex-col ${area}`}>
-          <Trouble chat={chat} />
-          {!view ? <Placeholder chat={chat} />
+          {!making && <Trouble chat={chat} />}
+          {/* Like the conversation, start at the end of the words and leave the line below in view. */}
+          {making ? <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">{opening}</div>
+            : !view ? <Placeholder chat={chat} />
             : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
             : <LongList ref={list} key={name} name={name} label="对话" items={shown} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
                 startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
@@ -409,7 +416,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} onSaid={setBoxSaid} {...composer} attach={attach}
+        ? <Composer target={target} name={who.name} busy={!making && busy} hold={hold} stop={making ? undefined : stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} onSaid={setBoxSaid} {...composer} attach={attach}
           carry={carrying ? { sessionId: view?.uploadsTo?.sessionId ?? null, takesImages: view?.uploadsTo?.takesImages, outgoing: view?.outgoing ?? [], dragging } : undefined} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </div>

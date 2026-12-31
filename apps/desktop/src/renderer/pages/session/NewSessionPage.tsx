@@ -105,7 +105,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (mode === "branch_existing" && !branch) return;
     const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
     going.current = true; setSending(true); setTrouble(null);
-    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); setFull(null); };
+    const stop = (why: string) => { leaving(null); going.current = false; setSending(false); setTrouble(why); setFull(null); };
     const open = (session: OwnSession) => {
       going.current = false; setSending(false);
       justMade.set(session.id, session);
@@ -138,7 +138,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     leaving(strip.current);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
-    if (!reply.ok && reply.error.code === ownSessionsFull) { going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
+    if (!reply.ok && reply.error.code === ownSessionsFull) { leaving(null); going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
     taken(spaceId, words);
     open(reply.value);

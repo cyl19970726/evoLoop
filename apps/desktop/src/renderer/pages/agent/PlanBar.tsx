@@ -25,13 +25,14 @@ const stayMs = 1_000;
 /** At the same thing for so long, how long follows it; that it thinks, from the start. */
 const longMs = 10_000;
 
-/** The thing to say now. One thing it does holds its place for a moment before the next; a question, and that it is done, do not wait. */
-function useStays(given: AtWork): AtWork {
+/** The thing to say now. One thing it does holds its place for a moment before the next; a question, and that it is done, do not wait, nor
+ * anything where `now`: what stands beside it has changed already. */
+function useStays(given: AtWork, now: boolean): AtWork {
   const keyOf = (at: AtWork) => `${at.state}\n${at.doing}\n${at.target}`, going = (at: AtWork) => at.state !== "waiting" && at.state !== "done";
   const [shown, setShown] = useState(() => ({ at: given, since: Date.now() })), latest = useRef(given);
   latest.current = given;
   const key = keyOf(given), changed = keyOf(shown.at) !== key;
-  const left = changed && going(given) && going(shown.at) ? Math.max(0, shown.since + stayMs - Date.now()) : 0;
+  const left = changed && !now && going(given) && going(shown.at) ? Math.max(0, shown.since + stayMs - Date.now()) : 0;
   useEffect(() => {
     if (!changed) return;
     const timer = setTimeout(() => setShown({ at: latest.current, since: Date.now() }), left);
@@ -77,7 +78,7 @@ const Helpers = ({ list, unlisted }: { list: readonly OwnSessionHelper[]; unlist
 
 /** `helpers`: those it opened, listed under the step it is on. `tally`: what stands under the title while they are at work. `action`: a button in the row. */
 export function PlanBar({ at: given, plan, asked, over, open, toggle, said = null, note = null, helpers, unlisted = false, tally = null, action = null }: { at: AtWork; plan: Listed | null; asked: string; /** Its Turn is over and helpers go on: no step is under way. */ over: boolean; open: boolean; toggle: () => void; said?: Line | null; note?: string | null; helpers?: readonly OwnSessionHelper[] | undefined; unlisted?: boolean; tally?: string | null; action?: ReactNode }) {
-  const at = useStays(given);
+  const at = useStays(given, over || tally !== null);
   const steps = plan?.steps ?? [], count = steps.length;
   const all = count > 0 && steps.every(step => step.state === "completed"), finished = steps.filter(step => step.state === "completed").length;
   const under = steps.findIndex(step => step.state === "inProgress");
@@ -110,7 +111,8 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   }, [mood]);
   const Chevron = unfolded ? ChevronDown : ChevronUp;
   // The seconds are drawn and not told: a reader of the screen would hear the words again at each.
-  const timed = (words: string) => long && words === activity ? <>{words}<span aria-hidden="true">，{spell}</span></> : words;
+  // Cut short, the words give way and the time stays.
+  const timed = (words: string) => long && words === activity ? <span className="flex min-w-0"><span className="truncate">{words}</span><span aria-hidden="true" className="flex-none">，{spell}</span></span> : words;
   return (
     <Dock unfolded={unfolded}>
         {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">

@@ -13,9 +13,6 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
-import { Composer } from "../agent/Composer";
-import { PlanBar, type AtWork } from "../agent/PlanBar";
-import { land } from "./landing";
 import { OpenFile, OpenLinked } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
@@ -42,8 +39,6 @@ import { useSeen } from "../../shell/side";
 import { useUndone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
-
-const preparing: AtWork = { state: "writing", doing: "正在准备", target: "", since: null };
 
 export function SessionPage({ id, ...props }: Props & { id: string }) {
   const list = useResource("ownSessions"), { id: spaceId } = useSpace();
@@ -163,20 +158,15 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
-        {coming ? <>
+        {session.state === "failed" ? <>
           {head}
           {/* Like Chat, start at the end of the words and leave the line below in view. */}
           <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">{opening}</div>
-          {session.state === "failed" ? <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
+          <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
           </div>
-          // The strip and the box stand where they will: words can be written, and are sent once it is made.
-          : <div ref={land} className="flex flex-none flex-col">
-            <PlanBar at={preparing} plan={null} asked="" over={false} open={false} toggle={() => undefined} />
-            <Composer target={target} name="它" busy={false} hold={null} sessionId={null} onSent={() => undefined} onSaid={() => undefined} placeholder="继续说" engine={session.model.runtime} model={session.model.name} notYet="建好了才发得出去" />
-          </div>}
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} note={writing ? null : undone.words}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} making={coming} marks={undone.marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
@@ -184,7 +174,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" onOpen={onOpenSession} />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
+          composer={coming ? { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, notYet: "建好了才发得出去" } : { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,
              // While it works nothing can be taken back or put back.
              ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}

@@ -39,6 +39,8 @@ export interface Carry {
   dragging: boolean;
 }
 export interface ComposerExtras {
+  /** Why nothing can be sent yet, where words can be written all the same. */
+  notYet?: string | undefined;
   /** Said in the empty box instead of naming who is written to. */
   placeholder?: string;
   /** Whose engine answers. Absent: the service does not say, and nothing is written. */
@@ -54,7 +56,6 @@ export interface ComposerExtras {
 
 export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
   /** What did not go through, for the strip on the box to say: nothing is written over the box. */ onSaid: (said: Line | null) => void;
-  /** Why nothing can be sent yet, where words can be written all the same. */ notYet?: string | undefined;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
   // `cut`: turned back for want of a connection. It is said until there is one; what was turned back for another reason stays.
