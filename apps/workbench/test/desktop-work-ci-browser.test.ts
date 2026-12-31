@@ -42,6 +42,9 @@ async function toTab(page: any, name: "任务" | "PR") {
 const tried = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("listitem").nth(1).innerText();
 const marks = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")));
 
+/** The row of tabs held narrower than its tabs, so that they do not all fit whatever a font makes of their words. */
+const squeeze = (page: any) => page.addStyleTag({ content: 'div:has(> div > [aria-label="现场页签"]) { max-width: 160px }' });
+
 test("the desktop pages: the 任务 tab of a session's pull request", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -261,14 +264,12 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
   });
 
   await t.test("where the right half's tabs do not all fit, it says on which side there are more", async t => {
-    // Tabs in words alone all fit, unless a number on one is long: the service's own count, of a list that was cut short.
-    const made = scene(session({ work: work("to_merge"), changes: { files: 12345 } }), task({ deliveries: [delivery(1)] })), reads: Record<string, any> = made.sceneReads;
-    reads["changes:uncommitted"] = { ...reads["changes:branch"], range: "uncommitted", truncated: true };
-    const { page } = await open(t, dist, made);
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] })));
     // The narrowest at which there are still two sides: under it the tabs have the whole width.
-    await page.setViewportSize({ width: 888, height: 700 });
+    await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const tight = await squeeze(page);
     const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
     // Whether a tab is wholly inside what is seen of the row.
     const seen = (name: RegExp) => list.getByRole("tab", { name }).evaluate((tab: Element) => { const box = tab.parentElement!.parentElement!.getBoundingClientRect(), own = tab.getBoundingClientRect(); return own.left >= box.left - 1 && own.right <= box.right + 1; });
@@ -286,6 +287,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await list.getByRole("tab", { name: "任务" }).focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => { const tab = document.querySelector('[role="tab"][aria-selected="true"]')!, box = tab.parentElement!.parentElement!.getBoundingClientRect(); return tab.getBoundingClientRect().right <= box.right + 1; }, undefined, { timeout: 5_000 });
+    await tight.evaluate((style: Element) => style.remove());
     await page.setViewportSize({ width: 1440, height: 900 });
     await right.waitFor({ state: "detached", timeout: 5_000 });
     await left.waitFor({ state: "detached", timeout: 5_000 });
@@ -298,9 +300,10 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
     reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
     const { page } = await open(t, dist, made);
-    await page.setViewportSize({ width: 888, height: 700 });
+    await page.setViewportSize({ width: 980, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    await squeeze(page);
     const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
     const changes = list.getByRole("tab", { name: /^改动/ }), mine = list.getByRole("tab", { name: "任务" });
     const scrolled = () => list.evaluate((row: Element) => row.parentElement!.scrollLeft);
