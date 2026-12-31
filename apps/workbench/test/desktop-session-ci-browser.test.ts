@@ -96,6 +96,20 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "开一个会话" }).click();
   });
 
+  await t.test("one the person stopped is grey wherever it is listed, and red is for one that broke", async t => {
+    const mine = session(1, "自己停的", { activity: "blocked" }), broke = session(2, "出错停的", { activity: "blocked" });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([mine, broke]),
+      [`resource:recovery:${mine.sessionId}`]: read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true }),
+      [`resource:recovery:${broke.sessionId}`]: read(stopped(true)) } });
+    await page.getByRole("button", { name: /^新会话/ }).click();
+    for (const list of [page.getByRole("region", { name: "接着做" }), page.getByRole("navigation", { name: "我的会话" })]) {
+      const dot = (name: RegExp) => list.getByRole("button", { name }).locator("span[aria-hidden]").first().getAttribute("class");
+      await list.getByRole("button", { name: /自己停的/ }).waitFor({ timeout: 5_000 });
+      assert.match(await dot(/自己停的/), /bg-idle/);
+      assert.match(await dot(/出错停的/), /bg-destructive/);
+    }
+  });
+
   await t.test("rows of one name say after it who each is, and keep that whole where the name has no room", async t => {
     const name = "登录页改一遍，顺便把找回密码那几步也理清楚", codexModel = { model: "n", name: "另一家的", runtime: "codex" };
     const claude = session(1, name), codex = session(2, name, { model: codexModel }), alone = session(5, "核对口径");
@@ -326,15 +340,21 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await stuck.page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
   });
 
-  await t.test("one still being made, or never made, says so and has no box", async t => {
+  await t.test("one still being made has its box, where words wait; one never made says so and has none", async t => {
     const first = read([session(3, "还在建的", { state: "preparing", firstMessage: { messageId: uuid(900), text: "把登录页的提示改清楚" } }), session(4, "没建成的", { state: "failed", problem: "工作区没能建出来" })]);
     const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": first } });
     await enter(page, "还在建的");
     await page.getByText("把登录页的提示改清楚").waitFor({ timeout: 5_000 });
     await page.getByRole("status").filter({ hasText: "正在准备" }).last().waitFor({ timeout: 5_000 });
-    assert.equal(await page.getByRole("textbox").count(), 0);
+    // Words can be written, and are not sent until it is made.
+    const box = page.getByRole("textbox", { name: "给它发消息" });
+    await box.fill("顺便看看登出");
+    assert.equal(await page.getByRole("button", { name: "发送" }).isDisabled(), true);
+    await box.press("Enter");
+    assert.equal(await box.inputValue(), "顺便看看登出");
     await enter(page, "没建成的");
     await page.getByText("没建成：工作区没能建出来").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("textbox").count(), 0);
   });
 
   await t.test("the first words leave room for preparation and retry", async t => {
@@ -354,20 +374,26 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         await t.test("short words sit at the same height", async () => {
           await enter(page, brief.title);
           const bubble = (await page.getByText(short, { exact: true }).boundingBox())!;
-          const line = (await preparing.locator("..").boundingBox())!;
-          // The original gap above the working line is the bubble's 10 and the column's 12 pixels of bottom padding.
-          assert.equal(line.y - bottom(bubble), 22);
-          assert.equal(height - bottom(bubble), 66);
+          const strip = (await page.locator("[data-dock]").boundingBox())!;
+          // The bubble's 10 and the column's 12 pixels of bottom padding above the strip.
+          assert.equal(strip.y - bottom(bubble), 22);
         });
 
         await t.test("preparation stays at the foot and both views show the end of the words", async t => {
           await enter(page, still.title);
           const line = (await preparing.boundingBox())!;
           assert.ok(line.y >= 0 && bottom(line) <= height, `preparation ends at ${bottom(line)} of ${height}`);
-          const bubble = page.getByText(long, { exact: true });
+          const bubble = page.getByText(long, { exact: true }), box = page.getByRole("textbox", { name: "给它发消息" });
           const before = (await bubble.boundingBox())!;
           assert.ok(before.y < 0 && bottom(before) <= line.y, "the message ends above the preparation line");
 
+          const stood = [(await box.boundingBox())!, (await page.locator("[data-dock]").boundingBox())!];
+          // What is written while it is being made stays in the box, which keeps the cursor.
+          // No file is taken yet: there is nothing to send it up to.
+          assert.equal(await page.getByRole("button", { name: "带图或文件" }).count(), 0);
+          await box.fill("先写着");
+          await box.press("ArrowLeft");
+          const held = await box.elementHandle();
           await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("first", long)], [turn({ state: "running", completedAt: null })], { session: "working" })) });
           await push(page, "resource:ownSessions", read([{ ...still, state: "open", activity: "working", firstMessage: null, version: 2 }, failed, brief]));
           const conversation = page.getByRole("region", { name: "对话" });
@@ -375,6 +401,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
           const frame = (await conversation.boundingBox())!;
           assert.ok(after.y < frame.y && bottom(after) <= bottom(frame), "the conversation also shows the end of the message");
           t.diagnostic(`bubble's bottom-right corner moves ${Math.round(after.x + after.width - before.x - before.width)}px right and ${Math.round(bottom(before) - bottom(after))}px up when chat opens`);
+          // The box and the strip have not moved, and typing goes on where it was.
+          const now = [(await page.getByRole("textbox", { name: "给它发消息" }).boundingBox())!, (await page.locator("[data-dock]").boundingBox())!];
+          assert.ok(Math.abs(now[0]!.x - stood[0]!.x) < 1 && Math.abs(now[0]!.width - stood[0]!.width) < 1 && Math.abs(bottom(now[0]!) - bottom(stood[0]!)) < 1, JSON.stringify([stood, now]));
+          assert.ok(Math.abs(now[1]!.x - stood[1]!.x) < 1 && Math.abs(now[1]!.width - stood[1]!.width) < 1);
+          // It is the same box, not one like it: a word being chosen in the input method is not broken off, and the cursor stays where it was.
+          assert.ok(await held!.evaluate((element: any) => element === element.ownerDocument.activeElement));
+          await page.keyboard.type("，再补一句");
+          assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).inputValue(), "先写，再补一句着");
         });
 
         await t.test("failure and its retry stay in reach", async () => {
@@ -963,6 +997,9 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
       assert.equal(await page.getByRole("button", { name: "停下" }).count(), 1);
       const halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
       assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${wanted} stop and send are not on one line`);
+      // Nothing goes to a line of its own (board 145): the box would grow as the first word is written.
+      const clip = (await page.getByRole("button", { name: "带图或文件" }).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (clip.y + clip.height / 2)) < 4, `at ${wanted} the clip left the line of send`);
       for (const [name, short, key] of [["插进这一轮", "插进去", "⏎"], ["这轮完了再说", "排着", "⌘⏎"]] as const) {
         const radio = way(page, name);
         // With room, the whole name and its key; without, a word of its own and nothing else. Pointed at, both are said either way.

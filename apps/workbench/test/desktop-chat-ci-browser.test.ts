@@ -1071,7 +1071,10 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByRole("region", { name: "对话" }).hover();
     await page.mouse.wheel(0, -2000);
     await told(true);
-    await page.getByRole("button", { name: "回到最新" }).click();
+    await page.getByRole("button", { name: "回到最新" }).waitFor({ timeout: 5_000 });
+    // What comes while one is up there is counted, and does not pull the page down.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(Array.from({ length: 62 }, (_, n) => words(`w${n}`, `第 ${n} 句`)), [turn()])) });
+    await page.getByRole("button", { name: "新的 2 条" }).click();
     await told(false);
   });
 });
@@ -1196,7 +1199,18 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     const { page, sent } = await open(t, dist, { chat: working() });
     await page.getByRole("button", { name: "停下", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
+    // The strip says so at once, and no more that it is at its work.
+    await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
+  });
+
+  await t.test("a stop that did not go through is said so, and the strip no longer says it is stopping", async t => {
+    const { page } = await open(t, dist, { chat: working() });
+    await page.evaluate(() => { (window as any).fails = { "turn.stop": { code: "UNREACHABLE", message: "没连上服务。" } }; });
+    await page.getByRole("button", { name: "停下", exact: true }).click();
+    const dock = page.locator("[data-dock]");
+    await dock.getByText("没连上服务。").waitFor({ timeout: 8_000 });
+    assert.equal(await dock.getByText("正在停", { exact: true }).count(), 0);
   });
 
   await t.test("while it is stopping: words queued before wait for another, and once one more is said all of them say they go when it has stopped", async t => {
