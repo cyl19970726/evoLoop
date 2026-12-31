@@ -2,7 +2,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { coversNodeFileTest, type CheckIn, type Given } from "./checks.js";
 
 /** One check, and the directory it ran in; if not `whole`, only how that path ends is known. */
-export interface CheckKey { name: string; dir: string; whole: boolean; nodeFile?: CheckIn["nodeFile"] }
+export interface CheckKey { name: string; dir: string; whole: boolean; nodeFile?: CheckIn["nodeFile"]; nodeEnvironment?: string }
 /** A check that did not pass, or of which it is not known, and what of it has to pass before it is settled. */
 export interface OpenCheck { command: string; passed: false | null; ran: CheckKey[] }
 /** A line that ended. `passed`: how the whole line came out — false when any check in it failed, null when any is not known, true when all passed. `ran`:
@@ -12,16 +12,21 @@ export interface CheckRun { command: string; passed: boolean | null; ran: (Check
 /** More than anybody runs on one and the same code; the oldest go first. */
 const MOST = 100;
 const ends = (path: string, end: string) => !end || path === end || path.endsWith(`/${end}`);
+const knownNodeFile = ({ nodeFile }: CheckKey) => nodeFile === "whole" || nodeFile === "filtered";
 /** Of two that are not both known whole: that they may be one and the same directory. */
-const same = (a: CheckKey, b: CheckKey) => a.name === b.name && (a.whole && b.whole ? a.dir === b.dir : !b.whole && ends(a.dir, b.dir) || !a.whole && ends(b.dir, a.dir));
+function same(a: CheckKey, b: CheckKey): boolean {
+  if (a.name !== b.name || knownNodeFile(a) && knownNodeFile(b) && a.nodeEnvironment !== b.nodeEnvironment) return false;
+  return a.whole && b.whole ? a.dir === b.dir : !b.whole && ends(a.dir, b.dir) || !a.whole && ends(b.dir, a.dir);
+}
 /**
  * A check of a line that began in `cwd`, null when that is not known. `real`: a path without its second names, null where there is none. One that `passed`
  * ran there, though the directory is gone by now (a working tree made only to compare with); any other may never have got there.
  */
-export async function placed({ name, to, sure, nodeFile }: CheckIn, cwd: string | null, passed: boolean, real: (path: string) => Promise<string | null>): Promise<CheckKey> {
-  if (!sure || cwd === null && !isAbsolute(to)) return { name, whole: false, dir: to.replace(/^(?:\.\.(?:\/|$))+/, "") };
+export async function placed({ name, to, sure, nodeFile, nodeEnvironment }: CheckIn, cwd: string | null, passed: boolean, real: (path: string) => Promise<string | null>): Promise<CheckKey> {
+  const node = { ...(nodeFile && { nodeFile }), ...(nodeEnvironment && { nodeEnvironment }) };
+  if (!sure || cwd === null && !isAbsolute(to)) return { name, whole: false, dir: to.replace(/^(?:\.\.(?:\/|$))+/, ""), ...node };
   const path = resolve(cwd ?? "/", to), dir = await real(path) ?? (passed ? path : null);
-  return { name, whole: dir !== null, dir: dir ?? "", ...(nodeFile && dir !== null ? { nodeFile } : {}) };
+  return { name, whole: dir !== null, dir: dir ?? "", ...node };
 }
 const under = (path: string, dirs: readonly string[]) => dirs.some(dir => path === dir || path.startsWith(`${dir}/`));
 /**
@@ -62,7 +67,7 @@ export function withCheck(before: OpenCheck[], run: CheckRun): { command: string
   };
   const clear = (gone: CheckKey[]) => {
     open = without(open, gone, (one, other, check) => same(one, other) ||
-      check.passed === false && other.nodeFile === "whole" && (one.nodeFile === "filtered" || one.nodeFile === undefined) &&
+      check.passed === false && other.nodeFile === "whole" && one.nodeFile === "filtered" && one.nodeEnvironment === other.nodeEnvironment &&
       other.whole && one.whole && one.dir === other.dir && coversNodeFileTest(other.name, one.name, one.dir));
   };
   // Of those the exit code said nothing of, one settled otherwise (a tally in its output) can clear an open check.

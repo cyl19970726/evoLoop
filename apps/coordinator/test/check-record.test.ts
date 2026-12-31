@@ -67,6 +67,31 @@ test("on the same code a whole Node test file passing clears a failed selection 
   await said([[`${selected} <(cat test/checkout.test.ts)`, 1, [selected, false]], [whole, 0, [selected, false]]]);
 });
 
+test("in the service: whole-file coverage requires exactly the same inline environment after a restart", async t => {
+  const file = "test/购物车.test.ts", w = await world(t, { [file]: "" });
+  const env = 'EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE="$PWD/.local/x/index.js" EVOLOOP_BROWSER_TEST_REQUIRED=1 TMPDIR="$PWD/.local"';
+  const whole = `node --import tsx --test ${file}`;
+  const selected = `node --import tsx --test --test-name-pattern='a|b' ${file}`;
+  let count = 0;
+  const run = async (command: string, exitCode: number) => {
+    const item = { id: `env${++count}`, type: "commandExecution", command, cwd: w.wt };
+    w.said("item/started", "turn", item, own);
+    w.said("item/completed", "turn", { ...item, status: exitCode ? "failed" : "completed", exitCode }, own);
+    await w.state.scene.uncommitted(w.wt);
+    const { status, body } = await w.get<SceneProcesses>("processes");
+    assert.equal(status, 200);
+    return body.check;
+  };
+  const failed = { command: selected, passed: false, staleSinceChange: false };
+  assert.deepEqual(await run(`${env} ${selected}`, 1), failed);
+  w.restart();
+  assert.deepEqual(await run(whole, 0), failed);
+  assert.deepEqual(await run(`${env.replace('/x/', '/y/')} ${whole}`, 0), failed);
+  assert.deepEqual(await run(`${env} ${whole}`, 0), { command: whole, passed: true, staleSinceChange: false });
+  assert.deepEqual(await run(`${env} ${selected}`, 1), failed);
+  assert.deepEqual(await run(`${env.replace("REQUIRED=1", "REQUIRED=0")} ${selected}`, 0), failed);
+});
+
 test("nor does one that passed stand for one of which it is not known; what is known to have failed comes first", async () => {
   await said([["npm test 2>&1 | tail -20", 0, ["npm test", null]], ["npm run build", 0, ["npm test", null]], ["npm test", 0, ["npm test", true]]]);
   await said([["npm test", 1, ["npm test", false]], ["npm run lint | tail", 0, ["npm test", false]], ["npm test", 0, ["npm run lint", null]]]);

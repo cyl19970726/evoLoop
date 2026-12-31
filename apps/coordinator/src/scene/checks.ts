@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 /** Names a check has, as part of the program or script it runs. */
@@ -196,14 +197,16 @@ function nameOf({ words, written }: Simple): string {
   return written.slice(i).join(" ");
 }
 const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination)$/;
-const literalWord = /^(?:[\w@%+=:,./-]|'[^']*'|"[^"$`\\!]*")+$/;
+const literalWord = /^(?:[\p{L}\p{M}\p{N}_@%+=:,./-]|'[^']*'|"[^"$`\\!]*")+$/u;
+// A plain assignment may contain quoted text and simple variable references, but cannot execute another command.
+const environmentWord = /^(?!NODE_OPTIONS=)[A-Za-z_]\w*=(?:[\w@%+=:,./-]|'[^']*'|"(?:[^"$`\\!]|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*"|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*$/;
 const nodeFileOptions = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--test-reporter", "--test-reporter-destination", "--test-concurrency"]);
 
 /** A direct Node test of one literal file, with options whose effect on file and test selection is known. */
-function nodeFileTest({ words, written, processSubstitution }: Simple): { file: string; setup: string; filtered: boolean } | null {
-  const [program, ...args] = words, file = args.pop();
+function nodeFileTest({ words, written, processSubstitution }: Simple, at = 0): { file: string; setup: string; filtered: boolean } | null {
+  const [program, ...args] = words.slice(at), file = args.pop();
   if (processSubstitution || !program || posix.basename(program) !== "node" || !file || file.startsWith("-") || !/\.[cm]?[jt]s$/.test(file) ||
-      /[*?\[\]{}\\\0]/.test(file) || file.split("/").includes("..") || !written.every(word => literalWord.test(word))) return null;
+      /[*?\[\]{}\\\0]/.test(file) || file.split("/").includes("..") || !written.slice(at).every(word => literalWord.test(word))) return null;
 
   const setup = [program];
   let testMode = false, filtered = false;
@@ -221,7 +224,7 @@ function nodeFileTest({ words, written, processSubstitution }: Simple): { file: 
   return testMode ? { file, setup: JSON.stringify(setup), filtered } : null;
 }
 
-/** Re-read the recorded names, including those saved before whole-file coverage was tracked. */
+/** Compare the program, setup options and literal file in the recorded names. */
 export function coversNodeFileTest(whole: string, filtered: string, dir: string): boolean {
   const read = (name: string) => {
     const { all, broken, grouped } = split(name);
@@ -276,7 +279,15 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
   });
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
-export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null; nodeFile?: "whole" | "filtered" | "unknown" }
+export interface CheckIn {
+  name: string;
+  to: string;
+  sure: boolean;
+  given?: Given[] | null;
+  nodeFile?: "whole" | "filtered" | "unknown";
+  /** Digest of the inline assignments as written, without saving their values. */
+  nodeEnvironment?: string;
+}
 /** `aimed`: the check looks at it. `other`: it may, or writes there, or it is no path at all. `perhaps`: only worth a thought where it stands in the code. */
 export interface Given { path: string; as: "aimed" | "other" | "perhaps" }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
@@ -326,13 +337,15 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   const passed: boolean | null = told ? came : null;
   const settled = (i: number): SettledIn => {
     const check = { ...one(i), passed: verdicts.get(i) ?? null };
-    const simple = all[i]!, { words } = simple;
-    if (posix.basename(words[start(words)] ?? "") !== "node" || !words.includes("--test")) return check;
-    // Look at the original invocation: a prefix stripped from the display name could set NODE_OPTIONS or wrap Node.
+    const simple = all[i]!, { words, written } = simple, program = start(words);
+    if (posix.basename(words[program] ?? "") !== "node" || !words.includes("--test")) return check;
+    // Match the original assignments. NODE_OPTIONS can supply its own test filters, and a wrapper can run something else.
+    const assignments = written.slice(0, program);
     const onlyChangedDirectory = all.slice(0, i).every(({ words, then }) => words[0] === "cd" && words.length === 2 && then === "&&");
-    const file = !line.broken && !grouped && onlyChangedDirectory ? nodeFileTest(simple) : null;
+    const file = !line.broken && !grouped && onlyChangedDirectory && assignments.every(word => environmentWord.test(word)) ? nodeFileTest(simple, program) : null;
     if (!file) return { ...check, nodeFile: "unknown" };
-    return { ...check, nodeFile: file.filtered ? "filtered" : "whole" };
+    const nodeEnvironment = assignments.length ? createHash("sha256").update(JSON.stringify(assignments)).digest("hex") : undefined;
+    return { ...check, nodeFile: file.filtered ? "filtered" : "whole", ...(nodeEnvironment && { nodeEnvironment }) };
   };
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
   if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
