@@ -244,11 +244,14 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (work) return work;
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
-    if (going.length || hold?.state === "released") return idle("writing", "等它接手");
+    // Words of theirs that wait. Let go with nothing waiting and no Turn to go on with, it is theirs to speak: nothing is sent for them.
+    const own = view.outgoing.filter(item => !item.other), released = hold?.state === "released";
+    const queued = own.some(item => item.state === "waiting") || !!last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending");
+    if (going.length || released && queued) return idle("writing", "等它接手");
     if (comesBack) return idle("writing", hold?.state === "resuming" ? "正在接上" : "等一会儿，它自己再试");
-    const own = view.outgoing.filter(item => !item.other);
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
-    if (own.some(item => item.state === "waiting") || last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending")) return idle("done", "话排着");
+    if (queued) return idle("done", "话排着");
+    if (released) return idle("done", "等你开口");
     // In the words the head has for it.
     return !view.session || view.session === "idle" ? idle("done", "等你开口") : idle(view.session === "working" || view.session === "starting" ? "writing" : "done", sessionStates[view.session].word);
   })();
