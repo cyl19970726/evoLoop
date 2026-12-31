@@ -247,7 +247,7 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await press(".toasts button"); await till(async () => await many(".pair .edge") === 1, "the one that went, alone"); await press(".pair .edge");
     await till(async () => /我自己写的话/.test(await now()), "the board to be back"); await till(async () => (await list()).boards["2.dc.html"]?.x === boards["2.dc.html"].x, "it to stand where it stood");
   }, wall)),
-  t.test("a mouse's wheel brings the wall closer and farther where it points; two fingers on a trackpad move it", () => onPage(async ({ page, rest }) => {
+  t.test("whatever rolls up and down brings the wall closer and farther where it points; sideways moves it", () => onPage(async ({ page, rest }) => {
     const board = () => page.run(`(() => { const b = document.querySelector(".board iframe").getBoundingClientRect(); return [b.x, b.y, b.width]; })()`);
     const notch = async deltaY => { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 0, deltaY }); await rest(); };
     // As the browser gives them to the page, each with its old measure. Those sent in one go are one turn or one slide.
@@ -257,9 +257,15 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await notch(-4.000244140625); const near = await board(); assert.ok(near[2] > first[2] * 1.1 && near[2] < first[2] * 1.2, `one notch closer: ${first} ${near}`);
     const under = (600 - first[0]) / first[2]; assert.ok(Math.abs((600 - near[0]) / near[2] - under) < 0.01, "what was under the mouse stays there");
     await notch(4.000244140625); const back = await board(); assert.ok(Math.abs(back[2] - first[2]) < 1, `one notch back: ${first} ${back}`);
-    await slide([0, 10], [0, 40], [0, 25]); const moved = await board(); assert.ok(Math.abs(moved[2] - back[2]) < 0.5 && Math.abs(back[1] - moved[1] - 75) < 1, `slid up, the same size: ${back} ${moved}`);
-    await slide([20, 0]); const aside = await board(); assert.ok(Math.abs(moved[0] - aside[0] - 20) < 1 && Math.abs(aside[2] - moved[2]) < 0.5, `slid aside: ${moved} ${aside}`);
-    await roll([0, 2, -6], [0, 4, -120]); const kept = await board(); assert.ok(Math.abs(kept[2] - aside[2]) < 0.5, `a slide stays a slide, also where one of it looks like a notch: ${aside} ${kept}`);
+    const under2 = (at, was) => Math.abs((600 - at[0]) / at[2] - (600 - was[0]) / was[2]) < 0.01;
+    // By the point, as a trackpad, a remote desktop or a wheel that rolls smoothly says it: up and down is closer and farther, by how far it went.
+    await slide([0, 40]); const far = await board(); assert.ok(Math.abs(far[2] / back[2] - Math.exp(-0.14)) < 0.01 && under2(far, back), `40 points down, one step farther: ${back} ${far}`);
+    await slide([0, -40]); const again = await board(); assert.ok(Math.abs(again[2] - back[2]) < 1, `and 40 up, back: ${back} ${again}`);
+    await slide([0, 10], [0, 40], [0, 25]); const further = await board(); assert.ok(Math.abs(further[2] / again[2] - Math.exp(-0.07 - 65 * 0.0035)) < 0.01, `a run: the first is a step that is seen, the rest go as far as they went: ${again} ${further}`);
+    await slide([20, 0]); const aside = await board(); assert.ok(Math.abs(further[0] - aside[0] - 20) < 1 && Math.abs(aside[2] - further[2]) < 0.5, `slid aside: ${further} ${aside}`);
+    await roll([20, 2, -6], [2, 30, -90]); const kept = await board(); assert.ok(Math.abs(kept[2] - aside[2]) < 0.5 && kept[1] < aside[1], `what began sideways stays a move: ${aside} ${kept}`);
+    // Sent by the browser itself, 40 points to the notch: the old measure says 120 here, three to a point, as two fingers would.
+    await notch(-40); const stepped = await board(); assert.ok(stepped[2] > kept[2] * 1.1, `a small notch: ${kept} ${stepped}`);
     // The page shown at 110%: a notch is 109 of the old measure.
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 800, deviceScaleFactor: 1.1, mobile: false }); await rest();
     const small = await board(); await roll([0, -3.64, 109]); const grown = await board(); assert.ok(grown[2] > small[2] * 1.1, `a notch on a page shown larger: ${small} ${grown}`);
