@@ -97,9 +97,11 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await form.getByRole("button", { name: "停下", exact: true }).click();
     const halting = form.getByRole("button", { name: "正在停" });
     await halting.waitFor({ timeout: 5_000 });
-    // Red words beside a red-edged square, not a block of red (canvas board 105).
+    // A red-edged square, not a block of red (canvas board 105).
     await page.waitForFunction(() => { const button = document.querySelector("button[aria-label=正在停]"); if (!button) return false; const s = getComputedStyle(button); return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.borderTopColor === s.color; }, undefined, { timeout: 3_000 });
-    await form.getByText("正在停", { exact: true }).waitFor();
+    // Said once, over the box (board 145): in the box it would push the buttons onto a second line.
+    await line(page).filter({ hasText: "正在停" }).waitFor({ timeout: 5_000 });
+    assert.equal(await form.getByText("正在停", { exact: true }).count(), 0);
     await push(page, "resource:ownSessions", lists(helped()));
     await says(page, over());
     await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
@@ -166,10 +168,29 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
     assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1);
     assert.equal(await page.locator(".buddy").count(), 1, "one 环环, on the card");
+    // The card does not say by itself that helpers are still being stopped, and the box does not either.
+    await page.getByRole("region", { name: "这一轮停了" }).getByText("正在停", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("own.stopHelpers")).length, 0, "stopping the Turn stops them too");
     await push(page, "resource:ownSessions", lists(mine({ activity: "blocked" })));
     await form.getByRole("button", { name: "正在停" }).waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await form.getByRole("button", { name: "停下", exact: true }).count(), 0, "nothing is left to stop");
+  });
+
+  await t.test("on the card of a stopped Turn, helpers that do not stop in three seconds are said so, and can be stopped again", async t => {
+    const working = helped({ activity: "working" }), { page } = await open(t, dist, given(working, busy()));
+    await enter(page, title);
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
+    await holdClock(page);
+    const form = page.locator("form"), card = page.getByRole("region", { name: "这一轮停了" });
+    await form.getByRole("button", { name: "停下", exact: true }).click();
+    await push(page, "resource:ownSessions", lists(helped({ activity: "blocked" })));
+    await push(page, `resource:recovery:${working.sessionId}`, halted);
+    await says(page, chatOf([words("q", "分给帮手做")], [turn({ state: "interrupted", failure: { category: "interrupted", summary: "stopped", message: null } })], { session: "blocked" }));
+    await card.getByText("正在停", { exact: true }).waitFor({ timeout: 5_000 });
+    await pass(page, 3_000);
+    await card.getByText("帮手还没停下来", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card.getByText("正在停", { exact: true }).count(), 0);
+    await form.getByRole("button", { name: "停下", exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("not looked at: 在做 while they work, 回完了 once they are done", async t => {
@@ -264,6 +285,18 @@ test("the desktop pages: the strip says how many helpers there are and how far t
   const scene = (item: any, chat: unknown) => ({ ...given(item, chat), clock: at(3).replace(":00.000Z", ":02.000Z") });
   const strip = (page: any) => page.locator("[data-dock]"), has = (page: any, words: string) => strip(page).getByText(words, { exact: true }).waitFor({ timeout: 5_000 });
   const its = (page: any) => page.getByRole("list", { name: "帮手" }).getByRole("listitem");
+
+  await t.test("stopped with a list of steps and helpers at work: the strip still says it is stopping", async t => {
+    const listed = { id: "plan:t1", turnId: "t1", nativeItemId: null, nativeKind: "turnPlanUpdated", kind: "plan", label: "Plan", body: "1. [completed] 数文件\n2. [in_progress] 核对数字", state: "running", occurredAt: at(1), observedAt: at(1), origin: null, truncated: false };
+    const working = helped({ activity: "working", helpers: [first, second] });
+    const { page } = await open(t, dist, scene(working, chatOf([words("q", "分给帮手做"), listed], [turn({ state: "running", completedAt: null })], { session: "working" })));
+    await enter(page, title);
+    await has(page, "2 个帮手，交了 1 个");
+    await page.locator("form").getByRole("button", { name: "停下", exact: true }).click();
+    // The title, over the count of the helpers: the box says nothing of it, and a step's words would leave it no line.
+    await has(page, "正在停");
+    await has(page, "2 个帮手，交了 1 个");
+  });
 
   await t.test("at work, over, going on with what they answered, and done", async t => {
     const { page } = await open(t, dist, scene(helped({ helpers: [first, second] }), over()));
