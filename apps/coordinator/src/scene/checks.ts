@@ -185,18 +185,23 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-const beside = /^(?:-r|--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination))$/;
+const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination)$/;
 /**
- * What a check was given that may be a file or a directory. `aimed`: it is what the check looks at, and not perhaps where an option has it write to. What is
- * only loaded before it, and what node takes as a name or writes its report to, is left out. Null: the shell fills something in.
+ * What a check was given that may be a file or a directory. What is only loaded before it, and what node takes as a name or writes its report to, is left
+ * out. Null: the shell fills something in.
  */
 function givenTo({ words }: Simple): Given[] | null {
-  const from = start(words), program = words[from]!, given: Given[] = program.includes("/") && !program.startsWith("/") && !program.includes("node_modules/") ? [{ path: program, aimed: false }] : [];
+  const from = start(words), program = words[from]!, name = program.split("/").at(-1)!, given: Given[] = [], add = (path: string, as: Given["as"]) => { if (path) given.push({ path, as }); };
+  // `ROOT=../web npm test`, `npx --prefix=../web vitest`
+  for (const word of words.slice(0, from)) if (word.includes("=")) add(word.slice(word.indexOf("=") + 1), word.startsWith("-") ? "other" : "perhaps");
+  if (program.includes("/") && !/(?:^|\/)node_modules\//.test(program)) add(program, program.startsWith("/") ? "perhaps" : "other");
+  // What a script of the project looks at is written there: a file given to it is only one more.
+  const direct = !runners.has(name) && !builders.has(name) && !["uv", "poetry", "bundle", "pipenv"].includes(name), loaded = (word: string) => beside.test(word) || word === "-r" && /^(?:node|tsx|mocha)$/.test(name);
   for (let i = from + 1; i < words.length; i++) {
-    const word = words[i]!, prior = words[i - 1]!, value = word.startsWith("-") ? word.includes("=") ? word.slice(word.indexOf("=") + 1) : null : word;
-    if (value === null || beside.test(prior) || word.includes("=") && beside.test(word.slice(0, word.indexOf("=")))) continue;
+    const word = words[i]!, prior = words[i - 1]!, set = /^(?:-[^=]*|[A-Za-z_]\w*)=/.exec(word)?.[0], value = set ? word.slice(set.length) : /^-[A-Za-z][./]/.test(word) ? word.slice(2) : word.startsWith("-") ? null : word;
+    if (value === null || loaded(prior) || set && loaded(set.slice(0, -1))) continue;
     if (/^~|[$`{\0]/.test(value)) return null;
-    given.push({ path: value, aimed: value === word && (!prior.startsWith("-") || prior.includes("=") || /^(?:--test|--check|-p|--project)$/.test(prior)) });
+    add(value, direct && value === word && (!prior.startsWith("-") || prior.includes("=") || /^(?:--test|--check|-p|--project)$/.test(prior)) ? "aimed" : "other");
   }
   return given;
 }
@@ -219,7 +224,7 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
       else if (args[0] === "clone") path = positional(/^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|template))$/, args.slice(1))[1];
     } else if (/^(?:g|bsd)?tar$/.test(name) && prior?.then === "|") {
       const packed = program(prior), modes = args.filter((word, n) => /^-[A-Za-z]+$/.test(word) || !n && /^[a-z]+$/.test(word)).join(""), n = args.findIndex(word => /^(?:-[A-Za-z]*C|--directory)$/.test(word));
-      if (packed.name === "git" && packed.args.includes("archive") && !packed.args.some(word => /^(?:-o|--output|--prefix)/.test(word)) && /x/.test(modes) && !/[ctru]/.test(modes)) path = n >= 0 ? args[n + 1] : undefined;
+      if (packed.name === "git" && packed.args.includes("archive") && !packed.args.some(word => /^(?:-o|--output|--prefix)/.test(word)) && /x/.test(modes) && !/[ctru]/.test(modes) && args.filter(word => /^(?:-[A-Za-z]*C|--directory)/.test(word)).length === 1) path = n >= 0 ? args[n + 1] : undefined;
     }
     const at = wentTo(all, i, shell);
     return path && path.length <= 4096 && at.sure && !/^~|[$`*?[\]{}\0\n]/.test(path) ? [{ path, to: at.to }] : [];
@@ -227,7 +232,8 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
 export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null }
-export interface Given { path: string; aimed: boolean }
+/** `aimed`: the check looks at it. `other`: it may, or writes there, or it is no path at all. `perhaps`: only worth a thought where it stands in the code. */
+export interface Given { path: string; as: "aimed" | "other" | "perhaps" }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
 export interface SettledIn extends CheckIn { passed: boolean | null }
 /**

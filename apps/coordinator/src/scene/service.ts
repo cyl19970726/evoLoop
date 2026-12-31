@@ -254,7 +254,7 @@ export class SceneService implements TurnStarts {
         const left: Array<CheckKey & { passed: boolean | null }> = [];
         for (const one of all) {
           const key = await placed({ ...one, name: redact(one.name) }, cwd, one.passed === true, real);
-          if (here(key) && !await onlyIn(copies, key, one.given ?? null, real)) left.push({ ...key, passed: one.passed }); else if (one.passed !== true) open++;
+          if (here(key) && !await onlyIn(copies, key, one.given ?? null, roots.filter(root => root !== null), real)) left.push({ ...key, passed: one.passed }); else if (one.passed !== true) open++;
         }
         return left;
       };
@@ -263,7 +263,7 @@ export class SceneService implements TurnStarts {
       // It may be the one elsewhere that did not pass.
       const unclear = told === false && open > 0, passed = unclear ? null : told;
       // Where all that the code spoke for ran elsewhere, that is not what is named.
-      const command = !ran.length ? others.at(-1)!.name : unclear && ran.every(one => one.passed === true) ? ran.map(one => one.name).join(" && ") : redact(check.name);
+      const command = !ran.length ? others.at(-1)!.name : open > 0 && ran.every(one => one.passed === true) ? ran.map(one => one.name).join(" && ") : redact(check.name);
       const said = withCheck(last?.tree === tree ? last.open : [], { command, passed, others, ran: unclear ? ran.map(one => one.passed === false ? { ...one, passed: null } : one) : ran });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));

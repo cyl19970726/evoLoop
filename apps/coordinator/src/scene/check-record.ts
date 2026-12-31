@@ -26,16 +26,17 @@ const under = (path: string, dirs: readonly string[]) => dirs.some(dir => path =
 /**
  * Whether a check looked only at one of `copies`, where the Session put another state of the code to see how that does, and not at the code: every file or
  * directory it was given is in there, or it was given none and ran in there, on a package of its own. Whenever that is not sure it did look at the code: a
- * failure left out is worse than one too many.
+ * failure left out is worse than one too many. `roots`: where the code is.
  */
-export async function onlyIn(copies: readonly string[], { dir, whole }: CheckKey, given: readonly Given[] | null, real: (path: string) => Promise<string | null>): Promise<boolean> {
+export async function onlyIn(copies: readonly string[], { dir, whole }: CheckKey, given: readonly Given[] | null, roots: readonly string[], real: (path: string) => Promise<string | null>): Promise<boolean> {
   if (!copies.length || !whole || !given || given.length > 200) return false;
   let found = false;
-  for (const { path: word, aimed } of given) {
-    if (word.length > 4096) return false;
+  for (const { path: word, as } of given) {
+    if (word.length > 4096) { if (as === "perhaps") continue; return false; }
     // Up to where a pattern begins.
     const odd = word.search(/[*?[]/), path = resolve(dir, odd < 0 ? word : word.slice(0, word.lastIndexOf("/", odd) + 1)), there = await real(path);
-    if (under(there ?? path, copies)) found ||= aimed && word.includes("/"); else if (there !== null || word.includes("/")) return false;
+    if (under(there ?? path, copies)) found ||= as === "aimed" && word.includes("/");
+    else if (as === "perhaps") { if (there !== null && under(there, roots) && !there.includes("/node_modules/") && !there.endsWith("/node_modules")) return false; } else if (there !== null || word.includes("/")) return false;
   }
   if (found || !under(dir, copies)) return found;
   // Without one there, npm goes on to the one above: that of the code.
