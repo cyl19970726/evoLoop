@@ -13,8 +13,8 @@ import { fresh } from "./kit.mjs";
 test("a Chrome that does not come up is told with what it said for itself", { skip: process.platform === "win32" ? "a shell script stands in for it" : false }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "no-chrome-")), program = join(dir, "chrome");
   try {
-    await writeFile(program, "#!/bin/sh\necho 'the bus did not reply' >&2\nexit 3\n", { mode: 0o755 });
-    await assert.rejects(Chrome.start({ CANVAS_CHROME: program }), error => error.code === "NO_CHROME" && /^Chrome 起不来（[^\n]+）\n(它的线程停在：[^\n]*\n)?Chrome 自己说的：\nthe bus did not reply$/.test(error.message));
+    await writeFile(program, "#!/bin/sh\necho 'FATAL: the bus did not reply' >&2\ni=0; while [ $i -le 40 ]; do echo \"#$i\" >&2; i=$((i+1)); done\nexit 3\n", { mode: 0o755 });
+    await assert.rejects(Chrome.start({ CANVAS_CHROME: program }), error => error.code === "NO_CHROME" && /^Chrome 起不来（[^\n]+）\n(它退出了：3\n)?Chrome 自己说的：\nFATAL: the bus did not reply\n#29\n[\s\S]*#40$/.test(error.message));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

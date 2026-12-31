@@ -68,7 +68,7 @@ export class Chrome {
       ...env.CANVAS_NO_SANDBOX ? ["--no-sandbox"] : [], "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
     // The last of what it says for itself: what there is to go by where it does not come up. Read all along, or it would stand still on a full pipe.
     let said = "";
-    child.stderr?.on("data", part => { said = (said + part).slice(-4000); }).on("error", () => undefined);
+    child.stderr?.setEncoding("utf8").on("data", part => { said = (said + part).slice(-20_000); }).on("error", () => undefined);
     const gone = new Promise(done => { child.once("exit", done); child.once("error", done); });
     // Asked to go, and made to when it takes its time: the profile is a throw-away one.
     const end = async () => {
@@ -80,13 +80,17 @@ export class Chrome {
     const line = new Line(child);
     try { await Promise.race([line.send("Browser.getVersion"), gone.then(code => { throw new Error(String(code)); })]); return new Chrome(line, end); }
     catch (error) {
-      // Still there and silent, or gone: said with what can be told of it, for it may not happen again where somebody looks.
-      const threads = child.pid && child.exitCode === null && child.signalCode === null ? await waitingOn(child.pid) : "";
+      // Still there and silent, or gone: said with what can be told of it, for it may not happen again where somebody looks. Its pipes close before it is
+      // heard to have ended: a moment for that, and all of this before `end`, which ends it itself.
+      const moment = () => new Promise(done => setTimeout(done, 300).unref());
+      await Promise.race([gone, moment()]);
+      const left = child.signalCode ?? child.exitCode, threads = left === null && child.pid ? await waitingOn(child.pid) : "";
       // The last of its words may still be on the way.
-      if (child.stderr && !child.stderr.closed) await new Promise(done => { child.stderr?.once("close", done); setTimeout(done, 300).unref(); });
+      if (child.stderr && !child.stderr.closed) await Promise.race([new Promise(done => child.stderr?.once("close", done)), moment()]);
       await end();
-      const words = said.trim().split("\n").slice(-12).join("\n");
-      throw new CanvasError([`Chrome 起不来（${/** @type {Error} */ (error).message}）`, threads && `它的线程停在：${threads}`, words && `Chrome 自己说的：\n${words}`].filter(Boolean).join("\n"), "NO_CHROME");
+      // Where it broke, it says why first and a long stack after it.
+      const lines = said.trim().split("\n"), words = [...new Set([...lines.filter(line => /FATAL|Check failed/.test(line)).slice(0, 3), ...lines.slice(-12)])].join("\n");
+      throw new CanvasError([`Chrome 起不来（${/** @type {Error} */ (error).message}）`, left !== null && `它退出了：${left}`, threads && `它的线程停在：${threads}`, words && `Chrome 自己说的：\n${words}`].filter(Boolean).join("\n"), "NO_CHROME");
     }
   }
   /** @param {Line} line @param {() => Promise<void>} end */
