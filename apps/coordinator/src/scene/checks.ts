@@ -185,8 +185,11 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
-export interface CheckIn { name: string; to: string; sure: boolean }
+/** What it was given that reads as a path; one the shell would have to fill in is not known. */
+const aimsOf = ({ words }: Simple): string[] => words.slice(start(words) + 1).filter(word => word.includes("/") && !/^[-~]|[$`=\0\n]/.test(word)).map(word => word.replace(/(?:^|\/)[^/]*[*?[{].*$/, "")).filter(Boolean);
+/** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known.
+ * `aims`: the paths it was given, up to the first part that is a pattern. */
+export interface CheckIn { name: string; to: string; sure: boolean; aims?: string[] }
 /** A check of a line with what is known of how it came out: true or false where said, null where not. */
 export interface SettledIn extends CheckIn { passed: boolean | null }
 /**
@@ -201,7 +204,7 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   if (command.length > LIMITS.chars) return null;
   const line = split(command), { all, grouped } = line, at = all.findLastIndex(simple => isCheck(simple.words));
   if (at < 0) return null;
-  const one = (i: number): CheckIn => ({ name: nameOf(all[i]!), ...wentTo(all, i, shell) });
+  const one = (i: number): CheckIn => { const aims = aimsOf(all[i]!); return { name: nameOf(all[i]!), ...wentTo(all, i, shell), ...aims.length ? { aims } : {} }; };
   if (all.length > LIMITS.commands) return { name: nameOf(all[at]!), passed: null, line: null, ran: [{ ...one(at), passed: null }], others: [] };
   const { names, passed: came } = cameOut(line, at, exitCode), sure = new Set(names);
   const checks = all.flatMap((simple, i) => i <= at && isCheck(simple.words) ? [i] : []);

@@ -169,6 +169,15 @@ test("in the service: a check outside the working tree says nothing of it, nor d
   // Nor is it the latest, or one that has to pass; nothing at all is known where only such ran.
   run(`cd ${base} && npm run lint`, 0); assert.deepEqual(await check(), ["npm test", true]);
   w.put("web/a.txt", "changed\n"); run(`cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm test", true]); run(`npm test | tail; cd ${base} && npm run lint`, 1); assert.deepEqual(await check(), ["npm test", null]); run("npm test", 0); assert.deepEqual(await check(), ["npm test", true]);
+  // A copy of the code beside it, in a directory Git leaves alone: by the file it was given, or by where it ran.
+  w.put(".gitignore", ".local/\n"); w.put("web/test/a.test.js", ""); const copy = ".local/look/before"; for (const file of [`${copy}/web/test/a.test.js`, ".local/try.test.js", ".local/web.test/one.js"]) w.put(file, "");
+  run("node --test web/test/a.test.js", 0); const passed = ["node --test web/test/a.test.js", true];
+  for (const line of [`node --test ${copy}/web/test/a.test.js`, `X=1 node --import tsx --test --test-name-pattern='a/b' ./${copy}/web/test/*.test.js`, `node --test ${w.wt}/${copy}/web/test/a.test.js`, `cd ${copy} && npm test`, `cd ${copy} && node --test web/test/a.test.js`, `cd ${copy}/web && npm test`]) { run(line, 1); assert.deepEqual(await check(), passed, line); }
+  // Both in one line: which of them did not pass is not known.
+  run(`node --test ${copy}/web/test/a.test.js && npm run lint`, 1); assert.deepEqual(await check(), [`node --test ${copy}/web/test/a.test.js && npm run lint`, null]); run("npm run lint", 0);
+  // A script of one's own beside the code tries out the code; so does a line that names both.
+  for (const line of ["node --test .local/try.test.js", "node --test .local/web.test/one.js", `node --test ${copy}/web/test/a.test.js web/test/a.test.js`]) { run(line, 1); assert.deepEqual(await check(), [line, false], line); run(line, 0); assert.deepEqual(await check(), [line, true]); }
+  run("npm run lint", 0); run("npm test", 0);
   // Gone, but of this working tree: by the name it was written under, or its first one.
   run("mkdir made && cd made && npm test && cd .. && rm -r made", 0); run(`cd ${w.wt}/made && npm run lint && cd .. && rm -r made`, 0); assert.deepEqual(await check(), ["npm run lint", true]);
   // The working tree may itself be told under its second name.

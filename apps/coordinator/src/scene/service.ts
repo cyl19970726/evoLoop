@@ -8,10 +8,11 @@ import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndoDone, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import { Doings, type Step } from "./doings.js";
-import { placed, withCheck, type CheckKey, type OpenCheck } from "./check-record.js";
+import { ofCopy, placed, withCheck, type CheckKey, type Files, type OpenCheck } from "./check-record.js";
 import { checkOf, innerCommand, shellOf } from "./checks.js";
 import { keptOf, LivingCommands, livingOf } from "./living.js";
 import { TOLD_LATE_MS, Unclear, leftRunning, listServices, startedUpAt, type LeftRunning } from "./processes.js";
+import { fields } from "./git.js";
 import { diffFiles, listTree } from "./read.js";
 import { unlistedWords } from "./walk.js";
 import { Whereabouts } from "./where.js";
@@ -228,16 +229,21 @@ export class SceneService implements TurnStarts {
     if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
-      const { tree } = await place.shadow.look(view => view.snapshot()), last = await this.checkRecord(place);
       const { redact } = this.deps, real = (path: string) => realpath(path).catch(() => null);
       const roots = [place.worktree, await real(place.worktree)], here = ({ whole, dir }: CheckKey) => !whole || roots.some(root => root !== null && (dir === root || dir.startsWith(`${root}/`)));
       // The verdict is tied to its own check before any are dropped: filtering by place must not shift them onto their neighbours.
-      const keys = async (all: typeof check.ran) => (await Promise.all(all.map(async one => ({ ...(await placed({ ...one, name: redact(one.name) }, cwd, one.passed === true, real)), passed: one.passed })))).filter(here);
-      const ran = await keys(check.ran), others = await keys(check.others);
+      const keys = async (all: typeof check.ran) => (await Promise.all(all.map(async one => ({ ...(await placed({ ...one, name: redact(one.name) }, cwd, one.passed === true, real)), passed: one.passed, aims: one.aims ?? [] })))).filter(here);
+      const { tree, ran, others } = await place.shadow.look(async view => {
+        const { tree } = await view.snapshot(), files: Files = { root: roots[1] ?? place.worktree, real, names: dir => readdir(dir).catch(() => []), has: async paths => {
+          const asked = paths.filter(path => path && !path.startsWith("-")); return new Set(asked.length ? fields((await view.run(["ls-tree", "-z", "--name-only", "--full-tree", tree, ...asked])).text) : []);
+        } };
+        const ours = async (all: typeof check.ran) => { const found = await keys(all); return (await Promise.all(found.map(async one => await ofCopy(one, one.aims, files) ? [] : [{ name: one.name, dir: one.dir, whole: one.whole, passed: one.passed }]))).flat(); };
+        return { tree, ran: await ours(check.ran), others: await ours(check.others) };
+      }), last = await this.checkRecord(place);
       if (!ran.length && !others.length) return;
       // It may be the one elsewhere that did not pass.
-      const passed = told === false && ran.length < check.ran.length ? null : told;
-      const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed, ran, others });
+      const unclear = told === false && ran.length < check.ran.length, passed = unclear ? null : told;
+      const said = withCheck(last?.tree === tree ? last.open : [], { command: redact(check.name), passed, others, ran: unclear ? ran.map(one => one.passed === false ? { ...one, passed: null } : one) : ran });
       const none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
       await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, ...said }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
