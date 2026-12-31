@@ -933,10 +933,19 @@ test("changes: the open box is not put away when the service offers nothing for 
   assert.equal(await page.getByText(unsure).count(), 1);
   assert.equal(await confirm.isDisabled(), true);
   assert.deepEqual(await listed(page), offered.paths);
-  // It can again: the button lights by itself, and what was unticked stays so.
-  await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  // It can again: the button lights by itself, and what was unticked stays so. Not for a moment is it lit with the old words still there.
+  await page.evaluate((words: string) => {
+    const seen = window as any;
+    seen.h.refuseUndo = null;
+    seen.litWithOldWords = 0;
+    new MutationObserver(() => {
+      const lit = [...document.querySelectorAll("button")].some(button => /撤销这/.test(button.textContent ?? "") && !button.disabled);
+      if (lit && document.body.textContent!.includes(words)) seen.litWithOldWords++;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  }, unsure);
   await changed(page, offered);
   await confirm.and(page.locator(":not([disabled])")).waitFor();
+  assert.equal(await page.evaluate(() => (window as any).litWithOldWords), 0);
   assert.equal(await page.getByText(unsure).count(), 0);
   assert.equal(await asked.getByRole("checkbox", { name: "src/login/login.css" }).isChecked(), false);
   // Back with other files in it: the list is exchanged, and waits to be looked at.
@@ -2193,5 +2202,35 @@ test("changes: in the narrowest window both buttons under the files are whole an
   await page.setViewportSize({ width: 420 + 191, height: 640 });
   for (const name of ["撤销本轮", "提交并创建 PR"]) {
     await until(async () => { const at = await page.getByRole("button", { name }).boundingBox(); return !!at && at.x >= 420 && at.x + at.width <= 420 + 191; }, `${name} is cut off`);
+  }
+});
+
+test("the foot and the tabs are as drawn: a ring for a check not run, 撤销本轮 in words alone, a small grey count, and narrow tabs in words alone", { skip, timeout: 60_000 }, async t => {
+  const stale = { command: "npm test", passed: true, ranAt: at(1), staleSinceChange: true };
+  const page = await open(t, scene({ changes: { files: 3, added: 9, removed: 1 } }, { "changes:uncommitted": changes([css]), processes: { commands: [], services: [], check: stale, unavailable: null, asOf: at(10) } }));
+  const ring = page.locator("[data-not-run]");
+  await ring.waitFor();
+  const drawn = (of: any) => of.evaluate((element: Element) => { const style = getComputedStyle(element); return [element.getBoundingClientRect().width, style.borderTopLeftRadius !== "0px", style.borderTopWidth, style.borderTopColor, style.backgroundColor]; });
+  assert.deepEqual((await drawn(ring)).slice(0, 2), [16, true]);
+  const idle = await ring.evaluate((element: Element) => { const probe = element.appendChild(document.createElement("i")); probe.style.color = "var(--idle)"; const color = getComputedStyle(probe).color; probe.remove(); return color; });
+  const [, , line, ink_, fill] = await drawn(ring);
+  assert.ok(parseFloat(line as string) >= 1, `a line that is seen: ${line}`);
+  assert.deepEqual([ink_, fill], [idle, "rgba(0, 0, 0, 0)"], "a grey ring with nothing in it");
+  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).locator("svg").count(), 0);
+  const tab = page.getByRole("tab", { name: /改动/ }), count = tab.getByText("1", { exact: true });
+  const font = (of: any) => of.evaluate((element: Element) => { const style = getComputedStyle(element); return [parseFloat(style.fontSize), style.color]; });
+  const [[big, ink], [small, grey]] = [await font(tab), await font(count)];
+  assert.ok(small < big && small === 12, `${small} beside ${big}`);
+  assert.notEqual(grey, ink);
+  const icons = () => page.getByRole("tab").evaluateAll((tabs: Element[]) => tabs.map(one => [...one.querySelectorAll("svg")].filter(icon => getComputedStyle(icon).display !== "none").length));
+  const wide = () => page.getByRole("region", { name: "现场" }).evaluate((element: Element) => element.getBoundingClientRect().width);
+  // With their icons they all fit from here on; a little narrower the last would be cut off, so the icons go first.
+  const cut = () => page.getByRole("button", { name: "右边还有" }).count();
+  for (const [width, shown] of [[480, 1], [479, 0], [449, 0], [320, 0]] as const) {
+    await page.setViewportSize({ width: 420 + width, height: 700 });
+    await until(async () => await wide() === width, `${width} wide`);
+    assert.deepEqual(await icons(), [shown, shown, shown, shown, shown], `${width} wide`);
+    await page.waitForTimeout(100);
+    assert.equal(await cut(), 0, `${width} wide: none cut off`);
   }
 });

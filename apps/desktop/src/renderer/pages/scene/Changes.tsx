@@ -1,7 +1,7 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Hourglass, Minus, Redo2, X } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -344,7 +344,8 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     // Not by waiting either: said once, and no longer waited for.
     if (no && over.test(no)) { setWanted(false); putAway(restorable ? null : no); }
   }, [wanted, undo, data?.tree, own?.activity, no]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
+  // Before the paint: the button that can be pressed again is never on screen beside what was said of the press that came too early.
+  useLayoutEffect(() => {
     if (!asked || busy) return;
     // The list of Sessions can be behind what is read here: a new Turn is taken for one only where the service says so too.
     const gone = undo && undo.turnId !== asked.turnId ? "后来又跑过一轮"
@@ -384,7 +385,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const verdict = !check ? null : !ran ? "改过以后还没重跑检查" : ran.passed === true ? "检查通过" : ran.passed === false ? "检查没过" : "看不出过没过";
   const said = restorable && !ran ? null : verdict;
   const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
-  const sign = <Sign size={16} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
+  // Not run since the files changed is a ring with nothing in it: a dash is for one that ran and does not tell.
+  const sign = !ran ? <span aria-hidden="true" data-not-run="" className="size-4 flex-none rounded-full border-[1.5px] border-idle" />
+    : <Sign size={16} aria-hidden="true" className={`flex-none ${ran.passed === true ? "text-[var(--role-green)]" : ran.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
   if (!asked && !wanted && !said && !undo && !canCommit && !restorable && !reason && !trouble && !closed) return null;
   const waiting = held && <p role="status" className="flex items-start gap-2 pt-2 text-small"><Hourglass size={16} aria-hidden="true" className="mt-[3px] flex-none text-text-secondary" /><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{held}</span></p>;
   return (
@@ -437,7 +440,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-            : !asked && (undo || withheld) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
+            : !asked && (undo || withheld) && <Why words={undo || wanted ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}>撤销本轮</Button></Why>}
           {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
         </span>
       </div>

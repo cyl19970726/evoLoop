@@ -96,7 +96,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
         {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
-            <button type="button" disabled={asking} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
+            <button type="button" disabled={asking} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
               {written}
               {asking ? <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin motion-reduce:animate-none" /> : <ChevronDown size={16} aria-hidden="true" className="flex-none" />}
             </button>
