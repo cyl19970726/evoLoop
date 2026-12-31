@@ -80,8 +80,9 @@ export function shortClassLabel(senderClass: string | null | undefined): string 
 
 function classify(input: WorkspaceEntry | null, fact: MessageFact | null, me: string): { from: MessageFrom; classLabel: string | null } {
   const actor = fact?.senderActorId ?? (input?.author.kind === "actor" ? input.author.id : null);
-  if (actor !== null && actor === me) return { from: "me", classLabel: null };
   const senderClass = fact?.senderClass ?? null;
+  // What the service has a Session go on with stands under its owner's identity, and is not their words.
+  if (actor !== null && actor === me && senderClass !== "system") return { from: "me", classLabel: null };
   if (senderClass === "leader") return { from: "leader", classLabel: "统筹" };
   if (senderClass) return { from: "other", classLabel: shortClassLabel(senderClass) };
   if (input?.kind === "message" && input.inputBinding === "unchecked") return { from: "unknown", classLabel: null };

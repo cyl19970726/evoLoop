@@ -102,7 +102,7 @@ Accept: text/event-stream
 | `working` | 有没结束的 Run，或有正在处理的消息 |
 | `idle` | 以上都不是 |
 
-状态没变也可能再来一次：[引擎跑歪了](codex-integration.md#引擎跑歪了)的 `troubles` 有了、变了、没了，自己开的会话的 `helpersAtWork`（帮手还在干）有了、没了，都这样通知。收到就重读这个会话和它的席位。服务被强行停掉时来不及通知，所以每次收到 `ready`，把手里带着这两样的会话和席位也重读一次。
+状态没变也可能再来一次：[引擎跑歪了](codex-integration.md#引擎跑歪了)的 `troubles` 有了、变了、没了，自己开的会话的帮手开工、停了（`helpersAtWork`、`helpers`），都这样通知。收到就重读这个会话和它的席位。服务被强行停掉时来不及通知，所以每次收到 `ready`，把手里带着这两样的会话和席位也重读一次。
 
 “正在做”和调度板的 `current` 用同一判断。起始值这样从 `GET /work-board` 算：`state` 不是 `ready` 就按表里前三条；`health.recoveryGate` 是 `blocked` 就是 `blocked`；`current` 有值就是 `working`；其余是 `idle`。`session-work` 目录里看不出 `blocked`，不要用它算。模型额度暂停不改这个状态，看 `health.providerHeld`。
 

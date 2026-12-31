@@ -208,6 +208,7 @@ export class ProviderRoutedRuntime implements ManagedRuntime {
   onEvent(listener: Parameters<ManagedRuntime["onEvent"]>[0]) { return this.track(child => child.onEvent?.(listener)); }
   onApprovalRequest(listener: Parameters<ManagedRuntime["onApprovalRequest"]>[0]) { return this.track(child => child.onApprovalRequest(listener)); }
   helpersAtWork(sessionId: string): boolean { return this.all().some(child => child.helpersAtWork?.(sessionId)); }
+  helpers(sessionId: string) { return this.all().flatMap(child => child.helpers?.(sessionId) ?? []); }
   onHelpers(listener: Parameters<NonNullable<ManagedRuntime["onHelpers"]>>[0]) { return this.track(child => child.onHelpers?.(listener)); }
   listChildDiagnostics(): NativeChildDiagnostic[] { return this.all().flatMap(child => child.listChildDiagnostics?.() ?? []); }
   onChildDiagnostic(listener: (diagnostic: NativeChildDiagnostic) => void | Promise<void>) {

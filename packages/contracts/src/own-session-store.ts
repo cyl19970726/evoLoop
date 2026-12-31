@@ -163,6 +163,8 @@ export interface OwnSessionReader {
   repliedAt(sessionId: string): Promise<string | null>;
   /** When something was last said to the seat. */
   lastSaid(seatId: string): Promise<string | null>;
+  /** The messages written to the Session after then (null: ever), newest first and at most `limit`, whoever wrote them. */
+  messagesSince(sessionId: string, at: string | null, limit: number): Promise<Array<{ projectId: string; id: string; operationId: string }>>;
   /** A question of this Session waits for the owner. */
   waiting(sessionId: string): Promise<boolean>;
   /** Oldest first; the newest 200. */
