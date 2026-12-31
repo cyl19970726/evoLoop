@@ -94,7 +94,7 @@ export class OwnSessionReviewService {
   async list(principal: Principal, projectId: string, id: string): Promise<OwnSessionReviews> {
     const record = await this.deps.own(principal, projectId, id), reviewers = await this.reviewers(record);
     const [review, before] = await this.latest(projectId, id), working = review && await workingState(record.cwd).catch(() => null);
-    return { review: review && await this.whole(record, review, working), before: before && await this.whole(record, before, working), reviewers, blocked: await this.blocked(record, reviewers) };
+    return { past: review ? await this.read(projectId, records => records.reviewsDone(id)) : [], review: review && await this.whole(record, review, working), before: before && await this.whole(record, before, working), reviewers, blocked: await this.blocked(record, reviewers) };
   }
   private async whole(record: OwnSessionRecord, review: OwnSessionReviewRecord, working: Pick<WorkingState, "tree"> | null): Promise<OwnSessionReview> {
     return { ...await this.shown(record, review, review, working), files: review.files, commands: review.commands, untried: review.untried, problem: review.problem,

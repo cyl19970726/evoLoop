@@ -1,6 +1,6 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
 import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
-import type { OwnSessionReviewRest, OwnSessionReviewState } from "./own-session-review.js";
+import type { OwnSessionReviewPast, OwnSessionReviewRest, OwnSessionReviewState } from "./own-session-review.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
 
@@ -185,6 +185,8 @@ export interface OwnSessionReader {
   reviewById(reviewId: string): Promise<OwnSessionReviewRecord | null>;
   /** The last one before this that came to its end; the others found nothing out. */
   reviewBefore(id: string, reviewId: string): Promise<OwnSessionReviewRecord | null>;
+  /** All that came to their end, oldest first; the newest 100. */
+  reviewsDone(id: string): Promise<OwnSessionReviewPast[]>;
   /** What its owner said in it, oldest first: the first words and the newest ones, as many as fit. */
   saidByOwner(id: string): Promise<string[]>;
 }

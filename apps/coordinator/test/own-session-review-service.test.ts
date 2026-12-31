@@ -87,6 +87,7 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
   // One that comes to nothing takes nothing back: what was found stands, and is there to be set aside.
   writeFileSync(at("switch/review"), "没看出来"); await start(one.id); await done(one.id, "failed"); rmSync(at("switch/review"));
   const after = await reviews(one.id); assert.deepEqual([after.review!.state, after.review!.found, after.before?.id, after.before?.findings.length], ["failed", 0, again.id, 1]);
+  assert.deepEqual(after.past?.map(one => [one.id, one.by.name, one.found, one.round, one.endedAt]), [review, again].map(one => [one.id, one.by.name, one === review ? review.findings.length : 1, 1, one.endedAt]), "all that were done, oldest first");
   const back: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: again.id, findings: [again.findings[0]!.id], skip: false });
   const { review: brief }: OwnSession = await ok(`/own-sessions/${one.id}`); assert.deepEqual([back.before!.open, brief?.state, brief?.open], [1, "failed", 1]);
 });

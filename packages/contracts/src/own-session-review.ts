@@ -66,11 +66,15 @@ export interface OwnSessionReview extends OwnSessionReviewBrief {
   /** Why it came to nothing. */
   problem: string | null;
 }
+/** One that was done, as a line in the conversation says it. */
+export interface OwnSessionReviewPast { id: string; by: { model: string; name: string }; endedAt: string; /** As `found` of the brief. */ found: number; round: number }
 export interface OwnSessionReviews {
   /** The last one; null: nobody was ever asked. */
   review: OwnSessionReview | null;
   /** The last one that was done, when `review` is not: what it found still stands, and can be set aside unless another one is under way. */
   before: OwnSessionReview | null;
+  /** All that were done, oldest first, `review` and `before` among them; the newest 100. Left out by a service that does not say. */
+  past?: OwnSessionReviewPast[];
   reviewers: OwnSessionReviewer[];
   /** Why nobody can be asked now, in plain words. */
   blocked: string | null;

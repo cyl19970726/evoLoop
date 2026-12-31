@@ -1,6 +1,6 @@
 import type { Pool, QueryResultRow } from "pg";
 import type { OwnSessionReviewRecord } from "@evoloop/contracts/own-session-store";
-import { ownSessionReviewFixLead } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewFixLead, type OwnSessionReviewPast } from "@evoloop/contracts/own-session-review";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 
 // The reviews of own Sessions (233, docs/architecture/own-sessions.md, 请另一个 AI 审).
@@ -23,6 +23,12 @@ export async function reviewBefore(db: Db, projectId: string, id: string, review
   const { rows } = await db.query(`SELECT * FROM own_session_review WHERE project_id=$1 AND own_session_id=$2 AND review_id<>$3 AND state='done'
     ORDER BY created_at DESC,review_id LIMIT 1`, [projectId, id, reviewId]);
   return rows[0] ? record(rows[0]) : null;
+}
+/** Without what they found, only how much. */
+export async function reviewsDone(db: Db, projectId: string, id: string): Promise<OwnSessionReviewPast[]> {
+  const { rows } = await db.query(`SELECT review_id,model,model_name,ended_at,jsonb_array_length(findings) AS found,round FROM own_session_review
+    WHERE project_id=$1 AND own_session_id=$2 AND state='done' ORDER BY created_at DESC,review_id LIMIT 100`, [projectId, id]);
+  return rows.reverse().map(r => ({ id: r.review_id, by: { model: r.model, name: r.model_name }, endedAt: iso(r.ended_at), found: r.found, round: r.round }));
 }
 /** Those that are not over, or after which something still comes, in all projects, first come first. */
 export async function reviewsUnderWay(db: Db): Promise<OwnSessionReviewRecord[]> {
