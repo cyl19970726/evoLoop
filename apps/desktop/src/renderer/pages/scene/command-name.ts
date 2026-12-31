@@ -179,21 +179,27 @@ const tells = ({ part }: Item): boolean => part.to !== null && part.to !== "/dev
 /** What may stand before a search without its failing passing for the search's, and after it without taking over its exit code. */
 const before = /^(?:cd|export|echo|printf|true)$/, after = /^(?:echo|printf|true)$/;
 /** What only reads: where it pipes into the search, a 1 is not a crash of its own gone unseen. */
-const reads = /^(?:cat|ls|find|git|ps|echo|printf|grep|egrep|fgrep|rg|head|tail|sort|uniq|awk|sed|cut|tr|wc)$/;
+const reads = /^(?:cat|ls|find|ps|echo|printf|grep|egrep|fgrep|rg|head|tail|sort|uniq|awk|sed|cut|tr|wc)$/;
+/** And of git, what of it only reads. */
+const gitReads = /^(?:log|diff|show|status|ls-files|grep|branch)$/;
 
 /** grep and rg end with 1 when there is nothing to find: that is no failure. Only where the exit code is surely the search's own; in doubt it stays one. */
 export function foundNothing(command: string, exitCode: number | null): boolean {
   if (exitCode !== 1) return false;
   const { text, cut } = typedAs(command);
-  // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe.
-  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail/.test(text)) return false;
+  // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe; the code of
+  // `v=$(…)` is that of what ran in it.
+  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail|\w=(?:\$\(|`)/.test(text)) return false;
   const whole = done(text), kept = telling(whole), [one] = kept;
   if (kept.length !== 1 || !one) return false;
   const at = whole.indexOf(one), program = (part: Part) => base(part.words[0]!);
   if (!whole.slice(0, at).every(item => item.run.length === 1 && before.test(program(item.part))) || !whole.slice(at + 1).every(item => after.test(program(item.part)))) return false;
-  const last = one.end.words, rest = last.slice(1);
-  if (!one.run.slice(0, -1).every(part => reads.test(program(part)))) return false;
-  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(program(one.end)) || program(one.end) === "git" && rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] === "grep";
+  const git = (part: Part): string => {
+    const rest = part.words.slice(1);
+    return program(part) === "git" ? rest.find((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? "")) ?? "" : "";
+  };
+  if (!one.run.slice(0, -1).every(part => reads.test(program(part)) || gitReads.test(git(part)))) return false;
+  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(program(one.end)) || git(one.end) === "grep";
 }
 
 /** A test file's name is what it tests. */
