@@ -375,6 +375,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
           const stood = [(await box.boundingBox())!, (await page.locator("[data-dock]").boundingBox())!];
           // What is written while it is being made stays in the box, which keeps the cursor.
+          // No file is taken yet: there is nothing to send it up to.
+          assert.equal(await page.getByRole("button", { name: "带图或文件" }).count(), 0);
           await box.fill("先写着");
           await box.press("ArrowLeft");
           const held = await box.elementHandle();

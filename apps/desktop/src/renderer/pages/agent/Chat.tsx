@@ -357,7 +357,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
 
   // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
   // Only words to a seat carry anything, and only where there is a box.
-  const carrying = "seatId" in target && !footer && maySpeak ? target.seatId : null;
+  // Not while it is being made: there is no Session to send a file up to yet.
+  const carrying = "seatId" in target && !making && !footer && maySpeak ? target.seatId : null;
   const [dragging, setDragging] = useState(false);
   const holdsFiles = (event: DragEvent) => carrying !== null && event.dataTransfer.types.includes("Files");
   const over = (event: DragEvent) => {
@@ -378,7 +379,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
-    <div ref={land} className="flex min-h-0 flex-1 flex-col" {...drop}>
+    <div ref={making ? land : undefined} className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, resuming: comesBack, retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
