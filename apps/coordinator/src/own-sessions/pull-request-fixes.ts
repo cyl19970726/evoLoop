@@ -82,7 +82,10 @@ export class PullRequestFixes {
   async brief(record: OwnSessionRecord): Promise<OwnSessionPullRequestFix | null | undefined> {
     if (record.pullRequest?.state !== "open" || !record.branch || await this.deps.tried(record.projectId)) return undefined;
     const fix = await this.deps.uow.read(record.projectId, reader => store(reader).pullRequestFix(record.id));
-    return fix?.number === record.pullRequest.number ? { what: fix.what, state: fix.state, round: fix.round, head: fix.head, rest: fix.rest } : null;
+    if (fix?.number !== record.pullRequest.number) return null;
+    // It pushed and still says something: which commit is not written down before it is through, and its checks run already.
+    const seen = fix.state === "changing" ? this.deps.checks(record).head : null;
+    return { what: fix.what, state: fix.state, round: fix.round, head: seen && seen !== fix.fromHead ? seen : fix.head, rest: fix.rest };
   }
 
   // ---- what the owner does ----

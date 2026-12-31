@@ -54,6 +54,13 @@ test("a Session says of it only where it can be asked for: null when it never wa
   assert.deepEqual([await of({ pullRequest: null }), await of({ pullRequest: { number: 7, state: "merged", url: "u" } })], [undefined, undefined]); it.tried = true; assert.equal(await of(), undefined, "the service has it put right by itself");
 });
 
+test("it pushed and has not finished its Turn: the commit is there already, while it is still at it", async t => {
+  const it = oneTold(t, "changing"), of = async () => { const said = await it.one.brief({ projectId: "p", id: "s", branch: "own/a", pullRequest: { number: 7, state: "open", url: "u" } } as unknown as OwnSessionRecord); return [said!.state, said!.head]; };
+  assert.deepEqual(await of(), ["changing", null]); it.checks = { ...it.checks, head: null }; assert.deepEqual(await of(), ["changing", null], "GitHub was not asked since the start");
+  it.checks = { ...it.checks, head: "2" }; assert.deepEqual(await of(), ["changing", "2"]); assert.equal(it.fixes[0]!.head, null, "not written down");
+  assert.equal((await it.pass(320)).state, "checking"); it.checks = { ...it.checks, head: "3" }; assert.deepEqual(await of(), ["checking", "2"], "as it was written down");
+});
+
 test("a push that is not seen for twenty seconds was none", async t => { const it = oneTold(t, "changing"), last = await it.pass(40); assert.deepEqual([last.state, last.rest, it.asked <= 4], ["over", "unchanged", true]); });
 
 test("what passed is looked at once more after a while: a check that begins only then still counts", async t => {
