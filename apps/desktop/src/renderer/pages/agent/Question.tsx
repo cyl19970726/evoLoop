@@ -5,9 +5,9 @@
  * else): what else there is to say goes to the Session that asked, and the request stays open until it asks again or withdraws it.
  * A question from a running Turn may have several parts: it is sent when each has an answer.
  */
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, useSyncExternalStore } from "react";
 import type { DecisionItem, SessionQuestion } from "@evoloop/contracts/decision-requests";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useDraft, useOperations, useResource, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
@@ -171,6 +171,19 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
     if (before) document.execCommand("insertText", false, before);
   };
 
+  // In a chat, pressed, the card folds at once into the line that stays behind (board 145): what was asked and what was said, and a mark that turns
+  // until the service has it. It opens again where nothing was taken, or nobody knows yet.
+  const folded = !head && !foot && sending !== null && !trouble && !unsaid && online;
+  const card = useRef<HTMLElement | null>(null), tall = useRef(0);
+  const hold = useCallback((element: HTMLElement | null) => { card.current = element; const settled = settles(element); return () => { card.current = null; settled?.(); }; }, [settles]);
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    const height = element.getBoundingClientRect().height, was = tall.current;
+    tall.current = height;
+    if (was && Math.abs(was - height) > 1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) element.animate([{ height: `${was}px` }, { height: `${height}px` }], { duration: 200, easing: "cubic-bezier(.2,0,0,1)" });
+  }, [folded]);
+  useLayoutEffect(() => { if (card.current) tall.current = card.current.getBoundingClientRect().height; });
   const line = foot ? "text-label" : "border-t border-border px-3 py-2 text-label";
   const notices = <>
     {sending !== null && !trouble && <p role="status" className={`${line} text-text-secondary`}>正在送出：<span className="text-foreground"><InlineCode source={sending} /></span></p>}
@@ -181,9 +194,16 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
   </>;
   return (
     // A press anywhere on the card puts the focus in it, and its number keys with it.
-    <section ref={settles} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
+    // Its edge stays yellow where a press or a strip brought the focus: a ring is for the keys (board 145).
+    <section ref={hold} aria-label="需要你选择" aria-busy={sending !== null} tabIndex={-1} data-takes-keys="" onKeyDown={onKeyDown}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) unmark(); }}
-      className={`appear overflow-clip rounded-lg border border-warning outline-none focus:outline-2 focus:outline-(--accent) focus:outline-solid focus:-outline-offset-2 ${className}`}>
+      className={`overflow-clip rounded-lg border outline-none focus-visible:outline-2 focus-visible:outline-(--accent) focus-visible:outline-solid focus-visible:-outline-offset-2 ${folded ? "my-2 border-border" : `appear border-warning ${className}`}`}>
+      {folded ? <p role="status" className="flex items-center gap-2.5 px-3 py-2">
+        <LoaderCircle size={16} aria-hidden="true" className="flex-none animate-spin text-muted-foreground motion-reduce:animate-none" />
+        <span className="sr-only">正在送出：</span>
+        <span className="min-w-0 flex-1 truncate text-text-secondary"><InlineCode source={parts.map(part => part.title).join(" / ")} /></span>
+        <span className="min-w-0 max-w-[60%] truncate font-semibold" title={plainCodeText(sending)}><InlineCode source={sending} /></span>
+      </p> : <>
       {head}
       {/* Their own box, so the first part draws no line under the head. */}
       <div>{parts.map(part => <PartView key={part.id} ask={pendingId(pending)} part={part} chosen={chosen[part.id]} marked={online && !old && marked?.part === part.id ? marked.label : undefined} disabled={sending !== null || !online || old} onChoose={label => choose(part, label)} />)}</div>
@@ -192,6 +212,7 @@ export function Question({ pending, online, onAnswered, onPress, onFailed, talkT
         <Instead ask={pendingId(pending)} title={parts[0]!.title} to={talkTo ?? { sessionKey: `owned:${pending.item.sessionId}` }} online={online} onTrouble={setUnsaid} />}
       {/* Beside the button and no higher than its row: what is said of a press makes the card no taller. */}
       {foot && <div className="flex min-h-12 items-center gap-3 border-t border-border px-3 py-0.5">{foot}<div className="min-w-0 flex-1">{notices}</div></div>}
+      </>}
     </section>
   );
 }

@@ -31,7 +31,7 @@ import { useStop } from "./useStop";
 import { useTakeBack, type FirstWords } from "./useTakeBack";
 import { Troubles } from "./Troubles";
 import { Said } from "./Said";
-import { Changed, ChatContext, type ChatActions } from "./context";
+import { OpenFile, Changed, ChatContext, type ChatActions } from "./context";
 import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
 import { planOf, timeSteps, type StepTimes } from "./plan";
@@ -46,7 +46,8 @@ import { afterHelpers, byService, goingOn, handedIn, overWords } from "./helping
 import type { Card } from "./stop";
 import type { OwnSessionHelper, OwnSessionPullRequestFailed } from "@evoloop/contracts/own-sessions";
 import { notOpened } from "./prWords";
-import { OpenFile } from "./context";
+import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
+import { lookedAtWork } from "./looked";
 import { unheard } from "./Release";
 import { Stopped } from "./Stopped";
 import type { Line } from "./line";
@@ -92,7 +93,7 @@ export interface Speaker {
   /** When the service asks the model again for what it was told. */
   retryAt?: string | undefined;
   /** One's own Session, by its ID there: what stops its helpers goes by that. `helpers`: some are at work, as far as is known. */
-  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[]; /** Its pull request was asked for and is not there as it was to be. */ prFailed?: OwnSessionPullRequestFailed | undefined } | undefined;
+  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[]; /** Its pull request was asked for and is not there as it was to be. */ prFailed?: OwnSessionPullRequestFailed | undefined; /** The last time another AI was asked to look at what it changed. */ review?: OwnSessionReviewBrief } | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
@@ -173,6 +174,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return [...saved.map(item => tooLate.has(item.id) ? { ...item, answer: `已经定了：${item.answer}` } : item), ...memo.receipts.filter(item => !known.has(item.id) && !still.has(item.id))];
   }, [decisions, inputs, mine, pending, memo, memo.receipts.length, late, spaceId]);
 
+  // Of its own Turn's questions only: a decision answered beside a Turn that goes on was not waited for.
+  const answeredAt = (inputs ?? []).reduce((last, input) => input.response && !input.response.by ? Math.max(last, Date.parse(input.response.savedAt) || 0) : last, 0);
+
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
   // With no connection nothing is known to be going on.
@@ -247,11 +251,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const latest: Latest | null = card && { hold, card, go, another };
   // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
   // and how the Session is are read apart, and one can be behind the other.
-  // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.
-  const listed = hold?.state === "resuming" ? null : failure?.plan ?? null;
-  // What it wrote beside its steps the card does not say: that stays where it was.
-  const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
-  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
+  // What it had listed stays where it was said (board 145): the words above do not move as the card comes.
+  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : [row]) : rows;
   const listedRows = alone && !boxed ? withHeld(settled) : settled;
   // What it is doing stands on the box, not among the words: the line of it is taken out of the list, and the strip shows it.
   const work = listedRows.find((row): row is Extract<Row, { kind: "working" }> => row.kind === "working");
@@ -298,8 +299,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (after || handing) return idle("writing", `${overWords(helperList)}，在接着做`);
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
+    // Another AI looks at what it changed, or found something: that is what comes next, not that it is done. What did not get done is said before it.
+    const looked = !offline && !busy ? lookedAtWork(who.own?.review) : null;
     // Asked for and not there: nothing is said to be done over that.
-    if (work && !(prFailed && work.state === "done")) return { ...work, timed: true };
+    // The wait for an answer is not thinking: after one, the thought is timed from it (board 145).
+    if (work && !(prFailed && work.state === "done")) return looked && work.state === "done" ? looked
+      : { ...work, ...work.state === "thinking" && work.since !== null && Date.parse(work.since) < answeredAt && { since: new Date(answeredAt).toISOString() }, timed: true };
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
     // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
@@ -312,6 +317,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
     if (queued) return idle("done", "话排着");
     if (prFailed) return { ...idle("done", prFailed), amiss: true };
+    if (looked && (!view.session || view.session === "idle")) return looked;
     if (released) return idle("done", "等你开口");
     // In the words the head has for it.
     return !view.session || view.session === "idle" ? idle("done", "等你开口") : idle(view.session === "working" || view.session === "starting" ? "writing" : "done", sessionStates[view.session].word);
@@ -326,7 +332,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const refusedGo = !stopped && go?.trouble || more.go?.trouble;
   const said: Line | null = taking.trouble ? { words: taking.trouble, tone: "bad" } : boxSaid?.tone === "bad" ? boxSaid : refusedGo ? { words: refusedGo, tone: refusedGo === unheard ? "unsure" : "bad" }
     // Offline is told at the head. Without the reading, a question of its Turns could be waiting and nothing on this page would say so.
-    : boxSaid ?? (unread && !making && !offline && !stopped?.card.line && atWork.state !== "waiting" ? { words: "没读到它有没有在问你", tone: "quiet" } : null);
+    : boxSaid ?? (unread && !making && !offline && !stopped?.card.line && (atWork.state !== "waiting" || atWork.sub !== undefined) ? { words: "没读到它有没有在问你", tone: "quiet" } : null);
   const actions = useMemo<ChatActions>(() => ({
     barPlan,
     showPlan: () => { kept(name).open = new Set(kept(name).open).add("plan-bar"); redraw(); },
@@ -360,7 +366,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
 
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : halts && !stopped && recovery?.gate?.phase !== "blocked" && row.id === stop?.id ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
+    // That it stopped is said once it has: not ahead of it, while the stop is on its way (board 145).
+    : halts && (boxed || recovery?.gate?.phase !== "blocked") && row.id === stop?.id ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -447,8 +454,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         </div>
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} halting={halts && stopping.phase === "stopping"} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
-            ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go ? <GoButton go={more.go} /> : atWork.amiss && openChanges && <Button variant="secondary" size="compact" onClick={() => openChanges(null)}>看原因</Button>}
-            over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
+            ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go ? <GoButton go={more.go} /> : atWork.amiss && openChanges ? <Button variant="secondary" size="compact" onClick={() => openChanges(null)}>看原因</Button>
+              : atWork.state === "waiting" && atWork.sub !== undefined && openChanges && <Button variant="secondary" size="compact" onClick={() => openChanges(null)}>看改动</Button>}
+            over={!running && atWork.state !== "done" && (atWork.state !== "waiting" || atWork.sub !== undefined)} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
       {footer ?? (maySpeak

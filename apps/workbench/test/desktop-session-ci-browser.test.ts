@@ -2,6 +2,7 @@
 // desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ownSessionReviewFixLead } from "@evoloop/contracts/own-session-review";
 import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass, gate } from "./desktop-pages-harness";
 import { itsPlans, plan } from "./desktop-team-plans";
 import { chat, options, session, sessions, own, enter, remembered, offered, starting, making } from "./desktop-session-fixtures";
@@ -191,6 +192,34 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await box.fill("再看一眼");
     await box.press("Enter");
     assert.deepEqual((await sent("chat.send")).map(said => [said.target, said.content]), [[{ seatId: uuid(705) }, "再看一眼"]]);
+  });
+
+  await t.test("another AI looked: a line where it happened, the strip says it is theirs to answer, and both lead to the changes", async t => {
+    const review = { id: uuid(910), state: "done", by: { model: "k", name: "Kimi" }, startedAt: at(2), endedAt: at(3), found: 3, open: 3, changedSince: 0 };
+    const work = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, review });
+    const back = words("f", `${ownSessionReviewFixLead}\n1. 断网时会说成过了\n2. 一样没过，连累别的`);
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "核对一下"), back], [turn()]), resources: { ...own, "resource:ownSessions": read([work]) } });
+    await remembered(page, { open: false, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const strip = page.locator("[data-doing]"), line = page.getByRole("button", { name: /Kimi 审完，挑出 3 处/ });
+    await line.waitFor({ timeout: 5_000 });
+    assert.equal(await strip.getAttribute("data-doing"), "waiting");
+    assert.match(await strip.innerText(), /Kimi 挑出 3 处毛病[\s\S]*等你看：都让它改，还是一处一处来/);
+    // What the service wrote to have them changed is not shown as words somebody typed.
+    await page.getByText("审出来的 2 处，发回去让它改").waitFor({ timeout: 5_000 });
+    await shot(page, "146-对话页");
+    await strip.getByRole("button", { name: "看改动" }).click();
+    await page.getByRole("region", { name: "现场" }).getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });
+    // Answered or changed since, the strip has nothing of it; the line of what happened stays.
+    await push(page, "resource:ownSessions", read([{ ...work, review: { ...review, open: 0 }, version: 2 }]));
+    await strip.getByText("做完了").waitFor({ timeout: 5_000 });
+    assert.equal(await line.count(), 1);
+    // The next one is under way: said on the strip, and the line before it is not lost.
+    await push(page, "resource:ownSessions", read([{ ...work, review: { ...review, id: uuid(911), state: "looking", startedAt: at(4), endedAt: null, round: 2 }, version: 3 }]));
+    await strip.getByText("Kimi 在审").waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([{ ...work, review: { ...review, id: uuid(911), startedAt: at(4), endedAt: at(6), found: 0, open: 0, round: 2 }, version: 4 }]));
+    await page.getByRole("button", { name: /Kimi 又审一遍，没挑出毛病/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await line.count(), 1);
   });
 
   await t.test("the files tab keeps 提交并创建 PR once it was pressed, though nothing is left to commit and nothing is yet said of it", async t => {
@@ -1082,7 +1111,9 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
       await stood(page);
       if (said) await page.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
       else assert.equal(await page.getByText(/还在跑/).count(), 0, reason);
-      assert.equal(await page.getByRole("region", { name: "这一轮停了" }).getByText(/npm test|git status/).count(), 0, "no command is on the card");
+      assert.equal(await page.getByRole("status").filter({ hasText: /npm test|git status|全部测试/ }).count(), 0, "which command still runs is not said");
+      // Where it stopped, the command is told by what it does.
+      await page.getByRole("region", { name: "这一轮停了" }).getByText(last === cut ? "停在跑全部测试，没跑完" : "停在跑完 git status 以后", { exact: true }).waitFor({ timeout: 3_000 });
     }
   });
 
