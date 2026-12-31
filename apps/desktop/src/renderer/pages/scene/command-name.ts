@@ -177,14 +177,17 @@ const isTest = (path: string): boolean => /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\
 const valued = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination|test-concurrency|test-timeout|config|project|reporter|root|dir|prefix)$/;
 /** The same written short: theirs only, `-r` and `-t` of `cp` or `ls` take nothing. */
 const shortly = /^-[rckt]$/;
+/** `go test`'s own, written with one dash, that take the next word. */
+const goes = /^-(?:run|count|timeout|p|parallel|cpu|tags|bench|benchtime|coverprofile)$/;
 /** The words that are neither options nor their values. */
 const given = (words: string[], testing = false): string[] =>
   words.filter((word, i) => !word.startsWith("-") && !valued.test(words[i - 1] ?? "") && !(testing && shortly.test(words[i - 1] ?? "")));
-/** Which tests of all are picked by name, when the options say so. */
-function picked(words: string[]): string | null {
+/** Which tests of all are picked by name, when the options say so. `timed`: of this program `-t` is how long one may take. */
+function picked(words: string[], timed = false): string | null {
   for (const [i, word] of words.entries()) {
     const [, joined] = /^(?:--testNamePattern|--test-name-pattern|--testPathPattern|--grep|--tests|--filter|-run|-Dtest)=(.+)$/.exec(word) ?? [];
     if (joined) return joined;
+    if (timed && word === "-t") continue;
     if (/^(?:--testNamePattern|--test-name-pattern|--testPathPattern|--grep|--tests|--filter|-run|-k|-t|-g|-m)$/.test(word) && words[i + 1] && !words[i + 1]!.startsWith("-")) return words[i + 1]!;
   }
   return null;
@@ -216,7 +219,7 @@ function patched(text: string): Told | null {
 }
 
 function told({ words, to, fed }: Part): Told {
-  const program = base(words[0]!), rest = words.slice(1), plain = given(rest), [first = ""] = plain, pick = picked(rest);
+  const program = base(words[0]!), rest = words.slice(1), plain = given(rest), [first = ""] = plain, pick = picked(rest, program === "mocha");
   const writes = to !== null && to !== "/dev/null" && /^(?:cat|echo|printf)$/.test(program) ? to : program === "tee" ? plain[0] ?? null : null;
   if (writes) return { name: `${isTest(writes) ? "写测试" : "写"} ${isTest(writes) ? tested(writes) : base(writes)}`, file: writes };
   if (program === "apply_patch") { const patch = patched(fed ?? rest.join("\n")); if (patch) return patch; }
@@ -241,7 +244,7 @@ function told({ words, to, fed }: Part): Told {
     return { name: [program, first, run ? second : ""].filter(Boolean).join(" "), mono: true };
   }
   const tester = /^(?:jest|vitest|mocha|ava|pytest|rspec)$/.test(program);
-  if (tester || program === "playwright" && first === "test") return tests(given(rest, true).filter(word => !/^(?:run|watch|test)$/.test(word)), pick);
+  if (tester || program === "playwright" && first === "test") return tests(given(program === "mocha" ? rest.filter((word, i) => word !== "-t" && rest[i - 1] !== "-t") : rest, true).filter(word => !/^(?:run|watch|test)$/.test(word)), pick);
   if (/^(?:node|tsx)$/.test(program) && rest.includes("--test")) return tests(plain, pick);
   if (/^(?:node|tsx)$/.test(program) && isTest(first)) return tests([first]);
   if (/^(?:tsc|vue-tsc|pyright|mypy)$/.test(program)) return typed;
@@ -249,7 +252,7 @@ function told({ words, to, fed }: Part): Told {
     || program === "prettier" && rest.some(word => /^(?:-c|--check|-l|--list-different)$/.test(word)) || program === "cargo" && first === "clippy" || program === "go" && first === "vet") return linted;
   if (/^(?:vite|next|cargo|go|swift)$/.test(program) && first === "build" || program === "xcodebuild" && !plain.includes("test") || program === "make" && (!first || first === "build")) return built;
   if (/^(?:cargo|go|swift|deno|bun|make|gradle|gradlew|mvn)$/.test(program) && plain.includes("test")) {
-    const after = rest.slice(rest.indexOf("test") + 1);
+    const after = rest.slice(rest.indexOf("test") + 1).filter((word, i, all) => !(program === "go" && goes.test(all[i - 1] ?? "")));
     // `./...` and `.` are all of them; `./pkg/...` is that package.
     return tests(given(after, true).map(word => word.replace(/\/?\.\.\.$/, "")).filter(word => word && word !== "." && !(pick === word)), pick);
   }

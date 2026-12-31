@@ -113,7 +113,7 @@ test("some of the tests are not all of them, and asking about a program is no ch
   for (const [command, called] of [
     ["pytest -k login", "测“login”"], ["npm test -- -t login", "测“login”"], ["jest --testNamePattern=login", "测“login”"],
     ["node --test --test-name-pattern=login", "测“login”"], ["go test ./pkg/room", "测 room"], ["go test ./...", "全部测试"], ["go test ./pkg/...", "测 pkg"],
-    ["bun test ./src/a.test.ts", "测 a"], ["pnpm test login", "测 login"], ["yarn run test:unit login", "测 login"], ["pytest -k login tests/test_room.py", "测 test_room"],
+    ["bun test ./src/a.test.ts", "测 a"], ["go test -count 1 ./...", "全部测试"], ["go test -timeout 30s ./pkg/room", "测 room"], ["mocha -t 5000", "全部测试"], ["pnpm test login", "测 login"], ["yarn run test:unit login", "测 login"], ["pytest -k login tests/test_room.py", "测 test_room"],
     ["tsc --version", "tsc --version"], ["jest --init", "jest --init"], ["pytest --collect-only", "pytest --collect-only"],
     ["ls -t scripts", "看文件夹 scripts"], ["env -u NODE_OPTIONS npm test", "全部测试"], ["nice -n 10 npm test", "全部测试"], ["pnpm -w test", "全部测试"],
     ["zsh -lc 'npm run build' | head", "打包"], ["git commit -m \"$(cat <<'EOF'\nit's done\nEOF\n)\" && npm test", "全部测试"],
