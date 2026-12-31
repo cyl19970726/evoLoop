@@ -52,8 +52,8 @@ const SAID = 14_000;
 export function fixAsked(places: readonly Pick<OwnSessionReviewPlace, "says" | "how" | "file" | "line">[], round: number | null): string {
   const each = Math.floor(SAID / places.length) - 40;
   const lines = places.map(({ says, how, file, line }, n) => {
-    const path = file && inOne(file, 300).replaceAll("`", "'"), room = each - (path?.length ?? 0), what = inOne(says, how ? Math.floor(room * 0.6) : room);
-    return `${n + 1}. ${path ? `\`${path}${line ? `:${line}` : ""}\` ` : ""}${what}（${how ? `它试过：${inOne(how, room - what.length)}` : "它只是读出来的，没试"}）`;
+    const path = file && inOne(file, Math.min(300, Math.max(20, Math.floor(each / 2)))).replaceAll("`", "'"), room = Math.max(40, each - (path?.length ?? 0)), what = inOne(says, how ? Math.floor(room * 0.6) : room);
+    return `${n + 1}. ${path ? `\`${path}${line ? `:${line}` : ""}\` ` : ""}${what}（${how ? `它试过：${inOne(how, Math.max(20, room - what.length))}` : "它只是读出来的，没试"}）`;
   });
   return `${ownSessionReviewFixLead}
 ${lines.join("\n")}
