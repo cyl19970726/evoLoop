@@ -1,5 +1,5 @@
 import type { OwnSessionPullRequestReason } from "@evoloop/contracts/own-sessions";
-import { shownText } from "@evoloop/adapter-codex-app-server";
+import { commandsOf, shownText } from "@evoloop/adapter-codex-app-server";
 
 /** A command of the Turn that was to open the pull request. `text` and `output` are as the engine kept them, credentials and all: nothing of them is written down but by `quoted`. */
 export interface TurnCommand { text: string; output: string; exitCode: number | null }
@@ -20,17 +20,17 @@ const LINES: Readonly<Record<"git" | "gh", readonly Known[]>> = {
     ["not_logged_in", /^remote: Invalid username or |^fatal: Authentication failed for /, ended],
     ["not_logged_in", /^fatal: could not read (?:Username|Password) for |^\S+: Permission denied \([^)]*publickey/, loggedOut],
     ["not_allowed", /^remote: error: GH0(?:06|13)\b|^! \[remote rejected\] .*(?:hook declined|repository rule violations)/, () => "GitHub 不收这次推送，仓库的规矩拦下了。"],
-    ["not_allowed", /^remote: Permission to \S+ denied to |^fatal: unable to access '.*': The requested URL returned error: 403|^! \[remote rejected\] .*refusing to allow /, mayNot],
+    ["not_allowed", /^(?:remote|ERROR): Permission to \S+ denied to |^fatal: unable to access '.*': The requested URL returned error: 403|^! \[remote rejected\] .*refusing to allow /, mayNot],
     ["offline", /^fatal: unable to access '.*': (?:Could not resolve|Failed to connect|Couldn't connect|Recv failure|.*timed out)|^ssh: (?:Could not resolve hostname|connect to host) |^Connection (?:closed|reset) by .* port \d+/, unreached],
   ],
   gh: [
-    ["wrong_repository", /^(?:none of the git remotes configured |no git remotes found)/, elsewhere],
+    ["wrong_repository", /^(?:none of the git remotes .*known GitHub host|no git remotes found)/, elsewhere],
     ["wrong_repository", /^(?:pull request create failed: )?GraphQL: Could not resolve to a Repository/, unknownThere],
     ["no_gh", /^(?:\S+ (?:\S+ \d+: |\d+: )?)?(?:gh: (?:command )?not found|command not found: gh)$|^env: gh: No such file or directory/, noGh],
-    ["not_logged_in", /^HTTP 401: |^gh: .*\(HTTP 401\)|^X The token in .* is (?:no longer valid|invalid)/, ended],
+    ["not_logged_in", /^HTTP 401: |^gh: .*\(HTTP 401\)|^[-X] The token in .* is (?:no longer valid|invalid)|^X Failed to log in to /, ended],
     ["not_logged_in", /^To get started with GitHub CLI, please run:|^You are not logged into any |^gh: To use GitHub CLI in /, loggedOut],
     ["not_allowed", /^(?:pull request create failed: )?GraphQL: .*(?:does not have the correct permissions|Resource not accessible)|^HTTP 403: |^gh: .*\(HTTP 403\)/, mayNot],
-    ["offline", /^error connecting to |^(?:Post|Get) "https:\/\/[^"]*": .*(?:dial tcp|timeout|refused|reset|no such host)/, unreached],
+    ["offline", /^error connecting to |^(?:pull request create failed: )?(?:Post|Get) "https:\/\/[^"]*": .*(?:dial tcp|timeout|refused|reset|no such host)/, unreached],
     ["nothing_new", /^(?:pull request create failed: )?GraphQL: .*No commits between /, () => "这条分支和主线比，没有新的提交，没有可提的。"],
   ],
 };
@@ -40,9 +40,15 @@ const linesOf = (output: string): string[] => {
   const end = output.slice(-LOOKED), whole = end.length < output.length ? end.includes("\n") ? end.slice(end.indexOf("\n")) : "" : end;
   return shownText(whole.replace(/\u001b\[[0-9;]*m/g, ""), LOOKED).split(/\r?\n/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean);
 };
+/** Refused for the account or for what is in it, and no rule of the repository: what GitHub says of it is quoted. */
+const OWN_REASON = /^remote: error: GH0(?!06|13)\d+/;
 /** The last line that says why: one command may try again and again. */
 const causeIn = (lines: readonly string[], by: "git" | "gh"): Known | undefined => {
-  for (const line of [...lines].reverse()) { const found = LINES[by].find(([, words]) => words.test(line)); if (found) return found; }
+  for (const line of [...lines].reverse()) {
+    if (OWN_REASON.test(line)) return undefined;
+    const found = LINES[by].find(([, words]) => words.test(line));
+    if (found && !(line.startsWith("! [remote rejected]") && lines.some(value => OWN_REASON.test(value)))) return found;
+  }
   return undefined;
 };
 /** Why `git` or `gh` of the service's own failed, in plain words; null when its words are none of those known. */
@@ -52,7 +58,7 @@ export const whyServiceFailed = (words: string, by: "git" | "gh"): { reason: Cau
 };
 
 /** What `git push` and `gh` write of a failure in lines of their own; and those of them that say only that there was one. */
-const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|must |could not |failed to )/ } as const;
+const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to )/ } as const;
 const EMPTY = /^hint:|^error: failed to push some refs|^fatal: Could not read from remote repository|^Please make sure you have the correct|^and the repository exists/;
 const QUOTED = 160;
 /** The line that says what went wrong, as it was written; null when there is none. */
@@ -65,31 +71,36 @@ const quoted = (lines: readonly string[], by: "git" | "gh"): string | null => {
 
 /** Cheap and generous: whether it is worth reading the whole of a command. */
 export const mayTell = (text: string): boolean => /\bgh\b/.test(text) || /\bgit\b/.test(text) && /\bpush\b/.test(text);
-const SHELL = /(?:^|(?<=[\s;&|(]))(?:\/[\w./-]+\/)?(?:bash|zsh|sh)\s+-[a-z]*c[a-z]*\s+(?:'((?:[^']|'\\'')*)'|"((?:[^"\\]|\\[^])*)")/g;
 /** Before the program itself: settings, and words of the shell or of a program that runs another. */
-const BEFORE = /^(?:\w+=\S*|env|command|exec|sudo|time|nohup|if|then|else|elif|do|while|until|!|g?timeout(?: -\S+)* \S+) +/;
-/** What a command line does of these, by the programs it runs and not by the words it holds: a search, a message and a help text name them too. */
-function does(text: string): { pushes: boolean; asks: boolean; opens: boolean } {
-  let line = (text.length > LOOKED ? `${text.slice(0, LOOKED / 2)}\n${text.slice(-LOOKED / 2)}` : text).replace(/\\\r?\n/g, " ");
-  for (let n = 0; n < 3; n++) line = line.replace(SHELL, (_, one?: string, two?: string) => `\n${one !== undefined ? one.replaceAll("'\\''", "'") : two!.replace(/\\(["\\$`])/g, "$1")}\n`);
+const BEFORE = /^(?:\w+=\S*|[{(!]|env(?: -u \S+| -\S+)*|command|exec|sudo|time|nohup|if|then|else|elif|do|while|until|g?timeout(?: -\S+)* \S+) +/;
+interface Does { pushes: boolean; asks: boolean; opens: boolean }
+/** Adds what one command of a line does of these. */
+function doing(command: string, done: Does, depth: number): void {
+  let rest = command;
+  for (let n = 0; n < 3; n++) rest = rest.replace(/\$\([^()]*\)/g, "…");
   // What stands in quotes is one word, whatever is in it.
-  line = line.replace(/"((?:[^"\\]|\\[^])*)"|'([^']*)'/g, (_, two?: string, one?: string) => { const word = two ?? one ?? ""; return /^[\w./:=@-]+$/.test(word) ? word : "…"; });
-  const done = { pushes: false, asks: false, opens: false };
-  for (const part of line.split(/[\n;&|(){}`]/)) {
-    let rest = part.replace(/\s+/g, " ").trim();
-    for (let before = BEFORE.exec(rest); before; before = BEFORE.exec(rest)) rest = rest.slice(before[0].length);
-    const words = rest.split(" "), program = words.shift()!.split("/").at(-1);
-    if (program !== "git" && program !== "gh") continue;
-    while (words[0]?.startsWith("-")) { const option = words.shift()!; if (/^(?:-[cCR]|--repo)$/.test(option)) words.shift(); }
-    const has = (option: RegExp) => words.some(word => option.test(word));
-    if (has(/^--help$/)) continue;
-    if (program === "git") { if (words[0] === "push" && !has(/^(?:--dry-run|-n)$/)) done.pushes = true; continue; }
-    if (!["pr", "api", "repo", "auth"].includes(words[0]!)) continue;
-    done.asks = true;
-    if (words[0] === "pr" ? /^(?:create|new|reopen)$/.test(words[1] ?? "") && !has(/^(?:-h|--dry-run)$/) : words[0] === "api" && /\bpulls\b/.test(text) && has(/^(?:-[fF].*|--(?:raw-)?field.*|--input.*|-X=?POST|--method=POST|POST)$/)) done.opens = true;
-  }
+  rest = rest.replace(/\\\r?\n/g, " ").replace(/"((?:[^"\\]|\\[^])*)"|'([^']*)'/g, (_, two?: string, one?: string) => { const word = two ?? one ?? ""; return /^[\w./:=@-]+$/.test(word) ? word : "…"; }).replace(/\s+/g, " ").trim();
+  for (let before = BEFORE.exec(rest); before; before = BEFORE.exec(rest)) rest = rest.slice(before[0].length);
+  const words = rest.split(" "), program = words.shift()!.split("/").at(-1)!;
+  if (/^(?:ba|z|da)?sh$/.test(program) && depth < 3) { const from = command.search(/(?:\S*\/)?(?:ba|z|da)?sh\s+-/); if (from >= 0) for (const one of commandsOf(command.slice(from)) ?? []) if (one !== command) doing(one, done, depth + 1); return; }
+  if (program !== "git" && program !== "gh") return;
+  while (words[0]?.startsWith("-")) { const option = words.shift()!; if (/^(?:-[cCR]|--repo)$/.test(option)) words.shift(); }
+  const has = (option: RegExp) => words.some(word => option.test(word));
+  if (has(/^--help$/)) return;
+  if (program === "git") { if (words[0] === "push" && !has(/^(?:--dry-run|-n)$/)) done.pushes = true; return; }
+  if (!["pr", "api", "repo", "auth"].includes(words[0]!)) return;
+  done.asks = true;
+  if (words[0] === "pr" ? /^(?:create|new|reopen)$/.test(words[1] ?? "") && !has(/^(?:-h|--dry-run)$/)
+    : words[0] === "api" && (/\bcreatePullRequest\b/.test(command) || /\bpulls\b/.test(command) && has(/^(?:-[fF].*|--(?:raw-)?field.*|--input.*|-X=?POST|--method=POST|POST)$/))) done.opens = true;
+}
+/** What a command line does of these, by the programs it runs and not by the words it holds: a search, a message and a help text name them too. */
+function does(text: string): Does {
+  const done: Does = { pushes: false, asks: false, opens: false };
+  for (const command of text.length > LOOKED ? [] : commandsOf(text) ?? []) doing(command, done, 0);
   return done;
 }
+/** It names one, and was not seen to run it: perhaps the line was not read as the shell reads it. */
+const names = (text: string, lacks: "push" | "open") => lacks === "push" ? /\bgit\b/.test(text) && /\bpush\b/.test(text) : /\bgh\b/.test(text) && /\bpr\b|\bapi\b/.test(text) && /\bcreate|\bnew\b|\bpulls\b/.test(text);
 
 /**
  * Why the Turn did not get it there, by the last of its commands that says so: what failed first and went through afterwards is no reason. `push`: the
@@ -97,14 +108,17 @@ function does(text: string): { pushes: boolean; asks: boolean; opens: boolean } 
  * nobody got on from there: where nothing was pushed, and for the pull request before a line nobody here knows. `tried` is null when that cannot be told.
  */
 export function whyNotDone({ commands, all }: TurnCommands, lacks: "push" | "open"): { says: string | null; tried: boolean | null } {
-  let known: string | null = null, heard: string | null = null, line: string | null = null, tried = false;
+  let known: string | null = null, heard: string | null = null, line: string | null = null, tried = false, perhaps = false;
   const by = lacks === "push" ? "git" : "gh";
   for (const { text, output, exitCode } of commands) {
     const { pushes, asks, opens } = does(text), doing = lacks === "push" ? pushes : opens;
+    const maybe = !doing && names(text, lacks);
     // Once the commits are there, whatever kept them from it before is over.
-    if (!doing && !asks) continue;
-    tried ||= doing;
+    if (!doing && !asks && !maybe) continue;
+    tried ||= doing; perhaps ||= maybe;
     const lines = linesOf(output), failed = exitCode !== null && exitCode !== 0;
+    // Only what failed, in words that are nobody else's.
+    if (maybe && failed) { const cause = causeIn(lines, by); if (cause) { known = cause[2]("会话里"); line = null; } }
     if (doing) {
       const silent = failed && !lines.length && by === "gh" ? exitCode === 4 ? loggedOut : exitCode === 127 ? noGh : null : null, cause = causeIn(lines, by)?.[2] ?? silent;
       // Where its end was handed on to another command (`| tail`), it says 0 whatever became of it.
@@ -121,5 +135,5 @@ export function whyNotDone({ commands, all }: TurnCommands, lacks: "push" | "ope
       else if (exitCode === 0) heard = null;
     }
   }
-  return { says: known ?? (lacks === "push" ? line ?? (tried ? null : heard) : heard ?? line), tried: tried || (all ? false : null) };
+  return { says: known ?? (lacks === "push" ? line ?? (tried ? null : heard) : heard ?? line), tried: tried || (all && !perhaps ? false : null) };
 }

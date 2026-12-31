@@ -59,11 +59,16 @@ test("the last that says something counts, and what went through afterwards is n
 test("which commands were to push or to open one, by what they run and not by the words they hold", () => {
   const did = (text: string, lacks: "push" | "open") => why(lacks, ran(text, "", 0)).tried;
   for (const text of ["git push", "bash -lc 'git add -A && git commit -m x && git push -u origin work'", "/bin/zsh -lc \"cd app && git push\"", 'git -C "/a b/c" push', "git -c a='b c' push", "git -c http.version=HTTP/1.1 push",
-    "git \\\n  push origin work", "GIT_TERMINAL_PROMPT=0 timeout 60 git push", "if ! git push; then echo no; fi", "for i in 1 2; do git push && break; done"]) { assert.equal(mayTell(text), true, text); assert.equal(did(text, "push"), true, text); }
-  for (const text of ["git stash push", "git commit -m 'then git push'", "git push --dry-run", "rg 'git push' docs", "echo git push", "npm test"]) assert.equal(did(text, "push"), false, text);
-  for (const text of ["gh pr create --fill", "GH_PROMPT_DISABLED=1 /opt/homebrew/bin/gh pr create", "gh -R acme/app pr create", "url=$(gh pr create --fill)", "gh api repos/acme/app/pulls -f title=x -f head=work", "gh api -X POST 'repos/acme/app/pulls' --input body.json"]) {
+    "git \\\n  push origin work", "GIT_TERMINAL_PROMPT=0 timeout 60 git push", "if ! git push; then echo no; fi", "for i in 1 2; do git push && break; done",
+    'out="$(git push 2>&1)"; echo "$out"', "# let's push it\ngit push -u origin 'work'", "git commit -F - <<'EOF'\ndon't round\nEOF\ngit push && gh pr create --title 'x'", "git commit -F - <<'EOF'\n5\" screen\nEOF\ngit push",
+    `/bin/zsh -lc 'git commit -m '"'"'x'"'"' && git push'`, "bash -lc \"bash -c 'git push'\"", "git -C $(git rev-parse --show-toplevel) push", "env -u X git push", "{ git push; }", "(cd app && git push)"]) { assert.equal(mayTell(text), true, text); assert.equal(did(text, "push"), true, text); }
+  for (const text of ["git stash push", "git commit -m 'then git push'", "git push --dry-run", "rg 'git push' docs", "echo git push", "ls # then git push", "cat > a.md <<'EOF'\ngit push\nEOF", "echo `git push`"]) assert.notEqual(did(text, "push"), true, text);
+  for (const text of ["npm test", "gh pr view", "git pull && git status"]) assert.equal(did(text, "push"), false, text);
+  // Named, and not seen to be run: nobody says that it was not.
+  assert.equal(did("echo `git push`", "push"), null);
+  for (const text of ["gh pr create --fill", "GH_PROMPT_DISABLED=1 /opt/homebrew/bin/gh pr create", "gh -R acme/app pr create", "url=$(gh pr create --fill)", 'url="$(gh pr create --fill)"; echo "$url"', 'gh pr create --title x --body "$(cat <<\'EOF\'\nit\'s "done"\nEOF\n)"', "gh api graphql -f query='mutation { createPullRequest(input: {}) { clientMutationId } }'", "gh api repos/acme/app/pulls -f title=x -f head=work", "gh api -X POST 'repos/acme/app/pulls' --input body.json"]) {
     assert.equal(mayTell(text), true, text); assert.equal(did(text, "open"), true, text); }
-  for (const text of ["gh pr create --help", "gh api 'repos/acme/app/pulls?head=acme:work'", "gh pr view", "rg 'gh pr create|gh auth' docs"]) assert.equal(did(text, "open"), false, text);
+  for (const text of ["gh pr create --help", "gh api 'repos/acme/app/pulls?head=acme:work'", "gh pr view", "rg 'gh pr create|gh auth' docs"]) assert.notEqual(did(text, "open"), true, text);
 });
 
 test("only the lines of git and gh themselves say why, and each only of its own", () => {
@@ -72,7 +77,9 @@ test("only the lines of git and gh themselves say why, and each only of its own"
   assert.equal(why("push", ran("git push", `psql: Connection refused\n1 test failed\n${refused}`)).says, "报错：1 test failed");
   assert.equal(why("push", ran("npm test && git push", "✖ answers HTTP 403 to a stranger\n1 failed\n")).says, "报错：1 failed");
   assert.equal(why("push", ran("git push", `expected HTTP 401 Bad credentials\n${refused}`)).says, "报错：expected HTTP 401 Bad credentials");
-  assert.deepEqual(why("open", ran("rg 'gh pr create|gh auth' docs", "docs/a.md: run gh auth login\n", 0)), { says: null, tried: false });
+  assert.deepEqual(why("open", ran("rg 'gh pr create|gh auth' docs", "docs/a.md: run gh auth login\n", 0)), { says: null, tried: null });
+  // The line is not read as the shell does, and what git wrote is told all the same.
+  assert.deepEqual(why("push", ran("echo `git push`", "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n")), { says: "会话里没登录 GitHub。", tried: null });
   // Another program is missing, or failed.
   assert.equal(why("open", ran("timeout 60 gh pr create --fill", "zsh:1: command not found: timeout\n", 127)).says, "开 PR 时报错：zsh:1: command not found: timeout");
   // Both in one command, whichever failed for what.
@@ -86,13 +93,18 @@ test("only the lines of git and gh themselves say why, and each only of its own"
   assert.equal(why("push", denied, ran("git push --dry-run", "", 0), ran("git push", "", null)).says, "会话里登录的 GitHub 账号没有权限。");
   // GitHub refuses for more than the rules of a repository, and what matters is not always said last.
   assert.match(why("push", ran("git push", "remote: error: GH007: Your push would publish a private email address.\n ! [remote rejected] work -> work (push declined due to email privacy restrictions)\n" + refused)).says!, /^报错：remote: error: GH007: /);
+  assert.equal(why("push", ran("git push", "remote: error: GH001: Large files detected.\nremote: error: File a.bin is 120.00 MB; this exceeds GitHub's file size limit of 100.00 MB\n ! [remote rejected] work -> work (pre-receive hook declined)\n" + refused)).says, "报错：remote: error: GH001: Large files detected.");
+  assert.equal(why("push", ran("git push", "ERROR: Permission to acme/app.git denied to bot.\nfatal: Could not read from remote repository.\n", 128)).says, "会话里登录的 GitHub 账号没有权限。");
+  assert.equal(why("open", ran("gh auth status", "github.com\n  X Failed to log in to github.com account acme (keyring)\n  - Active account: true\n  - The token in keyring is invalid.\n")).says, "会话里的 GitHub 登录失效了，要重新登录。");
+  assert.equal(why("open", ran("gh pr create", 'pull request create failed: Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host\n')).says, "会话里连不上 GitHub。");
+  assert.match(why("open", ran("gh pr create", "none of the git remotes configured for this repository correspond to the GH_HOST environment variable. Try adding a matching remote or unsetting the variable\n")).says!, /^开 PR 时报错：/);
   assert.equal(why("push", ran("git push", "Host key verification failed.\nfatal: Could not read from remote repository.\n", 128)).says, "报错：Host key verification failed.");
   assert.equal(why("push", ran("git push", "\u001b[31mfatal: Authentication failed for 'x'\u001b[0m\n", 128)).says, "会话里的 GitHub 登录失效了，要重新登录。");
 });
 
 test("a very long command or output is read quickly, and a credential the cut goes through is not shown", () => {
   const began = Date.now();
-  for (const word of ["git -", "gh api ", "git -c ", "'", '"', "sh -c '", "timeout -", "a=1 "]) why("push", ran(word.repeat(60_000), "x", 1));
+  for (const word of ["git -", "gh api ", "git -c ", "'", '"', "sh -c '", "timeout -", "a=1 ", "$(", "$(x)", "env -u ", "git push;"]) for (const times of [60_000, Math.floor(19_000 / word.length)]) why("push", ran(word.repeat(times), "x", 1));
   for (const line of ["remote: ", "fatal: unable to access '", "GraphQL: ", "gh: ", " ", "\u001b["]) why("push", ran("git push; gh pr create", line.repeat(120_000), 1));
   assert.equal(Date.now() - began < 2_000, true, `${Date.now() - began} ms`);
   assert.doesNotMatch(why("push", ran("git push", `error: ghp_${"a1B2".repeat(9)}${" ".repeat(19_980)}`)).says ?? "", /a1B2/);
