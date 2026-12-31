@@ -427,7 +427,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
                 {picking && marked && (
                   <>
                     <div aria-hidden="true" className="pointer-events-none absolute border-2 border-running" style={{ left: marked.rect.x * scale, top: marked.rect.y * scale, width: marked.rect.width * scale, height: marked.rect.height * scale }} />
-                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-black" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
+                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-background" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
                       {shownName(pointedFromElement("", still.width, marked))} {Math.round(marked.rect.width)} × {Math.round(marked.rect.height)}
                     </span>
                   </>

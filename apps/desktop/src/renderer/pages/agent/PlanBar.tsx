@@ -107,7 +107,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const worked = useRef(false);
   if (!done) worked.current = true;
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green) transition-colors duration-300 motion-reduce:transition-none"
-    : !done && index === on && waiting && at.sub === undefined ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
+    : !done && index === on && waiting && at.sub === undefined ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-(--unstarted)";
   const buddy = useRef<HTMLSpanElement>(null), mood = moods[at.state], was = useRef(mood);
   // A question, and work of the conversation's that is done, are worth a small jump.
   const jumps = waiting || done && !!at.timed;

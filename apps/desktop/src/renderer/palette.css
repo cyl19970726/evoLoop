@@ -1,5 +1,6 @@
-/* The colours and corners of the canvas (boards Agent, Today): neutral near-black, colour only for state. Only tokens of @evoloop/ui are
-   set here, so its components follow. The workbench keeps its own blue-black palette. The only place in this client with colour literals. */
+/* The colours and corners of the canvas (boards Agent, Today; the light ones 149 and 150): neutrals, colour only for state. Only tokens of
+   @evoloop/ui and a few of this client's own are set here, so the library's components follow. The workbench keeps its own blue-black palette.
+   The only place in this client with colour literals. */
 :root[data-theme="dark"] {
   --surface-sunken: #0c0d0f;
   --background: #111214;
@@ -8,6 +9,8 @@
   --surface-field: #15171b;
   --surface-selected: #1f2125;
   --selected-on-shell: #1f2125;
+  /* A menu or a dialog that opens over the page. */
+  --popover: var(--surface-raised);
   --text: #e8e9ec;
   --text-secondary: #b0b4bd;
   --text-muted: #8d929c;
@@ -23,6 +26,9 @@
   --on-accent: #111214;
   --running: #6b9cf0;
   --warning: #cfa04c;
+  /* Yellow words; the dot, the ring and the edge are --warning. And words on a yellow fill. */
+  --warning-text: var(--warning);
+  --on-warning: var(--background);
   --danger: #e0717a;
   --role-green: #5fb287;
   --role-blue: #6b9cf0;
@@ -30,6 +36,8 @@
   --role-violet: #9a92c4;
   --role-amber: #cfa04c;
   --idle: #4a4f58;
+  /* A step's square before it is begun. */
+  --unstarted: #5a5f69;
   --buddy: #2f6bea;
   /* The block of 环环's own blue that holds its strip and the box (board 151): the ground, the lines on it, and the grey edge of a button on it.
      Used nowhere else. */
@@ -50,6 +58,115 @@
   --on-brand-soft: #e8e9ec;
   --brand-soft-hover: #1b1d21;
   --brand-soft-pressed: #1f2125;
+  --terminal-background: #0d0e10;
+  --terminal-selection: #2c4068;
+  --code-word: #a9b8e8;
+  --code-string: #b5cfa8;
+  --code-number: #d9b98c;
+  --code-title: #e3d3a6;
+  --diff-add: color-mix(in srgb, var(--role-green) 13%, transparent);
+  --diff-del: var(--danger-soft);
+  /* Behind a picture shown over the whole window. */
+  --backdrop: rgb(0 0 0 / 90%);
+}
+
+/* White paper, and what lies on it one step darker each (board 150). Only colours differ from the dark ones. */
+:root[data-theme="light"] {
+  --surface-sunken: #eff1f5;
+  --background: #ffffff;
+  --surface-raised: #f6f7f9;
+  --surface-muted: #f6f7f9;
+  --surface-field: #f6f7f9;
+  --surface-selected: #dfe3ea;
+  --selected-on-shell: #dfe3ea;
+  --popover: #ffffff;
+  --text: #16181d;
+  --text-secondary: #484e59;
+  --text-muted: #5a616e;
+  --border: #dfe3e9;
+  --border-strong: #c0c6d0;
+  --ink: #16181d;
+  --on-ink: #ffffff;
+  /* Links are black with a line under them, and the keyboard's ring is black: no blue but for work going on. */
+  --accent: #16181d;
+  --accent-strong: #000000;
+  --accent-soft: #dfe3ea;
+  --surface-chosen: var(--surface-selected);
+  --on-accent: #ffffff;
+  --running: #1f5bd6;
+  --warning: #d99200;
+  --warning-text: #855300;
+  --warning-soft: #fff8e5;
+  --on-warning: var(--text);
+  --danger: #b92c39;
+  --done: #484e59;
+  --done-soft: #f6f7f9;
+  --role-green: #146c42;
+  --role-blue: #1f5bd6;
+  --role-teal: #1f6577;
+  --role-violet: #5b4bb0;
+  --role-amber: #855300;
+  --idle: #98a0ad;
+  --unstarted: #8b93a0;
+  --presence-running: var(--running);
+  --presence-waiting: var(--warning);
+  --presence-idle: var(--idle);
+  --presence-stopped: var(--danger);
+  --buddy: #2f6bea;
+  --buddy-ground: #e1eafc;
+  --buddy-line: #bccdf2;
+  --buddy-edge: #94a9da;
+  --buddy-off-top: #8b95a8;
+  --buddy-off: #667085;
+  --checker-a: #858a92;
+  --checker-b: #979ca4;
+  --user-bubble: #dfe3ea;
+  --on-user-bubble: #16181d;
+  --brand: #16181d;
+  --on-brand: #ffffff;
+  --brand-hover: #2c3038;
+  --brand-pressed: #000000;
+  --brand-soft: #ffffff;
+  --on-brand-soft: #16181d;
+  --brand-soft-hover: #f6f7f9;
+  --brand-soft-pressed: #dfe3ea;
+  --count-bg: #16181d;
+  --count-fg: #ffffff;
+  --shadow-popover: 0 0 0 1px var(--border-strong), 0 1px 2px #16181d14, 0 12px 32px #16181d24;
+  --shadow-overlay: 0 0 0 1px var(--border-strong), 0 1px 2px #16181d14, 0 12px 32px #16181d24;
+  --terminal-background: #ffffff;
+  --terminal-selection: #1f5bd624;
+  /* The sixteen colours a program writes with, ones that can be read on white. */
+  --ansi-black: #16181d;
+  --ansi-red: #b92c39;
+  --ansi-green: #146c42;
+  --ansi-yellow: #7a5200;
+  --ansi-blue: #1f5bd6;
+  --ansi-magenta: #8a3ac2;
+  --ansi-cyan: #0f6674;
+  --ansi-white: #5a616e;
+  --ansi-bright-black: #484e59;
+  --ansi-bright-red: #c4303e;
+  --ansi-bright-green: #157a4a;
+  --ansi-bright-yellow: #855300;
+  --ansi-bright-blue: #2d68e0;
+  --ansi-bright-magenta: #9a46d6;
+  --ansi-bright-cyan: #117586;
+  --ansi-bright-white: #6b7280;
+  --code-word: #3a47a8;
+  --code-string: #23682f;
+  --code-number: #8a4a0c;
+  --code-title: #725400;
+  --diff-add: #1fa36324;
+  --diff-del: #e5484d1f;
+  --backdrop: rgb(255 255 255 / 96%);
+  /* The arrow that cannot send yet. */
+  --send-off: #dfe3ea;
+  --send-off-mark: #747b88;
+}
+
+/* Corners and heights, the same in both. */
+:root[data-theme] {
   --radius-control: 6px;
   --radius-row: 6px;
   --radius-card: 10px;

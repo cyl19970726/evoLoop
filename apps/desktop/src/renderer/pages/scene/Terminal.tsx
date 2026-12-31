@@ -125,6 +125,18 @@ function coloured(screen: object): void {
 /** What the line at the top of a terminal shows of its connection. */
 interface Held { id: string; state: string; slow: boolean }
 
+/** The colours of the live screen, from the palette. The dark ones leave a program's sixteen colours as the screen draws them. */
+function terminalColours(colour: (name: string) => string): Record<string, string> {
+  const colours: Record<string, string> = { background: colour("--terminal-background"), foreground: colour("--text"), cursor: colour("--text"),
+    cursorAccent: colour("--terminal-background"), selectionBackground: colour("--terminal-selection") };
+  for (const name of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]) {
+    const bright = `bright${name[0]!.toUpperCase()}${name.slice(1)}`;
+    if (colour(`--ansi-${name}`)) colours[name] = colour(`--ansi-${name}`);
+    if (colour(`--ansi-bright-${name}`)) colours[bright] = colour(`--ansi-bright-${name}`);
+  }
+  return colours;
+}
+
 function Screen({ terminals, terminal, picked, typed, open, held, called, leaveCursor }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void; held(now: Held): void
   called: number; leaveCursor: boolean }) {
   const host = useRef<HTMLDivElement>(null);
@@ -153,7 +165,12 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
       if (gone || !element) return;
       const colour = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
       const screen = new Terminal({ fontFamily: colour("--font-mono") || "monospace", fontSize: 12, scrollback: 50_000, cursorBlink: true,
-        theme: { background: "#0d0e10", foreground: colour("--text") || "#e8e9ec", selectionBackground: "#2c4068" } });
+        theme: terminalColours(colour) });
+      // The screen paints its own colours: again when the appearance changes, and on white, whatever a program asks for is kept readable.
+      const paint = () => { screen.options.theme = terminalColours(colour); screen.options.minimumContrastRatio = document.documentElement.dataset.theme === "light" ? 4.5 : 1; };
+      paint();
+      const painted = new MutationObserver(paint);
+      painted.observe(document.documentElement, { attributeFilter: ["data-theme"] });
       const fit = new FitAddon();
       screen.loadAddon(fit);
       numbered(() => screen.open(element));
@@ -210,7 +227,7 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
       leave = () => {
         cursor.current = null;
         clearTimeout(closed);
-        off(); observer.disconnect(); screen.dispose();
+        off(); observer.disconnect(); painted.disconnect(); screen.dispose();
         element.removeEventListener("pointerup", released); element.removeEventListener("keydown", pressed, true); element.removeEventListener("paste", pasted, true);
       };
     })().catch(() => { if (!gone) setFailed(true); });
@@ -225,7 +242,7 @@ function Screen({ terminals, terminal, picked, typed, open, held, called, leaveC
       {half && <p role="alert" className="flex-none px-4 py-1 text-small">这一行可能不完整</p>}
       {failed && <NotDone className="px-4 py-2 text-small">终端画面打不开。</NotDone>}
       {/* Its keys are its own: Esc and the digits too. */}
-      <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
+      <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-(--terminal-background) py-1 pl-3" />
     </>
   );
 }

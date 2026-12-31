@@ -31,7 +31,7 @@ export function Hours({ axis, width, fits, zone }: { axis: Axis; width: number; 
   ));
 }
 
-const looks: Record<Stretch["look"], string> = { done: "bg-idle text-foreground", now: "bg-running text-background", waits: "bg-warning text-background", stopped: "bg-destructive text-background" };
+const looks: Record<Stretch["look"], string> = { done: "bg-idle text-foreground", now: "bg-running text-background", waits: "bg-warning text-(--on-warning)", stopped: "bg-destructive text-background" };
 /** Of a longer name this much has to be seen, or none of it. */
 const least = 4;
 

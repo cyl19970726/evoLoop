@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { useTrust } from "../pages/trust";
 import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
@@ -21,6 +21,7 @@ import { useCounting, useSide } from "./side";
 import { Divider } from "./Divider";
 import { sideLeast, sideRoom, sideShown, useOfWindow, useWidths } from "./widths";
 import { onTheWay, shortened, toldApart } from "./apart";
+import { choose, looks, useLook } from "./look";
 
 function Row({ here, onOpen, mark, name, told, side, sideClass = "text-text-secondary", title, fresh }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; /** What tells it from another row of the same name. */ told?: string | undefined; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
@@ -160,7 +161,7 @@ export const goes = ({ unsent, unreadable, with: names, others }: SignOut): stri
   others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
 
 export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onAdd: () => void }) {
-  const space = useSpace(), link = useLink();
+  const space = useSpace(), link = useLink(), look = useLook();
   const [holdBoth, holdTeam, room] = useRoom();
   const [widths, setWidths, saveWidths] = useWidths(), column = useRef<HTMLElement>(null);
   const shown = useOfWindow(width => sideShown(widths.side, width));
@@ -239,6 +240,15 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-[228px]">
           <DropdownMenuLabel>{new URL(space.origin).host}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>外观</DropdownMenuLabel>
+          {looks.map(([value, words]) => (
+            <DropdownMenuItem key={value} role="menuitemradio" aria-checked={look === value} onSelect={() => choose(value)}>
+              <span className="flex-1">{words}</span>
+              {look === value && <Check size={16} aria-hidden="true" />}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void logout(false)}>退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
