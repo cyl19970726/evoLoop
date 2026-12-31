@@ -101,9 +101,11 @@ export const endsIn = async (repository: string, cwd: string, branch: string, co
 /** Whether the branch, which the working directory is on, has commits after that one that no push from here took: more is there than on the pull request. False also where that is not known. */
 export async function goesPast(repository: string, cwd: string, branch: string, commit: string): Promise<boolean> {
   const tip = await branchTip(repository, branch);
+  if (!tip || tip === commit || !await endsIn(repository, cwd, branch, tip)) return false;
+  // Asked with every list of Sessions: a commit that is not here is not fetched to be compared with.
+  const holds = (older: string, newer: string) => git(cwd, ["merge-base", "--is-ancestor", older, newer], { env: { GIT_NO_LAZY_FETCH: "1" } }).then(() => true, () => false);
   // Pushed a moment ago it may be that GitHub was not asked since.
-  return !!tip && tip !== commit && await endsIn(repository, cwd, branch, tip) && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`]) !== tip
-    && await attempt(cwd, ["merge-base", "--is-ancestor", commit, tip]) !== null;
+  return await holds(commit, tip) && !await holds(tip, `refs/remotes/origin/${branch}`);
 }
 export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
 export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);

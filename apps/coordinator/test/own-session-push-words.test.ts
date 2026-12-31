@@ -96,6 +96,8 @@ test("whether there is more here than on the pull request: only what was committ
   // Somebody else pushed more, known here or not; or it was written anew.
   add("三"); const other = git(cwd, "commit-tree", "HEAD^{tree}", "-p", head, "-m", "别人的").trim(); assert.equal(await past(other), false); assert.equal(await past("f".repeat(40)), false); assert.equal(await past(at("HEAD~1")), true);
   assert.equal(await goesPast(cwd, cwd, "gone", head), false);
+  // Ours got there, and somebody's went on top of it.
+  const mine = at(), later = git(cwd, "commit-tree", "HEAD^{tree}", "-p", mine, "-m", "又是别人的").trim(); assert.equal(await past(), true); git(cwd, "update-ref", "refs/remotes/origin/work", later); assert.equal(await past(), false);
 });
 
 test("what was left beside a pull request is said as it is now, by a few names that cannot break the line", async () => {
