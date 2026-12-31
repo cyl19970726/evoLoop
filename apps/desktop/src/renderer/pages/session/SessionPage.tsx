@@ -139,7 +139,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
         {opens.mark && <span aria-hidden="true" className="absolute right-1 top-1 size-[7px] rounded-full bg-running" />}</button>}
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
     {/* What the service could not do when last asked. A pull request it can tell is not there is said on the strip and at the foot of 改动, not here too. */}
-    {session.problem && session.state !== "failed" && !(session.pullRequestFailed && (session.state === "open" || session.state === "kept")) && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+    {session.problem && session.state !== "failed" && !(session.pullRequestFailed && (session.state === "open" || session.state === "kept") && !committedToEnd.has(session.sessionId)) && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-destructive [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}

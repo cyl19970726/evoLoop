@@ -15,7 +15,7 @@ import { figure, useElapsed } from "./Running";
 import type { Line } from "./line";
 import { moods, type Doing } from "./WorkingLine";
 
-export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names began; null: no command, or not known. */ since: string | null }
+export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names began; null: no command, or not known. */ since: string | null; /** Something asked for did not get done: a list ticked off to the end does not say over it that all is done. */ amiss?: true }
 export interface Listed { steps: PlanStep[]; times: StepTimes }
 
 /** A square a step, up to this many; more are counted in figures. */
@@ -70,7 +70,7 @@ export function PlanBar({ at, plan, asked, began, over, open, toggle, said = nul
   const thought = useElapsed(at.state === "thinking" ? at.since ?? seen.current : null);
   const activity = at.target ? `${at.doing} ${at.target}` : at.doing;
   const step = done || over || on < 0 ? undefined : steps[on];
-  const first = done ? all ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
+  const first = done ? all && !at.amiss ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
   const second = tally ?? (done ? note ?? "" : waiting ? asked ? `等你答：${asked}` : step ? at.doing : "" : step ? activity : "");
   // Unfolded, the step is in the list: the row says the rest alone.
   const [title, below] = unfolded && count > 0 && second ? [second, ""] : [first, second];

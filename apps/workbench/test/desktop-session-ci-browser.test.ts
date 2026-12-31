@@ -263,7 +263,16 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
     // Once, at the foot.
     assert.equal(await page.getByText("会话里没登录 GitHub").count(), 1);
+    // With the right side on another tab, the strip leads there.
+    await panel.getByRole("tab", { name: "终端" }).click();
+    await strip.getByRole("button", { name: "看原因" }).click();
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: /^(再试|去结束)$/ }).count(), 0);
+    // A list ticked off to the end does not say over it that all is done.
+    const done = turn({ state: "completed" }), ticked = { ...step(1), id: "native:t:plan", nativeItemId: "plan", kind: "plan", body: "1. [completed] 提交\n2. [completed] 开 PR", state: "completed", turnId: done.id };
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "开个 PR"), ticked], [done])) });
+    await strip.getByText("没开成 PR", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await strip.getByText("步都做完了").count(), 0);
     await push(page, "resource:ownSessions", read([{ ...failed, problem: "还不知道 PR 建没建，GitHub 没回话。", pullRequestFailed: { ...told, known: false, reason: "offline" }, version: 2 }]));
     await strip.getByText("还不知道 PR 开成没有", { exact: true }).waitFor({ timeout: 5_000 });
   });
