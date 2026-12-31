@@ -85,14 +85,15 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
 }
 
 /** Where to go for the place after `last`, round again from the first: a few lines over it, so that its line is seen. Counted with every file open. */
-function nextPlace(all: readonly Row[], last: string | null): { id: string; key: string; path: string } | null {
-  const places = all.flatMap((row, at) => row.type === "finding" && !row.finding.skipped ? [{ row, at }] : []);
+function nextPlace(all: readonly Row[], last: string | null): { id: string; key: string; path: string; nth: number; of: number } | null {
+  // `last` is looked for among the ones set aside too: the one gone to last may have been set aside since.
+  const found = all.flatMap((row, at) => row.type === "finding" ? [{ row, at }] : []), places = found.filter(one => !one.row.finding.skipped);
   if (!places.length) return null;
-  const { row, at } = places[(places.findIndex(one => one.row.finding.id === last) + 1) % places.length]!;
+  const next = found.slice(found.findIndex(one => one.row.finding.id === last) + 1).find(one => !one.row.finding.skipped) ?? places[0]!, { row, at } = next;
   let from = at;
   while (from > 0 && at - from < 4 && all[from - 1]!.type === "line") from--;
   if (from > 0 && all[from - 1]!.type === "file") from--;
-  return { id: row.finding.id, key: all[from]!.key, path: row.path };
+  return { id: row.finding.id, key: all[from]!.key, path: row.path, nth: places.indexOf(next) + 1, of: places.length };
 }
 
 export function Changes({ props, range, picked, bare, choose, read: fresh, focus, review }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
@@ -178,12 +179,12 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const more = !data?.truncated ? null : beyond ? `还有 ${beyond} 个文件` : data.files.length >= TURN_DIFF_LIMITS.files ? "还有" : null;
 
   // The place last gone to by a press on how many were found, and the one that is lit for a moment.
-  const last = useRef<string | null>(null), [shown, setShown] = useState<{ id: string } | null>(null);
-  useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), 1600); return () => clearTimeout(later); }, [shown]);
+  const [gone, setGone] = useState<{ review: string | undefined; id: string; nth: number; of: number } | null>(null), [shown, setShown] = useState<{ id: string } | null>(null);
+  useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), 600); return () => clearTimeout(later); }, [shown]);
   const toPlace = () => {
-    const next = nextPlace(rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine), last.current);
+    const next = nextPlace(rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine), gone?.id ?? null);
     if (!next) return;
-    last.current = next.id;
+    setGone({ review: review?.done?.id, id: next.id, nth: next.nth, of: next.of });
     if (shut.has(next.path)) setShut(new Set([...shut].filter(path => path !== next.path)));
     byHand.current = false;
     setHeld(true);
@@ -280,7 +281,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
-      {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} />}
+      {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null} />}
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>

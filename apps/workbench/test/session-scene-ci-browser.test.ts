@@ -3003,7 +3003,7 @@ test("what was found can be had changed, one place or all; while that goes on it
 
 test("how many were found is pressed to go to the places one after another, round again, each lit for a moment; a shut file is opened for it", { skip, timeout: 60_000 }, async t => {
   const all = [place("行"), place("别处", { file: "server/api.ts", line: 7 }), place("不提", { skipped: true })];
-  const { page, bar, button } = await reviewing(t, asReviews(looked({}, all)));
+  const { page, bar } = await reviewing(t, asReviews(looked({}, all)));
   const count = bar.getByRole("button", { name: "GPT 审完，还有 2 处" }), lit = page.locator("[data-lit]");
   await count.waitFor();
   await page.setViewportSize({ width: 420 + 700, height: 360 });
@@ -3012,8 +3012,11 @@ test("how many were found is pressed to go to the places one after another, roun
   await file.click();
   await page.getByRole("group", { name: "毛病 行" }).waitFor({ state: "detached" });
   const at = async () => { await until(async () => await lit.count() === 1, "none is lit"); return lit.getAttribute("aria-label"); };
+  // Which of how many is said once one was gone to.
+  assert.doesNotMatch(await count.innerText(), /\d\/\d/);
   await count.click();
   assert.equal(await at(), "毛病 别处");
+  assert.match(await count.innerText(), /1\/2/);
   await count.click();
   await until(async () => await at() === "毛病 行", "not the next");
   // It is in sight, under its line.
@@ -3022,8 +3025,24 @@ test("how many were found is pressed to go to the places one after another, roun
   // Round again, by the keyboard; the one set aside is passed over.
   await count.press("Enter");
   await until(async () => await at() === "毛病 别处", "not round again");
+  assert.match(await count.innerText(), /1\/2/);
   await lit.waitFor({ state: "detached" });
-  assert.equal(await button("GPT 审完，还有 2 处").count(), 1);
+});
+
+test("set aside the place gone to last, the next press goes on to the one after it, not back to the first", { skip, timeout: 60_000 }, async t => {
+  const all = [place("别处", { file: "server/api.ts", line: 7 }), place("行"), place("尾", { file: "src/login/LoginPage.tsx", line: 3 })];
+  const { page, stand, bar } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: /GPT 审完/ }), lit = page.locator("[data-lit]");
+  const at = async (name: string) => until(async () => await lit.count() === 1 && await lit.getAttribute("aria-label") === name, `not at ${name}`);
+  await count.click();
+  await at("毛病 别处");
+  await count.click();
+  await at("毛病 行");
+  await stand(asReviews(looked({}, [all[0], { ...all[1], skipped: true }, all[2]])));
+  await bar.getByText("GPT 审完，还有 2 处", { exact: true }).waitFor();
+  await count.click();
+  await at("毛病 尾");
+  assert.match(await count.innerText(), /2\/2/);
 });
 
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
