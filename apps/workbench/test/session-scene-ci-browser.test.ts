@@ -613,7 +613,7 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await button("正在开 PR").click({ force: true });
   assert.equal((await calls(page, "pullRequest")).length, 1, "a second press");
   await become({ version: 1, activity: "working", waitingYou: true });
-  await says("在等你批准");
+  await says("在等你回答");
   await become({ version: 1, activity: "working" });
   await says("正在推代码");
   // The pull request is known while it is still at work, with files not in it yet: not done with.

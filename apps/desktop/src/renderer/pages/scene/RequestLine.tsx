@@ -17,7 +17,7 @@ function checked(own: OwnSession): string | null {
 const Dot = ({ tone }: { tone: string }) => <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center"><span className={`size-2 rounded-full ${tone}`} /></span>;
 
 export function RequestLine({ request, own }: { request: Request; own: OwnSession }) {
-  const [sign, words, under] = request.at === "opening" ? [<Dot tone="bg-running" />, own.waitingYou ? "在等你批准" : own.activity === "working" ? "正在推代码" : own.pullRequest?.state === "open" ? "在核对更新没有" : "在核对开好没有", null]
+  const [sign, words, under] = request.at === "opening" ? [<Dot tone="bg-running" />, own.waitingYou ? "在等你回答" : own.activity === "working" ? "正在推代码" : own.pullRequest?.state === "open" ? "在核对更新没有" : "在核对开好没有", null]
     : request.at === "in" ? [<CircleCheck size={16} aria-hidden="true" className="flex-none text-(--role-green)" />, "都在 PR 里了", checked(own)]
     : request.at === "changed" ? [<Dot tone="bg-idle" />, request.left ? `还有 ${request.files} 个文件没进 PR` : `又改了 ${request.files} 个文件`, request.left ? null : "还没进 PR"]
     // GitHub not answering is not a failure: nobody knows yet.
