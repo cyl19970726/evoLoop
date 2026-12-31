@@ -58,9 +58,11 @@ const previewText=(text:string):string=>{
   const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
-/** Credentials that must not reach a page: provider keys, bearer tokens and NAME=value pairs for token/secret/password/API-key names. */
+/** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address. */
 export const redactSecrets=(text:string):string=>text
-  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
+  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
+  .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
+  .replace(/(:\/\/[^\s/:@]{1,200}:)[^\s/@]{1,500}@/g,'$1[redacted]@');
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
@@ -73,8 +75,7 @@ export function commandPreview(value:unknown,elsewhere=false):{preview:string;co
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
   // Display only. No shell expansion or re-tokenization for execution.
-  const clean=(text:string):string=>text
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
+  const clean=(text:string):string=>redactSecrets(text)
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,

@@ -899,7 +899,7 @@ export async function checkLog(repository: string, url: string, checkUrl: string
   const [, host, name] = /^https:\/\/([^/]+)\/([\w./-]+)\/pull\/\d+$/.exec(url) ?? [], job = host && checkUrl.startsWith(`https://${host}/${name}/`) ? /^actions\/runs\/\d+\/job\/(\d+)$/.exec(checkUrl.slice(`https://${host}/${name}/`.length))?.[1] : undefined;
   if (!job) return null;
   const cwd = await directoryExists(repository) ? repository : tmpdir();
-  const ask = (...more: string[]) => gh(cwd, ["api", ...more, ...host === "github.com" ? [] : [`--hostname=${host}`], `repos/${name}/actions/jobs/${job}/logs`], timeoutMs, signal, 64 * 1024 * 1024);
+  const ask = (...more: string[]) => gh(cwd, ["api", ...more, `--hostname=${host}`, `repos/${name}/actions/jobs/${job}/logs`], timeoutMs, signal, 64 * 1024 * 1024);
   // Newer ones refuse to hand on colours unless they are told to; older ones do not know the word.
   try { return await ask("--allow-escape-sequences"); }
   catch (error) { if (/unknown flag/i.test((error as Error).message)) return ask(); throw error; }
