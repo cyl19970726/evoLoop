@@ -3001,6 +3001,31 @@ test("what was found can be had changed, one place or all; while that goes on it
   assert.deepEqual([await bar.getByText(/你来定|让它改了/).count(), await button(/让它改|照 GPT|不改了/).count()], [0, 0]);
 });
 
+test("how many were found is pressed to go to the places one after another, round again, each lit for a moment; a shut file is opened for it", { skip, timeout: 60_000 }, async t => {
+  const all = [place("行"), place("别处", { file: "server/api.ts", line: 7 }), place("不提", { skipped: true })];
+  const { page, bar, button } = await reviewing(t, asReviews(looked({}, all)));
+  const count = bar.getByRole("button", { name: "GPT 审完，还有 2 处" }), lit = page.locator("[data-lit]");
+  await count.waitFor();
+  await page.setViewportSize({ width: 420 + 700, height: 360 });
+  // Shut by hand: it is opened again when one of its places is gone to.
+  const file = page.getByRole("region", { name: "改了哪些行" }).getByRole("button", { name: /login\.css/ });
+  await file.click();
+  await page.getByRole("group", { name: "毛病 行" }).waitFor({ state: "detached" });
+  const at = async () => { await until(async () => await lit.count() === 1, "none is lit"); return lit.getAttribute("aria-label"); };
+  await count.click();
+  assert.equal(await at(), "毛病 别处");
+  await count.click();
+  await until(async () => await at() === "毛病 行", "not the next");
+  // It is in sight, under its line.
+  await until(async () => { const box = await lit.boundingBox(), list = await page.getByRole("region", { name: "改了哪些行" }).boundingBox(); return box && list && box.y >= list.y && box.y < list.y + list.height; }, "out of sight");
+  assert.equal(await file.getAttribute("aria-expanded"), "true");
+  // Round again, by the keyboard; the one set aside is passed over.
+  await count.press("Enter");
+  await until(async () => await at() === "毛病 别处", "not round again");
+  await lit.waitFor({ state: "detached" });
+  assert.equal(await button("GPT 审完，还有 2 处").count(), 1);
+});
+
 test("each place found stands on its line, or at the top of its file, or over the files; set aside it is one grey line that can be taken back", { skip, timeout: 60_000 }, async t => {
   const all = [place("行"), place("只读", { how: null, line: null }), place("改过", { changed: true }), place("远", { line: 400 }), place("别处", { file: "server/api.ts", line: 7 }), place("说不上", { file: null, line: null })];
   const { page, stand, bar, button } = await reviewing(t, asReviews(looked({}, all)));
