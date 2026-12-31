@@ -108,6 +108,8 @@ export class HelpersDone {
     }
   }
 
+  /** Its helpers are over, and whether it goes on for that is not settled yet. */
+  due({ sessionId }: OwnSessionRecord): boolean { const helpers = toTell(this.deps.helpers(sessionId)); return !!helpers && this.settled.get(sessionId) !== whichOf(helpers); }
   /** The owner had its helpers stopped when they had just ended: that is not a wish for more. */
   leave(sessionId: string): void { const helpers = toTell(this.deps.helpers(sessionId)); if (helpers) this.settled.set(sessionId, whichOf(helpers)); }
 

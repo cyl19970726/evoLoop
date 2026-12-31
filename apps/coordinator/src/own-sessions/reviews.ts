@@ -3,15 +3,16 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import type { Principal } from "@evoloop/contracts";
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { OwnSessionReview, OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding, OwnSessionReviewRequest, OwnSessionReviews, OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReview, OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding, OwnSessionReviewFixRequest, OwnSessionReviewRequest, OwnSessionReviewRest, OwnSessionReviews, OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import type { OwnSessionRecord, OwnSessionReviewPlace, OwnSessionReviewRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
-import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
+import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
+import { releasedByWords } from "@evoloop/core";
 import { linkAbove } from "../scene/shadow.js";
 import { readPlain } from "../scene/plain-files.js";
 import type { OwnSessionsProject } from "./config.js";
 import { git, workingState, type WorkingState } from "./git.js";
 import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy } from "./review-copy.js";
-import { kept, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
+import { fixAsked, kept, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
 
 /**
  * Another AI looks at what an own Session changed (docs/architecture/own-sessions.md, 请另一个 AI 审): in an engine started for it alone, in a copy of the
@@ -25,7 +26,17 @@ export interface OwnSessionReviewDeps {
   engines(): readonly RuntimeProvider[];
   /** One Turn in an engine of its own, that is gone when this returns. */
   turn(runtime: RuntimeProvider, spec: Omit<CapabilityTrialTurn, "review"> & { instructions: string }): Promise<CapabilityTrialTurnResult | null>;
-  /** All that are not over. */
+  /**
+   * What is said in the Session, by its owner's press: nothing the second time with the same ID. `along.write` is saved with the words or neither is;
+   * those said `later` than the press let go of nothing the owner stopped since.
+   */
+  say(principal: Principal, record: OwnSessionRecord, messageId: string, text: string, along: { write(tx: Transaction): Promise<void>; later: boolean }): Promise<void>;
+  principal(record: OwnSessionRecord): Promise<Principal | null>;
+  /** What became of such words: `lost`: never said; `over`: their Turn is. */
+  asked(record: OwnSessionRecord, messageId: string): Promise<"waiting" | "over" | "lost">;
+  /** Nothing is under way in the Session and nothing waits to be, its helpers included. */
+  rests(record: OwnSessionRecord): Promise<boolean>;
+  /** All that are not over, and those after which something comes. */
   underWay(): Promise<OwnSessionReviewRecord[]>;
   /** Where the copies are. */
   root: string;
@@ -42,14 +53,17 @@ const over = (review: OwnSessionReviewRecord) => review.endedAt !== null;
 export const makerOf = (model: { model: string; runtime: RuntimeProvider }): string =>
   model.runtime === "claude" ? "claude" : (model.model.includes("/") ? model.model.split("/", 1)[0]! : /^[a-z]+/i.exec(model.model)?.[0] ?? model.model).toLowerCase();
 
-const AT_ONCE = 2, LOOK_MS = 20 * 60_000, BEGUN = 2;
+const ROUNDS = 3, AT_ONCE = 2, LOOK_MS = 20 * 60_000, BEGUN = 2;
 const FAILED: Record<string, (name: string) => string> = {
   quota_exhausted: name => `${name} 的额度用完了。`, authentication_failed: name => `${name} 的登录失效了。`, rate_limited: name => `${name} 正在限流，过一会儿再审。`,
   unsupported_model: name => `这个账号用不了 ${name}。`, provider_rejected: name => `${name} 那边没有接受。`, provider_unavailable: name => `${name} 的服务连不上。`,
   connection_lost: name => `跟 ${name} 的连接断了。`, context_window_exceeded: name => `改动太长，${name} 装不下。`,
 };
+const FRESH = { tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null };
 /** Why it came to nothing, for the owner to read. */
 class NotReviewed extends Error {}
+/** Not said, and why it goes no further; null: that was decided elsewhere. */
+class NotSaid extends Error { constructor(readonly rest: OwnSessionReviewRest | null) { super("a Session is not told"); } }
 
 export class OwnSessionReviewService {
   private readonly running = new Map<string, { halt: AbortController; done: Promise<void> }>();
@@ -74,7 +88,8 @@ export class OwnSessionReviewService {
   private async shown(record: OwnSessionRecord, review: OwnSessionReviewRecord, done: OwnSessionReviewRecord | null, working: Pick<WorkingState, "tree"> | null): Promise<OwnSessionReviewBrief> {
     const changed = done?.tree && working ? await changedBetween(record.cwd, done.tree, working.tree) : null, findings = done?.findings ?? [];
     return { id: review.id, state: review.state, by: { model: review.model, name: review.modelName }, startedAt: review.createdAt, endedAt: review.endedAt,
-      found: findings.length, open: findings.filter(place => !place.skipped).length, changedSince: changed?.length ?? null };
+      found: findings.length, open: findings.filter(place => !place.skipped).length, changedSince: changed?.length ?? null,
+      round: review.round, fixing: done?.fix?.state === "asked" || review.byItself && !over(review), rest: done?.rest ?? null };
   }
   async list(principal: Principal, projectId: string, id: string): Promise<OwnSessionReviews> {
     const record = await this.deps.own(principal, projectId, id), reviewers = await this.reviewers(record);
@@ -112,8 +127,8 @@ export class OwnSessionReviewService {
       const reviewers = await this.reviewers(record), why = await this.blocked(record, reviewers);
       if (why) fail("INVALID_STATE", why);
       const by = (request.model === undefined ? reviewers.find(value => value.default) : reviewers.find(value => value.model === request.model)) ?? fail("INVALID_REQUEST", "这个模型不能来审。");
-      const added = await this.deps.uow.transaction(projectId, tx => store(tx).addReview({ projectId, id: request.operationId, ownSessionId: id, state: "waiting", runtime: by.runtime, model: by.model,
-        modelName: by.name, tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, createdAt: this.deps.now(), endedAt: null }));
+      const added = await this.deps.uow.transaction(projectId, async tx => { await this.goNoFurther(store(tx), id, null); return store(tx).addReview({ projectId, id: request.operationId, ownSessionId: id, state: "waiting", runtime: by.runtime, model: by.model,
+        modelName: by.name, round: 1, byItself: false, ...FRESH, createdAt: this.deps.now() }); });
       if (!added && (await this.read(projectId, records => records.review(id)))?.id !== request.operationId) fail("INVALID_STATE", "已经在审了。");
       void this.look();
     }
@@ -124,30 +139,70 @@ export class OwnSessionReviewService {
     this.requireWrite();
     await this.deps.own(principal, projectId, id);
     await this.deps.uow.transaction(projectId, async tx => {
-      const records = store(tx), last = await records.review(id), named = new Set(request.findings);
-      // The one under way was told what needs no change when it began.
-      const review = last && over(last) && last.state !== "done" ? await records.reviewBefore(id, last.id) : last;
-      if (review?.id !== request.reviewId || review.state !== "done") return fail("VERSION_CONFLICT", "这一处是上一次审的，现在有新的了。");
-      if (review.findings.filter(place => named.has(place.id)).length !== named.size) fail("NOT_FOUND", "找不到这一处。");
+      const records = store(tx), named = new Set(request.findings), review = await this.standing(records, id, request.reviewId, named);
       if (!await records.updateReview({ ...review, findings: review.findings.map(place => named.has(place.id) ? { ...place, skipped: request.skip } : place) }, true)) fail("VERSION_CONFLICT", "刚刚变过，再看一眼。");
     });
     return this.list(principal, projectId, id);
   }
+  /** The one whose findings stand, when it is this. The one under way was told what needs no change when it began. */
+  private async standing(records: OwnSessionStore, id: string, reviewId: string, named: ReadonlySet<string>): Promise<OwnSessionReviewRecord> {
+    const last = await records.review(id), review = last && over(last) && last.state !== "done" ? await records.reviewBefore(id, last.id) : last;
+    if (review?.id !== reviewId || review.state !== "done") return fail("VERSION_CONFLICT", "这一处是上一次审的，现在有新的了。");
+    if (review.findings.filter(place => named.has(place.id)).length !== named.size) fail("NOT_FOUND", "找不到这一处。");
+    return review;
+  }
+  /** These go back to the Session. All of them: it is looked at again once that has changed something, and so on (`follow`). */
+  async fix(principal: Principal, projectId: string, id: string, request: OwnSessionReviewFixRequest): Promise<OwnSessionReviews> {
+    this.requireWrite();
+    const record = await this.deps.own(principal, projectId, id), named = new Set(request.findings ?? []), all = request.findings === undefined, { operationId } = request;
+    // Pressed twice, it is said once.
+    if (await this.deps.asked(record, operationId) !== "lost") return this.list(principal, projectId, id);
+    if (record.state !== "open") fail("INVALID_STATE", record.state === "kept" ? "这个会话先留着了，接回来再让它改。" : "这个会话现在不能接着干。");
+    const wanted = ({ findings }: OwnSessionReviewRecord) => findings.filter(place => !place.skipped && (all || named.has(place.id)));
+    const places = wanted(await this.read(projectId, records => this.standing(records, id, request.reviewId, named))), tree = all ? (await workingState(record.cwd)).tree : null;
+    if (!places.length) fail("INVALID_STATE", "没有要改的。");
+    await this.deps.say(principal, record, operationId, await this.words(record, places, all ? 2 : null), { later: false, write: async tx => {
+      const records = store(tx), review = await this.standing(records, id, request.reviewId, named), activity = await records.activity(record.sessionId);
+      if (review.fix?.state === "asked") fail("INVALID_STATE", "已经让它改了，改完会自动再审。");
+      if (all && activity === "working") fail("INVALID_STATE", "它还在干活，停下来再让它改。");
+      // Whatever is said to one that stopped by itself waits until its owner lets it go on; one they stopped goes on with the words.
+      const session = activity === "blocked" ? await tx.getRuntimeSession(record.sessionId) : null;
+      if (activity === "blocked" && !(session && await releasedByWords(tx, principal, session, await tx.recovery?.getRecoveryGate(session.id) ?? null))) fail("INVALID_STATE", "它停住了，先放行，再让它改。");
+      if (wanted(review).map(place => place.id).join() !== places.map(place => place.id).join() ||
+        !await records.updateReview({ ...review, findings: marked(review.findings, places), ...all ? { fix: { messageId: operationId, state: "asked" as const, round: 2, tree }, rest: null } : {} }, true)) fail("VERSION_CONFLICT", "刚刚变过，再看一眼。");
+    } });
+    return this.list(principal, projectId, id);
+  }
+  private async words(record: OwnSessionRecord, places: readonly OwnSessionReviewPlace[], round: number | null) { return fixAsked(await Promise.all(places.map(place => placeNow(record.cwd, place))), round); }
+  /** What was to come after the findings that stand does not. */
+  private async goNoFurther(records: OwnSessionStore, id: string, rest: OwnSessionReviewRest | null): Promise<void> {
+    const last = await records.review(id), review = last && last.state !== "done" ? await records.reviewBefore(id, last.id) : last;
+    if (review?.fix?.state === "asked") await records.updateReview({ ...review, fix: { ...review.fix, state: "over" }, rest }, true);
+  }
   async stopReview(principal: Principal, projectId: string, id: string): Promise<OwnSessionReviews> {
     this.requireWrite();
     await this.deps.own(principal, projectId, id);
-    const review = await this.read(projectId, records => records.review(id));
-    if (review && !over(review)) await this.halt(review, null);
+    // One may end, and the next begin, between looking and stopping.
+    for (;;) {
+      const under = await this.deps.uow.transaction(projectId, async tx => {
+        const review = await store(tx).review(id);
+        if (review && !over(review)) return review;
+        await this.goNoFurther(store(tx), id, "stopped"); return null;
+      });
+      if (!under || await this.halt(under, null)) break;
+    }
     return this.list(principal, projectId, id);
   }
   private requireWrite() { if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。"); }
 
   // ---- the work that goes on ----
 
-  private async halt(review: OwnSessionReviewRecord, problem: string | null): Promise<void> {
-    await this.write({ ...review, state: "stopped", problem, endedAt: this.deps.now() });
+  private async halt(review: OwnSessionReviewRecord, problem: string | null): Promise<boolean> {
+    const stopped = await this.write({ ...review, state: "stopped", problem, endedAt: this.deps.now() });
     const running = this.running.get(review.id);
-    running?.halt.abort(); await running?.done;
+    if (stopped) running?.halt.abort();
+    await running?.done;
+    return stopped;
   }
   private async write(review: OwnSessionReviewRecord): Promise<boolean> {
     return this.deps.uow.transaction(review.projectId, tx => store(tx).updateReview(review));
@@ -161,6 +216,10 @@ export class OwnSessionReviewService {
       if (!this.swept) { this.swept = true; for (const path of await leftCopies(this.deps.root)) await removeCopy(path).catch(notRemoved); }
       for (const review of await this.deps.underWay()) {
         const record = await this.read(review.projectId, records => records.get(review.ownSessionId));
+        if (over(review)) {
+          await this.follow(record, review).catch(error => { console.warn(`What a review of an own Session found could not be taken further: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`); });
+          continue;
+        }
         if (!record || record.state !== "open" && record.state !== "kept") { await this.halt(review, "会话结束了，没审完。"); continue; }
         if (this.stopped || this.running.has(review.id) || this.running.size >= AT_ONCE) continue;
         const halt = new AbortController();
@@ -168,6 +227,53 @@ export class OwnSessionReviewService {
       }
     } catch (error) { console.warn(`Reviews of own Sessions could not be taken further: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`); }
     finally { this.looking = false; }
+  }
+  /** What it found went back to the Session. Once that is done: is there anything new to look at? */
+  private async follow(record: OwnSessionRecord | null, review: OwnSessionReviewRecord): Promise<void> {
+    const { messageId, round, tree } = review.fix!;
+    const rest = (rest: OwnSessionReviewRest | null) => this.deps.uow.transaction(review.projectId, async tx => {
+      const now = await store(tx).reviewById(review.id);
+      if (now?.fix?.state === "asked" && now.fix.messageId === messageId) await store(tx).updateReview({ ...now, fix: { ...now.fix, state: "over" }, rest }, true);
+    });
+    if (!record || record.state !== "open") { await rest(null); return; }
+    const asked = await this.deps.asked(record, messageId);
+    if (asked === "lost") {
+      // What is still there after a look the service began by itself: only now does it go back, unless its owner stopped the Session meanwhile.
+      const principal = await this.deps.principal(record), places = review.findings.filter(place => !place.skipped);
+      if (!places.length) { await rest(null); return; }
+      if (!principal) return;
+      try {
+        await this.deps.say(principal, record, messageId, await this.words(record, places, round), { later: true, write: async tx => {
+          const records = store(tx), now = await records.reviewById(review.id);
+          if (now?.fix?.state !== "asked" || now.fix.messageId !== messageId) throw new NotSaid(null);
+          // Put aside or ended meanwhile: these words would take it up again.
+          if ((await records.get(record.id))?.state !== "open") throw new NotSaid(null);
+          // Also one whose stop was pressed and is not over yet: said now, they would let go of it once it is.
+          if (await records.activity(record.sessionId) === "blocked" || (await records.turnsSince(record.sessionId, review.createdAt))[0]?.stopped) throw new NotSaid("stopped");
+          if (!await records.updateReview({ ...now, findings: marked(now.findings, places) }, true)) throw new NotSaid(null);
+        } });
+      } catch (error) {
+        if (error instanceof NotSaid) { if (error.rest) await rest(error.rest); return; }
+        // Nothing makes the seat take them later.
+        if (error instanceof DomainError && this.deps.canWrite()) await rest("failed");
+        throw error;
+      }
+      return;
+    }
+    if (asked === "waiting") return;
+    const [turn, taken] = await this.deps.uow.read(review.projectId, async reader => [(await store(reader).turnsSince(record.sessionId, review.endedAt!))[0], await takenUp(reader, messageId)] as const);
+    // Whoever stops it, or takes the words back, wants no more of this.
+    if (!taken || turn?.stopped) { await rest("stopped"); return; }
+    if (turn?.state === "failed") { await rest("failed"); return; }
+    if (!await this.deps.rests(record)) return;
+    if ((await workingState(record.cwd)).tree === tree) { await rest("unchanged"); return; }
+    await this.deps.uow.transaction(review.projectId, async tx => {
+      const records = store(tx), now = await records.reviewById(review.id);
+      if (now?.fix?.state !== "asked" || now.fix.messageId !== messageId) return;
+      await records.updateReview({ ...now, fix: { ...now.fix, state: "over" } }, true);
+      await records.addReview({ projectId: review.projectId, id: this.deps.newId(), ownSessionId: review.ownSessionId, state: "waiting", runtime: review.runtime, model: review.model, modelName: review.modelName,
+        round, byItself: true, ...FRESH, createdAt: this.deps.now() });
+    });
   }
   async stop(): Promise<void> {
     this.stopped = true;
@@ -204,7 +310,9 @@ export class OwnSessionReviewService {
       const findings: OwnSessionReviewPlace[] = [];
       for (const place of answer.findings) findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false });
       // What needs no change stays there, to be taken back.
-      await end({ state: "done", files: result.looked?.files || null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped], untried: answer.untried });
+      // What the owner asked for once goes on: what is still there goes back again, until it was looked at three times.
+      const again = review.byItself && findings.length > 0, more = again && review.round < ROUNDS;
+      await end({ state: "done", ...more ? { fix: { messageId: this.deps.newId(), state: "asked" as const, round: review.round + 1, tree } } : again ? { rest: "limit" as const } : {}, files: result.looked?.files || null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped], untried: answer.untried });
     } catch (error) {
       // Stopped with the service: begun again after the next start.
       if (signal.aborted) return;
@@ -230,6 +338,12 @@ export class OwnSessionReviewService {
   }
 }
 
+/** Whether these words were left for the Session to read: not taken back, neither at the seat nor where they waited in the Session. */
+const takenUp = async (reader: Reader, messageId: string): Promise<boolean> => {
+  const words = await reader.seats?.message(messageId);
+  return words?.state === "sent" && (await reader.sessionMessages?.getSessionMessage(words.sessionMessageId!))?.state !== "cancelled";
+};
+const marked = (findings: readonly OwnSessionReviewPlace[], sent: readonly OwnSessionReviewPlace[]) => findings.map(place => sent.some(one => one.id === place.id) ? { ...place, sent: true } : place);
 const notRemoved = (error: unknown) => { console.warn(`A copy an own Session was looked at in could not be taken away: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); };
 /**
  * The line as it was looked at; null when there is no such line, or the file is none that can be read. Read where the Session is, and not in the copy: whoever
@@ -243,7 +357,7 @@ async function lineOf(root: string, file: string | null, line: number | null, tr
 }
 /** Where a place stands in the file as it is now: the same words on the same line, else on the nearest one that has them. */
 async function placeNow(cwd: string, { text, skipped, ...place }: OwnSessionReviewPlace): Promise<OwnSessionReviewFinding> {
-  const known = { ...place, skipped, changed: false };
+  const known = { ...place, skipped, sent: !!place.sent, changed: false };
   if (!place.file) return known;
   const rows = await linkAbove(cwd, place.file) ? null : await readPlain(join(cwd, place.file)).then(({ bytes }) => bytes.toString("utf8").split("\n"), () => null);
   if (!rows) return { ...known, line: null, changed: true };

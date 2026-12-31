@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { ownSessionReviewFixLead } from "@evoloop/contracts/own-session-review";
 import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
@@ -208,11 +209,11 @@ export class PgOwnSessions implements OwnSessionStore {
         (SELECT p.native_turn_id FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state='completed'
           AND p.native_turn_id IS NOT NULL AND p.interrupt_operation_id IS NULL ORDER BY p.started_at,p.processing_id LIMIT 1) AS turn,
         (SELECT json_agg(json_build_object('messageId',m.message_id,'text',m.content,'at',m.created_at) ORDER BY m.created_at,m.position) FROM agent_seat_message m
-          WHERE m.project_id=s.project_id AND m.seat_id=s.seat_id AND m.sender_actor_id=s.owner_actor_id AND m.state='sent' AND m.updated_at>=$3
+          WHERE m.project_id=s.project_id AND m.seat_id=s.seat_id AND m.sender_actor_id=s.owner_actor_id AND m.state='sent' AND m.updated_at>=$3 AND NOT starts_with(m.content,$4)
             AND (n.at IS NULL OR m.created_at>n.at)) AS said
       FROM own_session s LEFT JOIN agent_seat_message f ON f.project_id=s.project_id AND f.message_id=s.first_message_id
         CROSS JOIN LATERAL (SELECT max(o.created_at) AS at FROM own_session_operation o WHERE o.project_id=s.project_id AND o.own_session_id=s.own_session_id AND o.action='rename') n
-      WHERE s.project_id=$1 AND s.own_session_id=$2`, [this.projectId, id, since])).rows[0];
+      WHERE s.project_id=$1 AND s.own_session_id=$2`, [this.projectId, id, since, `${ownSessionReviewFixLead}\n`])).rows[0];
     return r ? { since, renamedAt: r.renamed_at ? iso(r.renamed_at) : null, first: r.first, firstAt: r.first_at, turn: r.turn, said: r.said ?? [] } : null;
   }
   async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {

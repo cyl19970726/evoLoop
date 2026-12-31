@@ -373,9 +373,13 @@ export class SeatService {
     return result;
   }
 
-  /** `asked` makes the words a question from an own Session: it writes what it keeps in the transaction that saves them, and they release no stop. */
+  /**
+   * `asked` makes the words a question from an own Session: it writes what it keeps in the transaction that saves them, and they release no stop.
+   * `along` is for words written for their sender: what it writes is saved with them, and what it throws leaves neither. Those said later than its sender
+   * pressed for them (`later`) release no stop either.
+   */
   async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest,
-    asked?: (tx: Transaction, seat: SeatRecord) => Promise<void>): Promise<SeatMessage> {
+    asked?: (tx: Transaction, seat: SeatRecord) => Promise<void>, along?: { write(tx: Transaction): Promise<void>; later: boolean }): Promise<SeatMessage> {
     this.requireWrite();
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
@@ -414,6 +418,8 @@ export class SeatService {
       await store.insertMessage(row);
       await store.attach(row.messageId, mediaIds);
       if (asked) { await asked(tx, seat); return { row, fresh: true }; }
+      await along?.write(tx);
+      if (along?.later) return { row, fresh: true };
       // Their own next words to a Session they stopped release that stop, with the saving of them. Words kept from before and
       // sent by the pump release nothing, and neither does a repeat.
       // Words that cannot be handed to the Session release nothing: the same check delivery makes, asked only where a gate is closed.
