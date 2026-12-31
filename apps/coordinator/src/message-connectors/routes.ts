@@ -6,6 +6,7 @@ import { connectorRouteSchema, versionedConnectorRouteSchema,
   type VersionedConnectorRoute } from "@evoloop/contracts/message-connectors";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
+import { refuseSaidForHelpers } from "../own-sessions/helpers-done.js";
 
 export interface ConnectorRouteReader {
   get(projectId: string, bindingId: string): Promise<ConnectorRouteRecord | null>;
@@ -92,6 +93,7 @@ export function registerConnectorRouteReads(app: FastifyInstance, workflow: Work
     if(!canWrite())throw new DomainError('COORDINATOR_READ_ONLY','Coordinator lease is read only');
     const input=z.strictObject({operationId:z.uuid(),sourceMessageId:z.uuid(),newMessageId:z.uuid(),
       targetSessionId:z.uuid(),content:z.string().trim().min(1).max(15000)}).parse(request.body);
+    refuseSaidForHelpers({projectId,messageId:input.newMessageId,operationId:input.operationId});
     const route=await routes.get(projectId,bindingId);
     const source=await sources?.getByMessageId(projectId,input.sourceMessageId);
     if(!route||route.mode!=='standard'||route.state==='disabled'||!source||source.bindingId!==bindingId||

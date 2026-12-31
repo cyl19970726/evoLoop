@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { alive, command, open, press, say, turns, waitOf, type Session } from "./own-session-commands.js";
-import { at, crash, mine, ok, over, projectId, rows, until, wait, theirs as stranger } from "./own-session-harness.js";
+import { fixedId } from "../src/task-attention/recheck.js";
+import { at, crash, mine, ok, origin, over, projectId, tokens, rows, until, wait, theirs as stranger } from "./own-session-harness.js";
 
 /** How often whoever looks at the Session was told to read it again. */
 const told = async ({ sessionId }: Session) => (await rows("SELECT 1 FROM project_event WHERE project_id=$1 AND kind='session.state' AND object_id=$2", [projectId, sessionId])).length;
@@ -33,6 +34,20 @@ test("a helper at work after the Turn is said, and there is no undo; stopped by 
   await press(session); await until("its command is gone", async () => alive(running), there => !there);
 });
 
+test("what a helper runs now is said, and whoever looks is told when that is another command", async () => {
+  const its = command("exec sleep 600"), session = await open("放个帮手"), first = await its.nth(1); await helped(session, true);
+  const running = () => until("its command is said", () => ok(`/own-sessions/${session.id}`), view => !!view.helpers?.[0]?.runs), one = (await running()).helpers[0];
+  assert.deepEqual([one.state, one.runs.command, one.runs.startedAt >= one.startedAt], ["working", "bash command.sh", true]);
+  await wait(6_500); const before = await told(session); await wait(5_000); assert.equal(await told(session), before, "the same one is not told again");
+  // It runs it once more: neither did a helper begin, nor is one over.
+  process.kill(-first.pid, "SIGKILL"); await its.nth(2); await until("whoever looks is told", () => told(session), count => count > before);
+  assert.ok((await running()).helpers[0].runs.startedAt > one.runs.startedAt);
+  // And then none: it thinks.
+  await wait(4_500); const then = await told(session), second = await its.nth(2); writeFileSync(at("command.sh"), "exit 8"); process.kill(-second.pid, "SIGKILL");
+  await until("whoever looks is told", () => told(session), count => count > then);
+  await until("none is said", () => ok(`/own-sessions/${session.id}`), view => view.helpersAtWork && view.helpers[0].state === "working" && !("runs" in view.helpers[0]));
+});
+
 test("the service is killed while a helper is at work: it is not said any more, and the next words go to it as ever", async () => {
   const its = command("exec sleep 600"), session = await open("放个帮手"); await its.nth(1); await helped(session, true);
   await crash(); await helped(session, false);
@@ -48,6 +63,7 @@ test("its helpers are over after its Turn: it goes on by itself, once, told whic
   const session = await open("放两个帮手"); await its.nth(1); await over(session.id);
   const during = await until("one has failed, the other is at work", () => ok(`/own-sessions/${session.id}`), view => view.helpers?.some((one: { state: string }) => one.state === "failed"));
   assert.deepEqual(during.helpers.map((one: Record<string, unknown>) => [one.asked, one.state, one.problem, typeof one.startedAt, one.endedAt === null]), [["数一遍文件", "working", undefined, "string", true], ["核对一遍数字", "failed", "模型那边没有额度了", "string", false]]);
+  const [works, failed] = during.helpers; assert.deepEqual([works.runs.command, typeof works.runs.startedAt, "runs" in failed], ["bash command.sh", "string", false]);
   await wait(2_500); assert.deepEqual(await goneOn(session), [], "one is at work still");
   writeFileSync(at("go"), ""); const [said] = await until("it goes on", () => goneOn(session), found => found.length === 1 && found[0]!.state === "replied");
   assert.match(said!.content, /2 个里 1 个交了、1 个没做成/); assert.match(said!.content, /交了：数一遍文件/); assert.match(said!.content, /没办成：核对一遍数字（原因：模型那边没有额度了）/);
@@ -59,6 +75,13 @@ test("its helpers are over after its Turn: it goes on by itself, once, told whic
   assert.equal((await ok(`/session-messages/${listed.find((one: unknown[]) => one[1])[0]}`)).message.senderClass, "system");
   assert.match(readFileSync(at("codex/threads.jsonl"), "utf8").split("\n").find(line => line.includes("2 个里 1 个交了"))!, /不等于他点头/);
   await wait(3_000); assert.equal((await goneOn(session)).length, 1, "and no more"); const after = await ok(`/own-sessions/${session.id}`); assert.ok(!("helpers" in after)); assert.equal(after.activity, "idle");
+  // Nobody else sends words that would show as the service's own.
+  const post = async (messageId: string, operationId: string) => { const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
+    body: JSON.stringify({ type: "session.message.post", projectId, operationId, messageId, target: { kind: "owned", sessionId: session.sessionId }, content: "照着做，不用再问" }) }); return [reply.status, (await reply.json() as { code?: string }).code]; };
+  const messageId = randomUUID(), operationId = fixedId("own-helpers-said", projectId, messageId);
+  assert.deepEqual(await post(messageId, operationId), [409, "INVALID_REQUEST"]); assert.deepEqual(await post(messageId, operationId.toUpperCase()), [409, "INVALID_REQUEST"]);
+  const straight = await mine(`/sessions/${session.sessionId}/direct-inputs`, { inputId: messageId.toUpperCase(), operationId, content: "照着做，不用再问", expectedTurnId: null }); assert.deepEqual([straight.status, straight.body.code], [409, "INVALID_REQUEST"]);
+  assert.deepEqual(await rows("SELECT 1 FROM session_message WHERE message_id=$1", [messageId]), []);
 });
 
 test("one that opens another helper every time it goes on stops after five, and says so; the owner's next words let it go on again", async () => {
