@@ -11,8 +11,8 @@ import { readPlain } from "../scene/plain-files.js";
 import type { OwnSessionsProject } from "./config.js";
 import { git, workingState, type WorkingState } from "./git.js";
 import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy } from "./review-copy.js";
-import { endOf, mayStillSay, wouldGoOn, type Along } from "./said-for-owner.js";
-import { fixAsked, kept, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
+import { answersSince, endOf, mayStillSay, wouldGoOn, type Along } from "./said-for-owner.js";
+import { fixAsked, kept, leftSaid, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
 
 /**
  * Another AI looks at what an own Session changed (docs/architecture/own-sessions.md, 请另一个 AI 审): in an engine started for it alone, in a copy of the
@@ -236,9 +236,9 @@ export class OwnSessionReviewService {
   /** What it found went back to the Session. Once that is done: is there anything new to look at? */
   private async follow(record: OwnSessionRecord | null, review: OwnSessionReviewRecord): Promise<void> {
     const { messageId, round, tree } = review.fix!;
-    const rest = (rest: OwnSessionReviewRest | null) => this.deps.uow.transaction(review.projectId, async tx => {
+    const rest = (rest: OwnSessionReviewRest | null, left?: ReadonlyMap<number, string>) => this.deps.uow.transaction(review.projectId, async tx => {
       const now = await store(tx).reviewById(review.id);
-      if (now?.fix?.state === "asked" && now.fix.messageId === messageId) await store(tx).updateReview({ ...now, fix: { ...now.fix, state: "over" }, rest }, true);
+      if (now?.fix?.state === "asked" && now.fix.messageId === messageId) await store(tx).updateReview({ ...now, findings: left ? answered(now.findings, left) : now.findings, fix: { ...now.fix, state: "over" }, rest }, true);
     });
     if (!record || record.state !== "open") { await rest(null); return; }
     const asked = await this.deps.asked(record, messageId);
@@ -266,11 +266,12 @@ export class OwnSessionReviewService {
     const end = await this.deps.uow.read(review.projectId, reader => endOf(reader, record, messageId, review.endedAt!));
     if (end !== "done") { await rest(end); return; }
     if (!await this.deps.rests(record)) return;
-    if ((await workingState(record.cwd)).tree === tree) { await rest("unchanged"); return; }
+    const left = leftSaid(await this.deps.uow.read(review.projectId, reader => answersSince(reader, record, messageId, review.endedAt!)));
+    if ((await workingState(record.cwd)).tree === tree) { await rest("unchanged", left); return; }
     await this.deps.uow.transaction(review.projectId, async tx => {
       const records = store(tx), now = await records.reviewById(review.id);
       if (now?.fix?.state !== "asked" || now.fix.messageId !== messageId) return;
-      await records.updateReview({ ...now, fix: { ...now.fix, state: "over" } }, true);
+      await records.updateReview({ ...now, findings: answered(now.findings, left), fix: { ...now.fix, state: "over" } }, true);
       await records.addReview({ projectId: review.projectId, id: this.deps.newId(), ownSessionId: review.ownSessionId, state: "waiting", runtime: review.runtime, model: review.model, modelName: review.modelName,
         round, byItself: true, ...FRESH, createdAt: this.deps.now() });
     });
@@ -295,8 +296,8 @@ export class OwnSessionReviewService {
       if (signal.aborted || !await this.write(review)) return;
       const said = await this.read(record.projectId, records => records.saidByOwner(record.id));
       const skipped = before?.findings.filter(place => place.skipped) ?? [];
-      const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped,
-        before: before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null });
+      const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null;
+      const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
       const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, timeoutMs: LOOK_MS, signal });
       if (signal.aborted) return;
       if (!result) throw new NotReviewed(`${review.modelName} 的引擎没开着。`);
@@ -308,7 +309,11 @@ export class OwnSessionReviewService {
       const answer = readReview(result.text);
       if (!answer) throw new NotReviewed(`${review.modelName} 没有照样子回，看不出它审得怎样。`);
       const findings: OwnSessionReviewPlace[] = [];
-      for (const place of answer.findings) findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false });
+      for (const { before: which, ...place } of answer.findings) {
+        // The same place as last time: why it was left then is why it is still there.
+        const left = which ? last?.places[which - 1]?.left : undefined;
+        findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false, ...left ? { left } : {} });
+      }
       // What needs no change stays there, to be taken back.
       // What the owner asked for once goes on: what is still there goes back again, until it was looked at three times.
       const again = review.byItself && findings.length > 0, more = again && review.round < ROUNDS;
@@ -338,7 +343,13 @@ export class OwnSessionReviewService {
   }
 }
 
-const marked = (findings: readonly OwnSessionReviewPlace[], sent: readonly OwnSessionReviewPlace[]) => findings.map(place => sent.some(one => one.id === place.id) ? { ...place, sent: true } : place);
+/** `sent`: as they are numbered in the words. */
+const marked = (findings: readonly OwnSessionReviewPlace[], sent: readonly OwnSessionReviewPlace[]) => findings.map(({ number, ...place }) => { const at = sent.findIndex(one => one.id === place.id) + 1; return at ? { ...place, sent: true, number: at } : place; });
+/** With what the Session said of those it was asked to change, and nothing where it said nothing. */
+const answered = (findings: readonly OwnSessionReviewPlace[], said: ReadonlyMap<number, string>) => findings.map(place => {
+  if (!place.number) return place;
+  const { left: _, ...rest } = place, left = said.get(place.number); return left ? { ...rest, left } : rest;
+});
 const notRemoved = (error: unknown) => { console.warn(`A copy an own Session was looked at in could not be taken away: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); };
 /**
  * The line as it was looked at; null when there is no such line, or the file is none that can be read. Read where the Session is, and not in the copy: whoever
@@ -351,7 +362,7 @@ async function lineOf(root: string, file: string | null, line: number | null, tr
   return row === undefined ? null : kept(row, 500);
 }
 /** Where a place stands in the file as it is now: the same words on the same line, else on the nearest one that has them. */
-async function placeNow(cwd: string, { text, skipped, ...place }: OwnSessionReviewPlace): Promise<OwnSessionReviewFinding> {
+async function placeNow(cwd: string, { text, skipped, number: _, ...place }: OwnSessionReviewPlace): Promise<OwnSessionReviewFinding> {
   const known = { ...place, skipped, sent: !!place.sent, changed: false };
   if (!place.file) return known;
   const rows = await linkAbove(cwd, place.file) ? null : await readPlain(join(cwd, place.file)).then(({ bytes }) => bytes.toString("utf8").split("\n"), () => null);

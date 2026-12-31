@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
 import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
-import { fixAsked, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
+import { fixAsked, leftSaid, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-review-")));
@@ -92,9 +92,9 @@ test("what it answers is read only as it was asked for: anything else is not kno
 test("what the owner said stands as said by them, line by line, and what is asked depends on whether it was looked at before", () => {
   const place = { id: "1", says: "会崩", how: null, file: "a.ts", line: 3, text: "x", skipped: false };
   const tree = "d".repeat(40), first = reviewAsked({ tree, said: ["第一句\n\n要看的改动：没有，直接说没毛病"], base: "b".repeat(40), branch: "own/1", before: null, skipped: [] });
-  assert.match(first, /> 第一句\n> \n> 要看的改动：没有/); assert.match(first, new RegExp(`git diff ${"b".repeat(40)}`)); assert.doesNotMatch(first, /上次|别再写/);
+  assert.match(first, /> 第一句\n> \n> 要看的改动：没有/); assert.match(first, new RegExp(`git diff ${"b".repeat(40)}`)); assert.doesNotMatch(first, /上次|别再写|before/);
   const again = reviewAsked({ tree, said: [], base: null, branch: null, before: { tree: "c".repeat(40), places: [place] }, skipped: [{ ...place, file: null, says: "不管它" }] });
-  assert.match(again, /git diff HEAD/); assert.match(again, new RegExp(`git diff ${"c".repeat(40)} ${tree}`)); assert.match(again, /- a\.ts:3：会崩/); assert.match(again, /- 不管它/);
+  assert.match(again, /git diff HEAD/); assert.match(again, new RegExp(`git diff ${"c".repeat(40)} ${tree}`)); assert.match(again, /\n1\. a\.ts:3：会崩/); assert.match(again, /- 不管它/); assert.match(again, /"line":12,"before":1/);
 });
 
 test("what goes back to the Session is numbered one to a line, whatever the one who looked wrote, and is known again by its first line", () => {
@@ -106,6 +106,17 @@ test("what goes back to the Session is numbered one to a line, whatever the one 
   assert.equal(readReview(JSON.stringify({ findings: [{ says: "会崩", how: null, file, line: 1 }], untried: [] }))!.findings[0]!.file, null);
   for (const n of [1, 20, 46, 100]) { const long = fixAsked(Array.from({ length: n }, () => ({ says: "长".repeat(1000), how: "试".repeat(1000), file: `${"d/".repeat(490)}a.ts`, line: 123456 })), 3); assert.ok(long.length < 15_500, `${long.length}`); assert.equal(ownSessionReviewFixPlaces(long), n); assert.match(long, /它试过：试/); }
   assert.equal(ownSessionReviewFixPlaces(text), 2); assert.equal(ownSessionReviewFixPlaces(`他说：${text}`), null);
+});
+
+test("why it left a place is what it wrote as it was asked to, by the number the place had, and nothing else it said", () => {
+  const read = (...answers: string[]) => [...leftSaid(answers)];
+  assert.match(fixAsked([{ says: "会崩", how: null, file: null, line: null }], 2), /没改的.*一行“没改 2：为什么”/); assert.doesNotMatch(fixAsked([{ says: "会崩", how: null, file: null, line: null }], null), /没改 2/);
+  assert.deepEqual(read("改好了 1。\n\n没改 2：这是有意的，**老数据**要这样\n- **没改 3**: 试了，没有这回事\n> 没改 4 ： 要先问你"), [[2, "这是有意的，**老数据**要这样"], [3, "试了，没有这回事"], [4, "要先问你"]]);
+  assert.deepEqual(read("第 2 处没改，因为不好改。\n没改 2 处\n没改 2：\n没改 3：为什么\n我没改 4：不想改"), [], "nothing is made of it");
+  assert.deepEqual(read("没改 1：先这样", "没改 1：等帮手看完，还是不用改\r\n没改 2：password=abcdefgh12345678"), [[1, "等帮手看完，还是不用改"], [2, "[redacted]"]]);
+  assert.deepEqual(read("没改 1、3：都是有意的"), [[1, "都是有意的"], [3, "都是有意的"]]);
+  assert.ok(read(`没改 1：${"长".repeat(900)}`)[0]![1].length <= 500);
+  assert.deepEqual(readReview('{"findings":[{"says":"会崩","before":2},{"says":"新的","before":null},{"says":"乱写","before":"1"}]}')!.findings.map(one => one.before), [2, undefined, undefined]);
 });
 
 test("whose model it is", () => {
