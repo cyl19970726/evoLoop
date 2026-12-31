@@ -39,6 +39,20 @@ test("one that did not pass stays until it is run again itself and passes", asyn
   await said([["npm test", 1, ["npm test", false]], ["npm run lint", 1, ["npm run lint", false]], ["npm run lint", 0, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
 });
 
+test("on the same code a whole Node test file passing clears a failed selection in that file, but not the reverse", async () => {
+  const node = "node --import tsx --test", file = "test/cart.test.ts";
+  const whole = `${node} ${file}`;
+  const selected = `${node} --test-name-pattern='adds an item|removes an item' ${file}`;
+
+  await said([[whole, 1, [whole, false]], [selected, 0, [whole, false]]]);
+  await said([
+    [selected, 1, [selected, false]],
+    [`${node} test/checkout.test.ts`, 0, [selected, false]],
+    [whole, 0, [selected, false], null],
+    [whole, 0, [whole, true]],
+  ]);
+});
+
 test("nor does one that passed stand for one of which it is not known; what is known to have failed comes first", async () => {
   await said([["npm test 2>&1 | tail -20", 0, ["npm test", null]], ["npm run build", 0, ["npm test", null]], ["npm test", 0, ["npm test", true]]]);
   await said([["npm test", 1, ["npm test", false]], ["npm run lint | tail", 0, ["npm test", false]], ["npm test", 0, ["npm run lint", null]]]);
