@@ -97,9 +97,11 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await form.getByRole("button", { name: "停下", exact: true }).click();
     const halting = form.getByRole("button", { name: "正在停" });
     await halting.waitFor({ timeout: 5_000 });
-    // Red words beside a red-edged square, not a block of red (canvas board 105).
+    // A red-edged square, not a block of red (canvas board 105).
     await page.waitForFunction(() => { const button = document.querySelector("button[aria-label=正在停]"); if (!button) return false; const s = getComputedStyle(button); return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.borderTopColor === s.color; }, undefined, { timeout: 3_000 });
-    await form.getByText("正在停", { exact: true }).waitFor();
+    // Said once, over the box (board 145): in the box it would push the buttons onto a second line.
+    await line(page).filter({ hasText: "正在停" }).waitFor({ timeout: 5_000 });
+    assert.equal(await form.getByText("正在停", { exact: true }).count(), 0);
     await push(page, "resource:ownSessions", lists(helped()));
     await says(page, over());
     await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
