@@ -955,6 +955,12 @@ test("what is wrong with a pull request can be had put right from the PR tab; wh
   assert.deepEqual((await fixes()).at(-1), ["conflict"]);
   await become({ checks: checks(["success"], { conflict: "conflict" }), pullRequestFix: fix({ what: "conflict" }), activity: "working" });
   await status("在解决冲突");
+  // Asked for and not brought up to date: the service's reason, on this tab too; and before there is one.
+  const lost = (what: string) => ({ what, known: true, reason: "other", says: "GitHub 没登录。" });
+  await become({ checks: checks(["success"]), pullRequestFix: null, pullRequestFailed: lost("update") });
+  await tab.getByText("没推到 PR 上：GitHub 没登录。", { exact: true }).waitFor();
+  await become({ pullRequest: null, pullRequestFailed: lost("open") });
+  await tab.getByText("没开成 PR：GitHub 没登录。", { exact: true }).waitFor();
   // Put aside: offered, and says why not.
   await become({ state: "kept", checks: checks(["failure"]), pullRequestFix: null });
   await reasonOf(page, button("让它去修"), "这个会话先留着了，接回来再让它修。");

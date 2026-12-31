@@ -186,13 +186,15 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   };
   const noMore = async () => { setTrouble(null); setTrouble(await io.stopPullRequestFix()); };
   const press = <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button>;
+  // Why it was asked for and is not there, or not brought up to date: said here too, where the button to try again is.
+  const lost = own.pullRequestFailed, why = lost && <NotDone unknown={!lost.known} className="pb-2 text-small">{lost.what === "open" ? "没开成 PR：" : "没推到 PR 上："}{lost.says}</NotDone>;
   if (!pr || !view) {
     // Not read is said as such: it is not "no files".
     const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
     return (
       <section aria-label="PR" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}</p>
-        <div className="pt-3">{press}</div>
+        <div className="pt-3">{why}{press}</div>
         {trouble && <NotDone unknown={trouble.unanswered} className="pt-2 text-small">{trouble.message}</NotDone>}
       </section>
     );
@@ -244,6 +246,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         </div>
       </div>
       <div className="flex-none border-t border-border px-4 py-3 @min-[480px]:px-6">
+        {why}
         {trouble && <NotDone unknown={trouble.unanswered} className="pb-2 text-small">{trouble.message}</NotDone>}
         <div className="flex flex-wrap justify-end gap-2">
           {/* White only when another has looked and there is nothing left to see to. */}
