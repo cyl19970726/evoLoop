@@ -12,7 +12,7 @@ import { useSteadyRead } from "./steady";
 export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const io = useIO();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
-  const [sent, asked, pressed] = useAskedForPr(sessionId, own.activity === "working");
+  const [sent, asked, pressed] = useAskedForPr(sessionId, own);
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   // Not read is said as such: it is not "no files".
   const files = branch && !branch.unavailable ? ` · ${branch.files.length} 个文件` : branch || read.error ? " · 改动没读到" : "";
@@ -22,7 +22,7 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
     setBusy(true); setTrouble(null);
     const result = await io.pullRequest();
     setBusy(false);
-    if (refused(result)) setTrouble(result); else asked(own.version);
+    if (refused(result)) setTrouble(result); else asked(own);
   };
   const press = (
     <>

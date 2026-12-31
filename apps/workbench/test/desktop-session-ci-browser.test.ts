@@ -29,7 +29,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       undo: { available: false, reason: files === null ? "这一轮没有改文件" : "这一轮已经撤销了。", restore: files === null ? null : { undoId: uuid(900), at: at(2), files } } });
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: taken(2) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
-    const foot = page.locator("form").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
+    const foot = page.locator("[data-dock]").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
     await foot.waitFor({ timeout: 5_000 });
     // Put back, by whichever way: the service says the changes moved, and the line goes.
     await page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, taken(null));
@@ -50,7 +50,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(places.every(place => place >= 0), said);
     assert.deepEqual([...places].sort((a, b) => a - b), places, said);
     // Nothing is said a second time at the foot.
-    assert.equal(await page.locator("form").getByText("已撤销").count(), 0);
+    assert.equal(await page.locator("[data-dock]").getByText("已撤销").count(), 0);
   });
 
   await t.test("it is said as well over one put aside, and a reading of it that fails is asked again", async t => {
@@ -188,7 +188,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await button.waitFor({ timeout: 5_000 });
     await stood(page);
     await button.click();
-    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "正在开 PR" }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("own.pullRequest")).length, 1);
     await push(page, "resource:ownSessions", read([{ ...work, changes: { files: 0, added: 0, removed: 0 }, version: 2 }]));
     await pass(page, 31_000);
@@ -238,12 +238,12 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
     await enter(page, "核对口径");
     const panel = page.getByRole("region", { name: "现场" }), line = page.getByRole("status").filter({ hasText: "推送被拒绝" }).locator("..");
-    await panel.getByRole("button", { name: "再试" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "再开一次 PR" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "去结束" }).count(), 0, "nothing was being ended");
     await stood(page);
     await line.getByRole("button", { name: "再试" }).click();
     await line.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
-    await panel.getByRole("button", { name: "已经让它去做" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("button", { name: "正在开 PR" }).waitFor({ timeout: 5_000 });
     assert.ok(await line.getByRole("button", { name: "已经让它去做" }).isDisabled());
     assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
     assert.equal(await page.getByRole("dialog").count(), 0);
@@ -971,9 +971,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
         assert.equal(await radio.getAttribute("title"), `${name} ${key}`);
         assert.equal((await radio.boundingBox())!.height, 32, `at ${wanted} ${name} folded`);
       }
-      const who = page.getByRole("group", { name: "谁在答" });
-      assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
-      for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
+      // While there is a choice of how to send, it stands where who answers does.
+      assert.equal(await page.getByRole("group", { name: "谁在答" }).count(), 0);
     }
   });
 
@@ -1204,6 +1203,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
     await push(page, "resource:ownOptions", unread);
     await page.keyboard.press("Meta+n");
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
+    // 环环 stands on the box before anything is said (board 145).
+    await page.locator("[data-dock]").getByText("等你开口", { exact: true }).waitFor({ timeout: 5_000 });
     await askedTimes(6);
     await push(page, "resource:ownOptions", both);
     await page.getByRole("button", { name: /^模型：/ }).click();
