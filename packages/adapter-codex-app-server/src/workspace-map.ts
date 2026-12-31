@@ -1,7 +1,8 @@
 import { realpathSync } from 'node:fs';
 import { relative, resolve, isAbsolute, sep } from 'node:path';
+import { COMMAND_TEXT } from '@evoloop/contracts/session-timeline';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
-  WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
+  WorkspaceTool, WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
 import { inner as writtenIn, withoutTexts } from './command-text.js';
 import { patchesOf } from './command-patches.js';
@@ -98,11 +99,17 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
+/** Without the shell it was handed to. */
+const innerOf=(command:string):string=>/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command)?.[2]?.replaceAll("'\\''","'")??command;
+/** What there is to read of a command, for a list that shows it whole. */
+function commandText(value:unknown):Pick<WorkspaceTool,'commandText'|'commandTextCut'>{
+  const inner=innerOf(str(value)?.trim()??''),text=shownText(inner,COMMAND_TEXT+1),cut=text.length>COMMAND_TEXT||inner.length>LOOKED;
+  return text?{commandText:text.slice(0,COMMAND_TEXT),...(cut?{commandTextCut:true}:{})}:{};
+}
 /** `elsewhere`: it ran in another directory than the one a terminal opens in. A preview that is not the command to run again comes with how the command starts. */
 export function commandPreview(value:unknown,elsewhere=false):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
-  const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
-  const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
+  const inner=innerOf(command);
   // Display only. No shell expansion or re-tokenization for execution.
   const clean=(text:string):string=>unhidden(redactSecrets(text))
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
@@ -225,7 +232,7 @@ function mapReasoning(item:Record<string,unknown>,b:ReturnType<typeof base>,deta
     unavailableReason:source==='none'?'原生记录没有可读的推理内容（未返回摘要，原始推理已加密或未提供）。':null};
 }
 export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false,
-  timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):WorkspaceEntry|null{
+  timings?:{startedAtMs?:unknown;completedAtMs?:unknown},commandTexts=false):WorkspaceEntry|null{
   const item=obj(value);if(!item||typeof item.id!=='string'||!item.id||typeof item.type!=='string'||!turnId)return null;
   const b=base(item,turnId,binding,observedAt,beganAt(item,at,timings));
   if(item.type==='hookPrompt')return null;
@@ -282,7 +289,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
-      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
+      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(command&&commandTexts?commandText(item.command):{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
       ...(patches?.trouble?{patch:patches.trouble}:{}),...(search?{search}:{})};
   }

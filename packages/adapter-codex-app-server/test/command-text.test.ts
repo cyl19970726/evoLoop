@@ -178,3 +178,15 @@ test("keys are told by their shape as well, and what only looks like one stays",
   for (const plain of ["ghp_short", "http://127.0.0.1:4318/a@b", `{"url":"http://127.0.0.1:4318","mail":"me@b.example"}`, "eyJ.a.b", "xoxb"]) assert.equal(redactSecrets(plain), plain);
   const began = performance.now(); for (const long of ["eyJ".repeat(700), "://".repeat(700), "a-".repeat(1000), `://${":".repeat(2000)}`]) redactSecrets(long); assert.ok(performance.now() - began < 1000);
 });
+
+test("for the terminal's list a command is there as it was written, without the shell and without credentials, and it is said when it was cut", () => {
+  const whole = (command: string) => { const entry = mapWorkspaceItem({ id: "command", type: "commandExecution", command }, "turn", binding, "now", undefined, false, undefined, true); return entry?.kind === "tool" ? [entry.commandText, entry.commandTextCut] : assert.fail("expected a tool"); };
+  const named = `${Array.from({ length: 12 }, (_, n) => `SETTING_${n}=/example/private/place-${n}`).join(" ")} npm run build`;
+  assert.deepEqual([whole(named), whole(engine(named))], [[named, undefined], [named, undefined]]);
+  assert.deepEqual(whole(engine("cat > a.css <<'EOF'\nbody { color: red }\nEOF")), ["cat > a.css <<'EOF'\nbody { color: red }\nEOF", undefined]);
+  assert.deepEqual(whole("API_TOKEN=abcdef123 curl https://me:pass@example.invalid"), ["[redacted] curl https://me:[redacted]@example.invalid", undefined]);
+  // What is cut was cleaned before: a credential that lies across the cut leaves no half behind.
+  const across = `echo ${"a".repeat(1_990)} sk-${"b".repeat(60)}`, [text, cut] = whole(across);
+  assert.equal(cut, true); assert.ok((text as string).length <= 2_000 && !(text as string).includes("sk-"), String(text).slice(-40));
+  assert.equal(whole(`echo ${"a".repeat(1_995)}`)[1], undefined); assert.equal(whole(`echo ${"a".repeat(1_996)}`)[1], true);
+});

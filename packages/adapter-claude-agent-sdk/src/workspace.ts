@@ -1,4 +1,5 @@
 import { RuntimeProtocolError, type RuntimeBinding, type RuntimeHistoryItem } from "@evoloop/contracts/runtime";
+import { COMMAND_TEXT } from "@evoloop/contracts/session-timeline";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceMessage, WorkspaceState,
   WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { LedgerCommand } from "./command.js";
@@ -27,10 +28,10 @@ function turnState(turn: LedgerTurn, live: boolean): WorkspaceState {
   return live ? "running" : "unknown";
 }
 
-function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, observedAt: string, detailItemId?: string): WorkspaceEntry[] {
+function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, observedAt: string, detailItemId?: string, commandTexts?: true): WorkspaceEntry[] {
   const state = turnState(turn, live);
   const items: RuntimeHistoryItem[] = [{ id: turn.turnId, type: "userMessage", content: [{ type: "text", text: turn.input }] }, ...turn.items];
-  return items.map((item, position) => entryOfItem(binding, turn, item, position, state, observedAt, detailItemId, turn.commands.get(item.id)));
+  return items.map((item, position) => entryOfItem(binding, turn, item, position, state, observedAt, detailItemId, turn.commands.get(item.id), commandTexts));
 }
 
 /**
@@ -38,7 +39,7 @@ function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, obs
  * step the next page read returns. `state` is the Turn's: a tool call of a running Turn is shown running until its result arrives.
  */
 export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "turnId" | "input" | "operationId" | "startedAt">, item: RuntimeHistoryItem,
-  position: number, state: WorkspaceState, observedAt: string, detailItemId?: string, command?: LedgerCommand): WorkspaceEntry {
+  position: number, state: WorkspaceState, observedAt: string, detailItemId?: string, command?: LedgerCommand, commandTexts?: true): WorkspaceEntry {
   {
     const thread = binding.nativeThreadId;
     const id = `native:${thread}:${turn.turnId}:${item.id}`;
@@ -76,6 +77,7 @@ export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "tur
         // The same as a Codex command, so that everything that reads those reads these: the page, the terminal's list, the checks.
         const { end } = command, over = end && end.state !== "background" ? end : null, chosen = detailItemId === item.id, startedAt = command.waited ? null : command.startedAt;
         return { ...base, kind: "tool", nativeKind: "commandExecution", name, summary: name, preview: command.preview, ...(command.commandStart ? { commandStart: command.commandStart } : {}),
+          ...(commandTexts ? { commandText: command.text.slice(0, COMMAND_TEXT), ...(command.cut || command.text.length > COMMAND_TEXT ? { commandTextCut: true as const } : {}) } : {}),
           occurredAt: startedAt, state: over ? over.state as WorkspaceState : state === "running" ? "running" : "unknown", exitCode: over?.exitCode ?? null,
           durationMs: over && startedAt ? Math.max(0, Date.parse(over.at) - Date.parse(startedAt)) : null, detailAvailable: true, detailReason: null,
           ...(chosen ? { truncated: !!command.cut || !!end?.cut, detail: { input: command.text, output: end?.output ?? null, error: end?.error ?? null, resources: [] } } : {}) };
@@ -124,7 +126,7 @@ export function readLedgerWorkspace(binding: RuntimeBinding, turns: LedgerTurn[]
     const entry = turn ? entriesOf(binding, turn, isLive(turn.turnId), observedAt, options.itemId).find(e => e.nativeItemId === options.itemId) : undefined;
     return page(entry ? [entry] : [], null, entry ? [] : ["selected item unavailable"]);
   }
-  const all = scoped.flatMap(turn => entriesOf(binding, turn, isLive(turn.turnId), observedAt));
+  const all = scoped.flatMap(turn => entriesOf(binding, turn, isLive(turn.turnId), observedAt, undefined, options.commandTexts));
   const skip = offset(options.cursor);
   if (skip > all.length) throw new RuntimeProtocolError("invalid workspace cursor");
   const end = all.length - skip, start = Math.max(0, end - limit);
