@@ -1,7 +1,7 @@
 /** Another AI looks at the changes (canvas board 146): who is asked, how it stands over the files, and each place it named. */
 import { useEffect, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { ChevronDown, LoaderCircle } from "lucide-react";
+import { ArrowDown, ChevronDown, LoaderCircle } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewFinding, OwnSessionReviewer } from "@evoloop/contracts/own-session-review";
 import { NotDone } from "../../shell/NotDone";
@@ -50,12 +50,13 @@ function Spent({ since }: { since: string }) {
 const Dot = ({ look }: { look: string }) => <i aria-hidden="true" className={`size-2 rounded-full ${look}`} />;
 
 /** Over the files and the lines. `something`: there are changes to look at. */
-export function ReviewBar({ review, own, something }: { review: Reviewing; own: OwnSession; something: boolean }) {
+export function ReviewBar({ review, own, something, go, at }: { review: Reviewing; own: OwnSession; something: boolean; /** To the next place found; null: none can be gone to. */ go: (() => void) | null
+  /** Which one was last gone to, of how many. */ at: { nth: number; of: number } | null }) {
   const { brief, last, data, trouble } = review, stage = stageOf(brief), name = brief?.by.name;
   // Somebody picked over this one stands before what would be offered by itself.
   const over = !!last && review.picked === last.id;
   const said = trouble?.at === "bar" ? <AskTrouble trouble={trouble} className="w-full text-small" /> : null;
-  const line = (sign: React.ReactNode, words: string, under: string | null, red: boolean, right: React.ReactNode, rest: React.ReactNode = null) => (
+  const line = (sign: React.ReactNode, words: React.ReactNode, under: string | null, red: boolean, right: React.ReactNode, rest: React.ReactNode = null) => (
     <div role="group" aria-label="审得怎样" className="flex-none border-b border-border bg-raised">
       <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
         <span className="flex w-[18px] flex-none items-center justify-center">{sign}</span>
@@ -111,12 +112,19 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   // Three looks and still something: what is left is the owner's to decide, one way or the other.
   const change = !can ? null : limit ? <>{press("不改了", false, () => review.skip(unsent, true), null)}{press(`照 ${name} 说的改`, true, () => review.fix(unsent), why)}</>
     : press("都让它改", true, () => review.fix(), why);
-  return line(can && limit ? <Dot look="bg-warning" /> : <Ring mark={stage === "found" ? "red" : "done"} />, came, (can && limit ? rest : [rest, last && lookedAt(last)].filter(Boolean).join("；")) || null, false,
+  // How many were found is pressed to go to them, one after another.
+  const found = go && stage === "found" && places.length
+    ? <button type="button" onClick={go} className="-mx-1 flex max-w-full items-center gap-1.5 rounded-sm px-1 text-left hover:bg-selected focus-visible:bg-selected">
+      <span className="min-w-0 wrap-anywhere">{came}</span>
+      {at && at.of === places.length && at.of > 1 && <span className="flex-none text-caption font-normal tabular-nums text-text-secondary">{at.nth}/{at.of}</span>}
+      <ArrowDown size={16} aria-hidden="true" className="flex-none text-text-secondary" />
+    </button> : came;
+  return line(can && limit ? <Dot look="bg-warning" /> : <Ring mark={stage === "found" ? "red" : "done"} />, found, (can && limit ? rest : [rest, last && lookedAt(last)].filter(Boolean).join("；")) || null, false,
     change || retry ? <>{change}{retry}</> : null, missed);
 }
 
 /** One place it named, under its line. `tall`: how much room it takes, which only drawing it tells. */
-export function Finding({ finding, where, still, busy, skip, fix, fixing, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; skip(skip: boolean): void
+export function Finding({ finding, where, still, busy, lit, skip, fix, fixing, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; /** It was just gone to. */ lit: boolean; skip(skip: boolean): void
   /** Has this one changed; null: the service cannot. */ fix: (() => void) | null; /** All that was found is being changed. */ fixing: boolean; tall(height: number): void }) {
   const box = useRef<HTMLDivElement>(null), latest = useRef(tall);
   latest.current = tall;
@@ -148,7 +156,7 @@ export function Finding({ finding, where, still, busy, skip, fix, fixing, tall }
           <span className="flex-none">不用改</span><span className="min-w-0 flex-1 truncate">{finding.says}</span><span className="flex-none">反悔</span>
         </button></Why>
       ) : (
-        <div role="group" aria-label={finding.says} tabIndex={-1} data-card="" className="rounded-lg border border-line-strong bg-raised px-3.5 py-3">
+        <div role="group" aria-label={finding.says} tabIndex={-1} data-card="" data-lit={lit || undefined} className={`rounded-lg border border-line-strong px-3.5 py-3 transition-colors motion-reduce:transition-none ${lit ? "bg-selected" : "bg-raised"}`}>
           <div className="flex items-start gap-3">
             <span className="mt-px flex-none"><Ring mark="red" /></span>
             <span className="min-w-0 flex-1 select-text wrap-anywhere">
