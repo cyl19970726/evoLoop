@@ -24,6 +24,7 @@ test("the words name what failed with the end of its log, line by line, and stay
   assert.doesNotMatch(checksFixAsked(all, new Map(), "own/a", 2), /日志里的字/);
   const many = Array.from({ length: 60 }, (_, n) => item(`${"很长的名字".repeat(40)}${n}`, "failure", n)), logs = new Map(many.slice(0, 4).map(one => [one.detailsUrl!, { lines: Array.from({ length: 100 }, (_, n) => `${n} ${"字".repeat(500)}`), cut: true }]));
   const long = checksFixAsked(checks(many), logs, "own/a", 3); assert.ok(long.length < 15_000, `${long.length}`); assert.match(long, /还有 40 项没列/); assert.equal(long.match(/> 99 字/g)!.length, 4, "the end of each");
+  const named = checksFixAsked(checks(many), new Map([...logs].map(([url, log]) => [url, { ...log, lines: ["✖ failing tests:", ...log.lines] }])), "own/a", 3); assert.equal(named.match(/从没过的那几条开始：\n> ✖ failing tests:\n> 0 字/g)!.length, 4, "what failed is not cut off");
   assert.match(conflictFixAsked("main", "own/a"), /^这个 PR 和主线冲突了，请你解决。\n这句话是使用者按了“让它解决冲突”.*把 `main`/);
 });
 
