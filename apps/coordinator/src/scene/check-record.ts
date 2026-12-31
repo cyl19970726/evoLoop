@@ -1,5 +1,5 @@
-import { isAbsolute, resolve } from "node:path";
-import type { CheckIn } from "./checks.js";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import type { CheckIn, Given } from "./checks.js";
 
 /** One check, and the directory it ran in; if not `whole`, only how that path ends is known. */
 export interface CheckKey { name: string; dir: string; whole: boolean }
@@ -21,6 +21,27 @@ const same = (a: CheckKey, b: CheckKey) => a.name === b.name && (a.whole && b.wh
 export async function placed({ name, to, sure }: CheckIn, cwd: string | null, passed: boolean, real: (path: string) => Promise<string | null>): Promise<CheckKey> {
   if (!sure || cwd === null && !isAbsolute(to)) return { name, whole: false, dir: to.replace(/^(?:\.\.(?:\/|$))+/, "") };
   const path = resolve(cwd ?? "/", to), dir = await real(path) ?? (passed ? path : null); return { name, whole: dir !== null, dir: dir ?? "" };
+}
+const under = (path: string, dirs: readonly string[]) => dirs.some(dir => path === dir || path.startsWith(`${dir}/`));
+/**
+ * Whether a check looked only at one of `copies`, where the Session put another state of the code to see how that does, and not at the code: every file or
+ * directory it was given is in there, or it was given none and ran in there, on a package of its own. Whenever that is not sure it did look at the code: a
+ * failure left out is worse than one too many. `roots`: where the code is.
+ */
+export async function onlyIn(copies: readonly string[], { dir, whole }: CheckKey, given: readonly Given[] | null, roots: readonly string[], real: (path: string) => Promise<string | null>): Promise<boolean> {
+  if (!copies.length || !whole || !given || given.length > 200) return false;
+  let found = false;
+  for (const { path: word, as } of given) {
+    if (word.length > 4096) { if (as === "perhaps") continue; return false; }
+    // Up to where a pattern begins.
+    const odd = word.search(/[*?[]/), path = resolve(dir, odd < 0 ? word : word.slice(0, word.lastIndexOf("/", odd) + 1)), there = await real(path);
+    if (under(there ?? path, copies)) found ||= as === "aimed" && word.includes("/");
+    else if (as === "perhaps") { if (there !== null && under(there, roots) && !there.includes("/node_modules/") && !there.endsWith("/node_modules")) return false; } else if (there !== null || word.includes("/")) return false;
+  }
+  if (found || !under(dir, copies)) return found;
+  // Without one there, npm goes on to the one above: that of the code.
+  for (let at = dir; under(at, copies); at = dirname(at)) if (await real(join(at, "package.json")) !== null) return true;
+  return false;
 }
 const without = (open: OpenCheck[], gone: CheckKey[], from: (check: OpenCheck) => boolean = () => true): OpenCheck[] =>
   open.flatMap(check => { const ran = from(check) ? check.ran.filter(one => !gone.some(other => same(one, other))) : check.ran; return ran.length ? [{ ...check, ran }] : []; });

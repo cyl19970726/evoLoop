@@ -4,10 +4,11 @@ import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
 import type { OwnSession, OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
+import type { SceneProps } from "../session/slot";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
-import { offersPr, prButton, requestAt, useAskedForPr } from "./asked";
+import { offersPr, prButton, requestAt, useAskedForPr, unpushedOf } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { counted, failed, fixShown, passed, prShown, type Mark, type Tone } from "./pr-checks";
 import { prReview, stageOf } from "./reviewed";
@@ -147,7 +148,7 @@ function Checks({ checks, pr }: { checks: NonNullable<OwnSession["checks"]>; pr:
   );
 }
 
-export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void }) {
+export function Pr({ sessionId, own, reviewed, toChanges, end }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void; end?: SceneProps["end"] }) {
   const io = useIO(), zone = io.useZone();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [asking, setAsking] = useState(false), [unasked, setUnasked] = useState<Refused | null>(null);
@@ -224,13 +225,15 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const seen = checks?.at ? readTime(checks.at, zone) : "", listed = open && checks?.at ? checks : null;
   // That one is over; what was changed since goes into another.
   const offered = !ended && offersPr(own, sent, pressed !== undefined, button.again);
+  // What it committed and did not push: what GitHub says is of the version before, so that is pushed before anything is put right.
+  const behind = (own.state === "open" || own.state === "kept") && unpushedOf(own);
   const retry = <Button variant="secondary" size="compact" className="flex-none" aria-disabled={asking || undefined} onClick={() => { if (!asking) void again(); }}>
     {asking && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{asking ? "正在读" : "重试"}</Button>;
   // While it is at it that is how the pull request stands, whatever GitHub still says of the commit before.
   const now = fix?.going && put?.state === "changing" ? { words: put.what === "conflict" ? "在解决冲突" : "在修", tone: "running" as const }
     : fix?.yours ? { words: "等你", tone: "yours" as const } : view;
   // Which run of the checks these are, where they are the ones of what it pushed.
-  const run = put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
+  const run = open && put?.what === "checks" && put.head && put.head === checks?.head ? `第 ${put.round} 遍` : "";
   return (
     <section ref={whole} tabIndex={-1} aria-label="PR" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 @min-[480px]:px-6">
@@ -244,6 +247,7 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
             { name: "检查", mark: view.marks[0], note: [run, view.notes[0]].filter(Boolean).join("，") }, { name: "合进主线", mark: view.marks[1], note: view.notes[1] }]} />
         </header>
         {checks?.conflict === "conflict" && open && <p className="border-t border-border py-3 text-small">别人先合进去的，和这边改到了同一处。</p>}
+        {behind && !button.off && <Line sign={<Dot tone="quiet" />} words="新改的还没推上去" />}
         {fix?.words && <Line sign={<Dot tone={fix.going ? "running" : "yours"} />} words={fix.words} under={fix.under}>
           {fix.going && <Button variant="secondary" size="compact" className="flex-none" onClick={() => void noMore()}>停下</Button>}
         </Line>}
@@ -269,10 +273,13 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         {trouble && <NotDone unknown={trouble.unanswered} className="pb-2 text-small">{trouble.message}</NotDone>}
         <div className="flex flex-wrap justify-end gap-2">
           {/* White only when another has looked and there is nothing left to see to. */}
-          <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered && !behind ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          {/* Merged, what is left to do is to end the Session. */}
+          {pr.state === "merged" && end && <Button variant={offered ? "secondary" : "primary"} size="compact" onClick={end}>结束会话</Button>}
           {offered && press}
+          {behind && <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.off ? button.words : "更新 PR"}</Button>}
           {/* One white button: a pull request still to be asked for has it. */}
-          {fix?.offer && <Why words={fix.still}><Button variant={offered ? "secondary" : "primary"} size="compact" className={dimmed} aria-disabled={!!fix.still || waiting || undefined}
+          {fix?.offer && !behind && <Why words={fix.still}><Button variant={offered ? "secondary" : "primary"} size="compact" className={dimmed} aria-disabled={!!fix.still || waiting || undefined}
             onClick={() => { if (!fix.still && !waiting) void putRight(fix.offer!); }}>{fix.offer === "conflict" ? "让它解决冲突" : "让它去修"}</Button></Why>}
         </div>
       </div>

@@ -15,6 +15,7 @@ import { useElapsed } from "./Running";
 import type { Line } from "./line";
 import { moods, type Doing } from "./WorkingLine";
 import { hop } from "../session/landing";
+import { plainCodeText } from "./Markdown";
 
 export interface AtWork { state: Doing; doing: string; target: string; /** When the command it names, or the thought, began; null: not known. */ since: string | null; /** It is what it is doing, not whose turn it is: how long it has been at it is said after it. */ timed?: boolean; noTime?: true; /** Something asked for did not get done: a list ticked off to the end does not say over it that all is done. */ amiss?: true }
 export interface Listed { steps: PlanStep[]; times: StepTimes }
@@ -95,7 +96,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   // A stop on its way is the title (board 145): under a step's words it would give way to the count of the helpers, or to what could not be read.
   const halting = at.state === "stopping", step = done || over || halting || on < 0 ? undefined : steps[on];
   const first = done ? all && !at.amiss ? `${count} 步都做完了` : at.doing : waiting ? step?.words ?? at.doing : step?.words ?? activity;
-  const second = tally ?? (done ? note ?? "" : waiting ? asked ? `等你答：${asked}` : step ? at.doing : "" : step ? activity : "");
+  const second = tally ?? (done ? note ?? "" : waiting ? asked ? `等你答：${plainCodeText(asked)}` : step ? at.doing : "" : step ? activity : "");
   // Unfolded, the step is in the list: the row says the rest alone.
   const [title, below] = unfolded && count > 0 && second && !halting ? [second, ""] : [first, second];
   const from = unfolded && !over && under >= 0 ? plan!.times.from[under] ?? null : null;

@@ -37,7 +37,7 @@ async function commandsTurn(authorizationScope: string, commandText: typeof word
   const opened = async (itemId: string) => (await adapter.readWorkspaceHistory(binding, { turnId: turn.id, itemId, detail: true, limit: 1 })).entries[0] as WorkspaceTool;
   const items = (await adapter.listItems(binding, turn.id)).data;
   const written = (await Promise.all((await readdir(configDir, { recursive: true })).filter(name => name.endsWith(".jsonl")).map(name => readFile(join(configDir, name), "utf8")))).join("");
-  return { binding, turn, live, events, history, steps, opened, items, written, step: (id: string) => steps.find(step => step.nativeItemId === id)!,
+  return { binding, turn, live, events, history, whole: () => adapter.readWorkspaceHistory(binding, { commandTexts: true }), steps, opened, items, written, step: (id: string) => steps.find(step => step.nativeItemId === id)!,
     close: async () => { await adapter.close(); await rm(root, { recursive: true, force: true }); } };
 }
 const own = `own-session:${randomUUID()}`;
@@ -80,6 +80,8 @@ test("a long command and a long output are cut, and it is said that they are", a
   try {
     const long = await t.opened("long"), { input, output } = long.detail!;
     assert.deepEqual([t.step("long").preview, t.step("long").commandStart], ["the short line", "cat > a.txt <<'END'\n…"]);
+    const asked = (await t.whole()).entries.filter((entry): entry is WorkspaceTool => entry.kind === "tool"), whole = (id: string) => asked.find(step => step.nativeItemId === id)!;
+    assert.deepEqual([whole("long").commandText, whole("long").commandTextCut, whole("passed").commandTextCut, t.step("long").commandText], [input, true, undefined, undefined]);
     assert.ok(Buffer.byteLength(input!) < 9_000 && Buffer.byteLength(output!) < 9_000);
     assert.match(input!, /^cat > a\.txt[\s\S]*没有留下/);
     assert.match(output!, /^first line\n[\s\S]*没有留下[\s\S]*\nlast line$/);

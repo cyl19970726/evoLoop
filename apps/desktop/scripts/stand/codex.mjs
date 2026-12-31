@@ -39,8 +39,9 @@ import { playScene, sceneOf } from "./scenes.mjs";
 const args = process.argv.slice(2), value = name => args[args.indexOf(name) + 1];
 if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
 if (args.includes("generate-json-schema")) {
+  const root = process.env.EVOLOOP_STAND_STATE && dirname(process.env.EVOLOOP_STAND_STATE), pictures = !!root && existsSync(join(root, "switch/pictures")) && readFileSync(join(root, "switch/pictures"), "utf8").trim() === "on";
   // The real one is thousands of lines. The coordinator's `surface` check looks for the methods it uses, and this says it has them.
-  const names = [...new Set([...Object.keys(USED_REQUESTS), ...USED_NOTIFICATIONS, ...Object.values(FEATURE_METHODS).flat()])].filter(name => !["thread/compact/start", "thread/settings/update", "localImage"].includes(name));
+  const names = [...new Set([...Object.keys(USED_REQUESTS), ...USED_NOTIFICATIONS, ...Object.values(FEATURE_METHODS).flat()])].filter(name => !["thread/compact/start", "thread/settings/update", ...pictures ? [] : ["localImage"]].includes(name));
   mkdirSync(value("--out"), { recursive: true });
   writeFileSync(join(value("--out"), "codex_app_server_protocol.v2.schemas.json"), JSON.stringify({ definitions: Object.fromEntries(names.map(name => [name, { properties: { method: { const: name }, params: { type: "object", properties: {} } } }])) }));
   process.exit(0);

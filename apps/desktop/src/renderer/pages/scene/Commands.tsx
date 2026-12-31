@@ -7,7 +7,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { ChevronDown, X } from "lucide-react";
 import type { SceneCommand, SceneService } from "@evoloop/contracts/scene";
 import { clockTime, type Zone } from "../../../shared/day";
-import { apart, foundNothing, namedCommand, typedAs, type Named } from "./command-name";
+import { apart, foundNothing, namedCommand, wordsOf, type Named, type Words } from "./command-name";
 import { Ring } from "./Ring";
 
 export interface Group extends Named { runs: SceneCommand[] /* the earliest first */ }
@@ -17,7 +17,7 @@ export function grouped(commands: readonly SceneCommand[]): Group[] {
   const by = new Map<string, Group>();
   for (const command of commands) {
     // One of which only the start is known is no other one's run again.
-    const named = namedCommand(command.command), key = named.cut ? command.entryId : named.key, runs = by.get(key)?.runs ?? [];
+    const named = namedCommand(wordsOf(command)), key = named.cut ? command.entryId : named.key, runs = by.get(key)?.runs ?? [];
     // Taken out and put back: the map's order is that of the latest runs.
     by.delete(key);
     by.set(key, { ...named, key, runs: [...runs, command] });
@@ -31,7 +31,7 @@ type Outcome = "running" | "unknown" | "failed" | "passed" | "none";
 function outcome(run: SceneCommand): Outcome {
   if (run.state === "running") return "running";
   if (run.unsure || run.state === "completed" && run.check === null) return "unknown";
-  if (run.check === undefined && foundNothing(run.command, run.exitCode)) return "none";
+  if (run.check === undefined && foundNothing(wordsOf(run), run.exitCode)) return "none";
   return run.check === false || run.state === "failed" || run.exitCode ? "failed" : "passed";
 }
 
@@ -168,8 +168,8 @@ export function Runs({ group, run, zone, choose }: { group: Group; run: SceneCom
 }
 
 /** The words as typed: one line, the whole of it on a press. Words marked in it are only marked. */
-export function Typed({ command }: { command: string }) {
-  const [whole, setWhole] = useState(false), words = useId(), { text, cut } = typedAs(command);
+export function Typed({ words: { text, cut } }: { words: Words }) {
+  const [whole, setWhole] = useState(false), words = useId();
   return (
     <button type="button" aria-expanded={whole} aria-label={whole ? "只看一行原话" : "看全原话"} aria-describedby={words} onClick={() => { if (!window.getSelection()?.toString()) setWhole(!whole); }}
       className="flex w-full flex-none items-start gap-2 border-b border-border px-4 py-1.5 text-left text-text-secondary hover:text-foreground">

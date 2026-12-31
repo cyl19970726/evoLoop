@@ -391,6 +391,25 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     await warned(tab, "连不上服务。");
   });
 
+  await t.test("its pull request merged, the PR tab has the button the head of the page has, and it opens the same box", async t => {
+    const merged = { pullRequest: { number: 7, url: "https://example.test/pull/7", state: "merged" } };
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", merged)]) } });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    const open_ = page.getByRole("button", { name: "打开右边" });
+    if (await open_.count()) await open_.click();
+    await page.getByRole("tab", { name: "PR" }).click();
+    const tab = page.getByRole("region", { name: "PR" }), end = tab.getByRole("button", { name: "结束会话" });
+    await end.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor({ timeout: 5_000 });
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    // Over, there is nothing left to end.
+    await push(page, "resource:ownSessions", read([session(5, "核对口径", { ...merged, state: "ended", version: 2 })]));
+    await end.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
   await t.test("where what stands cannot be read, it is read again when asked, or put aside without", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
     await ends(page, standing);

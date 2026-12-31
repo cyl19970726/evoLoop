@@ -293,6 +293,9 @@ export const requestSchemas = {
    */
   "chat.attach": z.strictObject({ spaceId, seatId: z.uuid(), name: z.string().min(1).max(1000), mediaType: z.string().max(100).optional(),
     bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= MEDIA_LIMITS.fileBytes) }),
+  /** One picture or file for the first words of a session that is not there yet. It is in no Session: `sessionId` comes back empty. */
+  "own.attach": z.strictObject({ spaceId, name: z.string().min(1).max(1000), mediaType: z.string().max(100).optional(),
+    bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= MEDIA_LIMITS.fileBytes) }),
   /**
    * The Session that holds the seat now, asked of the service each time: words that waited for something to go up are said to the one there is
    * then, not the one there was when send was pressed.
@@ -442,6 +445,7 @@ export interface RequestValues {
   "chat.away": null;
   "chat.withdraw": null;
   "chat.attach": Attached;
+  "own.attach": Attached;
   "chat.uploadsTo": { sessionId: string | null };
   "chat.entry": WorkspaceEntry;
   "scene.read": SceneReads[keyof SceneReads];
