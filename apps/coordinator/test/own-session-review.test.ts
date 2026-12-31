@@ -72,6 +72,9 @@ test("what is kept of its words has no credentials, and nothing the database ref
   // A line without a gap: looked through whole, this one takes half a minute, and the service answers nobody meanwhile.
   const long = "a-".repeat(100_000), began = Date.now(), secret = "TOKEN=abc;";
   assert.equal(kept(long, 500), long.slice(0, 500)); assert.deepEqual(rowsLike([long, "b", secret, long], long.slice(0, 500), 500), [1, 4]); assert.deepEqual(rowsLike(["b", secret], kept(secret, 500), 500), [2]);
+  // Found again as it was kept: a line that ends the Windows way, one with what nobody sees, one that is cut where a credential was. Also one that was kept before all that was left out.
+  for (const row of ["  abc();\r", "\ta\u200Bbc", "👨‍💻 好", `${"x".repeat(494)} API_KEY=abc`, "a\0b"]) assert.deepEqual(rowsLike(["b", row], kept(row, 500), 500), [2], JSON.stringify(row));
+  assert.deepEqual(rowsLike(["abc();\r", "a\u200Bbc"], "abc();\r", 500), [1]); assert.equal(kept("\u0007", 9), "");
   assert.ok(Date.now() - began < 2_000);
 });
 
