@@ -6,6 +6,7 @@ import { createContext, useContext } from "react";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
+import type { Zone } from "../../../shared/day";
 import type { TerminalPush } from "../../../shared/terminal";
 import type { Keep, Loaded } from "../view/keep";
 import type { PickedElement } from "./pointed";
@@ -83,6 +84,10 @@ export interface SceneIO {
   undo(input: { turnId: string; expectedTree: string; include: string[]; exclude?: string[] }): Promise<{ undoId: string; tree: string; files: number } | (Refused & { noExclude?: boolean })>;
   restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
   pullRequest(): Promise<Refused | null>;
+  /** Has GitHub asked now about the pull request's checks and conflicts; what it said comes with the Session. */
+  checks(): Promise<Refused | null>;
+  /** The zone times are written in. */
+  useZone(): Zone;
   openExternal(url: string): void;
   /** The bytes of a picture the service keeps for this Session (`scene.file` says which). */
   media(mediaId: string, variant: "thumb" | "original"): Promise<Loaded>;
