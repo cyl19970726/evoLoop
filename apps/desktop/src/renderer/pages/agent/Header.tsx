@@ -10,6 +10,7 @@ import { useFloating } from "../scene/cover";
 import { maybeStuck, sessionStates, triesAt, waitingForYou } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
 import { doingNow, duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
+import { plainCodeText } from "./Markdown";
 
 /** Redraws every so often, for "so long by now". */
 function useNow(every: number): number {
@@ -69,7 +70,7 @@ export function Header({ name, state, offline, resuming = false, retryAt, stuck,
         : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
         : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停住了：${stoppedWords(turn).title}`} steps={rows} />
-        : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
+        : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${plainCodeText(asked)}”` : "等你选一个"} steps={rows} />
         : offline && (state === "working" || state === "starting") ? <Status dot="bg-idle" words="离线" steps={rows} />
         : state ? <Status dot={sessionStates[state].dot} words={sessionStates[state].word} steps={rows} /> : null}
     </PageHead>

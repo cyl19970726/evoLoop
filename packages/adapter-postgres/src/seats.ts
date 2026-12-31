@@ -7,7 +7,7 @@ import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { SeatLeftReason, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
+import type { SeatLeftReason, SeatMediaKept, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
   SeatWorkItem } from "@evoloop/contracts/seats";
 import type { SessionMediaRecord } from "@evoloop/contracts/session-media";
 import { readTeam, type Team } from "@evoloop/contracts/team-spec";
@@ -104,6 +104,13 @@ export class PgSeats implements SeatTransaction {
     const r = await this.client.query(`SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=ANY($3::uuid[])
       ORDER BY created_at,media_id FOR SHARE`, [this.projectId, sessionId, mediaIds]);
     return r.rows.map(row => publicMedia(mediaOf(row)));
+  }
+  async keepMedia(sessionId: string, media: readonly SeatMediaKept[]) {
+    for (const item of media) await this.client.query(`INSERT INTO session_media (project_id,media_id,session_id,origin,kind,state,name,media_type,byte_size,width,height,
+        content_hash,storage_key,thumb_key,thumb_byte_size,source_key,actor_id,created_at)
+      VALUES ($1,$2::uuid,$3,'upload',$4,'stored',$5,$6,$7,$8,$9,$10,$11,$12,$13,$2::uuid::text,$14,$15) ON CONFLICT DO NOTHING`,
+      [this.projectId, item.id, sessionId, item.kind, item.name, item.mediaType, item.byteSize, item.width, item.height, item.contentHash, item.storageKey, item.thumbKey,
+        item.thumbByteSize, item.actorId, item.createdAt]);
   }
   async attach(wordsId: string, mediaIds: string[]) { await attachMedia(this.client, this.projectId, wordsId, mediaIds); }
   async carryAttachments(fromId: string, toId: string, sessionId: string) { await carryMedia(this.client, this.projectId, fromId, toId, sessionId); }
