@@ -21,17 +21,17 @@ const SCAN = 5_000, MINUTE = 60_000, pull = (number: number, state = "open") => 
 const open = (...numbers: number[]) => writeFileSync(list, JSON.stringify(numbers.map(number => ({ ...pull(number, "OPEN"), isCrossRepository: false, headRepositoryOwner: null }))));
 const asked = () => existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0;
 let made = 0, clock = Date.parse("2026-01-02T03:00:00Z");
-function session(problem: string | null, pullRequest: ReturnType<typeof pull> | null) {
+function session(problem: string | null, pullRequest: ReturnType<typeof pull> | null, ran: Array<{ turn: string; at: number; output: string; exitCode: number }> = []) {
   const place = join(home, `s${++made}`), cwd = join(place, "tree"), origin = join(place, "origin.git"); mkdirSync(cwd, { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   git("init", "-q", "--bare", "-b", "main", origin); git("init", "-q", "-b", "main"); git("remote", "add", "origin", origin);
   const commit = (message: string) => { git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message); }, push = () => git("push", "-q", "origin", "work");
   commit("start"); git("push", "-q", "origin", "main"); git("checkout", "-qb", "work"); commit("work"); push();
   let row = { projectId: "project", id: `own-${made}`, sessionId: `session-${made}`, mode: "branch_new", repository: { id: "app", name: "app", path: cwd }, branch: "work", cwd, state: "open", removing: false,
-    problem, pullRequest, pullRequestMessageId: null, version: 1, lastAt: new Date(clock).toISOString() }, turn = 0, now = pullRequest?.state ?? "open";
+    problem, pullRequest, pullRequestMessageId: null, version: 1, createdAt: new Date(0).toISOString(), lastAt: new Date(clock).toISOString() }, turn = 0, now = pullRequest?.state ?? "open";
   const said = () => ({ state: now, headRefOid: "a".repeat(40), mergedAt: null, isDraft: false, mergeable: true, checks: [], latest: [] });
   // As the two queries of the store choose them.
-  const store = { get: async () => row, modelNow: async () => null, unreadable: async () => ({ stuck: false }), following: async () => row.pullRequest?.state === "open" ? [row] : [],
+  const store = { get: async () => row, turnsSince: async (_: string, at: string) => ran.filter(value => value.at >= Date.parse(at)).map(value => ({ nativeTurnId: value.turn })).reverse(), modelNow: async () => null, unreadable: async () => ({ stuck: false }), following: async () => row.pullRequest?.state === "open" ? [row] : [],
     unrecorded: async () => row.pullRequest?.state !== "open" || row.problem ? [{ record: row, turn: `turn-${turn}` }] : [],
     update: async (value: typeof row) => { if (value.version !== row.version + 1) return false; row = value; return true; } };
   // What it was asked for has been worked on.
@@ -39,6 +39,7 @@ function session(problem: string | null, pullRequest: ReturnType<typeof pull> | 
     sessionMessages: { getSessionMessageProcessing: async () => ({ state: "completed" }) } });
   const service = new OwnSessionService({ uow: { read: within, transaction: within }, canWrite: () => true, now: () => new Date(clock).toISOString(), pullRequestClock: () => clock,
     configuration: async () => ({ ownSessions: { projects: [{ projectId: "project", actorId: "actor", repositories: [{ id: "app", path: cwd, defaultBranch: "main" }] }] } }),
+    commands: async (_: string, __: string, turn: string) => ({ commands: ran.filter(value => value.turn === turn).map(value => ({ ...value, text: "git push origin work" })), all: true }),
     pullRequestState: async () => said(), pullRequestDetails: async () => said() } as unknown as OwnSessionServiceDeps);
   return { git, commit, push, write: (text: string, file = "next.txt") => writeFileSync(join(cwd, file), text), drop: (file: string) => rmSync(join(cwd, file)),
     /** The Turn that was asked for the pull request is over, to go on with the Session or to end it. */
@@ -131,4 +132,17 @@ test("whatever kept it from being brought up to date is looked at again after ea
   const before = asked(); await own.look(); assert.equal(asked(), before, "once for a Turn");
   own.git("checkout", "-q", "work"); own.turn();
   assert.equal(await own.look(), null);
+});
+
+test("once a push went through, why one before it did not is not said of what was committed later", async () => {
+  const rule = "PR 没更新成：推送没成功，GitHub 不收这次推送，仓库的规矩拦下了。", old = "PR 没更新成：GitHub 上还是旧的一版。";
+  const ran: Parameters<typeof session>[2] = [], own = session(null, pull(5), ran); open(5);
+  const turn = (output: string, exitCode: number) => ran!.push({ turn: `t${ran!.length}`, at: Date.now(), output, exitCode }), refused = "remote: error: GH013: Repository rule violations found for refs/heads/work.\nerror: failed to push some refs to 'x'\n";
+  own.commit("被拒的"); turn(refused, 1); assert.deepEqual(await own.asked("open"), ["open", rule, 5]);
+  own.turn(); assert.equal(await own.look(), rule, "a Turn about something else"); await new Promise(done => setTimeout(done, 5));
+  // By hand, and one more commit that nobody pushed. Looked at once more, for the service was started again, the refusal is still of the push before.
+  own.push(); own.commit("再一次"); own.turn(); assert.equal(await own.look(), old); own.turn(); assert.equal(await own.look(), old);
+  // Refused again it is so again, and stays.
+  await new Promise(done => setTimeout(done, 5)); turn(refused, 1); own.turn(); assert.equal(await own.look(), rule); own.turn(); assert.equal(await own.look(), rule);
+  own.push(); own.turn(); assert.equal(await own.look(), null);
 });

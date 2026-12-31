@@ -1216,13 +1216,13 @@ export class OwnSessionService {
 
   /** What the Turn the words `messageId` were said in tells of why it did not get there; without them the last one that tried, of the newest few: more than one may have ended since it was
    * looked at. Null when that cannot be read: it says no more then. */
-  private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string): Promise<ReturnType<typeof whyNotDone> | null> {
+  private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string, since = record.createdAt): Promise<ReturnType<typeof whyNotDone> | null> {
     if (!lacks || !this.deps.commands) return null;
     try {
       const turns = await this.read(record.projectId, async (records, reader) => {
         const said = messageId ? await reader.seats?.message(messageId) : null;
         const own = said?.sessionMessageId && said.delivery !== "interjected" ? (await reader.sessionMessages?.getSessionMessageProcessing(said.sessionMessageId))?.nativeTurnId : null;
-        return own ? [own] : (await records.turnsSince(record.sessionId, record.createdAt)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
+        return own ? [own] : (await records.turnsSince(record.sessionId, since)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
       });
       let last: ReturnType<typeof whyNotDone> | null = null;
       for (const turn of turns) {
@@ -1392,12 +1392,15 @@ export class OwnSessionService {
         const working = open && saysLeft(problem) ? await repo.workingState(record.cwd) : null, beside = working && leftBeside({ files: working.changes.files, names: working.names });
         if (working && !beside) problem = null;
         else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+          // Before it is asked: that writes down what is there now.
+          const some = await repo.gotThere(record.cwd, record.branch!) === "some";
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
+          const push = facts.lacks === "push", since = push ? await repo.failingSince(record.cwd, record.branch!) : null;
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks), record.problem) }, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks, undefined, since ?? undefined), push && some ? "" : record.problem) }, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }

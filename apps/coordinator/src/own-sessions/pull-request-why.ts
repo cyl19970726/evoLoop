@@ -6,7 +6,7 @@ export interface TurnCommand { text: string; output: string; exitCode: number | 
 /** `all`: every command that may say something was read, so that what is not among them was not done, as far as the engine tells. */
 export interface TurnCommands { commands: readonly TurnCommand[]; all: boolean }
 
-type Cause = Extract<OwnSessionPullRequestReason, "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "offline" | "nothing_new">;
+type Cause = Extract<OwnSessionPullRequestReason, "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "too_often" | "offline" | "nothing_new">;
 /** A line as `git` or `gh` writes it when it fails, from its beginning: what a hook or a test wrote beside it may hold any of the same words. */
 type Known = readonly [Cause, RegExp, (who: string) => string];
 export const NOT_GITHUB = "仓库的远端不是 GitHub 上的仓库。";
@@ -29,6 +29,8 @@ const LINES: Readonly<Record<"git" | "gh", readonly Known[]>> = {
     ["no_gh", /^(?:\S+ (?:\S+ \d+: |\d+: )?)?(?:gh: (?:command )?not found|command not found: gh)$|^env: gh: No such file or directory/, noGh],
     ["not_logged_in", /^HTTP 401: |^gh: .*\(HTTP 401\)|^[-X] The token in .* is (?:no longer valid|invalid)|^X Failed to log in to /, ended],
     ["not_logged_in", /^To get started with GitHub CLI, please run:|^You are not logged into any |^gh: To use GitHub CLI in /, loggedOut],
+    // Before the account is blamed: GitHub answers 403 to this too.
+    ["too_often", /^(?:pull request create failed: )?(?:GraphQL: |gh: |HTTP \d+: ).*(?:\brate limit\b|submitted too quickly)|^HTTP 429\b|^gh: .*\(HTTP 429\)/i, () => "GitHub 说问得太勤，等一会儿再试。"],
     ["not_allowed", /^(?:pull request create failed: )?GraphQL: .*(?:does not have the correct permissions|Resource not accessible)|^HTTP 403: |^gh: .*\(HTTP 403\)/, mayNot],
     ["offline", /^error connecting to |^(?:pull request create failed: )?(?:Post|Get) "https:\/\/[^"]*": .*(?:dial tcp|timeout|refused|reset|no such host)/, unreached],
     ["nothing_new", /^(?:pull request create failed: )?GraphQL: .*No commits between /, () => "这条分支和主线比，没有新的提交，没有可提的。"],
@@ -61,12 +63,16 @@ export const whyServiceFailed = (words: string, by: "git" | "gh"): { reason: Cau
 const ERROR = { git: /^(?:(?:remote: )?(?:fatal|error): |! \[|Host key verification failed)/, gh: /^(?:GraphQL: |gh: |X |HTTP \d|pull request create failed|none of the git remotes |must |could not |failed to )/ } as const;
 const EMPTY = /^hint:|^error: failed to push some refs|^fatal: Could not read from remote repository|^Please make sure you have the correct|^and the repository exists/;
 const QUOTED = 160;
+/** What stands before the help a program gives with an option it does not know. */
+const beforeHelp = (lines: readonly string[]) => { const at = lines.findIndex(line => /^usage: +(?:gh|git) /i.test(line)); return at > 0 ? lines.slice(0, at) : lines; };
+/** Of an address, not what is asked of it: a signature stands there, and has no shape to be known by. */
+const withoutQuery = (line: string) => line.replace(/(\b[a-z][a-z\d+.-]*:\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1?…");
 /** The line that says what went wrong, as it was written; null when there is none. */
 const quoted = (lines: readonly string[], by: "git" | "gh"): string | null => {
   const said = lines.filter(line => !EMPTY.test(line)), errors = said.filter(line => ERROR[by].test(line));
   // GitHub's own number for it, before what git makes of that.
-  const line = errors.find(value => /^remote: error: GH\d+/.test(value)) ?? errors.at(-1) ?? said.at(-1);
-  return line ? line.length > QUOTED ? `${line.slice(0, QUOTED - 1)}…` : line : null;
+  const line = errors.find(value => /^remote: error: GH\d+/.test(value)) ?? errors.at(-1) ?? beforeHelp(said).at(-1), shown = line && withoutQuery(line);
+  return shown ? shown.length > QUOTED ? `${shown.slice(0, QUOTED - 1)}…` : shown : null;
 };
 
 /** Cheap and generous: whether it is worth reading the whole of a command. */
@@ -131,7 +137,7 @@ export function whyNotDone({ commands, all }: TurnCommands, lacks: "push" | "ope
     if (asks && !opens) {
       const cause = causeIn(lines, "gh");
       // The words of a pull request are shown to whoever asks for them.
-      if (cause && ["not_logged_in", "no_gh", "offline", "wrong_repository"].includes(cause[0]) && (failed || output.length < 1_000)) heard = cause[2]("会话里");
+      if (cause && ["not_logged_in", "no_gh", "offline", "wrong_repository", "too_often"].includes(cause[0]) && (failed || output.length < 1_000)) heard = cause[2]("会话里");
       else if (exitCode === 0) heard = null;
     }
   }

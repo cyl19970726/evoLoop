@@ -83,6 +83,28 @@ test("what was written then, said of the working directory as it is now", async 
   assert.equal(git(single, "for-each-ref"), refs);
 });
 
+test("whether a push got there since is told by what was there when it did not", async () => {
+  const cwd = join(home, "since"), remote = join(home, "since.git"), add = (words: string) => git(cwd, "commit", "-q", "--allow-empty", "-m", words), at = (rev = "HEAD") => git(cwd, "rev-parse", rev).trim();
+  execFileSync("git", ["init", "-q", "--bare", remote]); execFileSync("git", ["init", "-q", "-b", "work", cwd]); git(cwd, "config", "user.name", "试验"); git(cwd, "config", "user.email", "test@example.test"); git(cwd, "remote", "add", "origin", remote);
+  const rule = "PR 没更新成：推送没成功，GitHub 不收这次推送，仓库的规矩拦下了。", old = "PR 没更新成：GitHub 上还是旧的一版。", push = () => git(cwd, "push", "-q", "origin", "work"), gone = () => git(remote, "update-ref", "-d", "refs/heads/work");
+  const now = (problem = rule, files = 0) => problemNow(problem, { cwd, branch: "work", files, names: [] }), refused = async () => assert.match((await pullRequestFacts(cwd, "work")).missing!, /^推送没成功，/);
+  add("一"); push(); add("二"); await refused(); assert.equal(await now(), rule);
+  add("三"); assert.equal(await now(), rule, "nothing got there since");
+  push(); assert.equal(await now(), null); add("四"); assert.equal(await now(), old, "what was refused is there, and this was not tried");
+  assert.equal(await now(old), old); assert.equal(await now("PR 没更新成：推送没成功，没查出原因，GitHub 上还是旧的一版。"), old); assert.equal(await now(rule, 2), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 2 个文件。");
+  // Refused again.
+  await refused(); assert.equal(await now(), rule); push(); assert.equal(await now(), null);
+  // Deleted there: git goes on taking it to be where it was, and that is no push that got there.
+  gone(); await refused(); assert.equal(at("refs/remotes/origin/work"), at()); assert.equal(await now(), rule); assert.equal(await now(rule, 1), rule);
+  add("五"); assert.equal(await now(), rule); push(); assert.equal(await now(), null);
+  // An older one is there: that git hears of it is no push either.
+  const first = at("HEAD~4"); git(remote, "update-ref", "refs/heads/work", at("HEAD~3")); await refused(); assert.equal(await now(), rule); git(cwd, "fetch", "-q", "origin", "+refs/heads/work:refs/remotes/origin/work"); assert.equal(await now(), rule);
+  // Somebody else's commit is not one of these; and what was refused taken back, all there is is there.
+  git(cwd, "update-ref", "refs/remotes/origin/work", git(cwd, "commit-tree", "HEAD^{tree}", "-p", first, "-m", "别人的").trim()); assert.equal(await now(), rule);
+  git(cwd, "fetch", "-q", "origin", "+refs/heads/work:refs/remotes/origin/work"); git(cwd, "reset", "-q", "--hard", "refs/remotes/origin/work"); assert.equal(await now(), null);
+  assert.equal(git(cwd, "status", "--porcelain"), "", "what is kept of it is in git's own directory");
+});
+
 test("whether there is more here than on the pull request: only what was committed after its commit and that no push took", async () => {
   const cwd = join(home, "past"), remote = join(home, "past.git"), at = (rev = "HEAD") => git(cwd, "rev-parse", rev).trim(), add = (words: string) => git(cwd, "commit", "-q", "--allow-empty", "-m", words);
   execFileSync("git", ["init", "-q", "--bare", remote]); execFileSync("git", ["init", "-q", "-b", "work", cwd]); git(cwd, "config", "user.name", "试验"); git(cwd, "config", "user.email", "test@example.test"); git(cwd, "remote", "add", "origin", remote);
