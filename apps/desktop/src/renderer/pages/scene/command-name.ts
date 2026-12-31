@@ -236,6 +236,9 @@ function picked(words: string[], timed = false): string | null {
 /** Asked about itself, a program checks nothing. */
 const asking = /^--(?:version|help|init|collect-only|co|listTests|list-tests|showConfig|list)$/;
 
+/** An option of `rg --files` whose value is the next word. */
+const listed = /^(?:-[gtTdjEM]|--(?:glob|iglob|type|type-not|type-add|type-clear|max-depth|maxdepth|sort|sortr|color|colors|ignore-file|threads|max-filesize|max-columns|encoding|path-separator))$/;
+
 const placed = /^(?:-C|--prefix|--cwd|--dir|-F|--filter|--workspace)$/;
 
 interface Told { name: string; check?: true; mono?: true; file?: string }
@@ -311,7 +314,7 @@ function told({ words, to, fed }: Part): Told {
     if (pattern && !from.includes("--files")) return { name: `找“${pattern}”` };
   }
   // `rg --files` only lists what there is, like `ls`.
-  const lists = program === "rg" && rest.includes("--files") ? given(rest.filter((_, i) => !/^(?:-[gtT]|--(?:glob|type|type-not))$/.test(rest[i - 1] ?? ""))) : null;
+  const lists = program === "rg" && rest.includes("--files") ? given(rest.filter((_, i) => !listed.test(rest[i - 1] ?? ""))) : null;
   if (program === "find" && rest.includes("-name")) return { name: `找“${rest[rest.indexOf("-name") + 1] ?? ""}”` };
   if (lists || /^(?:ls|find|tree)$/.test(program)) {
     const said = (program === "find" ? (rest[0]?.startsWith("-") ? "" : rest[0] ?? "") : (lists ?? plain)[0] ?? "").replace(/(?<=\*)\([^)]*\)$/, "");

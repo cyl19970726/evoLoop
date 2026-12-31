@@ -28,6 +28,8 @@ test("a command is called by what it does", () => {
     ["ls scripts/ops/", "看文件夹 scripts/ops"],
     ["rg --files apps/desktop/src | rg 'pages|login'", "看文件夹 apps/desktop/src"],
     ["rg --files -g '*.ts'", "看当前文件夹"],
+    ["rg --files --sort path --max-depth 2 --iglob '*.ts' apps", "看文件夹 apps"],
+    ["rg --sortr modified --files -d 2", "看当前文件夹"],
     ["ls -d apps/*(/)", "看文件夹 apps"],
     ["ls -la", "看当前文件夹"],
     ["sed -n '1,80p' apps/coordinator/src/scene/checks.ts", "读 checks.ts"],
