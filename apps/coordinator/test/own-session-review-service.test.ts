@@ -103,12 +103,13 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["Kimi 没有照样子回，看不出它审得怎样。", 0, true]);
   const looks = async () => { const count = asked().length; await start(one.id); await until("its engine looks", async () => asked().length, value => value === count + 1); };
   later(); await looks(); const count = asked().length;
-  await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
+  withKimi({ effort: "low" }); await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
+  assert.deepEqual([asked().at(-1)!.effort, await rows("SELECT effort FROM own_session_review WHERE ended_at IS NULL")], ["low", [{ effort: "low" }]], "as it is set by now");
   assert.equal(copies().length, 1, "the copy of the first try is gone");
   await restart(); assert.match((await done(one.id, "failed")).problem!, /重启了两次/);
   await looks();
   const stopped: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() });
-  assert.deepEqual([stopped.review!.state, stopped.review!.problem], ["stopped", null]);
+  assert.deepEqual([stopped.review!.state, stopped.review!.problem, await rows("SELECT effort FROM own_session_review WHERE review_id=$1", [stopped.review!.id])], ["stopped", null, [{ effort: "low" }]]);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
   await looks();
   const { version } = await ok(`/own-sessions/${one.id}`), { tree: seen } = await ok(`/own-sessions/${one.id}/ending`);

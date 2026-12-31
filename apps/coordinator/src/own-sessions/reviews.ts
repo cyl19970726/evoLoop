@@ -203,7 +203,8 @@ export class OwnSessionReviewService {
   // ---- the work that goes on ----
 
   private async halt(review: OwnSessionReviewRecord, problem: string | null): Promise<boolean> {
-    const stopped = await this.write({ ...review, state: "stopped", problem, endedAt: this.deps.now() });
+    // As it is by now: it may have been begun since it was read.
+    const stopped = await this.deps.uow.transaction(review.projectId, async tx => store(tx).updateReview({ ...await store(tx).reviewById(review.id) ?? review, state: "stopped", problem, endedAt: this.deps.now() }));
     const running = this.running.get(review.id);
     if (stopped) running?.halt.abort();
     await running?.done;
@@ -288,7 +289,7 @@ export class OwnSessionReviewService {
     let cwd = join(this.deps.root, review.id); const end = (change: Partial<OwnSessionReviewRecord>) => this.write({ ...review, ...change, endedAt: this.deps.now() });
     try {
       if (asked.attempts >= BEGUN) { await end({ state: "failed", problem: "审到一半，服务重启了两次，没审完。" }); return; }
-      // As it is set now, also for one that is begun again: what is written down is what it was looked at with.
+      // As it is set now, also for one that is begun again: what is written down is what it was told last.
       const { effort, minutes = LOOK_MINUTES } = (await this.deps.project(record.projectId))?.models.find(model => model.model === review.model)?.review ?? {};
       review = { ...review, effort: effort ?? null };
       if (!await this.write(review)) return;
