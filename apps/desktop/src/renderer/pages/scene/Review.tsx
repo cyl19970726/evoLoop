@@ -27,7 +27,7 @@ export function Ask({ review, own, who, words, white, at, picked, choice = true 
           <DropdownMenuTrigger asChild><Button variant={variant} size="compact" aria-label="换谁来审" className={`rounded-l-none pl-1 pr-2 ${why ? "opacity-50" : ""}`}><ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[288px]">
             {review.data!.reviewers.map(one => (
-              <DropdownMenuItem key={one.model} aria-current={one.model === who?.model || undefined} onSelect={() => { review.choose(one.model); picked?.(); }} className={`min-h-9 ${one.model === who?.model ? "bg-selected" : ""}`}>
+              <DropdownMenuItem key={one.model} aria-current={one.model === who?.model || undefined} onSelect={() => { review.choose(one.model); picked?.(); }} className={`min-h-8 ${one.model === who?.model ? "bg-selected" : ""}`}>
                 <span className="min-w-0 flex-1 truncate">{one.name}</span>
                 <span className="flex-none text-caption text-text-secondary">{one.same ? one.model === own.model?.model ? "写的就是它" : "跟写的是一家" : one.default ? "建议，换一家看" : ""}</span>
               </DropdownMenuItem>
@@ -58,7 +58,7 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   const said = trouble?.at === "bar" ? <AskTrouble trouble={trouble} className="w-full text-small" /> : null;
   const line = (sign: React.ReactNode, words: string, under: string | null, red: boolean, right: React.ReactNode, rest: React.ReactNode = null) => (
     <div role="group" aria-label="审得怎样" className="flex-none border-b border-border bg-raised">
-      <div className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+      <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
         <span className="flex w-[18px] flex-none items-center justify-center">{sign}</span>
         <span role="status" className="min-w-0 flex-1 basis-32 select-text wrap-anywhere"><span className="block text-small font-semibold">{words}</span>{under && <span className={`block text-caption ${red ? "text-destructive" : "text-text-secondary"}`}>{under}</span>}</span>
         {right && <span className="ml-auto flex max-w-full flex-none items-center gap-3">{right}</span>}
@@ -89,7 +89,7 @@ export function ReviewBar({ review, own, something }: { review: Reviewing; own: 
   }
   const untried = stage === "clear" && last?.untried.length ? last.untried : null;
   return line(<Ring mark={stage === "found" ? "red" : "done"} />, brief!.found ? `${name} 审完，${cameTo(brief!)}` : `${name} ${cameTo(brief!)}`, last && lookedAt(last) || null, false, retry || null,
-    untried && <div className="flex min-h-11 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
+    untried && <div className="flex min-h-12 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
       <ul aria-label="没试到的" className="max-h-28 min-w-0 flex-1 select-text overflow-y-auto">{untried.map((one, at) => <li key={at} className="wrap-anywhere">{one}</li>)}</ul></div>);
 }
 
