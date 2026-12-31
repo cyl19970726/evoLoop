@@ -22,9 +22,9 @@ import type { OwnSession, OwnSessionBranch, OwnSessionCheckLog, OwnSessionEnding
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
-import type { Attached } from "../shared/attach";
+import { firstUploads, type Attached } from "../shared/attach";
 import { withoutTroubles } from "../shared/troubles";
-import { inTurn, sessionOfSeat, uploadToSeat, type Upload } from "./attach";
+import { inTurn, sessionOfSeat, uploadFirst, uploadToSeat, type Upload } from "./attach";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -614,9 +614,10 @@ export class Space {
   /** The page is not at the end of this chat, or is back at it. */
   away(target: ChatTarget, away: boolean): void { if ("sessionKey" in target) this.chats.away(target.sessionKey, "page", away); else this.seats.away(target.seatId, away); }
   async media(sessionKey: string, mediaId: string, variant: "thumb" | "original"): Promise<Reply<Picture>> {
-    if (!sessionKey.startsWith("owned:")) return { ok: false, error: { code: "MEDIA_UNAVAILABLE", message: "这段对话的图片不在服务里。" } };
+    if (sessionKey !== firstUploads && !sessionKey.startsWith("owned:")) return { ok: false, error: { code: "MEDIA_UNAVAILABLE", message: "这段对话的图片不在服务里。" } };
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } };
-    const path = `/sessions/${encodeURIComponent(sessionKey.slice("owned:".length))}/media/${encodeURIComponent(mediaId)}?variant=${variant}`;
+    const where = sessionKey === firstUploads ? "/own-sessions/attachments" : `/sessions/${encodeURIComponent(sessionKey.slice("owned:".length))}/media`;
+    const path = `${where}/${encodeURIComponent(mediaId)}?variant=${variant}`;
     try { return { ok: true, value: await this.deps.api.picture(projectPath(this.deps.info.projectId, path)) }; }
     catch (error) { return { ok: false, error: failureOf(error) }; }
   }
@@ -767,6 +768,13 @@ export class Space {
     return this.uploading(seatId, async () => {
       if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有传上去。" } };
       try { return { ok: true, value: await uploadToSeat(this.deps.api, this.deps.info.projectId, seatId, file) }; }
+      catch (error) { return { ok: false, error: failureOf(error) }; }
+    });
+  }
+  attachFirst(file: Upload): Promise<Reply<Attached>> {
+    return this.uploading(firstUploads, async () => {
+      if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有传上去。" } };
+      try { return { ok: true, value: await uploadFirst(this.deps.api, this.deps.info.projectId, file) }; }
       catch (error) { return { ok: false, error: failureOf(error) }; }
     });
   }

@@ -12,7 +12,7 @@ import Fastify from "fastify";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
-import { ownSessionUnsaved, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
+import { ownSessionMadeAgain, ownSessionUnsaved, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import { WorkflowService } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
@@ -765,7 +765,7 @@ test("nothing more can be said into a Session that is ending or ended", async ()
 });
 
 test("6 ignored files that appeared or changed since the worktree was made are named before it goes", async () => {
-  writeFileSync(join(repository, ".git", "info", "exclude"), "*.env\nnode_modules/\n");
+  writeFileSync(join(repository, ".git", "info", "exclude"), "*.env\n*.tsbuildinfo\nnode_modules/\n");
   const project = config.projects[0]!, before = service;
   service = new OwnSessionService({ ...deps, configuration: async () => ({ ...await deps.configuration(), ownSessions: { projects: [{ ...project,
     repositories: [{ ...project.repositories[0]!, prepare: ["sh", "-c", "echo a > made.env; echo b > kept.env"] }] }] } }) });
@@ -779,6 +779,10 @@ test("6 ignored files that appeared or changed since the worktree was made are n
     const seen = await service.ending(owner, projectId, view.id);
     assert.deepEqual(seen.ignored, { names: [".env", "made.env", "node_modules/"], more: 0, partial: [] });
     assert.equal(seen.changes!.files, 0);
+    // What is built again never pushes out what is not; its order is none of the mark.
+    for (let n = 0; n < 105; n++) writeFileSync(join(tree, `a${n}.tsbuildinfo`), "{}");
+    const full = await service.ending(owner, projectId, view.id), { names, more } = full.ignored; assert.deepEqual([names.slice(0, 2), names.length, more], [[".env", "made.env"], 100, 8]); assert.ok(names.slice(2).every(ownSessionMadeAgain));
+    assert.equal((await service.ending(owner, projectId, view.id)).tree, full.tree);
     await finishWith(view.id, "plain");
     assert.equal((await drive(view.id)).state, "ended");
   } finally { service = before; rmSync(join(repository, ".git", "info", "exclude")); }
@@ -1005,7 +1009,7 @@ test("9 what changed inside an ignored directory that was already there is liste
     writeFileSync(join(tree, "secrets", "token"), "新加的\n");
     await assert.rejects(endWith(view.id, "plain", before), code("CHANGES_MOVED"));
     assert.deepEqual((await service.ending(owner, projectId, view.id)).ignored,
-      { names: ["node_modules/pkg/index.js", "secrets/token"], more: 0, partial: [] });
+      { names: ["secrets/token", "node_modules/pkg/index.js"], more: 0, partial: [] });
     for (let n = 0; n < 25; n++) writeFileSync(join(tree, "node_modules", "big", `${n}.js`), "x\n");
     const many = await service.ending(owner, projectId, view.id);
     assert.deepEqual(many.ignored, { names: ["secrets/token"], more: 0, partial: ["node_modules/"] });

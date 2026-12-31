@@ -5,7 +5,7 @@ import { hasDecisionAuthority, hasPermission, principalFromAuthEntry, type AuthC
 import { ownSessionScope, type OwnSessionAction, type OwnSessionRecord, type OwnSessionStore,
   type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type OwnSessionPullRequest, type OwnSessionCreateRequest, type OwnSessionEndRequest,
-  gitHubNotLoggedIn, ownSessionContinuedBusy, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState, type OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
+  gitHubNotLoggedIn, ownSessionContinuedBusy, ownSessionMadeAgain, type OwnSessionEnding, type OwnSessionModelReply, type OwnSessionModelRequest, type OwnSessionOptions, type OwnSessionState, type OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeHelper, RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
@@ -139,6 +139,8 @@ const ACTIVE_TURN = ["dispatching", "running", "unknown"];
 const NOT_MADE_YET: readonly SeatHoldCode[] = ["SEAT_NO_SESSION", "SESSION_NEEDS_WAKE", "SESSION_STARTING"];
 /** Ignored files named in the end dialog; the rest are counted. */
 const IGNORED_NAMED = 100;
+/** In the order they are shown in, of which only the first are: what cannot be made again before what can, and else as they came. */
+const listed = (names: readonly string[]) => [...names.filter(name => !ownSessionMadeAgain(name)), ...names.filter(ownSessionMadeAgain)];
 const OUT_OF_REACH = "工作目录现在读不到，可能是盘没挂上，或者没有权限。什么都没删";
 /** Nothing here can tell the two apart, so whoever did it is told what to do. */
 const putBack = (cwd: string) => `要是外面那层文件夹被删了，把 ${dirname(cwd)} 建回来就能结束。`;
@@ -736,7 +738,7 @@ export class OwnSessionService {
     };
     const checks = await part("checks", hooks.latestCheck, null), services = await part("services", hooks.services, []),
       terminals = await part("terminals", hooks.openTerminals, []);
-    const ignored = state?.ignored ?? { names: left?.unsaved ?? [], partial: [] };
+    const { names, partial } = state?.ignored ?? { names: left?.unsaved ?? [], partial: [] }, ignored = { names: listed(names), partial: listed(partial) };
     return { changes: state?.changes ?? null, tree: state?.mark ?? null,
       unpushed: at ? await repo.unpushed(at, record.branch, record.baseCommit, record.mode === "branch_existing") : 0,
       unbranched: at ? await repo.unbranched(at) : 0,

@@ -5,6 +5,8 @@ const fresh = 3_000;
 
 /** Where the strip stands on the new-session page, as the words are sent from there. */
 export const leaving = (strip: Element | null): void => { from = strip && { top: strip.getBoundingClientRect().top, at: Date.now() }; };
+/** The page that is come to is where the box comes down to: it stands there at once, without fading in, so the same box and 环环 are seen all the way. */
+export const lands = (): boolean => !!from && Date.now() - from.at <= fresh && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** 环环's small jump. */
 export const hop: Keyframe[] = [{ transform: "none" }, { transform: "translateY(-9px)", offset: 0.4 }, { transform: "scale(1.08,.9)", offset: 0.75 }, { transform: "none" }];
 

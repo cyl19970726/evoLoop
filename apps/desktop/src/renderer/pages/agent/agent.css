@@ -43,6 +43,8 @@
 textarea[data-reading] { caret-color: transparent; }
 /* A card that takes no press yet looks it (pages/agent/settle.ts). */
 [data-settling] :is(button, summary) { opacity: .5; }
+/* On the strip the buttons come as they are: dimmed and lit again they would flash as the stop stands (board 145). */
+[data-dock] [data-settling] :is(button, summary):not([aria-disabled="true"]) { opacity: 1; }
 /* A card held at its height (pages/today): what has just been said in it, and the button that sets an agent going, stay in view though the
    card is longer now. */
 [data-locked] :is([role=alert], [role=status], [data-release]) { position: sticky; bottom: 0; background: var(--background); }

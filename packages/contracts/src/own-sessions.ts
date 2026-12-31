@@ -282,7 +282,7 @@ export interface OwnSessionEnding {
    * A directory ends in `/` and stands for what is in it. `more` counts those not listed. `partial` names, instead of in
    * `names`, directories that were already there and hold more changes than are named one by one: say
    * `ownSessionPartialDirectory` of each. A repository inside the worktree too large to keep comes first in `names`, with
-   * `ownSessionUnsaved` said of it.
+   * `ownSessionUnsaved` said of it; what was built or installed (`ownSessionMadeAgain`) comes last in both, so that it is what is not listed.
    * `tree` covers these names and these files' size and times too, so one that appears or changes after the look refuses the ending. */
   ignored: { names: string[]; more: number; partial: string[] };
   /** Repositories inside the worktree that are not its submodules, ignored ones aside: git saves at most a pointer to one, so
@@ -304,6 +304,13 @@ export interface OwnSessionEnding {
 export const ownSessionPartialDirectory = "这个目录里还有别的改动，没一一列出";
 /** Said of a repository inside the worktree that is too large to keep: it stands in `ignored.names` with these words. */
 export const ownSessionUnsaved = "这里面的文件不会存";
+const madeIn = new Set(["dist", "node_modules", "coverage", ".vite", ".turbo", ".next", "__pycache__"]);
+/** Whether a name of `ignored` is one that is built or installed again, by its name alone: it stands, or lies in a directory that stands, for such. */
+export const ownSessionMadeAgain = (name: string): boolean => {
+  if (name.endsWith(`（${ownSessionUnsaved}）`)) return false;
+  const parts = name.split("/"), last = parts.at(-1)!;
+  return parts.some(part => madeIn.has(part)) || last.endsWith(".tsbuildinfo") || last === ".DS_Store";
+};
 
 /** What "commit and open a pull request" says to the agent. Whether it happened is read from git and `gh`, never from its answer. */
 const askedForPullRequest = "请把这个工作目录里的改动提交，推送到远端的同名分支，并为这条分支开一个 PR（已经有开着的就更新它）。做完把 PR 链接发给我。";
