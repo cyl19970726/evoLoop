@@ -498,7 +498,7 @@ PR 开着 ─▶ 登记成任务、开工 ─▶ 检查全过，连着两次看�
 | --- | --- |
 | `GET /:id/review` | 最近一次的全部，能请谁，现在能不能请（不能时 `blocked` 写原因） |
 | `POST /:id/review` | 请一个来审。`operationId` 就是这一次的编号；`model` 不写用默认的 |
-| `POST /:id/review/fix` | 让它改。`operationId` 就是那句话的编号，按两次只说一次；`reviewId` 是哪一次审的；`findings` 不写就是都改、改完自动再审。它在干活时不能按“都改”，已经在改的不能再按 |
+| `POST /:id/review/fix` | 让它改。`operationId` 就是那句话的编号，按两次只说一次；`reviewId` 是哪一次审的；`findings` 不写就是都改、改完自动再审。它在干活时不能按“都改”，已经在改的不能再按；它自己停住、还没放行的，先放行再按（使用者自己按停的不用） |
 | `POST /:id/review/skip` | 这几处不用改；`skip: false` 是反悔。只认最近一次的 |
 | `POST /:id/review/stop` | 停下来。正在审的停掉；正在改的那一轮不动，改完不再自动审 |
 

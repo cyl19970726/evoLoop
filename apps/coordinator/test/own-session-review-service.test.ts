@@ -9,7 +9,7 @@ import test from "node:test";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import { press } from "./own-session-commands.js";
-import { as, at, crash, mine, ok, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
+import { as, at, crash, mine, ok, origin, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
 
 const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch/review-later"), ""), now = () => rmSync(at("switch/review-later"), { force: true });
 const tree = (id: string) => join(at("own-worktrees"), id), copies = () => existsSync(at("reviews")) ? readdirSync(at("reviews")) : [];
@@ -142,12 +142,26 @@ test("all of it goes back to the Session, which changes it, and it is looked at 
   assert.equal((await fix(one.id, last.id)).status, 200); const clean = await rested(one.id, 2); assert.deepEqual([clean.open, clean.rest], [0, null]);
 });
 
+/** Let go on by its owner, after it stopped by itself. */
+const release = async (sessionId: string) => {
+  const [gate] = await rows<{ version: number; cause_id: string; resume_message_id: string | null }>("SELECT version,cause_id,resume_message_id FROM session_recovery_gate WHERE session_id=$1", [sessionId]);
+  const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` }, body: JSON.stringify({ type: "runtime.session.recovery.resume", operationId: randomUUID(), projectId, sessionId,
+    expectedVersion: gate!.version, expectedCauseId: gate!.cause_id, resumeMessageId: gate!.resume_message_id, evidenceRef: "fixture://grant", reason: "接着做" }) });
+  assert.equal((await reply.json() as { status: string }).status, "applied");
+};
+
 test("it goes no further when the Session changed nothing, was stopped, or the owner wants no more of it", async () => {
   withKimi(); const one = await opened(); await start(one.id); const first = await done(one.id), rest = (reason: string | null) => until(`it rests: ${reason}`, () => reviews(one.id), value => !!value.review && !value.review.fixing && value.review.rest === reason);
   writeFileSync(at("switch/review-fix"), ""); assert.equal((await fix(one.id, first.id)).status, 200); assert.equal((await rest("unchanged")).review!.id, first.id);
   assert.equal((await fix(one.id, first.id)).status, 200); const stopped: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() }); assert.deepEqual([stopped.review!.fixing, stopped.review!.rest], [false, "stopped"]);
-  await over(one.id); writeFileSync(at("switch/review-fix"), "没做成"); assert.equal((await fix(one.id, first.id)).status, 200); await rest("failed"); writeFileSync(at("switch/review-fix"), "一直改");
+  await over(one.id); writeFileSync(at("switch/review-fix"), "没做成"); assert.equal((await fix(one.id, first.id)).status, 200); await rest("failed");
+  // It stopped by itself: words would only wait. Let go on, it takes them.
+  const kept = await fix(one.id, first.id); assert.deepEqual([kept.status, /先放行/.test(kept.body.message ?? kept.body.error?.message)], [409, true]); await release(one.sessionId);
+  writeFileSync(at("switch/review-fix"), "一直改");
   // Its Turn is stopped: whatever it had changed by then, nobody asked for more.
   assert.equal((await fix(one.id, first.id)).status, 200); await until("it changed something", () => reviews(one.id), value => value.review!.changedSince! > 0); await press(one); await rest("stopped");
   await wait(3_000); assert.equal((await reviews(one.id)).review!.id, first.id, "it is not looked at again");
+  // They stopped it themselves: to have it change them after all is enough.
+  rmSync(at("switch/review-fix")); later(); assert.equal((await fix(one.id, first.id)).status, 200); await until("it is looked at again", () => reviews(one.id), value => value.review?.round === 2);
+  const halted: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() }); now(); assert.deepEqual([halted.review!.state, halted.before!.fixing], ["stopped", false]);
 });

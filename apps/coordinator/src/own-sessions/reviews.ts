@@ -6,6 +6,7 @@ import type { CapabilityTrialTurn, CapabilityTrialTurnResult, RuntimeProvider } 
 import type { OwnSessionReview, OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding, OwnSessionReviewFixRequest, OwnSessionReviewRequest, OwnSessionReviewRest, OwnSessionReviews, OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import type { OwnSessionRecord, OwnSessionReviewPlace, OwnSessionReviewRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
+import { releasedByWords } from "@evoloop/core";
 import { linkAbove } from "../scene/shadow.js";
 import { readPlain } from "../scene/plain-files.js";
 import type { OwnSessionsProject } from "./config.js";
@@ -154,6 +155,12 @@ export class OwnSessionReviewService {
     if (record.state !== "open") fail("INVALID_STATE", record.state === "kept" ? "这个会话先留着了，接回来再让它改。" : "这个会话现在不能接着干。");
     const all = request.findings === undefined, tree = all ? (await workingState(record.cwd)).tree : null;
     if (all && await this.read(projectId, records => records.activity(record.sessionId)) === "working") fail("INVALID_STATE", "它还在干活，停下来再让它改。");
+    // Whatever is said to one that stopped by itself waits until its owner lets it go on; one they stopped goes on with the words.
+    if (!await this.deps.uow.read(projectId, async reader => {
+      if (await store(reader).activity(record.sessionId) !== "blocked") return true;
+      const session = await reader.getRuntimeSession(record.sessionId);
+      return !!session && await releasedByWords(reader, principal, session, await reader.recovery?.getRecoveryGate(session.id) ?? null);
+    })) fail("INVALID_STATE", "它停住了，先放行，再让它改。");
     const places = await this.deps.uow.transaction(projectId, async tx => {
       const records = store(tx), review = await this.standing(records, id, request.reviewId, named);
       if (review.fix?.state === "asked") fail("INVALID_STATE", "已经让它改了，改完会自动再审。");
