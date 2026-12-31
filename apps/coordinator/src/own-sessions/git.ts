@@ -378,6 +378,8 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
   const from = remote ? [remote] : everywhere ? ["--remotes"] : baseCommit ? [baseCommit] : null;
   return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
+/** The commit a branch ends in; null when there is none. */
+export const tipOf = (repository: string, branch: string): Promise<string | null> => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
 /**
  * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
  * cannot be read. After a push to an address instead of `origin` this copy is an old one, and commits that are there count here all the same.
