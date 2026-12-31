@@ -40,9 +40,11 @@ export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes
   own.pullRequest?.state !== "open" && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || sent || again || (pressed && !own.pullRequest));
 
 /** Commits made here that the open pull request does not have, where the service says so (`checks.unpushed`; a service from before gives no such field). Not while
- * the Session works: what it has just committed it may be about to push. */
-export const unpushedOf = (own: Pick<OwnSession, "activity" | "pullRequest" | "checks">): boolean =>
-  own.activity !== "working" && own.pullRequest?.state === "open" && !!(own.checks as { unpushed?: true } | null | undefined)?.unpushed;
+ * the Session works or is putting something right: what it has just committed it may be about to push. Nor where its working directory cannot be read: nothing
+ * could push from there. */
+export const unpushedOf = (own: Pick<OwnSession, "activity" | "pullRequest" | "checks" | "changes" | "pullRequestFix">): boolean =>
+  own.activity !== "working" && own.pullRequest?.state === "open" && !!own.changes && !(own.pullRequestFix && own.pullRequestFix.state !== "over")
+    && !!(own.checks as { unpushed?: true } | null | undefined)?.unpushed;
 
 /** What the foot of 改动 says of the pull request once one was asked for: being made, not made or not brought up to date, all in it, or
  * files that are not. Null before that, and after one was merged or closed: there is only the button then. */
@@ -55,7 +57,7 @@ export type Request =
   | { at: "unpushed" }
   | { at: "changed"; files: number; left: boolean };
 
-export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "changes" | "problem" | "activity" | "checks">, sent: boolean, again: boolean): Request | null {
+export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "changes" | "problem" | "activity" | "checks" | "pullRequestFix">, sent: boolean, again: boolean): Request | null {
   if (own.mode !== "branch_new" && own.mode !== "branch_existing") return null;
   const problem = own.problem ?? "", open = own.pullRequest?.state === "open";
   // Pushed and then changed, with the pull request there: news of the files, not of something that failed.

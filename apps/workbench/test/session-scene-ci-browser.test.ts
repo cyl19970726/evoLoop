@@ -1009,6 +1009,9 @@ test("commits it made and did not push: said on both pages with 更新 PR, and n
   await become({ checks: checks() });
   await tab.getByRole("button", { name: "让它解决冲突" }).waitFor();
   assert.deepEqual([await update.count(), await tab.getByText("新改的还没推上去").count()], [0, 0]);
+  await become({ checks: checks({ unpushed: true }), pullRequestFix: { what: "conflict", state: "changing", round: 1, head: null, rest: null } });
+  await tab.getByRole("button", { name: "停下" }).waitFor();
+  assert.equal(await update.count(), 0);
   await become({ checks: checks({ unpushed: true }) });
   await update.click();
   await until(async () => (await calls(page, "pullRequest")).length === 1, "not sent");
