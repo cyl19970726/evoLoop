@@ -7,11 +7,21 @@ import type { PullRequestNow } from "./git.js";
 const ORDER: readonly PullRequestCheckStatus[] = ["failure", "cancelled", "pending", "success", "skipped"];
 /** Read with every list of Sessions: more than these are only counted, the worst never among them. */
 const LISTED = 60, NAMED = 200, ADDRESS = 500;
+/** Merged ones are asked for no more, so nothing says when one may be forgotten: of so many the last are known. */
+const MERGED = 500;
 const none: OwnSessionChecks = { at: null, head: null, items: [], more: 0, conflict: "unknown" };
 
-/** What GitHub says of the open pull requests of own Sessions (docs/architecture/own-sessions.md, 检查和冲突), as it was told last, by Session. */
+const read = (now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "doneAt"> & { latest: NonNullable<PullRequestNow["latest"]> }, at: string): OwnSessionChecks => {
+  const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
+    .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
+  return { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED), conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} };
+};
+
+/** What GitHub says of the open pull requests of own Sessions, and said of the merged ones (docs/architecture/own-sessions.md, 检查和冲突), as it was told last, by Session. */
 export class PullRequestChecks {
   private readonly told = new Map<string, { number: number; checks: OwnSessionChecks; base: string | null }>();
+  /** Beside the others: one that was merged may still be on record as open for a while, and nothing that is done for an open one may go by this. */
+  private readonly mergedWith = new Map<string, { number: number; checks: OwnSessionChecks }>();
 
   /** What is shown of this one. One that was not asked yet says so. */
   shown(key: string, number: number): OwnSessionChecks { const known = this.told.get(key); return known?.number === number ? known.checks : none; }
@@ -20,11 +30,16 @@ export class PullRequestChecks {
   /** Says whether anything but the time is new. No checks because this login may not see them is no answer to what they say. */
   heard(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt" | "base">, at: string): boolean {
     if (!now.latest) return this.unread(key, number);
-    const all = now.latest.map(({ name, status, detailsUrl }) => ({ name: name.slice(0, NAMED), status, detailsUrl: detailsUrl && detailsUrl.length <= ADDRESS && /^https?:\/\//.test(detailsUrl) ? detailsUrl : null }))
-      .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status));
-    return this.put(key, number, { at, head: now.headRefOid, items: all.slice(0, LISTED), more: Math.max(0, all.length - LISTED),
-      conflict: now.mergeable === null ? "unknown" : now.mergeable ? "none" : "conflict", ...now.doneAt ? { doneAt: now.doneAt } : {} }, now.base || null);
+    return this.put(key, number, read({ ...now, latest: now.latest }, at), now.base || null);
   }
+  /** GitHub says that it was merged: what it was merged with. Not where this login may not see the checks. */
+  heardMerged(key: string, number: number, now: Pick<PullRequestNow, "headRefOid" | "mergeable" | "latest" | "doneAt">, at: string): void {
+    if (!now.latest) return;
+    this.mergedWith.delete(key); this.mergedWith.set(key, { number, checks: read({ ...now, latest: now.latest }, at) });
+    if (this.mergedWith.size > MERGED) this.mergedWith.delete(this.mergedWith.keys().next().value!);
+  }
+  /** What it was merged with. Null where that was not read, or was read by a service that ran before this one. */
+  merged(key: string, number: number): OwnSessionChecks | null { const known = this.mergedWith.get(key); return known?.number === number ? known.checks : null; }
   /** GitHub did not answer: what was said stands, with the time it was said. */
   unread(key: string, number: number): boolean { return this.put(key, number, { ...this.shown(key, number), unread: true }); }
   keys(): Iterable<string> { return this.told.keys(); }

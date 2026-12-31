@@ -391,6 +391,53 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     await warned(tab, "连不上服务。");
   });
 
+  await t.test("its pull request is said at the top; merged with nothing beside it, the checks are not; what can be made again is one line that opens", async t => {
+    const merged = { pullRequest: { number: 7, url: "https://example.test/pull/7", state: "merged" } };
+    const built = Array.from({ length: 14 }, (_, n) => `packages/p${n}/dist/`);
+    const stands = { ...standing, changes: { files: 0, added: 0, removed: 0 }, checks: { command: "npm test", passed: false, staleSinceChange: false }, services: [], terminals: [],
+      ignored: { names: [".env", ".local/shot.png", ...built], partial: [], more: 0 } };
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", merged)]) } });
+    await ends(page, stands);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).first().click();
+    const dialog = page.getByRole("dialog"), list = dialog.getByRole("list", { name: "还在的" });
+    await list.waitFor({ timeout: 5_000 });
+    const rows = async () => (await list.innerText()).replace(/\s+/g, " ").trim();
+    assert.equal(await rows(), "PR #7 合了 结束会删掉，不留底 .env .local/shot.png 编译和安装出来的 14 项，一般能重新生成");
+    const fold = dialog.getByRole("button", { name: /编译和安装出来的 14 项/ });
+    assert.equal(await dialog.getByText("packages/p13/dist/").count(), 0);
+    await fold.click();
+    await dialog.getByText("packages/p13/dist/").waitFor();
+    assert.equal(await fold.getAttribute("aria-expanded"), "true");
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    // Only what can be made again: one line, as high as the others.
+    await ends(page, { ...stands, ignored: { names: built, partial: [], more: 0 } });
+    await page.getByRole("button", { name: "结束会话" }).first().click();
+    await list.waitFor({ timeout: 5_000 });
+    assert.equal(await rows(), "PR #7 合了 编译和安装出来的 14 项会删掉，一般能重新生成");
+    assert.deepEqual((await list.getByRole("listitem").evaluateAll((items: Element[]) => items.map(item => Math.round(item.getBoundingClientRect().height)))), [48, 49]);
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    // What was not listed is not counted as made again, so the two are not one line.
+    const none = { names: [], partial: [], more: 0 };
+    const shows = async (given: unknown, expected: string) => {
+      await ends(page, given);
+      await page.getByRole("button", { name: "结束会话" }).first().click();
+      await list.waitFor({ timeout: 5_000 });
+      assert.equal(await rows(), expected);
+      await dialog.getByRole("button", { name: "关闭" }).click();
+    };
+    await shows({ ...stands, ignored: { names: built, partial: [], more: 3 } }, "PR #7 合了 结束会删掉，不留底 另有 3 个没列出来 编译和安装出来的 14 项，一般能重新生成");
+    // Merged with something left, or not known to be without: the checks stay.
+    await shows({ ...stands, changes: { files: 2, added: 1, removed: 1 }, ignored: none }, "PR #7 合了 2 个文件，还没提交 +1 −1 检查 没过");
+    await shows({ ...stands, unpushed: 1, ignored: none }, "PR #7 合了 1 个提交还没推 分支留着 检查 没过");
+    await shows({ ...stands, changes: null, ignored: none }, "PR #7 合了 没提交的改动 没读到 检查 没过");
+    // Not merged: said so, and the checks stay.
+    for (const [version, state, said] of [[2, "closed", "关了，没合"], [3, "open", "还没合"]] as const) {
+      await push(page, "resource:ownSessions", read([session(5, "核对口径", { pullRequest: { ...merged.pullRequest, state }, version })]));
+      await shows({ ...stands, ignored: none }, `PR #7 ${said} 检查 没过`);
+    }
+  });
+
   await t.test("its pull request merged, the PR tab has the button the head of the page has, and it opens the same box", async t => {
     const merged = { pullRequest: { number: 7, url: "https://example.test/pull/7", state: "merged" } };
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", merged)]) } });
@@ -467,7 +514,7 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     assert.equal(await dialog.getByText("看完以后又有改动，没有结束。").count(), 0, "said twice");
     const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
     for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个", "子模块里没推的提交，删之前存一份，留 7 天 vendor/lib",
-      "结束会删掉，不留底 .env dist/ node_modules/ 里面还有别的 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+      "结束会删掉，不留底 .env 另有 3 个没列出来 编译和安装出来的 2 项，一般能重新生成"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     assert.ok(!shown.includes("还没推"), "with no branch there is nothing to push");
     await dialog.getByRole("button", { name: "结束会话" }).click();
     await dialog.waitFor({ state: "detached", timeout: 5_000 });

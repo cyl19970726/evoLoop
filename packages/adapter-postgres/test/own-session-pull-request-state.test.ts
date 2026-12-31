@@ -542,8 +542,10 @@ test("what GitHub says of the checks and of a conflict is there for a project th
   assert.deepEqual(stale, { ...before, unread: true }); assert.equal((await pullRequestOf(view.id))?.state, "open");
   await press(); assert.equal(asked, 4, "just asked, and no answer: pressing on asks no more often");
   away = false; later(5_000); await press(); assert.deepEqual([asked, (await checks())?.unread], [5, undefined]);
-  // Pressing found that it was merged: that is written, and there is nothing to say of checks any more.
-  now = answers("merged"); later(5_000); assert.equal(await press(), undefined); assert.equal((await pullRequestOf(view.id))?.state, "merged");
+  // Pressing found that it was merged: that is written, with the checks GitHub told of then, and none is asked about any more. Nor is what was committed since a matter of that one.
+  now = { ...answers("merged"), headRefOid: "b".repeat(40), latest: [passed] }; later(5_000); const { at, ...merged } = (await press())!;
+  assert.deepEqual([typeof at, merged], ["string", { head: "b".repeat(40), items: [passed], more: 0, conflict: "unknown" }]); assert.equal((await pullRequestOf(view.id))?.state, "merged");
+  later(MINUTE + 1); const count = asked; await one.followPullRequests(); assert.deepEqual([asked, await checks()], [count, { at, ...merged }]);
   await assert.rejects(press(), { code: "INVALID_STATE" });
   await assert.rejects(one.askChecks({ ...principal, actorId: "another" }, projectId, view.id), { code: "NOT_FOUND" });
 });

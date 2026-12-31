@@ -3,6 +3,7 @@
  * asked for, and said once. An answer that did not come is followed here, outside any page: they go out the moment the stop is seen to be gone, not
  * whenever somebody happens to look at this agent again. Long after the press they do not go out at all: by then the person says them, or not.
  */
+import { ownSessionChecksFixLead, ownSessionConflictFixLead, ownSessionWrittenFor } from "@evoloop/contracts/own-session-fix";
 import type { ChatTarget, PendingOperation, Snapshot, Topic } from "../../../shared/bridge";
 import type { ResourceTypes } from "../../../shared/resources";
 import { ask } from "../../data/hooks";
@@ -10,7 +11,22 @@ import { topicValue, watchTopic } from "../../data/store";
 
 export const goOnWords = "接着刚才停下的地方做完。", anotherWayWords = "换一种办法做，先用一句话说打算怎么做。";
 /** Said by a button for the person: no name for the work. */
-export const byButton = (words: string): boolean => [goOnWords, anotherWayWords].includes(words.trim());
+export const byButton = (words: string): boolean => [goOnWords, anotherWayWords].includes(words.trim()) || writtenFor(words);
+/** Written by the service for its owner at a button of a pull request or of a review (contracts/own-session-fix.ts): a list and logs, no words of theirs. */
+export const writtenFor = (words: string): boolean => ownSessionWrittenFor.some(lead => words.startsWith(lead));
+
+/**
+ * The one line that says which button such words came of, `who` pressing it, and what they list, one thing each. The last look after a change is the
+ * third; words that announce it were not pressed for: the service went round by itself, the second time it had something changed.
+ */
+export function atButton(words: string, who: string): { line: string; listed: string[] } {
+  const [lead = "", ...rest] = words.split("\n"), listed: string[] = [];
+  if (lead === ownSessionConflictFixLead) return { line: `${who}让它解决冲突`, listed };
+  while (/^\d+\. /.test(rest[listed.length] ?? "")) listed.push(rest[listed.length]!);
+  const count = listed.length + Number(/^还有 (\d+) 项/.exec(rest[listed.length] ?? "")?.[1] ?? 0), checks = lead === ownSessionChecksFixLead;
+  const what = checks ? count ? `修 ${count} 项检查` : "修检查" : count ? `改 ${count} 处` : "改";
+  return { line: `${/（第 3 遍，最多三遍）。\s*$/.test(words) ? "第 2 遍，" : who}让它${what}`, listed };
+}
 
 interface Owed {
   spaceId: string; sessionId: string; target: ChatTarget; cause: string;
