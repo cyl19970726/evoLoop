@@ -1197,10 +1197,15 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
 
   await t.test("one press asks for the stop and takes no second one", async t => {
     const { page, sent } = await open(t, dist, { chat: working() });
+    const box = page.locator("form").filter({ has: page.getByRole("textbox") }), tall = async () => (await box.boundingBox())!.height, before = await tall();
     await page.getByRole("button", { name: "停下", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
-    // The strip says so at once, and no more that it is at its work.
+    // The strip says so at once, and no more that it is at its work. The box does not say it too, and keeps its height.
     await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await box.getByText("正在停", { exact: true }).count(), 0);
+    assert.equal(await tall(), before);
+    // It was asked for: it rests, and nothing is said to be wrong with a red dot.
+    await page.locator("[data-dock] .buddy[data-mood=rest]").waitFor({ timeout: 3_000 });
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 

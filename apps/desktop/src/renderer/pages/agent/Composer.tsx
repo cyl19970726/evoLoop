@@ -209,8 +209,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
           <div className="flex flex-none items-center gap-2">
             {/* Only while it is working, and with something written, is there a choice to make; not while a stop holds it: then everything waits. */}
             {choosing && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
-            {/* Grey-edged until it is pressed (canvas board 141); being stopped, red words beside a red-edged square (board 105). */}
-            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">正在停</span>}
+            {/* Grey-edged until it is pressed (canvas board 141); being stopped, a red-edged square. The strip over the box says so: a word here
+                would push the buttons onto a second line, and the box up, where it is narrow (board 145). */}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": "正在停" } : { "aria-label": "停下", title: "停下" }}
               className={`flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
