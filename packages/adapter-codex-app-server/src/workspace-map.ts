@@ -63,6 +63,9 @@ export const redactSecrets=(text:string):string=>text
   .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
   .replace(/\b(?:ghs_\d{1,20}_[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
   .replace(/(:\/\/[^\s/:@"',]{0,200}:)[^\s/@"',]{1,500}@/g,'$1[redacted]@');
+/** Without what nobody sees, which would hide a credential from `redactSecrets`. That comes first, and any cut after it: half a credential has no shape. */
+const unhidden=(text:string):string=>text.replace(/\p{Cf}+/gu,'');
+const LOOKED=20_000;
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
@@ -75,7 +78,7 @@ export function commandPreview(value:unknown,elsewhere=false):{preview:string;co
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
   // Display only. No shell expansion or re-tokenization for execution.
-  const clean=(text:string):string=>redactSecrets(text)
+  const clean=(text:string):string=>redactSecrets(unhidden(text))
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
@@ -144,7 +147,7 @@ const cleanUrl=(value:unknown):string|null=>{
 /** What a native `webSearch` Item searched or opened; the terms are kept (bounded, credentials removed), a URL loses its query string. */
 export function mapWebSearch(item:Record<string,unknown>):WorkspaceWebSearch{
   const action=obj(item.action);const type=str(action?.type);
-  const text=(value:unknown,max=300):string|null=>{const raw=str(value)?.replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();return raw?redactSecrets(clipped(raw,max).value):null;};
+  const text=(value:unknown,max=300):string|null=>{const raw=unhidden(str(value)?.slice(0,LOOKED)??'').replace(/\p{Cc}+/gu,' ').trim();return raw?clipped(redactSecrets(raw),max).value:null;};
   if(type==='openPage')return {action:'open_page',query:text(item.query),url:cleanUrl(action?.url)};
   if(type==='findInPage')return {action:'find_in_page',query:text(item.query),url:cleanUrl(action?.url),pattern:text(action?.pattern,160)};
   const queries=Array.isArray(action?.queries)?action!.queries.flatMap(q=>{const t=text(q);return t?[t]:[]}).slice(0,5):[];
@@ -278,7 +281,7 @@ function turnFailureOf(t:Record<string,unknown>,turnState:WorkspaceState,complet
   const error=obj(t.error);
   if(error){
     const classified=turnFailure(error,completedAt?new Date(completedAt):null);
-    const message=redactSecrets(clipped(error.message,600).value).replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();
+    const message=clipped(redactSecrets(unhidden(str(error.message)?.slice(0,LOOKED)??'').replace(/\p{Cc}+/gu,' ')),600).value.trim();
     return {category:classified?.category??'native_failure',summary:classified?.summary??'Native turn failed',message:message||null,
       httpStatus:classified?.httpStatus??null,providerCode:classified?.providerCode??null};
   }

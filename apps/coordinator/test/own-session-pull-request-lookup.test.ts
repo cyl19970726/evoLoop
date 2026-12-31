@@ -201,5 +201,7 @@ test("of a log the lines before it failed are shown, not the cleaning up after i
   const buried = endOfLog([...after, line("\u001b[31m✖\u001b[0m failing tests:"), line("✖ 减号"), line("  Error: ¥-5"), ...Array.from({ length: 1400 }, (_, n) => line(`别的 ${n}`)), line("##[error]Process completed with exit code 1."), ...after].join("\n"));
   assert.deepEqual([buried.lines.length, buried.cut, ...buried.lines.slice(0, 4)], [100, true, "✖ failing tests:", "✖ 减号", "  Error: ¥-5", "别的 0"]);
   assert.deepEqual(endOfLog([line("一"), line("二"), ""].join("\n")), { cut: false, lines: ["一", "二"] }); assert.deepEqual(endOfLog(""), { cut: false, lines: [] });
+  // A key that the end of a long line would cut in two, and one with something invisible in it.
+  const token = `ghp_${"aB3".repeat(12)}`; for (const hidden of [`${"x".repeat(485)} ${token}`, `${token.slice(0, 9)}\u200B${token.slice(9)}`, `x ${token.slice(0, 2)}\u001b[0m${token.slice(2)}`]) assert.doesNotMatch(endOfLog(line(hidden)).lines[0]!, /ghp_a|aB3/);
   const [key, wide] = endOfLog([line("GH_TOKEN=abcdefg npm test"), line("x".repeat(100_000))].join("\n")).lines; assert.equal(key, "[redacted] npm test"); assert.equal(wide!.length, 501);
 });
