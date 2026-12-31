@@ -12,6 +12,9 @@ import { NotDone } from "../../shell/NotDone";
 import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
+import { Media } from "../agent/Media";
+import { letGoFirst, takenBack } from "../agent/useTakeBack";
+import { firstUploads, mediaFrom } from "../../../shared/attach";
 import { Bubble } from "../agent/RowView";
 import { OpenFile, OpenLinked } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
@@ -118,6 +121,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // Once the words are in the Session the list no longer has them, and the conversation is read a moment later: they stay until it shows them.
   const [first, setFirst] = useState(session.firstMessage);
   if (session.firstMessage && session.firstMessage.messageId !== first?.messageId) setFirst(session.firstMessage);
+  useEffect(() => { if (first && !session.firstMessage) letGoFirst(first.messageId); }, [first, session.firstMessage]);
   const say = async (words: string) => {
     const said = words.trim();
     if (blocked) return blocked;
@@ -154,7 +158,14 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   </>;
   // One's own session begins with words: it never asks for the first ones.
   // As wide as the conversation's rows, so that the words stay where they are when the conversation comes.
-  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
+  const opening = <div className="mx-auto flex w-full max-w-[1192px] flex-1 flex-col justify-end px-7 pb-3">{first && !takenBack.has(first.messageId) && <>
+    {first.attachments && <Media sessionKey={firstUploads} media={first.attachments.map(item => ({ ...item, sessionKey: mediaFrom(item.sessionId) }))} words={first.text} align="end" />}
+    <Bubble><Said text={first.text} /></Bubble>
+  </>}</div>;
+  // Until a Turn takes them they can be taken back.
+  const unread = session.firstMessage && (session.state === "preparing" || session.activity === "starting") && !offline ? session.firstMessage : null;
+  const taking = useMemo(() => unread && { seatId: session.seatId, sessionId: session.sessionId, messageId: unread.messageId, text: unread.text, files: unread.attachments ?? [] },
+    [unread, session.seatId, session.sessionId]);
   return (
     <div className="appear @container relative flex min-h-0 flex-1">
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
@@ -166,7 +177,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
           </div>
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} making={coming} marks={undone.marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} first={taking} making={coming} marks={undone.marks} area={coming ? "" : chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>

@@ -1,6 +1,7 @@
 /** What hangs on a box, drawn above its words (data/tray.ts): pictures small, files by name and size, each with a way to take it off. */
 import { useEffect, useState } from "react";
 import { FileText, X } from "lucide-react";
+import { mediaFrom } from "../../../shared/attach";
 import type { Tile } from "../../data/tray";
 import { Why } from "../../shell/Why";
 import { useMediaUrl } from "./bytes";
@@ -74,7 +75,7 @@ function Picture({ tile, faded }: { tile: Tile; faded: boolean }) {
   return tile.sent ? <FromService sessionId={tile.sent.sessionId} mediaId={tile.sent.mediaId} name={tile.name} className={look} /> : <Named name={tile.name} />;
 }
 function FromService({ sessionId, mediaId, name, className }: { sessionId: string; mediaId: string; name: string; className: string }) {
-  const picture = useMediaUrl(`owned:${sessionId}`, mediaId, "thumb");
+  const picture = useMediaUrl(mediaFrom(sessionId), mediaId, "thumb");
   // Nothing while it is being read: the name is for one that will not be drawn.
   return picture.url ? <Drawn key={picture.url} url={picture.url} name={name} className={className} /> : picture.failed ? <Named name={name} /> : null;
 }

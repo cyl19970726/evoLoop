@@ -55,7 +55,7 @@ export interface ComposerExtras {
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+export function Composer({ target, name, busy, hold, onSent, stop, stopSaid = "正在停", stopping = false, sessionId, placeholder, engine, model, who, attach, carry, onSaid, notYet }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop; /** What is said while the stop is being done. */ stopSaid?: string | undefined;
   /** What did not go through, for the strip on the box to say: nothing is written over the box. */ onSaid: (said: Line | null) => void;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
@@ -71,7 +71,9 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
 
   // ---- What goes with the words ------------------------------------------------------------------------------------------------------------
   const seatId = carry && "seatId" in target ? target.seatId : null;
-  const [hung, hanging] = useHanging(spaceId, chatDraftKey(target), seatId);
+  // While the session is being made nothing can go up, and what was taken back with its first words hangs here all the same.
+  const boxSeat = seatId ?? (notYet && "seatId" in target ? target.seatId : null);
+  const [hung, hanging] = useHanging(spaceId, chatDraftKey(target), boxSeat);
   const chooser = useRef<HTMLInputElement>(null);
   const takeOff = useCallback((id: string) => hanging.remove(id), [hanging]);
   const onBox = hung.tiles.filter(tile => !tile.bad?.passing);
@@ -186,7 +188,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
       <div className={`@container flex flex-col gap-2.5 rounded-lg border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
         {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
           <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
-        {seatId && <Tray tiles={hung.tiles} remove={takeOff} />}
+        {boxSeat && <Tray tiles={hung.tiles} remove={takeOff} />}
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
         <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
           onPaste={event => {
@@ -210,8 +212,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
             {/* Only while it is working, and with something written, is there a choice to make; not while a stop holds it: then everything waits. */}
             {choosing && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
             {/* Grey-edged until it is pressed (canvas board 141); being stopped, red words beside a red-edged square (board 105). */}
-            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">正在停</span>}
-            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": "正在停" } : { "aria-label": "停下", title: "停下" }}
+            {stop?.phase === "stopping" && <span aria-hidden="true" className="flex-none text-label text-destructive">{stopSaid}</span>}
+            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"} {...stop.phase === "stopping" ? { "aria-label": stopSaid } : { "aria-label": "停下", title: "停下" }}
               className={`flex size-8 flex-none items-center justify-center rounded-md border transition-colors duration-150 disabled:cursor-default ${stop.phase === "stopping" ? "border-destructive text-destructive" : "border-line-strong hover:bg-selected active:border-destructive active:bg-destructive active:text-background"}`}>
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             </button>}

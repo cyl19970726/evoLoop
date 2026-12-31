@@ -103,6 +103,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "documents.find": async ({ spaceId, ...asked }) => { const space = client.opened(spaceId); return space ? space.engine.findDocuments(asked) : { ok: false, error: gone }; },
     "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait, input.operationId, input.attachments)),
     "chat.attach": ({ spaceId, seatId, name, mediaType, bytes }) => flat(spaceId, space => space.engine.attach(seatId, { name, mediaType, bytes })),
+    "own.attach": ({ spaceId, name, mediaType, bytes }) => flat(spaceId, space => space.engine.attachFirst({ name, mediaType, bytes })),
     "chat.uploadsTo": ({ spaceId, seatId }) => flat(spaceId, space => space.engine.uploadsTo(seatId)),
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
     "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),
