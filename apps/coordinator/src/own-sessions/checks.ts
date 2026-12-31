@@ -35,18 +35,20 @@ export class PullRequestChecks {
   }
 }
 
-const LOG_LINES = 100, LINE = 500;
+const LOG_LINES = 100, LINE = 500, WHOLE = 8 * 1024 * 1024;
 /**
- * What is worth reading of a log: the lines before the step that failed said so. After that GitHub only cleans up, in dozens of lines. Where nothing failed,
- * the last ones. Without the time before each line, without colours, and without what looks like a key.
+ * What is worth reading of a log: the lines before the step that failed said so. After that GitHub only cleans up, in dozens of lines. Where the tests said
+ * which of them failed, and that is further up, from there on: a run that goes on after them buries it. Where nothing failed, the last lines. Without the
+ * time before each line, without colours, and without what looks like a key.
  */
 export function endOfLog(text: string): OwnSessionCheckLog {
-  const all = text.replace(/^\uFEFF/, "").split(/\r?\n/).map(line => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, ""));
+  const all = text.slice(-WHOLE).replace(/^\uFEFF/, "").split(/\r?\n/).map(line => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, ""));
   while (all.length && !all.at(-1)!.trim()) all.pop();
   const ended = all.findLastIndex(line => line.startsWith("##[error]Process completed with exit code")), failed = ended >= 0 ? ended : all.findLastIndex(line => line.startsWith("##[error]"));
-  const end = failed >= 0 ? failed + 1 : all.length, start = Math.max(0, end - LOG_LINES);
-  return { cut: start > 0, lines: all.slice(start, end).map(line => {
-    const plain = stripVTControlCharacters(line.slice(0, LINE * 4)).replace(/^##\[(error|warning)\]/, "$1: ").replace(/^##\[(?:group|endgroup|section|command|debug)\]/, "").replace(/[\p{Cc}\p{Cf}]/gu, value => value === "\t" ? value : "");
-    return redactSecrets(plain.length > LINE ? `${plain.slice(0, LINE)}…` : plain);
+  const last = failed >= 0 ? failed + 1 : all.length, named = failed >= 0 ? all.slice(0, last).findLastIndex(line => /^\W*failing tests:\s*$/i.test(stripVTControlCharacters(line.slice(0, 100)))) : -1;
+  const start = named >= 0 ? Math.min(named, Math.max(0, last - LOG_LINES)) : Math.max(0, last - LOG_LINES);
+  return { cut: start > 0 || text.length > WHOLE, lines: all.slice(start, Math.min(last, start + LOG_LINES)).map(line => {
+    const plain = redactSecrets(stripVTControlCharacters(line.slice(0, LINE * 2))).replace(/^##\[(error|warning)\]/, "$1: ").replace(/^##\[(?:group|endgroup|section|command|debug)\]/, "").replace(/[\p{Cc}\p{Cf}]/gu, value => value === "\t" ? value : "");
+    return plain.length > LINE ? `${plain.slice(0, LINE)}…` : plain;
   }) };
 }

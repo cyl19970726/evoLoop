@@ -927,6 +927,8 @@ export class OwnSessionService {
       const why = said(error);
       if (/HTTP (404|410)/.test(why)) return fail("NOT_FOUND", "GitHub 那边还没有这份日志，或者已经删了。");
       console.warn(`The log of a check could not be read: ${why}`);
+      if ((error as { code?: unknown }).code === 4 || /HTTP 401/.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录失效了，要重新登录才看得到日志。");
+      if (/HTTP 403/.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录看不了这份日志。");
       return fail("CAPABILITY_UNAVAILABLE", "没取到日志，过一会儿再试。");
     });
     if (text === null) return fail("INVALID_STATE", "这一项的日志不在 GitHub 上，点开它自己的网页看。");

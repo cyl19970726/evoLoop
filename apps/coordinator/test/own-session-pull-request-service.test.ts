@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import type { OwnSessionWork } from "@evoloop/contracts/own-sessions";
 import { as, at, leader, ok, origin, over, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
@@ -64,7 +64,7 @@ async function team() {
 
 test("nobody is named to try it: the pull request is only looked at, as before", async () => {
   mkdirSync(at("bin"), { recursive: true }); mkdirSync(at("gh"), { recursive: true });
-  writeFileSync(at("bin/gh"), `#!/bin/sh\necho "$1 $2 $4" >> '${at("gh/calls")}'\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
+  writeFileSync(at("bin/gh"), `#!/bin/sh\necho "$1 $2 $4" >> '${at("gh/calls")}'\nif [ "$1" = api ]; then [ -f '${at("gh/fails")}' ] && { /bin/cat '${at("gh/fails")}' >&2; exit 1; }; exec /bin/cat '${at("gh/logs.json")}'; fi\nexec /bin/cat '${at("gh")}'/"\${3##*/}".json\n`, { mode: 0o755 });
   const before = await tasks(), one = await opened(11, "SUCCESS"), said = await heard(one.sessionId);
   await until("it was looked at", async () => calls(), value => value.some(line => line.startsWith("pr view")));
   await wait(2000);
@@ -82,7 +82,10 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   // The log of one that is shown, and of no other.
   const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);
   assert.deepEqual([(await log(job(12))).status, (await log(job(11), as(tokens.other))).status], [404, 404]);
-  assert.equal((await log(job(11))).status, 409, "none can be had"); writeFileSync(at("gh/logs.json"), "2026-01-01T00:00:00.0Z 减号错了\n2026-01-01T00:00:01.0Z ##[error]Process completed with exit code 1.\n收尾\n");
+  for (const [said, status, words] of [["gh: Not Found (HTTP 404)", 404, /还没有这份日志/], ["gh: Bad credentials (HTTP 401)", 409, /重新登录/], ["error connecting", 409, /过一会儿再试/]] as const) {
+    writeFileSync(at("gh/fails"), said); const answer = await log(job(11)); assert.deepEqual([answer.status, words.test(answer.body.message)], [status, true], JSON.stringify(answer.body));
+  }
+  rmSync(at("gh/fails")); writeFileSync(at("gh/logs.json"), "2026-01-01T00:00:00.0Z 减号错了\n2026-01-01T00:00:01.0Z ##[error]Process completed with exit code 1.\n收尾\n");
   assert.deepEqual((await log(job(11))).body, { lines: ["减号错了", "error: Process completed with exit code 1."], cut: false });
   assert.deepEqual([await tasks(), await heard(one.sessionId)], [before, said]);
 });
