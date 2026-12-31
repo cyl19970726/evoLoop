@@ -23,6 +23,7 @@ import { planOf } from "./plan";
 import { CardHead, cardOf, StopList, type Latest } from "./StopCard";
 import type { Card } from "./stop";
 import { byService } from "./helping";
+import { atButton, writtenFor } from "./goOn";
 import { stopLines, stoppedAt } from "./stopLines";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -93,7 +94,7 @@ const quietButton = "rounded-sm px-1 text-foreground hover:underline";
 const dispatch = /^Session 队伍(?:轮到任务|排到了：[^\n「]*?执行)「([^\n]*?)」（/;
 
 /** Words made by the system or by a button: one line that says what they were, and they are there for whoever opens it. */
-function Sent({ line, at, body }: { line: string; at: string | null; body: string }) {
+function Sent({ line, at, body, children }: { line: string; at: string | null; body?: string; /** In place of the words as they are. */ children?: ReactNode }) {
   const zone = useZone();
   return (
     <details className="group/sent py-1">
@@ -103,7 +104,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
         {at && <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>}
         <ChevronRight size={16} aria-hidden="true" className="flex-none transition-transform duration-150 group-open/sent:rotate-90" />
       </summary>
-      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6"><Markdown source={body} /></div>
+      {children ?? <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6"><Markdown source={body ?? ""} /></div>}
     </details>
   );
 }
@@ -128,7 +129,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     : <p className="py-1 text-label text-text-secondary">帮手都停下来了{!pending ? "，它接着做" : waiting ? `，还没接着做：${waiting}` : ""}</p>;
   const task = !mine && dispatch.exec(entry.body)?.[1];
   if (task) return <Sent line={`派了任务：${task}`} at={entry.occurredAt} body={entry.body} />;
-  if (!mine) return (
+  if (!mine && !writtenFor(entry.body)) return (
     <section aria-label={`${from} 发来`} className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary">
         <CornerDownRight size={16} aria-hidden="true" />{entry.origin?.kind === "run" ? "收到任务" : from}
@@ -151,6 +152,17 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {gone && <p className="text-caption text-muted-foreground">已撤回</p>}
     {went && <p className="flex items-center gap-1.5 text-label text-text-secondary"><Check size={16} aria-hidden="true" />插进这一轮了</p>}
   </>;
+  // Written by the service at a button of a pull request or of a review: not said by anybody, so no bubble (设计, 12-31).
+  if (writtenFor(entry.body)) {
+    const { line, listed } = atButton(entry.body, mine ? "你" : from);
+    return <><Sent line={line} at={entry.occurredAt}>
+      <div className="mt-1.5 rounded-lg border border-border px-3 py-2.5 leading-6">
+        {listed.length > 0 && <ol className="mb-2.5 border-b border-border pb-2.5">{listed.map((each, index) => <li key={index} className="truncate"><InlineCode source={each} /></li>)}</ol>}
+        {/* Logs and all, in as they came; half a screen at most. */}
+        <p tabIndex={0} className="max-h-[50vh] select-text overflow-y-auto whitespace-pre-wrap text-label text-text-secondary [overflow-wrap:anywhere]">{entry.body}</p>
+      </div>
+    </Sent>{below}</>;
+  }
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
   return (
