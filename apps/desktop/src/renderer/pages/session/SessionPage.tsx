@@ -160,11 +160,12 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
-          {opening}
-          {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+          {/* Like Chat, start at the end of the words and leave the line below in view. */}
+          <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">{opening}</div>
+          {session.state === "failed" ? <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
-          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
+          </div> : <div className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} covered={sides.aside}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
