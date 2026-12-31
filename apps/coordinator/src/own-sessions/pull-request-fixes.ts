@@ -98,7 +98,7 @@ export class PullRequestFixes {
     if (record.state !== "open") fail("INVALID_STATE", record.state === "kept" ? "这个会话先留着了，接回来再让它修。" : "这个会话现在不能接着干。");
     if (record.pullRequest?.state !== "open" || !record.branch) return fail("INVALID_STATE", "这个会话没有开着的 PR。");
     if (await this.deps.tried(projectId)) fail("INVALID_STATE", "这个项目里，服务自己会叫它去修。");
-    const checks = this.deps.checks(record), { number } = record.pullRequest;
+    const checks = await this.asOfNow(record, what), { number } = record.pullRequest;
     if (!checks.head || verdict({ at: checks.at, head: checks.head, more: checks.more, conflict: checks.conflict, items: checks.items.filter(item => item.status !== "pending") }, what) !== "wrong") return fail("INVALID_STATE", what === "checks" ? "现在没有没过的检查，再看一眼。" : "现在没有冲突，再看一眼。");
     await this.deps.say(principal, record, operationId, await this.words(record, checks, what, 2), { later: false, write: async tx => {
       const records = store(tx);
@@ -106,6 +106,12 @@ export class PullRequestFixes {
       if (!await wouldGoOn(tx, principal, record.sessionId)) fail("INVALID_STATE", "它停住了，先放行，再让它修。");
       if (!await records.addPullRequestFix(this.first(record, operationId, number, what, 2, checks.head!))) fail("INVALID_STATE", "已经让它去修了。");
     } });
+  }
+  /** It may have pushed since GitHub was asked: what is wrong with an older commit is not said again, nor is that push taken for what comes of this. A conflict
+   * holds while GitHub works out anew whether there is one; where it gives no answer, what was known stands there still. */
+  private async asOfNow(record: OwnSessionRecord, what: "checks" | "conflict"): Promise<OwnSessionChecks> {
+    const known = this.deps.checks(record); await this.deps.askChecks(record); const now = this.deps.checks(record);
+    return what === "conflict" && now.conflict === "unknown" && now.head === known.head ? known : now;
   }
   /** Nothing more goes back by itself. What it is doing now is left to it. */
   async stopFix(principal: Principal, projectId: string, id: string): Promise<void> {
