@@ -11,13 +11,16 @@ import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { Buddy } from "../agent/Buddy";
+import { tilt } from "../agent/tilt";
 import { PageHead } from "../../shell/PageHead";
 import { Reading } from "../../shell/Reading";
+import { leaving } from "./landing";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Choice, Depth, depthOf, Models } from "../agent/ModelMenu";
 import { engineNames } from "../agent/who";
-import { ownState } from "../../shell/state";
+import type { ownState } from "../../shell/state";
+import { useOwnState } from "../../shell/useOwnState";
 import { useChoices, type Body } from "./choices";
 import { Full, What } from "./Full";
 import { justMade, notSent } from "./made";
@@ -52,6 +55,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
   const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
+  const strip = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
 
@@ -103,7 +107,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     if (mode === "branch_existing" && !branch) return;
     const body: Body = { text: words, mode, model: model.model, ...effort ? { effort } : {}, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
     going.current = true; setSending(true); setTrouble(null);
-    const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); setFull(null); };
+    const stop = (why: string) => { leaving(null); going.current = false; setSending(false); setTrouble(why); setFull(null); };
     const open = (session: OwnSession) => {
       going.current = false; setSending(false);
       justMade.set(session.id, session);
@@ -134,8 +138,9 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
+    leaving(strip.current);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
-    if (!reply.ok && reply.error.code === ownSessionsFull) { going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
+    if (!reply.ok && reply.error.code === ownSessionsFull) { leaving(null); going.current = false; setSending(false); return setFull({ said: reply.error.message, words }); }
     if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
     taken(spaceId, words);
     open(reply.value);
@@ -150,19 +155,19 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   };
 
   return (
-    <form onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
+    <form data-chat="" onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
       onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
       onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
       {trouble && <p role="alert" className="text-label">{trouble}</p>}
       {full && <Full said={full.said} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
-      <div data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
-        <Buddy mood={sending ? "think" : "rest"} still={!sending} />
+      <div ref={strip} data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
+        <span data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={sending ? "think" : "rest"} still={!sending} /></span>
         <p role="status" className="text-label font-semibold">{sending ? "正在建" : "等你开口"}</p>
       </div>
       <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={hung.tiles} remove={takeOff} />
-        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+        <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => { setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown}
           onPaste={event => {
             const files = event.clipboardData.files;
             if (!pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
@@ -281,12 +286,12 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
 function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone(), link = useLink();
   const waiting = sessionsWaitingForYou(decisions.data), offline = link.state === "offline" || link.state === "stopped";
-  const items = list.data?.filter(item => item.state !== "ended") ?? [];
+  const items = list.data?.filter(item => item.state !== "ended") ?? [], stateOf = useOwnState(items);
   if (!items.length) return list.error && !list.data ? <p role="status" className="text-label">会话没读到</p> : null;
   return (
     <section aria-label="接着做" className="rounded-lg border border-border">
       <h2 className="flex h-12 items-center border-b border-border px-3.5 font-semibold">接着做</h2>
-      {items.map(item => <Line key={item.id} item={item} state={ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
+      {items.map(item => <Line key={item.id} item={item} state={stateOf(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone))} onOpen={onOpen} />)}
     </section>
   );
 }

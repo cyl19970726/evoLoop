@@ -55,7 +55,7 @@ export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readon
           <button key={way} type="button" role="radio" aria-checked={on} aria-label={wayNames[way]} title={`${wayNames[way]} ${on ? "⏎" : "⌘⏎"}`} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined}
             // The writing goes on in the box.
             onMouseDown={event => event.preventDefault()} onClick={() => { if (ways.length === 2) choose(way); }}
-            className={`flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-label transition-opacity duration-150 ${on ? "bg-line-strong text-foreground" : "text-text-secondary hover:bg-selected"} ${hidden ? "invisible opacity-0" : "opacity-100"}`}>
+            className={`flex h-8 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-label transition-opacity duration-150 ${on ? "bg-line-strong text-foreground" : "text-text-secondary hover:bg-selected"} ${hidden ? "invisible opacity-0" : "opacity-100"}`}>
             <WayIcon way={way} className={room.whole} />
             <span className={room.whole}>{wayNames[way]}</span>
             <span className={room.short}>{shortNames[way]}</span>

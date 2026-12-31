@@ -202,3 +202,9 @@ test("that its last Turn is done is known here before the Session says so; not o
   assert.equal(doneIn(segment([...over, said("q2", 2, "input", "再看一下", "pending", "t2")], [turn("t1", "completed")])), false, "words it has not begun on");
   assert.equal(doneIn(undefined), false);
 });
+
+test("only a command whose start is not known is marked as one with no time to say: a tool is timed from when it is seen", () => {
+  assert.equal(doingNow([asked, tool("c", 1, { occurredAt: null })]).noTime, true);
+  assert.equal(doingNow([asked, tool("c", 1)]).noTime, undefined);
+  assert.equal(doingNow([asked, tool("m", 1, { name: "look_up", preview: "key" })]).noTime, undefined);
+});
