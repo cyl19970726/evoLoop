@@ -144,6 +144,219 @@ test("a run of node --test tells its tally at the end of its output, for lines w
   assert.equal(readOf("npm test", 1, pass), false);
   assert.equal(readOf("ls -l", 0, fail), null, "no check in the line: the tally is not its say");
 });
+test("a failed run's tally counts though it stands far from the end: node names its failing tests right after the summary", () => {
+  // What node --test itself printed for tests made to fail (paths sanitized), as it ran: `node --test demo/check/fail.test.mjs | tail -40` shows the summary
+  // and then the "✖ failing tests:" part, and that part is longer than the few last lines the tally is looked for in.
+  const oneFail = `✔ works (0.487916ms)
+✖ breaks (0.374791ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 44.570375
+
+✖ failing tests:
+
+test at fail.test.mjs:5:1
+✖ breaks (0.374791ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  41 !== 42
+
+      at TestContext.<anonymous> (file:///demo/check/fail.test.mjs:5:31)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 41,
+    expected: 42,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }`;
+  // Several fail and the errors are long; the nested subtest's failure is among them.
+  const manyFail = `✖ first breaks (0.88225ms)
+✖ second breaks (0.097416ms)
+✖ third breaks (0.154291ms)
+▶ group
+  ✔ inner works (0.202959ms)
+  ✖ inner breaks (0.368416ms)
+✖ group (0.889417ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 1
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 35.848208
+
+✖ failing tests:
+
+test at multi.test.mjs:4:1
+✖ first breaks (0.88225ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
+    a: 1,
+    b: [
+      1,
+      2,
++     3
+-     4
+    ]
+  }
+
+      at TestContext.<anonymous> (file:///demo/check/multi.test.mjs:4:37)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:387:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { a: 1, b: [ 1, 2, 3 ] },
+    expected: { a: 1, b: [ 1, 2, 4 ] },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at multi.test.mjs:5:1
+✖ second breaks (0.097416ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /longer expected text/. Input:
+
+  'short text'
+
+      at TestContext.<anonymous> (file:///demo/check/multi.test.mjs:5:38)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'short text',
+    expected: /longer expected text/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at multi.test.mjs:6:1
+✖ third breaks (0.154291ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /bam/. Input:
+
+  'Error: boom'
+
+      at TestContext.<anonymous> (file:///demo/check/multi.test.mjs:6:37)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: Error: boom
+        at file:///demo/check/multi.test.mjs:6:58
+        at getActual (node:assert:611:5)
+        at strict.throws (node:assert:759:24)
+        at TestContext.<anonymous> (file:///demo/check/multi.test.mjs:6:37)
+        at Test.runInAsyncScope (node:async_hooks:227:14)
+        at Test.run (node:internal/test_runner/test:1402:25)
+        at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+        at Test.postRun (node:internal/test_runner/test:1542:19)
+        at Test.run (node:internal/test_runner/test:1467:12)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:974:7),
+    expected: /bam/,
+    operator: 'throws',
+    diff: 'simple'
+  }
+
+test at nested.test.mjs:6:11
+✖ inner breaks (0.368416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'actual'
+- 'expected'
+
+      at TestContext.<anonymous> (file:///demo/check/nested.test.mjs:6:47)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at TestContext.test (node:internal/test_runner/test:400:20)
+      at TestContext.<anonymous> (file:///demo/check/nested.test.mjs:6:11)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'actual',
+    expected: 'expected',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }`;
+  // A failing nested subtest of its own: "✖ group" stands between the runs and the summary.
+  const nestedFail = `▶ group
+  ✔ inner works (0.193666ms)
+  ✖ inner breaks (0.355333ms)
+✖ group (0.855583ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 1
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 35.1065
+
+✖ failing tests:
+
+test at nested.test.mjs:6:11
+✖ inner breaks (0.355333ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'actual'
+- 'expected'
+
+      at TestContext.<anonymous> (file:///demo/check/nested.test.mjs:6:47)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at TestContext.test (node:internal/test_runner/test:400:20)
+      at TestContext.<anonymous> (file:///demo/check/nested.test.mjs:6:11)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'actual',
+    expected: 'expected',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }`;
+  const tallied = (output: string | null) => readOf("node --test demo/check/fail.test.mjs | tail -40", 0, output);
+  // The summary is followed — past the few last lines looked at — by node naming its own failing tests: it is said, and it is said failed.
+  assert.equal(tallied(oneFail), false, "one fails");
+  assert.equal(tallied(manyFail), false, "several fail with long errors");
+  assert.equal(tallied(nestedFail), false, "a nested subtest fails");
+  // What another command printed after the failing part cannot change that the run failed, and this way of reading says "failed" only — never "passed".
+  assert.equal(tallied(`${manyFail}\n✔ the next command's line passed\n`), false);
+  // What stands after the summary without that "✖ failing tests:" is another command's text: not read, as before.
+  const summary = oneFail.slice(0, oneFail.indexOf("\n\n✖ failing tests:"));
+  assert.equal(tallied([summary, ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`)].join("\n")), null);
+  // A run that passed is not told of this way: its tally is looked for near the end, as before.
+  const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
+  assert.equal(tallied([pass, ...Array.from({ length: 20 }, (_, at) => `cleanup ${at}`)].join("\n")), null);
+  // The summary cut away (`| tail -8`): nothing is said, as before.
+  assert.equal(tallied(oneFail.split("\n").slice(-8).join("\n")), null);
+});
 test("a tally speaks only for the test run that printed it, and one check settles the whole line: any failed fails it, any unknown makes it unknown", () => {
   const aPass = ["✔ a", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");
   const aFail = ["✔ a", "✖ a breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 4.2"].join("\n");

@@ -31,24 +31,34 @@ test("a long file being written: which one, and how far it is", () => {
 });
 
 test("a thought nobody may read is running: the line is there all the same", () => {
-  assert.equal(line([asked, thought("r", 1)]), "正在处理");
+  assert.equal(line([asked, thought("r", 1)]), "正在想");
 });
 
 test("a command, a thought and an answer in turn: exactly one line at every step", () => {
   const done = tool("c", 1, { state: "completed", exitCode: 0, durationMs: 1000 });
   const steps: Array<[WorkspaceEntry[], string]> = [
-    [[asked], "正在处理"],
-    [[asked, thought("r", 1)], "正在处理"],
+    [[asked], "正在想"],
+    [[asked, thought("r", 1)], "正在想"],
     [[asked, tool("c", 1)], "正在运行 npm test"],
     // A thought nobody may read, later than the command, does not hide it.
     [[asked, tool("c", 1), thought("r", 2)], "正在运行 npm test"],
-    [[asked, done], "正在处理"],
-    [[asked, done, thought("r", 2, { readable: true, body: "**先看日志**\n再说" })], "正在想 先看日志"],
+    [[asked, done], "正在想"],
+    [[asked, done, thought("r", 2, { readable: true, body: "**先看日志**\n再说" })], "正在想"],
     [[asked, done, tool("f", 2, { name: "Read file", preview: "a.ts" })], "正在读 a.ts"],
     [[asked, done, said("a", 3, "assistant", "好", "running")], "正在回答"],
-    [[asked, done, said("a", 3, "assistant", "好了")], "正在处理"],
+    [[asked, done, said("a", 3, "assistant", "好了")], "正在想"],
   ];
   for (const [entries, words] of steps) assert.equal(line(entries), words);
+});
+
+test("thinking is timed from the first of the thoughts one after another", () => {
+  const since = (entries: WorkspaceEntry[]) => {
+    const row = rowBuilder()([segment(entries)], closed, [], true).at(-1)!;
+    return row.kind === "working" ? [row.doing, row.since] : undefined;
+  };
+  assert.deepEqual(since([asked, thought("r", 1), thought("r2", 2)]), ["正在想", at(1)]);
+  assert.deepEqual(since([asked, thought("r", 1, { state: "completed", readable: true, body: "先看日志" }), thought("r2", 2, { readable: true, body: "再看" })]), ["正在想", at(1)]);
+  assert.deepEqual(since([asked, tool("c", 1, { state: "completed" })]), ["正在想", null]);
 });
 
 test("a running command says since when, and nothing else does", () => {
@@ -95,10 +105,10 @@ test("no line once the turn has ended or nothing is at work; what an ended turn 
   assert.equal(line([asked, tool("c", 1)], [turn("t1", "completed")]), null);
   assert.equal(line([asked, tool("c", 1)], undefined, false), null);
   // A Turn that is running and has said nothing yet, after one that has ended: still busy.
-  assert.equal(line([said("p", 0, "input", "做"), said("a", 1, "assistant", "好了")], [turn("t1", "completed"), turn("t2")]), "正在处理");
+  assert.equal(line([said("p", 0, "input", "做"), said("a", 1, "assistant", "好了")], [turn("t1", "completed"), turn("t2")]), "正在想");
   const left = tool("c", 1, {}, "t0");
   assert.equal(line([said("p", 0, "input", "做", "completed", "t0"), left, said("q", 2, "input", "停一下", "completed", "t1")],
-    [turn("t0", "interrupted"), turn("t1")]), "正在处理");
+    [turn("t0", "interrupted"), turn("t1")]), "正在想");
 });
 
 // ---- apply_patch written as a command ----------------------------------------------------------------------------------------------------------
@@ -175,11 +185,11 @@ test("its helpers are still at work after its Turn: the line says so, and that i
     return lines[0]?.kind === "working" ? { id: lines[0].id, said: `${lines[0].state} ${lines[0].doing}` } : null;
   };
   const during = at(true, false, [turn("t1")]), after = at(false, true), rest = at(false, false);
-  assert.deepEqual([during?.said, after?.said, rest?.said], ["thinking 正在处理", "command 帮手还在干", "done 做完了"]);
+  assert.deepEqual([during?.said, after?.said, rest?.said], ["thinking 正在想", "command 帮手还在干", "done 做完了"]);
   assert.equal(after?.id, during?.id);
   assert.equal(rest?.id, during?.id, "one line all the way, so nothing jumps");
   // Its own Turn is told of first.
-  assert.equal(at(true, true, [turn("t1")])?.said, "thinking 正在处理");
+  assert.equal(at(true, true, [turn("t1")])?.said, "thinking 正在想");
 });
 
 test("that its last Turn is done is known here before the Session says so; not of one that broke, or while another runs", () => {

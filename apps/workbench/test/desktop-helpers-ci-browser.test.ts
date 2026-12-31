@@ -55,7 +55,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     assert.equal((await sent("turn.stop")).length, 0, "no Turn is looked for");
     // One that takes its time: that is said, and it can be pressed again.
     await pass(page, 3_100);
-    await form.getByText("帮手还没停下来", { exact: true }).waitFor({ timeout: 5_000 });
+    await page.locator("[data-dock]").getByText("帮手还没停下来", { exact: true }).waitFor({ timeout: 5_000 });
     await stop.click();
     assert.equal((await sent("own.stopHelpers")).length, 2);
     await push(page, "resource:ownSessions", lists(mine()));
@@ -64,16 +64,17 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await row(page, /整理花名册 昨天/).waitFor({ timeout: 5_000 });
   });
 
-  await t.test("why they could not be stopped is said by the box; a Turn that begins has a 停下 of its own", async t => {
+  await t.test("why they could not be stopped is said on the strip; a Turn that begins has a 停下 of its own", async t => {
     const { page, sent } = await open(t, dist, given(helped(), over()));
     await page.evaluate(() => { (window as any).fails = { "own.stopHelpers": { code: "FORBIDDEN", message: "你不能停它。" } }; });
     await enter(page, title);
     const form = page.locator("form"), stop = form.getByRole("button", { name: "停下", exact: true });
     await stop.click();
-    await form.getByRole("alert").filter({ hasText: "你不能停它。" }).waitFor({ timeout: 5_000 });
+    const strip = page.locator("[data-dock]");
+    await strip.getByRole("alert").filter({ hasText: "你不能停它。" }).waitFor({ timeout: 5_000 });
     await says(page, busy());
-    await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
-    assert.equal(await form.getByRole("alert").count(), 0);
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
+    assert.equal(await strip.getByRole("alert").count(), 0);
     await stop.click();
     await form.getByRole("button", { name: "正在停" }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("turn.stop")).length, 1);
@@ -82,7 +83,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
   await t.test("its Turn done before its helpers are: at no moment is it said to be done, and a press in between is one on them", async t => {
     const { page, sent } = await open(t, dist, given(helped({ activity: "working" }), busy()));
     await enter(page, title);
-    await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
     await holdClock(page);
     // Everything the line at the foot ever says from here on.
     await page.evaluate(() => {
@@ -94,7 +95,11 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     await says(page, justOver());
     await line(page).filter({ hasText: "帮手还在干" }).waitFor({ timeout: 5_000 });
     await form.getByRole("button", { name: "停下", exact: true }).click();
-    await form.getByRole("button", { name: "正在停" }).waitFor({ timeout: 5_000 });
+    const halting = form.getByRole("button", { name: "正在停" });
+    await halting.waitFor({ timeout: 5_000 });
+    // Red words beside a red-edged square, not a block of red (canvas board 105).
+    await page.waitForFunction(() => { const button = document.querySelector("button[aria-label=正在停]"); if (!button) return false; const s = getComputedStyle(button); return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.borderTopColor === s.color; }, undefined, { timeout: 3_000 });
+    await form.getByText("正在停", { exact: true }).waitFor();
     await push(page, "resource:ownSessions", lists(helped()));
     await says(page, over());
     await row(page, /整理花名册 在做/).waitFor({ timeout: 5_000 });
@@ -115,7 +120,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
         if (how === "ended") (window as any).fails = { "turn.stop": { code: "TURN_ENDED", message: "那一轮已经结束了。" } }; else (window as any).stopped = { turnId: null };
       }, found);
       await enter(page, title);
-      await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+      await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
       await holdClock(page);
       const form = page.locator("form");
       await form.getByRole("button", { name: "停下", exact: true }).click();
@@ -124,7 +129,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
       await push(page, "resource:ownSessions", lists(helped()));
       await line(page).filter({ hasText: "帮手还在干" }).waitFor({ timeout: 5_000 });
       assert.equal(await form.getByRole("button", { name: "正在停" }).count(), 1, found);
-      assert.equal(await form.getByRole("alert").count(), 0, found);
+      assert.equal(await page.locator("[data-dock]").getByRole("alert").count(), 0, found);
       assert.deepEqual([(await sent("turn.stop")).length, (await sent("own.stopHelpers")).length], [1, 1], found);
       await push(page, "resource:ownSessions", lists(mine()));
       await line(page).filter({ hasText: "做完了" }).waitFor({ timeout: 5_000 });
@@ -136,7 +141,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     const { page, sent } = await open(t, dist, given(mine({ activity: "working" }), busy()));
     await page.evaluate(() => { (window as any).fails = { "turn.stop": { code: "TURN_ENDED", message: "那一轮已经结束了。" } }; });
     await enter(page, title);
-    await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
     await page.locator("form").getByRole("button", { name: "停下", exact: true }).click();
     await asks(page, "own.stopHelpers");
     assert.deepEqual([(await sent("turn.stop")).length, (await sent("own.stopHelpers")).map(({ id }) => id)], [1, [mine().id]]);
@@ -145,7 +150,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
   await t.test("its Turn stopped, it goes on being stopped until its helpers are", async t => {
     const working = helped({ activity: "working" }), { page, sent } = await open(t, dist, given(working, busy()));
     await enter(page, title);
-    await line(page).filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+    await line(page).filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
     await holdClock(page);
     const form = page.locator("form");
     await form.getByRole("button", { name: "停下", exact: true }).click();
@@ -240,7 +245,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     const { page } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: taken } }));
     await enter(page, title);
     await page.getByRole("button", { name: "撤销本轮" }).waitFor({ timeout: 5_000 });
-    const back = page.getByRole("button", { name: "恢复", exact: true }), foot = page.locator("form").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
+    const back = page.getByRole("button", { name: "恢复", exact: true }), foot = page.locator("[data-dock]").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
     assert.deepEqual([await back.count(), await foot.count()], [0, 0]);
     await push(page, "resource:ownSessions", lists(mine()));
     await back.first().waitFor({ timeout: 5_000 });

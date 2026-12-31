@@ -582,7 +582,7 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   assert.equal(await tab.getByText("0 个文件").count(), 0);
   await tab.getByRole("button", { name: "提交并创建 PR" }).click();
   await page.getByRole("tab", { name: "改动" }).click();
-  assert.equal(await page.getByRole("button", { name: "已经让它去做" }).isDisabled(), true);
+  await page.getByRole("button", { name: "正在开 PR" }).waitFor();
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "已经让它去做" }).waitFor();
   assert.equal((await calls(page, "pullRequest")).length, 1);
@@ -598,6 +598,127 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   await page.clock.runFor(31_000);
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "提交并创建 PR" }).waitFor();
+});
+
+test("changes: the foot says where the pull request is, from the press on, and never loses its button to grey or to nothing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ own: { ...own, version: 1 } }));
+  const line = page.getByRole("group", { name: "PR 走到哪" }), button = (name: string | RegExp) => page.getByRole("button", { name });
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, version: 2, activity: "idle", ...more }); };
+  const says = async (words: string) => { await line.getByText(words, { exact: true }).waitFor(); };
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" };
+  assert.equal(await line.count(), 0);
+  await button("提交并创建 PR").click();
+  await says("在核对开好没有");
+  assert.deepEqual(await button("正在开 PR").evaluate((element: HTMLButtonElement) => [element.disabled, getComputedStyle(element).opacity]), [false, "1"]);
+  await button("正在开 PR").click({ force: true });
+  assert.equal((await calls(page, "pullRequest")).length, 1, "a second press");
+  await become({ version: 1, activity: "working", waitingYou: true });
+  await says("在等你回答");
+  await become({ version: 1, activity: "working" });
+  await says("正在推代码");
+  // The pull request is known while it is still at work, with files not in it yet: not done with.
+  await become({ activity: "working", pullRequest: pull });
+  await says("正在推代码");
+  await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } });
+  // Committed and not pushed reads as pushed does, so it is not said that all is in it.
+  await button("看 PR #7").waitFor();
+  await line.waitFor({ state: "detached" });
+  assert.equal(await page.getByText("都在 PR 里了").count(), 0);
+  assert.equal(await button(/提交并|正在开/).count(), 0);
+  // What it does afterwards is not the pull request being opened again.
+  await become({ activity: "working", pullRequest: pull, changes: { files: 2, added: 1, removed: 1 } });
+  await says("又改了 2 个文件");
+  await says("还没进 PR");
+  const checks = (items: string[], more = 0) => ({ at: "2026-01-01T00:00:00Z", items: items.map(status => ({ status })), more });
+  const clean = { pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } };
+  await become({ ...clean, checks: checks(["success", "skipped", "pending"]) });
+  await says("检查过了 2 / 3");
+  await become({ ...clean, checks: checks([]) });
+  await says("检查还没开始");
+  // Not counted where only some are named.
+  await become({ ...clean, checks: checks(["success"], 3) });
+  await line.waitFor({ state: "detached" });
+  await become({ pullRequest: pull, problem: "PR 开好了，还有 3 个文件没提交：a、b、c。" });
+  await says("还有 3 个文件没进 PR");
+  await become({ pullRequest: pull, problem: "推上去了，但后来又改了 3 个文件，还没推。" });
+  await says("又改了 3 个文件");
+  await button("提交并更新 PR").click();
+  await button("正在开 PR").waitFor();
+  assert.equal((await calls(page, "pullRequest")).length, 2);
+  await become({ version: 3, pullRequest: pull, problem: "PR 没更新成：GitHub 上还是旧的一版。" });
+  await says("GitHub 上还是旧的一版。");
+  await says("PR 里还是旧的一版，新改的没丢");
+  assert.equal(await line.locator("svg.lucide-circle-x").count(), 1);
+  await button("再推一次").waitFor();
+  await become({ version: 4, pullRequest: pull, problem: "还不知道 PR 更新没有：GitHub 没回话。" });
+  await says("还不知道 PR 更新没有：GitHub 没回话。");
+  assert.equal(await line.getByText(/旧的一版/).count(), 0, "nobody knows what is in it");
+  assert.equal(await line.locator("svg").count(), 0, "not known is not failed");
+  await become({ version: 5, problem: "没建成 PR：推送被拒绝。" });
+  await says("推送被拒绝。");
+  await says("改动都还在");
+  await button("再开一次 PR").waitFor();
+  assert.equal(await button(/看 PR/).count(), 0);
+  await become({ version: 6, pullRequest: { ...pull, state: "merged" } });
+  await button("提交并创建 PR").waitFor();
+  assert.equal(await line.count(), 0);
+  await become({ version: 7, ...clean });
+  // Not read this time.
+  await become({ version: 7, ...clean, checks: { ...checks(["success"]), unread: true } });
+  await button("看 PR #7").waitFor();
+  await line.waitFor({ state: "detached" });
+  // While it is being ended by way of a pull request, nothing is offered here.
+  await become({ version: 7, pullRequest: pull, state: "ending" });
+  await line.waitFor({ state: "detached" });
+  assert.equal(await button(/提交并|再推|看 PR/).count(), 0);
+  // Pushed, then changed, and no pull request came of it.
+  await become({ version: 8, problem: "推上去了，但后来又改了 3 个文件，还没推。" });
+  await button("再开一次 PR").waitFor();
+  await become({ version: 7, ...clean });
+  await button("看 PR #7").click();
+  await page.getByRole("region", { name: "PR" }).waitFor();
+});
+
+test("changes: a press for a pull request that is open already is not taken for done by what stood before it", { skip, timeout: 60_000 }, async t => {
+  const pull = { number: 7, url: "https://example.test/pull/7", state: "open" }, clean = { files: 0, added: 0, removed: 0 };
+  const behind = { ...own, version: 1, activity: "idle", pullRequest: pull, changes: clean, problem: "PR 没更新成：GitHub 上还是旧的一版。" };
+  const page = await open(t, scene({ own: behind }));
+  await page.clock.install();
+  const line = page.getByRole("group", { name: "PR 走到哪" }), button = (name: string | RegExp) => page.getByRole("button", { name });
+  const become = async (more: Record<string, unknown>) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...behind, problem: null, ...more }); await new Promise(done => setTimeout(done, 150)); };
+  // All committed and not pushed: asked again, nothing there to commit says it was done.
+  await button("再推一次").click();
+  await button("正在开 PR").waitFor();
+  await become({ version: 2 });
+  await button("正在开 PR").waitFor();
+  await become({ version: 3, activity: "working" });
+  await page.clock.runFor(120_000);
+  await become({ version: 4 });
+  assert.equal(await line.getByText("都在 PR 里了").count(), 0);
+  // Over another tab the press is still looked after: what it is at work at later is not this.
+  await page.getByRole("tab", { name: "PR" }).click();
+  await page.clock.runFor(31_000);
+  await become({ version: 5, activity: "working" });
+  await page.getByRole("tab", { name: "改动" }).click();
+  await button("看 PR #7").waitFor();
+  assert.equal(await button("正在开 PR").count(), 0);
+  assert.equal(await page.getByText("都在 PR 里了").count(), 0);
+  // Files left beside it: those words stand before the press and do not end it.
+  const left = { changes: { files: 2, added: 1, removed: 1 }, problem: "PR 开好了，还有 2 个文件没提交：a、b。" };
+  await become({ version: 6, ...left });
+  await button("提交并更新 PR").click();
+  await button("正在开 PR").waitFor();
+  // Said anew by the service since the press: it is over, at once.
+  await become({ version: 7, ...left });
+  await line.getByText("还有 2 个文件没进 PR").waitFor();
+  assert.equal((await calls(page, "pullRequest")).length, 2);
+  // A Session that has stopped is not at work: the button does not turn for ever.
+  await button("提交并更新 PR").click();
+  await line.getByText("在核对更新没有").waitFor();
+  await become({ version: 8, activity: "blocked", changes: left.changes });
+  await page.clock.runFor(31_000);
+  await button("提交并更新 PR").waitFor();
+  assert.equal(await button("正在开 PR").count(), 0);
 });
 
 test("a pull request's state is in the colour it has on the Task's page: open blue, merged green, closed grey", { skip, timeout: 60_000 }, async t => {
@@ -933,10 +1054,19 @@ test("changes: the open box is not put away when the service offers nothing for 
   assert.equal(await page.getByText(unsure).count(), 1);
   assert.equal(await confirm.isDisabled(), true);
   assert.deepEqual(await listed(page), offered.paths);
-  // It can again: the button lights by itself, and what was unticked stays so.
-  await page.evaluate(() => { (window as any).h.refuseUndo = null; });
+  // It can again: the button lights by itself, and what was unticked stays so. Not for a moment is it lit with the old words still there.
+  await page.evaluate((words: string) => {
+    const seen = window as any;
+    seen.h.refuseUndo = null;
+    seen.litWithOldWords = 0;
+    new MutationObserver(() => {
+      const lit = [...document.querySelectorAll("button")].some(button => /撤销这/.test(button.textContent ?? "") && !button.disabled);
+      if (lit && document.body.textContent!.includes(words)) seen.litWithOldWords++;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  }, unsure);
   await changed(page, offered);
   await confirm.and(page.locator(":not([disabled])")).waitFor();
+  assert.equal(await page.evaluate(() => (window as any).litWithOldWords), 0);
   assert.equal(await page.getByText(unsure).count(), 0);
   assert.equal(await asked.getByRole("checkbox", { name: "src/login/login.css" }).isChecked(), false);
   // Back with other files in it: the list is exchanged, and waits to be looked at.
@@ -2193,5 +2323,35 @@ test("changes: in the narrowest window both buttons under the files are whole an
   await page.setViewportSize({ width: 420 + 191, height: 640 });
   for (const name of ["撤销本轮", "提交并创建 PR"]) {
     await until(async () => { const at = await page.getByRole("button", { name }).boundingBox(); return !!at && at.x >= 420 && at.x + at.width <= 420 + 191; }, `${name} is cut off`);
+  }
+});
+
+test("the foot and the tabs are as drawn: a ring for a check not run, 撤销本轮 in words alone, a small grey count, and narrow tabs in words alone", { skip, timeout: 60_000 }, async t => {
+  const stale = { command: "npm test", passed: true, ranAt: at(1), staleSinceChange: true };
+  const page = await open(t, scene({ changes: { files: 3, added: 9, removed: 1 } }, { "changes:uncommitted": changes([css]), processes: { commands: [], services: [], check: stale, unavailable: null, asOf: at(10) } }));
+  const ring = page.locator("[data-not-run]");
+  await ring.waitFor();
+  const drawn = (of: any) => of.evaluate((element: Element) => { const style = getComputedStyle(element); return [element.getBoundingClientRect().width, style.borderTopLeftRadius !== "0px", style.borderTopWidth, style.borderTopColor, style.backgroundColor]; });
+  assert.deepEqual((await drawn(ring)).slice(0, 2), [16, true]);
+  const idle = await ring.evaluate((element: Element) => { const probe = element.appendChild(document.createElement("i")); probe.style.color = "var(--idle)"; const color = getComputedStyle(probe).color; probe.remove(); return color; });
+  const [, , line, ink_, fill] = await drawn(ring);
+  assert.ok(parseFloat(line as string) >= 1, `a line that is seen: ${line}`);
+  assert.deepEqual([ink_, fill], [idle, "rgba(0, 0, 0, 0)"], "a grey ring with nothing in it");
+  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).locator("svg").count(), 0);
+  const tab = page.getByRole("tab", { name: /改动/ }), count = tab.getByText("1", { exact: true });
+  const font = (of: any) => of.evaluate((element: Element) => { const style = getComputedStyle(element); return [parseFloat(style.fontSize), style.color]; });
+  const [[big, ink], [small, grey]] = [await font(tab), await font(count)];
+  assert.ok(small < big && small === 12, `${small} beside ${big}`);
+  assert.notEqual(grey, ink);
+  const icons = () => page.getByRole("tab").evaluateAll((tabs: Element[]) => tabs.map(one => [...one.querySelectorAll("svg")].filter(icon => getComputedStyle(icon).display !== "none").length));
+  const wide = () => page.getByRole("region", { name: "现场" }).evaluate((element: Element) => element.getBoundingClientRect().width);
+  // With their icons they all fit from here on; a little narrower the last would be cut off, so the icons go first.
+  const cut = () => page.getByRole("button", { name: "右边还有" }).count();
+  for (const [width, shown] of [[480, 1], [479, 0], [449, 0], [320, 0]] as const) {
+    await page.setViewportSize({ width: 420 + width, height: 700 });
+    await until(async () => await wide() === width, `${width} wide`);
+    assert.deepEqual(await icons(), [shown, shown, shown, shown, shown], `${width} wide`);
+    await page.waitForTimeout(100);
+    assert.equal(await cut(), 0, `${width} wide: none cut off`);
   }
 });

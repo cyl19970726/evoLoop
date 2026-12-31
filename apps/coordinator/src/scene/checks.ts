@@ -291,11 +291,26 @@ function talliesIn(output: string): (boolean | null)[] {
     tallies.push({ endAt, passed: cancelled === null ? null : failed > 0 || cancelled > 0 ? false : passed > 0 ? true : null });
     at = endAt;
   }
-  if (tallies.length && tallies.at(-1)!.endAt < lines.length - TALLY_LINES) tallies.pop();
+  if (tallies.length && tallies.at(-1)!.endAt < lines.length - TALLY_LINES) {
+    // A run that failed says so again at the end: node names its failing tests right after the summary ("✖ failing tests:"), and that part is longer than
+    // the few last lines looked at. Only that is read this way, and only "failed": a run that passed names none.
+    const last = tallies.at(-1)!;
+    if (last.passed !== false || !failedSaid(last.endAt, lines)) tallies.pop();
+  }
   // What the runner printed after the tally says the run failed though the counts do not: "npm error …", "npm ERR! …", a FAILED line, ELIFECYCLE, ERR_PNPM, "failures: …".
   const last = tallies.at(-1);
   if (last && lines.slice(last.endAt + 1).some(line => runFailed.test(line))) last.passed = false;
   return tallies.map(one => one.passed);
+}
+/** Whether what stands after the summary is node naming its own failing tests: only its own "ℹ" lines and blank lines between, then "✖ failing tests:".
+ * What that part says is not read: it is there only to say whose the summary is. */
+function failedSaid(endAt: number, lines: string[]): boolean {
+  for (let at = endAt + 1; at < lines.length; at++) {
+    const line = lines[at]!;
+    if (!line.trim() || /^\s*ℹ /.test(line)) continue;
+    return /^✖ failing tests:/.test(line);
+  }
+  return false;
 }
 /**
  * How the checks in a command came out, for a line on a page: false when any check in it failed, null when any is not known, true when all passed. The exit

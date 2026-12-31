@@ -47,7 +47,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   if (session) return <Open key={session.id} session={session} {...props} />;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="会话" back={props.back} />
+      <PageHead title="会话" back={props.back} arrow />
       {list.data || list.error ? <div className="flex flex-1 flex-col items-center justify-center gap-2 px-7">
         <p role="status" className="text-heading">这个会话读不到</p>
         {list.error && <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
@@ -132,7 +132,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   };
   const mayEnd = session.state !== "preparing" && session.state !== "ended";
   const head = <>
-    <PageHead title={session.title} back={back} long actions={<>
+    <PageHead title={session.title} back={back} arrow long actions={<>
       {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
       {!right.open && !narrow && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
         className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
@@ -160,12 +160,13 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
-          {opening}
-          {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+          {/* Like Chat, start at the end of the words and leave the line below in view. */}
+          <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto">{opening}</div>
+          {session.state === "failed" ? <div className="flex flex-none flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" onOpen={onOpenSession} />
-          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
-        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} covered={sides.aside}
+          </div> : <div className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening} marks={undone.marks} area={chatArea(sides)} note={writing ? null : undone.words}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" && undone.foot && <div className="w-full">{undone.foot}</div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
@@ -176,7 +177,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
           composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,
              // While it works nothing can be taken back or put back.
-             notice: writing ? null : undone.foot, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
+             ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {line}
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
