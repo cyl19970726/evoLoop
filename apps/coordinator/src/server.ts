@@ -47,6 +47,7 @@ import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
 import { registerSeatRoutes } from "./seats/routes.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
+import { refuseSaidForHelpers } from "./own-sessions/helpers-done.js";
 import type { OwnSessionQuestionService } from "./own-sessions/questions.js";
 import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
 import type { OwnSessionService } from "./own-sessions/service.js";
@@ -485,6 +486,7 @@ export async function buildServer(options: {
   });
   app.post("/api/commands", async (request, reply) => {
     const command = isManifestCommand(request.body) ? manifestCommandSchema.parse(request.body) : commandSchema.parse(request.body);
+    if (command.type === "session.message.post") refuseSaidForHelpers(command);
     let bypassedStaffingChecks: StaffingBypassCode[] = [];
     if (command.type === "runtime.session.reserve" && !command.model) {
       const principal = who(request.principal);

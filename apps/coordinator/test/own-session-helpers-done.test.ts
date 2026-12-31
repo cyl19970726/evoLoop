@@ -6,7 +6,7 @@ import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { Transaction, UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeHelper } from "@evoloop/contracts/runtime";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
-import { GOES_ON, HelpersDone, helpersText, saidForHelpers, toTell } from "../src/own-sessions/helpers-done.js";
+import { GOES_ON, HelpersDone, helpersText, refuseSaidForHelpers, saidForHelpers, toTell } from "../src/own-sessions/helpers-done.js";
 import { senderPreamble } from "../src/session-messages/sender.js";
 import { messageEntry } from "../src/session-timeline/index.js";
 
@@ -47,6 +47,7 @@ test("it says so once for the same helpers, as a message known for the service's
   await s.look(); await s.look(); assert.deepEqual([s.posted.length, s.nudged()], [1, 1]);
   const [{ projectId, messageId, operationId }] = s.posted as [typeof s.posted[0]], message = { projectId, id: messageId, operationId };
   assert.equal(saidForHelpers(message), true); assert.equal(saidForHelpers({ ...message, operationId: messageId }), false); assert.equal(saidForHelpers({ ...message, projectId: "q" }), false);
+  assert.throws(() => refuseSaidForHelpers({ projectId, messageId, operationId }), { code: "INVALID_REQUEST" }); refuseSaidForHelpers({ projectId, messageId, operationId: messageId });
   now = [helper({ startedAt: 5_000 })]; await s.look(); assert.equal(s.posted.length, 2); assert.notEqual(s.posted[1]!.messageId, messageId, "the same helper, given something else");
 });
 

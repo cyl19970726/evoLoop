@@ -77,8 +77,15 @@ export class Helpers {
     return [...this.works].filter(([helper]) => this.openedBy.get(helper) === threadId && !this.session(helper)).map(([id, { asked, state, startedAt, endedAt, problem, unread, rested }]) => ({ id, asked, state, startedAt, endedAt, problem, unread, rested }));
   }
 
-  /** Asks every helper at work to stop, and each that gets going before the Thread's next Turn. */
-  stop(threadId: string): void { this.stopped.add(threadId); for (const helper of this.atWork(threadId)) this.ask(helper); }
+  /**
+   * Asks every helper at work to stop, and each that gets going before the Thread's next Turn. Those already over are `rested` with them: the one at work
+   * may be a helper's own, which its Session never hears of.
+   */
+  stop(threadId: string): void {
+    this.stopped.add(threadId);
+    for (const [helper, work] of this.works) if (work.endedAt !== null && this.openers(helper).includes(threadId)) work.rested = true;
+    for (const helper of this.atWork(threadId)) this.ask(helper);
+  }
   /** The same after its Turn: were another at work by now, the helpers would be that one's. */
   stopAfter(threadId: string): void { if (!this.running.has(threadId)) this.stop(threadId); }
   /**
