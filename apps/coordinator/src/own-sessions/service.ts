@@ -21,6 +21,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
+import { PullRequestChecks } from "./checks.js";
 import { GitHubLogins } from "./github-login.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
@@ -142,6 +143,9 @@ const FIRST_WORDS = 2000, cutShort = (text: string, most: number) => text.length
  * failed is tried again no sooner than 5 min later; across all projects at most 4 run at once and at most 10 begin in a minute.
  */
 const PR_SCAN_MS = 5_000, PR_RETRY_MS = 5 * MINUTE, PR_AT_ONCE = 4, PR_PER_MINUTE = 10;
+const prKey = ({ projectId, id }: Pick<OwnSessionRecord, "projectId" | "id">) => `${projectId}\u0000${id}`;
+/** Asked for again sooner than this, the answer of just now is given; and whoever asks waits for GitHub this long at most. */
+const PR_PRESS_MS = 3_000, PR_ANSWER_MS = 6_000;
 /** How long after the last look a pull request is looked at again: often while it is likely to change, seldom later, never stopping. */
 export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastAt" | "pullRequest">, now: number): number {
   if (record.state !== "ended") return record.pullRequest?.state === "closed" ? 10 * MINUTE : MINUTE;
@@ -185,6 +189,13 @@ export class OwnSessionService {
   private prStarts: number[] = [];
   private readonly prAsking = new Set<string>();
   private readonly prUnknown = new Set<string>();
+  /** Those something was just pushed to: asked about at the next scan, however short ago the last look was. */
+  private readonly prPushed = new Set<string>();
+  /** When each was asked about last, whatever for and whatever came back. */
+  private readonly prTried = new Map<string, number>();
+  /** A lookup that somebody asked for and that is still going on, by Session. */
+  private readonly prPressed = new Map<string, Promise<void>>();
+  private readonly checks = new PullRequestChecks();
   private prScanning = false;
   private prScannedAt = 0;
   private readonly models: OwnSessionModelWork;
@@ -312,7 +323,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...record.repository && record.pullRequest?.state === "open" ? { checks: this.checks.shown(prKey(record), record.pullRequest.number) } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -896,6 +907,26 @@ export class OwnSessionService {
       { messageId, operationId: messageId, content: ownSessionPullRequestText, whenBusy: "queue" });
   }
 
+  /** Asks GitHub now what it says of the open pull request, and answers with that; or with what is known where GitHub takes longer, and it is told once it is here. */
+  async askChecks(principal: Principal, projectId: string, id: string): Promise<OwnSession> {
+    this.requireWrite();
+    const record = await this.own(principal, projectId, id), key = prKey(record);
+    if (!record.repository || record.pullRequest?.state !== "open") fail("INVALID_STATE", "这个会话没有开着的 PR。");
+    const now = (this.deps.pullRequestClock ?? Date.now)(), tried = this.prTried.get(key);
+    // One that is under way may have been asked before the push that this is about: it is asked once more after it.
+    if (!this.prPressed.has(key) && (this.prAsking.has(key) || tried === undefined || now - tried >= PR_PRESS_MS))
+      this.prPressed.set(key, this.askNow(record, key).finally(() => this.prPressed.delete(key)));
+    await Promise.race([this.prPressed.get(key), delay(PR_ANSWER_MS, undefined, { ref: false })]);
+    return this.get(principal, projectId, id);
+  }
+  private async askNow(record: OwnSessionRecord, key: string): Promise<void> {
+    while (this.prAsking.has(key) && !this.stopped) await delay(50, undefined, { ref: false });
+    if (this.stopped) return;
+    const now = (this.deps.pullRequestClock ?? Date.now)();
+    this.prStarts.push(now);
+    await this.askPullRequest(record, key, now, true);
+  }
+
   // ---- the work that goes on ----
 
   async tick(): Promise<void> {
@@ -1079,6 +1110,8 @@ export class OwnSessionService {
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
     else await this.move(record, { ...facts.pullRequest ? { pullRequest: facts.pullRequest } : {}, pullRequestMessageId: null, problem: beside ?? pullRequestProblem(facts, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
+    // Only now: a scan forgets those that have no pull request recorded.
+    this.prPushed.add(prKey(record));
   }
 
   /**
@@ -1100,13 +1133,15 @@ export class OwnSessionService {
         if (this.stopped) break;
         const records = await this.read(projectId, store => store.following()).catch((error: unknown) => {
           console.warn(`Own session pull requests could not be read: ${said(error)}`);
+          for (const key of [...this.prAsked.keys(), ...this.prTried.keys(), ...this.checks.keys()]) if (key.startsWith(`${projectId}\u0000`)) seen.add(key);
           return [];
         });
         for (const record of records) {
-          const key = `${projectId}\u0000${record.id}`, last = this.prAsked.get(key);
+          const key = prKey(record), last = this.prAsked.get(key);
           seen.add(key);
-          if (!record.repository || !record.pullRequest || this.prAsking.has(key)) continue;
-          if (last && now - last.at < Math.max(pullRequestEvery(record, now), last.failed ? PR_RETRY_MS : 0)) continue;
+          // One that is being asked for is looked at once that is over; what is known of it stands until then.
+          if (!record.repository || !record.pullRequest || record.pullRequestMessageId || this.prAsking.has(key)) continue;
+          if (last && !this.prPushed.has(key) && now - last.at < Math.max(pullRequestEvery(record, now), last.failed ? PR_RETRY_MS : 0)) continue;
           due.push({ record, key, at: last?.at ?? -Infinity });
         }
         // One opened in the conversation, or by hand, is asked for once after each Turn; what GitHub did not answer, again later and later.
@@ -1125,24 +1160,32 @@ export class OwnSessionService {
           due.push({ record, key, at: last?.at ?? -Infinity, turn });
         }
       }
+      this.checks.keepOnly(seen);
+      for (const key of [...this.prPushed, ...this.prTried.keys()]) if (!seen.has(key)) { this.prPushed.delete(key); this.prTried.delete(key); }
       for (const key of this.prAsked.keys()) if (!seen.has(key) && !this.prAsking.has(key)) { this.prAsked.delete(key); this.prUnknown.delete(key); }
       due.sort((a, b) => Number(a.record.state === "ended") - Number(b.record.state === "ended") || (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
       this.prStarts = this.prStarts.filter(at => now - at < MINUTE);
       for (const { record, key, turn } of due) {
         if (this.stopped || this.prAsking.size >= PR_AT_ONCE || this.prStarts.length >= PR_PER_MINUTE) break;
+        // Somebody asked for it since this scan began.
+        if (this.prAsking.has(key)) continue;
         this.prStarts.push(now);
-        begun.push(turn === undefined ? this.askPullRequest(record, key, now) : this.findPullRequest(record, key, now, turn));
+        begun.push(turn === undefined ? this.askPullRequest(record, key, now, this.prPushed.delete(key)) : this.findPullRequest(record, key, now, turn));
       }
     } catch (error) { console.warn(`Own session pull requests could not be looked at: ${said(error)}`); }
     finally { this.prScanning = false; }
     await Promise.all(begun);
   }
-  private async askPullRequest(record: OwnSessionRecord, key: string, now: number): Promise<void> {
-    const recorded = record.pullRequest!;
-    this.prAsking.add(key);
-    this.prAsked.set(key, { at: now, failed: 0 });
+  /**
+   * `extra`: asked for beside the looks a minute apart. Of one that is to be tried and still open only what is shown is taken from it, and the looks go
+   * on at their own times: that checks passed at two of them in a row is what it is handed in by (work.ts), and pressing twice is no two looks.
+   */
+  private async askPullRequest(record: OwnSessionRecord, key: string, now: number, extra = false): Promise<void> {
+    const recorded = record.pullRequest!, last = this.prAsked.get(key);
+    this.prAsking.add(key); this.prTried.set(key, now);
+    if (!extra) this.prAsked.set(key, { at: now, failed: 0 });
     try {
-      let state: OwnSessionPullRequest["state"], details: repo.PullRequestDetails | null = null;
+      let found: repo.PullRequestNow, details: repo.PullRequestDetails | null = null;
       let project: OwnSessionsProject | null = null;
       const ask = this.deps.pullRequestState
         ?? ((path: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal) => repo.pullRequestState(path, pullRequest.url, undefined, signal));
@@ -1151,19 +1194,26 @@ export class OwnSessionService {
       try {
         // The configuration is read once more here; one that is being written just now is not known, like an answer that did not come.
         project = await this.tried(record.projectId);
-        if (project) ({ state } = details = await askAll(record.repository!.path, recorded, this.halt.signal));
-        else ({ state } = await ask(record.repository!.path, recorded, this.halt.signal));
+        if (project) found = details = await askAll(record.repository!.path, recorded, this.halt.signal);
+        else found = await ask(record.repository!.path, recorded, this.halt.signal);
       }
       catch (error) {
         // Not known is not closed: the state stays as it was and the owner is shown no problem. Said once until it can be told again.
         this.prAsked.set(key, { at: now, failed: 1 });
         if (this.stopped) return;
+        if (recorded.state === "open" && this.checks.unread(key, recorded.number)) this.untold.add(record.projectId, record.sessionId);
         if (!this.prUnknown.has(key)) console.warn(`Own session pull request #${recorded.number} could not be looked at: ${said(error)}`);
         this.prUnknown.add(key);
         return;
       }
       this.prUnknown.delete(key);
       if (this.stopped) return;
+      const { state } = found;
+      if (state === "open" && this.checks.heard(key, recorded.number, found, new Date(now).toISOString())) this.untold.add(record.projectId, record.sessionId);
+      // What it was read as is written by whoever asked for it, first.
+      if (record.pullRequestMessageId) return;
+      if (extra && project && state === "open") { if (last?.failed) this.prAsked.set(key, { ...last, failed: 0 }); return; }
+      if (extra) this.prAsked.set(key, { at: now, failed: 0 });
       if (project && details) {
         let done = false;
         try { done = await this.deps.work!.look(record, project, details, this.carryOn); }

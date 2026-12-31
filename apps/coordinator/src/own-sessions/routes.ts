@@ -52,6 +52,10 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
     const t = target(request); parse(ownSessionActionRequest, request.body);
     return service.stopHelpers(t.principal, t.projectId, t.id);
   });
+  app.post(`${base}/:id/checks`, async request => {
+    const t = target(request); parse(ownSessionActionRequest, request.body);
+    return service.askChecks(t.principal, t.projectId, t.id);
+  });
   if (questions) {
     app.get(`${base}/:id/questions`, async request => { const t = target(request); return questions.list(t.principal, t.projectId, t.id); });
     app.post(`${base}/:id/questions`, async request => {

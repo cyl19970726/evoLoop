@@ -23,7 +23,7 @@ import { claudeEngine, makeClaudeEngine, rounds } from "./claude.ts";
 import { directoryOf, end, inside, marker, survey } from "./sweep.ts";
 
 const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where, ...options] = process.argv;
-const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--closed <port,port>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number>]";
+const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--closed <port,port>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number> | checks <number> none|running|failed|passed|conflict|unknown]";
 if (!action || !where || resolve(where).startsWith(resolve(repository) + sep)) throw new Error(usage);
 /** The nearest part that exists, resolved, and the rest. */
 function resolved(path: string): string {
@@ -278,4 +278,6 @@ else if (action === "set" && read<Stand>("stand.json").own) for (const option of
   writeFileSync(at(`switch/${name}`), value);
 } else if (action === "pr" && read<Stand>("stand.json").own && ["merged", "closed"].includes(options[0]!)) {
   execFileSync(at("bin/gh"), ["pr", options[0] === "merged" ? "merge" : "close", options[1]!], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });
+} else if (action === "pr" && read<Stand>("stand.json").own && options[0] === "checks") {
+  execFileSync(at("bin/gh"), ["stand", "checks", options[1] ?? "", options[2] ?? ""], { cwd: read<Stand>("stand.json").own!.path, stdio: "inherit" });
 } else throw new Error(usage);
