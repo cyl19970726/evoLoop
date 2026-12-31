@@ -29,6 +29,7 @@ function session(problem: string | null, pullRequest: ReturnType<typeof pull> | 
   commit("start"); git("push", "-q", "origin", "main"); git("checkout", "-qb", "work"); commit("work"); push();
   let row = { projectId: "project", id: `own-${made}`, sessionId: `session-${made}`, mode: "branch_new", repository: { id: "app", name: "app", path: cwd }, branch: "work", cwd, state: "open", removing: false,
     problem, pullRequest, pullRequestMessageId: null, version: 1, lastAt: new Date(clock).toISOString() }, turn = 0, now = pullRequest?.state ?? "open";
+  const said = () => ({ state: now, headRefOid: "a".repeat(40), mergedAt: null, isDraft: false, mergeable: true, checks: [], latest: [] });
   // As the two queries of the store choose them.
   const store = { get: async () => row, modelNow: async () => null, unreadable: async () => ({ stuck: false }), following: async () => row.pullRequest?.state === "open" ? [row] : [],
     unrecorded: async () => row.pullRequest?.state !== "open" || row.problem ? [{ record: row, turn: `turn-${turn}` }] : [],
@@ -38,7 +39,7 @@ function session(problem: string | null, pullRequest: ReturnType<typeof pull> | 
     sessionMessages: { getSessionMessageProcessing: async () => ({ state: "completed" }) } });
   const service = new OwnSessionService({ uow: { read: within, transaction: within }, canWrite: () => true, now: () => new Date(clock).toISOString(), pullRequestClock: () => clock,
     configuration: async () => ({ ownSessions: { projects: [{ projectId: "project", actorId: "actor", repositories: [{ id: "app", path: cwd, defaultBranch: "main" }] }] } }),
-    pullRequestState: async () => ({ state: now }), pullRequestDetails: async () => ({ state: now }) } as unknown as OwnSessionServiceDeps);
+    pullRequestState: async () => said(), pullRequestDetails: async () => said() } as unknown as OwnSessionServiceDeps);
   return { git, commit, push, write: (text: string, file = "next.txt") => writeFileSync(join(cwd, file), text), drop: (file: string) => rmSync(join(cwd, file)),
     /** The Turn that was asked for the pull request is over, to go on with the Session or to end it. */
     asked: async (state: "open" | "ending") => { row = { ...row, state, pullRequestMessageId: "asked" as never }; await service.kick("project", row.id); return [row.state, row.problem, row.pullRequest?.number ?? null]; }, becomes: (state: string) => { now = state; },

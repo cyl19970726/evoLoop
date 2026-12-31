@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ProjectSessionState } from "./project-events.js";
+import type { PullRequestCheck } from "./pull-requests.js";
 import type { RuntimeProvider } from "./runtime.js";
 import type { SceneCheck, SceneService } from "./scene.js";
 import type { SessionTrouble } from "./session-observation.js";
@@ -28,6 +29,24 @@ export interface OwnSessionModel { model: string; name: string; runtime: Runtime
 export interface OwnSessionNextModel { model: OwnSessionModel; effort: string | null }
 export interface OwnSessionChanges { files: number; added: number; removed: number }
 export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
+/**
+ * What GitHub said of an open pull request when it was asked last: about once a minute, and at once by `POST …/own-sessions/:id/checks`. Kept in the
+ * service's memory only.
+ */
+export interface OwnSessionChecks {
+  /** When that was; null: not once since the service was started, and the rest says nothing yet. */
+  at: string | null;
+  /** The commit it is about; null while it is not known. */
+  head: string | null;
+  /** One each, by the names GitHub gives; of one that ran again, the latest. Failed first, then cancelled, pending, passed, skipped. None at all, with `at`: none has begun yet, and that is not passed. */
+  items: PullRequestCheck[];
+  /** How many are not listed; none of them stands before one that is. */
+  more: number;
+  /** Whether it conflicts with the branch it goes into. `unknown`: GitHub is still working it out, as for a while after each push; that is not `none`. */
+  conflict: "conflict" | "none" | "unknown";
+  /** The last time it was asked there was no answer; the rest is as of `at`. */
+  unread?: true;
+}
 
 /** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */
 export type OwnSessionWorkStep =
@@ -87,6 +106,8 @@ export interface OwnSession {
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
+  /** Left out unless the pull request is open, and by a service that does not say. */
+  checks?: OwnSessionChecks;
   /** Why no pull request can be opened from the service's machine, in plain words: `gh` is not logged in to GitHub there, or not installed. Asking
    * for one all the same is refused with `gitHubNotLoggedIn`. Left out when it can, when that is not known, and by a service that does not say. */
   pullRequestBlocked?: string;
@@ -131,7 +152,7 @@ export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, mes
       issue("branch", "this mode takes no branch");
     if (value.continues !== undefined && value.mode !== "branch_new") issue("continues", "going on from another one takes a new branch");
   });
-/** `retry`, `resume` and `pull-request`. */
+/** `retry`, `resume`, `pull-request` and `checks`. */
 export const ownSessionActionRequest = z.strictObject({ operationId: id });
 export const ownSessionRenameRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
   title: z.string().trim().min(1).max(100) });

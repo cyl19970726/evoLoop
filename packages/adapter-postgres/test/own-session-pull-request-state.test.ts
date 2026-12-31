@@ -149,7 +149,7 @@ const pullRequestOf = async (id: string) => (await service.get(owner, projectId,
 const row = async (id: string) => (await pool.query("SELECT version,problem,state,pull_request_state FROM own_session WHERE project_id=$1 AND own_session_id=$2",
   [projectId, id])).rows[0] as { version: number; problem: string | null; state: string; pull_request_state: string | null };
 /** What an injected `gh` answers. */
-const answers = (state: OwnSessionPullRequest["state"]) => ({ state, headRefOid: null, mergedAt: null, isDraft: false });
+const answers = (state: OwnSessionPullRequest["state"]) => ({ state, headRefOid: null, mergedAt: null, isDraft: false, mergeable: null, checks: [], latest: [] });
 /** A recorded pull request, as `checkPullRequest` writes it, for the tests that answer for `gh` themselves. */
 const recorded = (id: string, number: number, state: OwnSessionPullRequest["state"] = "open") => pool.query(`UPDATE own_session
   SET pull_request_number=$3,pull_request_url=$4,pull_request_state=$5,version=version+1 WHERE project_id=$1 AND own_session_id=$2`,
@@ -214,7 +214,7 @@ test("the Session is ended with its pull request, then merged: the lookup keeps 
   // One call says the head, the merge time and the draft flag too, for what comes next.
   const head = git(repository, "ls-remote", "origin", `refs/heads/${view.branch}`).split("\t")[0];
   const told = await pullRequestState(repository, standUrl(number));
-  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false });
+  assert.deepEqual({ ...told, mergedAt: typeof told.mergedAt }, { state: "merged", headRefOid: head, mergedAt: "string", isDraft: false, mergeable: true, checks: [], latest: [] });
   assert.ok(!Number.isNaN(Date.parse(told.mergedAt!)), `mergedAt: ${told.mergedAt}`);
   const asked = lookups(number);
   later(HOUR);
@@ -519,4 +519,49 @@ test("what was changed after the press is no part of whether the press got there
     away(false); writeFileSync(join(tree, "next.txt"), "又改了\n"); await look();
     assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。");
   } finally { away(false); }
+});
+
+test("what GitHub says of the checks and of a conflict is there for a project that names nobody to try it, and is asked at once when somebody wants it", async () => {
+  const { view } = await started("看检查"), principal = owner;
+  await recorded(view.id, 110); await onlyThese([view.id]);
+  const passed = { name: "unit", status: "success" as const, detailsUrl: null }, failed = { name: "docs", status: "failure" as const, detailsUrl: null };
+  let asked = 0, away = false, now: PullRequestNow = { ...answers("open"), headRefOid: "a".repeat(40) };
+  const told: string[] = [], one = another({ pullRequestState: async () => { asked++; if (away) throw new Error("error connecting to api.github.com"); return now; },
+    hooks: { announce: async (_: string, id: string) => { told.push(id); } } as unknown as NonNullable<OwnSessionServiceDeps["hooks"]> });
+  const checks = async () => (await one.get(principal, projectId, view.id)).checks, press = async () => (await one.askChecks(principal, projectId, view.id)).checks;
+  assert.deepEqual(await checks(), { at: null, head: null, items: [], more: 0, conflict: "unknown" }, "not asked yet, which is not the same as none");
+  await one.followPullRequests(); const first = await checks();
+  assert.deepEqual([first?.head, first?.items, first?.conflict, typeof first?.at], ["a".repeat(40), [], "unknown", "string"]); assert.equal(told.length, 1);
+  // Nothing new but the time: nobody is told.
+  later(MINUTE + 1); await one.followPullRequests(); assert.equal(told.length, 1); assert.notEqual((await checks())!.at, first!.at);
+  now = { ...now, mergeable: false, latest: [passed, failed] }; later(5_000);
+  assert.deepEqual([(await press())?.items.map(item => item.name), (await checks())?.conflict, asked], [["docs", "unit"], "conflict", 3], "at once, those that failed first");
+  await press(); assert.equal(asked, 3, "just asked"); assert.equal(told.length, 2);
+  // No answer: what was said stands, as of when it was said, and pressing again asks again.
+  away = true; later(5_000); const before = await checks(), stale = await press();
+  assert.deepEqual(stale, { ...before, unread: true }); assert.equal((await pullRequestOf(view.id))?.state, "open");
+  away = false; await press(); assert.deepEqual([asked, (await checks())?.unread], [5, undefined]);
+  // Pressing found that it was merged: that is written, and there is nothing to say of checks any more.
+  now = answers("merged"); later(5_000); assert.equal(await press(), undefined); assert.equal((await pullRequestOf(view.id))?.state, "merged");
+  await assert.rejects(press(), { code: "INVALID_STATE" });
+  await assert.rejects(one.askChecks({ ...principal, actorId: "another" }, projectId, view.id), { code: "NOT_FOUND" });
+});
+
+test("the stand says of the checks what it was told to, for that commit only; pushed to by the button, it is asked about before the minute is over", async () => {
+  const { view, tree } = await started("试验台的检查"), branch = view.branch!, own = another({ pullRequestState: undefined });
+  await onlyThese([]);
+  let number = 0;
+  const press = async (then: () => void) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, then); await own.kick(projectId, view.id); };
+  const read = async () => { later(PR_SCAN); await own.followPullRequests(); const { items, conflict } = (await own.get(owner, projectId, view.id)).checks!; return [items.map(item => `${item.name} ${item.status}`), conflict]; };
+  await press(() => { push(tree, branch); number = opens(tree, branch); });
+  assert.deepEqual(await read(), [[], "none"], "nothing has begun yet");
+  const stand = (how: string) => { ghSays(repository, "stand", "checks", String(number), how); later(MINUTE + 1); return read(); };
+  assert.deepEqual((await stand("failed"))[0]!.slice(0, 3), ["unit failure", "browser (2) cancelled", "integration pending"]);
+  assert.equal((await stand("conflict"))[1], "conflict"); assert.equal((await stand("unknown"))[1], "unknown");
+  assert.equal((await stand("passed"))[0]!.length, 7);
+  const asked = lookups(number);
+  assert.equal((await read())[0]!.length, 7); assert.equal(lookups(number), asked, "no minute went by");
+  await press(() => push(tree, branch));
+  assert.deepEqual([await read(), lookups(number)], [[[], "none"], asked + 1], "another commit: they begin anew");
+  await read(); assert.equal(lookups(number), asked + 1, "once for each push");
 });
