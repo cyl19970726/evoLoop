@@ -242,6 +242,16 @@ test("a change it was still writing when the person stopped it is kept with the 
   const on = began(); on.take(writing("interrupted")); on.take(step("b", "t"));
   assert.deepEqual(stopped(on), [null, "a,b"]);
   assert.deepEqual(stopped(began(), "completed"), [null, "a"]);
+  // The word of its giving up was missed, and what came after was read before the word of the Turn: not stopped on the change.
+  const missed = () => { const log = began(); log.merge([step("a", "t"), step("r", "t")], "end"); return log; };
+  const dropped = (log: ChatLog) => log.dropGivenUp(log.halves(), [step("a", "t"), step("r", "t")], { freshness: "live", entries: [], turns: [], activeTurnId: "t" } as never, true);
+  const back = missed(); dropped(back);
+  assert.deepEqual(stopped(back), [null, "a,r"]);
+  assert.deepEqual(stopped(missed()), [null, "a,r"]);
+  // Read after the stop, more of the Turn takes back where it was said to stop.
+  const late = began();
+  stopped(late); late.merge([step("a", "t"), step("r", "t")], "end");
+  assert.equal((late.turns.get("t") as ChatTurn).cutAt, undefined);
 });
 
 test("a sending that waits for the service says when the service would not take it", async t => {
