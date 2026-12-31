@@ -620,8 +620,10 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await become({ activity: "working", pullRequest: pull });
   await says("正在推代码");
   await become({ pullRequest: pull, changes: { files: 0, added: 0, removed: 0 } });
-  await says("都在 PR 里了");
-  assert.equal(await line.getByText(/检查/).count(), 0, "a service that does not say");
+  // Committed and not pushed reads as pushed does, so it is not said that all is in it.
+  await button("看 PR #7").waitFor();
+  await line.waitFor({ state: "detached" });
+  assert.equal(await page.getByText("都在 PR 里了").count(), 0);
   assert.equal(await button(/提交并|正在开/).count(), 0);
   // What it does afterwards is not the pull request being opened again.
   await become({ activity: "working", pullRequest: pull, changes: { files: 2, added: 1, removed: 1 } });
@@ -633,9 +635,9 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await says("检查过了 2 / 3");
   await become({ ...clean, checks: checks([]) });
   await says("检查还没开始");
+  // Not counted where only some are named.
   await become({ ...clean, checks: checks(["success"], 3) });
-  await says("都在 PR 里了");
-  assert.equal(await line.getByText(/检查/).count(), 0, "not counted where only some are named");
+  await line.waitFor({ state: "detached" });
   await become({ pullRequest: pull, problem: "PR 开好了，还有 3 个文件没提交：a、b、c。" });
   await says("还有 3 个文件没进 PR");
   await become({ pullRequest: pull, problem: "推上去了，但后来又改了 3 个文件，还没推。" });
@@ -661,9 +663,10 @@ test("changes: the foot says where the pull request is, from the press on, and n
   await button("提交并创建 PR").waitFor();
   assert.equal(await line.count(), 0);
   await become({ version: 7, ...clean });
+  // Not read this time.
   await become({ version: 7, ...clean, checks: { ...checks(["success"]), unread: true } });
-  await says("都在 PR 里了");
-  assert.equal(await line.getByText(/检查/).count(), 0, "not read this time");
+  await button("看 PR #7").waitFor();
+  await line.waitFor({ state: "detached" });
   // While it is being ended by way of a pull request, nothing is offered here.
   await become({ version: 7, pullRequest: pull, state: "ending" });
   await line.waitFor({ state: "detached" });
@@ -697,8 +700,9 @@ test("changes: a press for a pull request that is open already is not taken for 
   await page.clock.runFor(31_000);
   await become({ version: 5, activity: "working" });
   await page.getByRole("tab", { name: "改动" }).click();
-  await line.getByText("都在 PR 里了").waitFor();
+  await button("看 PR #7").waitFor();
   assert.equal(await button("正在开 PR").count(), 0);
+  assert.equal(await page.getByText("都在 PR 里了").count(), 0);
   // Files left beside it: those words stand before the press and do not end it.
   const left = { changes: { files: 2, added: 1, removed: 1 }, problem: "PR 开好了，还有 2 个文件没提交：a、b。" };
   await become({ version: 6, ...left });
