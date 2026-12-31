@@ -50,6 +50,7 @@ import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { refuseSaidForHelpers } from "./own-sessions/helpers-done.js";
 import type { OwnSessionQuestionService } from "./own-sessions/questions.js";
 import type { OwnSessionReviewService } from "./own-sessions/reviews.js";
+import type { PullRequestFixes } from "./own-sessions/pull-request-fixes.js";
 import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
 import type { OwnSessionService } from "./own-sessions/service.js";
 import type { SeatService } from "./seats/service.js";
@@ -187,6 +188,7 @@ export async function buildServer(options: {
   ownSessions?: OwnSessionService;
   ownSessionQuestions?: OwnSessionQuestionService;
   ownSessionReviews?: OwnSessionReviewService;
+  pullRequestFixes?: PullRequestFixes;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
   scene?: SceneService;
@@ -1057,7 +1059,7 @@ export async function buildServer(options: {
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
     ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
     : undefined);
-  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions, options.ownSessionQuestions, options.ownSessionReviews);
+  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions, options.ownSessionQuestions, options.ownSessionReviews, options.pullRequestFixes);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.scene) registerSceneRoutes(app, options.scene);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
