@@ -12,8 +12,9 @@ const busy = (...entries: unknown[]) => chatOf([asked, ...entries], [turn({ stat
 const done = (...entries: unknown[]) => chatOf([asked, ...entries], [turn()]);
 /** A question the Turn stands still for. */
 const question = { id: uuid(821), sessionId, taskId: null, title: "会话在等你回答", detail: "搜索框放哪里", proposedBy: uuid(101), at: at(1), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null,
-  canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: "搜索框放哪里", isOther: true, options: [{ label: "页头", description: "" }] }] };
-const asking = read({ items: [], observedAt: at(59), recentlyAnswered: [], recentlyExpired: [], sessionQuestions: [question] });
+  canReply: true, reason: null, response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: "把搜索框放进 `docs/` 吗？", isOther: true, options: [{ label: "放进 `docs/` (Recommended)", description: "修改 `index.md`，保留 `README.md`。" }] }] };
+const decisions = { items: [], observedAt: at(59), recentlyAnswered: [], recentlyExpired: [], sessionQuestions: [question] };
+const asking = read(decisions);
 const says = (chat: unknown) => ({ kind: "snapshot", snapshot: read(chat) });
 
 test("the desktop pages: what it listed to do stands on the box", { skip, timeout: 120_000 }, async t => {
@@ -72,28 +73,54 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
   });
 
   await t.test("asked: the step's square is yellow and the question is under it", async t => {
-    const { page } = await open(t, dist, { chat: busy(listed(["completed", "inProgress", "pending"])) });
+    const { page, sent } = await open(t, dist, { chat: busy(listed(["completed", "inProgress", "pending"])) });
     const { status, squares } = parts(page);
     await status.filter({ hasText: "改结算页" }).waitFor({ timeout: 5_000 });
     await push(page, "resource:decisions", asking);
     await status.filter({ hasText: "等你答" }).waitFor({ timeout: 3_000 });
-    assert.equal((await status.innerText()).replace(/\s+/g, " "), "改结算页 等你答：搜索框放哪里");
+    assert.equal((await status.innerText()).replace(/\s+/g, " "), "改结算页 等你答：把搜索框放进 docs/ 吗？");
+    assert.equal(await status.locator("code").count(), 0);
+    await page.locator("main header").getByRole("status").filter({ hasText: "等你定“把搜索框放进 docs/ 吗？”" }).waitFor({ timeout: 3_000 });
+    const card = page.getByRole("region", { name: "需要你选择" });
+    const group = card.getByRole("group", { name: "把搜索框放进 docs/ 吗？", exact: true });
+    const option = group.getByRole("button", { name: "放进 docs/ 修改 index.md，保留 README.md。 建议", exact: true });
+    assert.deepEqual(await card.getByRole("heading", { name: "把搜索框放进 docs/ 吗？", exact: true }).locator("code").allTextContents(), ["docs/"]);
+    assert.deepEqual(await option.locator("code").allTextContents(), ["docs/", "index.md", "README.md"]);
+    await card.getByRole("textbox", { name: "把搜索框放进 docs/ 吗？：自己写回答", exact: true }).waitFor();
     const yellow = await colour(page, "--warning");
     assert.equal((await squares())[1], yellow);
     assert.equal(await status.locator("span").nth(1).evaluate((element: Element) => getComputedStyle(element).color), yellow);
     // The row goes to the question (board 145); the steps still unfold at their squares.
     const { strip, list } = parts(page);
+    assert.equal(await strip.getByRole("button", { name: "看它问的那道题" }).getAttribute("title"), "改结算页\n等你答：把搜索框放进 docs/ 吗？");
     await strip.getByRole("button", { name: "看它问的那道题" }).click({ position: { x: 100, y: 20 } });
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "需要你选择");
     assert.equal(await list.count(), 0);
     await strip.getByRole("button", { name: "展开计划" }).click();
     await list.waitFor();
+    assert.equal(await status.innerText(), "等你答：把搜索框放进 docs/ 吗？");
     // Words being written: 环环 leans to look at the box, and sits up two seconds after the last of them.
     const buddy = strip.locator("[data-buddy]"), looking = () => buddy.getAttribute("data-looking");
     assert.equal(await looking(), null);
     await page.getByRole("textbox", { name: "给开发甲发消息" }).fill("放页头");
     assert.equal(await looking(), "");
     await page.waitForFunction(() => !document.querySelector("[data-buddy][data-looking]"), undefined, { timeout: 5_000 });
+    await option.press("Enter");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "command.run"), undefined, { timeout: 3_000 });
+    const [reply] = await sent("command.run");
+    assert.equal(reply.command.type, "session.input.reply");
+    assert.deepEqual(reply.command.answers, { where: ["放进 `docs/` (Recommended)"] });
+    await push(page, "resource:decisions", read({ ...decisions, sessionQuestions: [] }));
+    await card.waitFor({ state: "detached", timeout: 3_000 });
+    const { talk } = parts(page);
+    const answer = talk.getByText("放进 docs/", { exact: true });
+    await answer.waitFor({ timeout: 3_000 });
+    assert.deepEqual(await talk.locator("code").allTextContents(), ["docs/", "docs/"]);
+    assert.doesNotMatch(await talk.innerText(), /`/);
+    await push(page, `resource:inputs:${sessionId}`, read([{ ...question, state: "answered",
+      response: { savedAt: at(2), answers: { where: ["用 `README.md`"] } } }]));
+    await talk.getByText("用 README.md", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.deepEqual(await talk.locator("code").allTextContents(), ["docs/", "README.md"]);
   });
 
   await t.test("many steps are counted in figures; unfolded they take half of the conversation at most and scroll", async t => {

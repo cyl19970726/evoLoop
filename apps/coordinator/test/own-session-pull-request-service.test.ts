@@ -79,7 +79,7 @@ test("nobody is named to try it: the pull request is only looked at, as before",
   says(11, "FAILURE", "CONFLICTING", tip); await wait(3000);
   const now = (await ok(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).checks;
   assert.deepEqual([now.items[0].status, now.conflict, now.head, now.pushed], ["failure", "conflict", tip, true]);
-  git("update-ref", branch, git("commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "more")); assert.equal("pushed" in (await ok(`/own-sessions/${one.id}`)).checks, false); git("update-ref", branch, tip);
+  git("update-ref", branch, git("commit-tree", `${tip}^{tree}`, "-p", tip, "-m", "more")); const { checks: ahead } = await ok(`/own-sessions/${one.id}`); assert.deepEqual(["pushed" in ahead, ahead.unpushed], [false, true], "at once, without GitHub being asked"); git("update-ref", branch, tip); assert.equal("unpushed" in (await ok(`/own-sessions/${one.id}`)).checks, false);
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/checks`, { operationId: randomUUID() })).status, 404);
   // The log of one that is shown, and of no other.
   const log = (address: string, who = as(tokens.owner)) => who(`/own-sessions/${one.id}/checks/log?url=${encodeURIComponent(address)}`);

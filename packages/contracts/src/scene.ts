@@ -82,6 +82,9 @@ export interface SceneCommand {
   /** `turnId` and `nativeItemId` as the timeline entry has them. */
   entryId: string; turnId: string | null; nativeItemId: string | null;
   command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
+  /** The command as it was written, with its lines, for reading only: `command` is what tells two apart. Without credentials and without the shell it was handed to; at most 2,000 characters,
+   * and `textCut` when there was more. Left out when it is not known, and by a service that does not say. */
+  text?: string; textCut?: true;
   startedAt: string | null; endedAt: string | null;
   /** A command with a check in it: how the check came out — from the exit code, or from the run's own tally at the end of its output when the code is
    * another command's (`npm test | tail`) or not reported. Absent: no check in the command. */
