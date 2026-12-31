@@ -131,7 +131,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const open = pr.state === "open", ended = own.state === "ended", request = requestAt(own, sent, button.again);
   // What the branch changes is what the pull request does only with nothing beside it: uncommitted, on its way there, or said not to have got there.
   const files = branch && !branch.unavailable && !branch.truncated && branch.files.length && !own.changes?.files && (!request || request.at === "in") ? branch.files : null;
-  const sum = (of: "added" | "removed") => files!.reduce((all, file) => all + (file[of] ?? 0), 0);
+  const sum = (of: "added" | "removed") => files?.reduce((all, file) => all + (file[of] ?? 0), 0) ?? 0;
+  const added = sum("added"), removed = sum("removed");
   const seen = checks?.at ? readTime(checks.at, zone) : "", listed = open && checks?.at ? checks : null;
   // That one is over; what was changed since goes into another.
   const offered = !ended && offersPr(own, sent, pressed !== undefined, button.again);
@@ -160,7 +161,10 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         <div className="flex min-h-12 flex-wrap items-center gap-x-3 border-t border-border py-2 text-small">
           <GitBranch size={16} aria-hidden="true" className="ml-px flex-none text-text-secondary" />
           <span className="flex-1 whitespace-nowrap font-semibold">{files ? `${files.length} 个文件` : !branch && !read.error || branch && !branch.unavailable ? "改动" : "改动没读到"}</span>
-          {files && <span className="flex flex-none gap-3 font-mono text-caption"><span className="text-(--role-green)">+{sum("added")}</span><span className="text-destructive">−{sum("removed")}</span></span>}
+          {!!(added || removed) && <span className="flex flex-none gap-3 font-mono text-caption">
+            {!!added && <span className="text-(--role-green)">+{added}</span>}
+            {!!removed && <span className="text-destructive">−{removed}</span>}
+          </span>}
           {!ended && <button type="button" onClick={toChanges} className="flex h-8 flex-none items-center gap-1.5 rounded-md text-text-secondary hover:text-foreground">看改动<ChevronRight size={16} aria-hidden="true" /></button>}
         </div>
       </div>
