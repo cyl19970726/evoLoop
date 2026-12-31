@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -10,7 +10,15 @@ import type { PublishedPagesService } from "./pages.js";
 
 const session = z.strictObject({ projectId: z.uuid(), sessionId: z.uuid() });
 const who = (p: Principal | null | undefined): Principal => { if (!p) throw new DomainError("FORBIDDEN", "Authentication required"); return p; };
-const uploadLimit = Math.ceil(MEDIA_LIMITS.fileBytes * 4 / 3) + 4096;
+export const uploadLimit = Math.ceil(MEDIA_LIMITS.fileBytes * 4 / 3) + 4096;
+
+/** One picture or file. What is not a picture is never shown in place, and only handed over to be saved. */
+export function sendMedia(reply: FastifyReply, out: Awaited<ReturnType<SessionMediaService["bytes"]>>): FastifyReply {
+  reply.header("x-content-type-options", "nosniff").header("cache-control", "private, no-store");
+  if (out.fallback) reply.header(THUMBNAIL_FALLBACK_HEADER, "original");
+  if (out.kind === "image") return reply.type(out.mediaType).send(out.bytes);
+  return reply.type("application/octet-stream").header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.name)}`).send(out.bytes);
+}
 
 export interface ChatMediaRoutes { media?: SessionMediaService; diffs?: TurnDiffService; pullRequests?: PullRequestService; pages?: PublishedPagesService }
 
@@ -29,11 +37,7 @@ export function registerChatMediaRoutes(app: FastifyInstance, s: ChatMediaRoutes
     app.get(`${base}/media/:mediaId`, async (request, reply) => {
       const { projectId, sessionId, mediaId } = session.extend({ mediaId: z.uuid() }).parse(request.params);
       const { variant } = z.strictObject({ variant: z.enum(["thumb", "original"]).default("original") }).parse(request.query);
-      const out = await media.bytes(who(request.principal), projectId, sessionId, mediaId, variant);
-      reply.header("x-content-type-options", "nosniff").header("cache-control", "private, no-store");
-      if (out.fallback) reply.header(THUMBNAIL_FALLBACK_HEADER, "original");
-      if (out.kind === "image") return reply.type(out.mediaType).send(out.bytes);
-      return reply.type("application/octet-stream").header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.name)}`).send(out.bytes);
+      return sendMedia(reply, await media.bytes(who(request.principal), projectId, sessionId, mediaId, variant));
     });
     app.get(`${base}/files`, async request => {
       const { projectId, sessionId } = session.parse(request.params);

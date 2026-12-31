@@ -227,10 +227,17 @@ export interface SeatReader {
   /** A Turn is under way in the Session (a message or a Run). */
   busy(sessionId: string): Promise<boolean>;
 }
+/** A picture or file that was uploaded before its Session was there, with its bytes already where those of Sessions are. */
+export interface SeatMediaKept {
+  id: string; kind: SessionMediaRecord["kind"]; name: string; mediaType: string; byteSize: number; width: number | null; height: number | null;
+  contentHash: string; storageKey: string; thumbKey: string | null; thumbByteSize: number | null; actorId: string; createdAt: string;
+}
 export interface SeatTransaction extends SeatReader {
   insert(seat: SeatRecord): Promise<void>;
   /** Of these pictures and files, the ones uploaded to this Session; they stay as they are until this transaction ends. */
   media(sessionId: string, mediaIds: string[]): Promise<SessionMediaRecord[]>;
+  /** Writes these as uploads to this Session, under the IDs they have; one that is there already, whatever Session has it, stays as it is. */
+  keepMedia(sessionId: string, media: readonly SeatMediaKept[]): Promise<void>;
   /** What goes with the words of this ID, whatever they become under it: an interjection, a queued message, words kept here. */
   attach(wordsId: string, mediaIds: string[]): Promise<void>;
   /** The same words have a new ID: what goes with them follows, into the Session they are meant for now. The old ID keeps its own. */
