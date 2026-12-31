@@ -47,6 +47,15 @@ export interface OwnSessionChecks {
   conflict: "conflict" | "none" | "unknown";
   /** The last time it was asked there was no answer; the rest is as of `at`. */
   unread?: true;
+  /** The Session's branch ends in that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
+  pushed?: true;
+}
+
+/** The last lines of the log of one check, up to where it failed. Read from GitHub each time it is asked for, and kept nowhere. */
+export interface OwnSessionCheckLog {
+  lines: string[];
+  /** There are more lines before these. */
+  cut: boolean;
 }
 
 /** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */
@@ -102,6 +111,9 @@ export interface OwnSession {
   /** A helper its engine opened for it is at work, also when its own Turn is over (`activity` says nothing of them). Left out when none is, and when
    * that is not known, as after the service was started. `POST …/own-sessions/:id/stop-helpers` stops them. */
   helpersAtWork?: true;
+  /** Those it opened itself, in the order they came: each at work, and each that is over, until it next begins a Turn with none at work. Left out when there
+   * are none, and when that is not known, as `helpersAtWork` is. Once all are over the service has the Session go on by itself (own-sessions.md). */
+  helpers?: OwnSessionHelper[];
   /** Absent when there is none. */
   troubles?: SessionTrouble[];
   /** Not committed; null without a worktree. */
@@ -120,6 +132,18 @@ export interface OwnSession {
    * while it works on the next it stands, and while nobody knows yet what became of one. Left out by a service that does not say. */
   repliedAt?: string | null;
   createdAt: string; lastAt: string; version: number;
+}
+
+/** A helper the engine opened for an own Session, as far as was heard since the service was started. */
+export interface OwnSessionHelper {
+  id: string;
+  /** The first words it was given, cut at 400 characters; null when none were heard. They are the model's own, written for the helper. */
+  asked: string | null;
+  /** `stopped`: before it was done. `done` says that it answered, not that it managed what it was asked. */
+  state: "working" | "done" | "failed" | "stopped";
+  startedAt: string; endedAt: string | null;
+  /** Only with `failed`: why, as the engine says it. */
+  problem?: string;
 }
 
 export interface OwnSessionOptions {

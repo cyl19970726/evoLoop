@@ -7,6 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import type { SessionObservationService } from "@evoloop/core/session-observation";
+import { saidForHelpers } from "../own-sessions/helpers-done.js";
 import { senderFromMessage, type SenderClass, type SenderFrom } from "./sender.js";
 
 export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
@@ -16,9 +17,9 @@ export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
   /** The service can only be read until another version is installed: a waiting reason saved before says so too. */
   readOnly?: boolean;
 }): void {
-  const classOf = async (projectId: string, message: { senderActorId: string; senderOrigin?: "hub" | undefined; target: { kind: string; sessionId?: string } }) => {
+  const classOf = async (projectId: string, message: { id: string; operationId: string; senderActorId: string; senderOrigin?: "hub" | undefined; target: { kind: string; sessionId?: string } }) => {
     const resolve = await deps.senderClassResolver?.();
-    return resolve ? resolve(senderFromMessage({ projectId, ...message })).kind : undefined;
+    return !resolve ? undefined : saidForHelpers({ projectId, ...message }) ? "system" as const : resolve(senderFromMessage({ projectId, ...message })).kind;
   };
   const identity = async (principal: Principal | null, projectId: string): Promise<Principal> => {
     if (!principal) throw new DomainError("FORBIDDEN", "Authentication required");
@@ -50,7 +51,7 @@ export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
     for (const item of page.items) {
       const processing = (item as typeof item & { processing?: SessionMessageProcessing | null }).processing ?? null;
       const response = processing?.response ?? null;
-      const senderClass = resolveClass?.(senderFromMessage(item)).kind;
+      const senderClass = resolveClass && (saidForHelpers(item) ? "system" as const : resolveClass(senderFromMessage(item)).kind);
       const preview = { ...item, ...(senderClass ? { senderClass } : {}), content: item.content.slice(0, 600), contentTruncated: item.content.length > 600,
         blockedReason: whileReadOnly(item.blockedReason, deps.readOnly)?.slice(0, 600) ?? null,
         readReceipt: item.readReceipt ? { ...item.readReceipt, evidence: item.readReceipt.evidence.slice(0, 600) } : null,
