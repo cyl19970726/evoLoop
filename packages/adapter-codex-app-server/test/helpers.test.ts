@@ -168,6 +168,21 @@ test("one its Session waited for is no news to it, also when its end is told aft
   begins("one", "one-2"); ends("one", "one-2"); says("main", { type: "agentMessage", id: "b" }); assert.deepEqual(unread(), [["one", true], ["two", true]]);
 });
 
+test("what its Session's model says once it was asked anew it says with the helpers that ended before that in front of it, whether or not it used a tool", () => {
+  const { helpers, begins, ends, opens, says } = engine(), unread = () => helpers.of("main").map(one => one.unread);
+  /** As the engine tells it: the end of a request, and what the model is heard to do in one. */
+  const asked = (threadId = "main") => helpers.notice("thread/tokenUsage/updated", { threadId, turnId: "t", tokenUsage: { total: {} } });
+  const part = (state: "started" | "completed", type: string) => helpers.notice(`item/${state}`, { threadId: "main", turnId: "m1", item: { type, id: type } });
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); opens("main", "two"); begins("two", "h2"); asked();
+  // It thinks while the first ends; what it goes on to say then was asked for before.
+  part("started", "reasoning"); ends("one", "h1"); says("main", { type: "subAgentActivity", kind: "completed", agentThreadId: "one", id: "x" }); part("completed", "reasoning");
+  part("started", "agentMessage"); assert.deepEqual(unread(), [true, false]);
+  asked("one"); asked("elsewhere"); part("started", "reasoning"); assert.deepEqual(unread(), [true, false], "that of another Thread says nothing");
+  asked(); ends("two", "h2"); part("started", "reasoning"); assert.deepEqual(unread(), [false, true], "the second ended after it was asked");
+  // Its last words were under way: the Turn ends, and nobody was asked anew.
+  part("started", "agentMessage"); part("completed", "agentMessage"); asked(); ends("main", "m1"); assert.deepEqual(unread(), [false, true]);
+});
+
 test("neither what it was given nor why it failed is told with a credential in it", () => {
   const { helpers, begins, opens, says } = engine(), key = `sk-${"a1".repeat(12)}`;
   begins("main", "m1"); opens("main", "one"); begins("one", "h1"); says("one", { type: "userMessage", content: [{ type: "text", text: `用 API_KEY=${key} 试一次` }] });
