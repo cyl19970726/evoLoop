@@ -10,7 +10,7 @@ import { shortDay } from "../../../shared/day";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { noAnswer, NotDone } from "../../shell/NotDone";
-import { ownState } from "../../shell/state";
+import { useOwnState } from "../../shell/useOwnState";
 import { useFloating } from "../scene/cover";
 import { askToEnd, EndDialog, movedSince } from "./EndDialog";
 
@@ -66,6 +66,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
   });
 
   const items = (list.data ?? []).filter(item => holdsSlot(item.state)).sort((a, b) => a.lastAt.localeCompare(b.lastAt));
+  const stateOf = useOwnState(items);
   const askAbout = (id: string) => { setAsked(id); setBoxed(true); };
   const left = (after: OwnSession) => { if (holdsSlot(after.state)) setLeaving(was => new Map(was).set(after.id, after.version)); else release(after.id); };
   const end = async (session: OwnSession) => {
@@ -92,7 +93,7 @@ export function Full({ said, onOpen, onRoom }: { said: string; onOpen: (id: stri
       {/* Five and a half of them are seen at once: that there are more shows. */}
       <ul className="max-h-[286px] overflow-y-auto">
         {items.map(item => {
-          const state = ownState(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          const state = stateOf(item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
           const going = item.state === "ending" || leaving.has(item.id);
           return (
             <li key={item.id} className="flex h-12 items-center gap-3 border-b border-border pr-3.5 last:border-b-0">
