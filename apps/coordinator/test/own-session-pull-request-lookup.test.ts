@@ -139,10 +139,15 @@ test("of the open pull requests of a branch it is the recorded one, and one from
 test("a repository without a remote is not one that GitHub did not answer for", async () => {
   const cwd = join(home, "alone"); execFileSync("git", ["init", "-q", "-b", "work", cwd]);
   execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "start"]);
-  const { missing, known } = await pullRequestFacts(cwd, "work");
-  assert.deepEqual([missing, known], ["这个仓库没有叫 origin 的远端。", true]);
+  const facts = async (recorded: number | null = null) => { const { missing, known } = await pullRequestFacts(cwd, "work", { recorded }); return [missing, known]; };
+  assert.deepEqual(await facts(), ["这个仓库没有叫 origin 的远端。", true]);
+  // A remote that is no repository of GitHub's: there is no pull request, and nothing to wait for.
   execFileSync("git", ["-C", cwd, "remote", "add", "origin", join(home, "nowhere.git")]);
-  assert.deepEqual([(await pullRequestFacts(cwd, "work")).missing, (await pullRequestFacts(cwd, "work")).known], ["连不上 GitHub。", false]);
+  assert.deepEqual(await facts(), ["仓库的远端不是 GitHub 上的仓库。", true]);
+  assert.deepEqual(await facts(7), ["仓库的远端不是 GitHub 上的仓库。", false], "one was there before: what became of it is not known");
+  // Nobody answers at that address: nothing is known.
+  execFileSync("git", ["-C", cwd, "remote", "set-url", "origin", "http://127.0.0.1:1/acme/app.git"]);
+  assert.deepEqual(await facts(), ["服务那台电脑连不上 GitHub。", false]);
 });
 
 test("of a check that ran again on the same commit only the latest counts; the same name in another workflow is another check", async () => {
