@@ -4,6 +4,7 @@ import { IconButton } from "@evoloop/ui";
 import type { ReactNode } from "react";
 import { ArrowUpRight, ArrowDownLeft, CircleCheck, CircleDashed, CircleDot, CircleX, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
 import type { SceneRange } from "@evoloop/contracts/scene";
+import { useAskedForPr } from "./asked";
 import { Changes } from "./Changes";
 import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
@@ -42,6 +43,8 @@ function Side(props: Props) {
   const [picked, setPicked] = useState<SceneRange | null>(null);
   // Come from 看改动, all of the branch is looked at, for this once: what the person picked themselves is left as it was.
   const [fromWork, setFromWork] = useState(false);
+  // Here over whichever tab is up, so that a press for a pull request is seen to be over also while 改动 is not looked at.
+  useAskedForPr(props.sessionId, props.own);
   useEffect(() => { if (chosen !== "changes") setFromWork(false); }, [chosen]);
   const wanted: SceneRange | null = fromWork && chosen === "changes" ? "branch" : picked;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
@@ -107,10 +110,10 @@ function Side(props: Props) {
   const noBox = useCallback(() => {}, []);
   const shown = chatting ? { ...props, boxed: noBox } : props;
   const tabClass = (on: boolean) => `flex flex-none items-center gap-1.5 border-b-2 ${tabbed ? `px-[11px] text-small ${on ? "border-foreground font-semibold" : "border-transparent text-text-secondary hover:text-foreground"}`
-    : `px-3 text-small ${on ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}`;
+    : `px-3 @max-[480px]/half:px-2 text-small ${on ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}`;
   const dot = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${tabbed ? "bg-foreground" : "bg-running"}`} /><span className="sr-only">有新的</span></>;
   return (
-    <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col"
+    <section aria-label="现场" data-session={props.sessionId} className="@container/half flex h-full min-h-0 min-w-0 flex-col"
       // A click, which a key on a button makes too.
       onClickCapture={() => { if (view.widened) setView({ ...view, widened: false }); }}>
       <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "pointer-events-auto h-12 bg-background px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
@@ -120,7 +123,7 @@ function Side(props: Props) {
             const [name, Icon] = key === "pr" && work ? ["任务", WorkIcon] as const : names[key], on = !chatting && key === tab;
             return (
               <button key={key} type="button" role="tab" aria-selected={on} onClick={() => { if (key === "terminal") setCalled(count => count + 1); to(key); }} className={tabClass(on)}>
-                {!tabbed && <Icon size={16} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />}{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
+                {!tabbed && <Icon size={16} aria-hidden="true" className={`@max-[480px]/half:hidden ${key === "pr" && work ? workClass : ""}`} />}{name}{key === "changes" && !!changed && <span className="text-caption font-normal tabular-nums text-muted-foreground">{changed}</span>}
                 {key === "preview" && props.news && dot}
               </button>
             );

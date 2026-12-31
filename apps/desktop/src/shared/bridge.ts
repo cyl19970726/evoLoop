@@ -13,7 +13,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
 import type { Attached, Hanging } from "./attach";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
@@ -109,6 +109,9 @@ export const chatDraftKey = (target: ChatTarget): string => "seatId" in target ?
 
 /** `signedOut` false: nothing was done yet. `with`: whom unsent words are to. `others`: further projects of the same sign-in. */
 export interface SignOut { signedOut: boolean; unsent: number; unreadable: boolean; with?: string[]; others?: string[] }
+
+/** A Turn as this client keeps it. `cutAt`: what it was still writing when the person stopped it: not applied, so not among its steps. */
+export type ChatTurn = WorkspaceTurn & { cutAt?: WorkspaceTool };
 
 /** One main Session's stretch of the chat. A chat with one Session has one; a seat has one per tenure that has been read. */
 export interface ChatSegment {

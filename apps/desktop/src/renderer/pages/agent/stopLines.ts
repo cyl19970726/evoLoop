@@ -26,6 +26,8 @@ export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
   if (isDrawing(entry)) return { before: entry.state === "failed" ? "停在画图，没成" : entry.state === "completed" || entry.media?.length ? "停在画完一张图以后" : entry.state === "running" ? "停在画图，没画完" : "停在画图", file: null, after: "" };
   if (entry.kind !== "tool") return { before: "停在想下一步", file: null, after: "" };
   const kind = stepKind(entry), [verb, what] = verbs[kind], { name, count } = fileOf(entry, kind);
+  // Stopped while the change was still being written: nothing of it went in.
+  if (entry.onlyWritten) return { before: `停在${verb}${name ? "" : what}`, file: name || null, after: `${name && count > 1 ? ` 等 ${count} 个` : ""}，还没改上` };
   const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !failed(entry) && !unfinished(entry);
   const tail = failed(entry) && !killed(entry) ? "，没成" : over ? " 以后" : kind === "edit" ? "，可能只改了一半" : kind === "command" ? "，没跑完" : kind === "tool" ? "，没用完" : "";
   return { before: `停在${verb}${over ? "完" : ""}${name ? "" : what}`, file: name || null, after: more + (name ? tail : tail.trimStart()) };

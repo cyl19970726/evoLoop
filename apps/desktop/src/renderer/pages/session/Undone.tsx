@@ -9,7 +9,7 @@ import { useEvery } from "../scene/steady";
 import type { Receipt } from "../agent/rows";
 
 /** `read` false where there is no directory to look at. */
-export function useUndone(sessionId: string, read: boolean, working: boolean): { marks: readonly Receipt[] | undefined; foot: ReactNode } {
+export function useUndone(sessionId: string, read: boolean, working: boolean): { marks: readonly Receipt[] | undefined; foot: ReactNode; /** What the foot says, for the strip on the box. */ words: string | null } {
   // While it works nothing is taken back or put back: the directory is looked at for this only until the list is in hand.
   const [held, setHeld] = useState<{ undos: SceneUndoDone[] | undefined } | null>(null);
   const { data, error, again } = useSceneRead(sessionId, read && (!working || !held) ? { name: "changes", range: "uncommitted" } : null);
@@ -20,5 +20,6 @@ export function useUndone(sessionId: string, read: boolean, working: boolean): {
   const marks = useMemo(() => undos?.map(undo => ({ id: `undo:${undo.undoId}`, at: undo.at, question: "", answer: "",
     undone: { files: undo.files, restored: undo.restored?.files ?? null } })), [undos]);
   const restore = !marks && !error && data && !data.unavailable && data.tree && !data.undo.available ? data.undo.restore : null;
-  return { marks, foot: restore ? <p role="status" className="pb-1.5 text-small">已撤销 {restore.files} 个文件</p> : null };
+  const words = restore ? `已撤销 ${restore.files} 个文件` : null;
+  return { marks, words, foot: words ? <p role="status" className="pb-1.5 text-small">{words}</p> : null };
 }
