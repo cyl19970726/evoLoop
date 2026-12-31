@@ -60,20 +60,18 @@ export function requestAt(own: Pick<OwnSession, "mode" | "pullRequest" | "change
 
 /** What is read of the Session to tell whether a press is over. */
 type Seen = Pick<OwnSession, "activity" | "pullRequest" | "changes" | "problem" | "version">;
-/** A Turn that may be the one doing it: also one that waits for a yes. */
-const atWork = (activity: string | undefined): boolean => activity === "working" || activity === "blocked";
 /**
  * The press is over, and what is at work afterwards is something else: the service has said since how it went; or, where no pull request was open
  * at the press, one is there with nothing left to commit. With one open at the press nothing tells that it was brought up to date, so it stands
  * until the grace is over.
  */
-const over = (own: Seen, press: { version: number; open: boolean }): boolean => !atWork(own.activity) && own.version !== press.version
+const over = (own: Seen, press: { version: number; open: boolean }): boolean => own.activity !== "working" && own.version !== press.version
   && (spoken.test(own.problem ?? "") || !press.open && own.pullRequest?.state === "open" && own.changes?.files === 0);
 
 /** Whether it was asked for and still stands as asked; how to ask; and, once it was ever asked here, the version the Session was at then. */
 export function useAskedForPr(sessionId: string, own: Seen | null | undefined): [boolean, (at: Seen) => void, number | undefined] {
   const [, draw] = useState(0);
-  const working = atWork(own?.activity);
+  const working = own?.activity === "working";
   const was = useRef(working);
   if (asked.has(sessionId) && (working || was.current)) asked.set(sessionId, Date.now());
   was.current = working;

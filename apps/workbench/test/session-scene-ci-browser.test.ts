@@ -612,7 +612,7 @@ test("changes: the foot says where the pull request is, from the press on, and n
   assert.deepEqual(await button("正在开 PR").evaluate((element: HTMLButtonElement) => [element.disabled, getComputedStyle(element).opacity]), [false, "1"]);
   await button("正在开 PR").click({ force: true });
   assert.equal((await calls(page, "pullRequest")).length, 1, "a second press");
-  await become({ version: 1, activity: "blocked" });
+  await become({ version: 1, activity: "working", waitingYou: true });
   await says("在等你批准");
   await become({ version: 1, activity: "working" });
   await says("正在推代码");
@@ -708,6 +708,13 @@ test("changes: a press for a pull request that is open already is not taken for 
   await become({ version: 7, ...left });
   await line.getByText("还有 2 个文件没进 PR").waitFor();
   assert.equal((await calls(page, "pullRequest")).length, 2);
+  // A Session that has stopped is not at work: the button does not turn for ever.
+  await button("提交并更新 PR").click();
+  await line.getByText("在核对更新没有").waitFor();
+  await become({ version: 8, activity: "blocked", changes: left.changes });
+  await page.clock.runFor(31_000);
+  await button("提交并更新 PR").waitFor();
+  assert.equal(await button("正在开 PR").count(), 0);
 });
 
 test("a pull request's state is in the colour it has on the Task's page: open blue, merged green, closed grey", { skip, timeout: 60_000 }, async t => {
