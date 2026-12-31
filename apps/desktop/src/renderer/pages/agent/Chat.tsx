@@ -5,6 +5,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
+import { Button } from "@evoloop/ui";
 import { ArrowDown, CornerDownRight } from "lucide-react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -42,7 +43,9 @@ import { useHold } from "./Release";
 import { cardOf, GoButton, useGo, type Latest } from "./StopCard";
 import { afterHelpers, byService, goingOn, handedIn, overWords } from "./helping";
 import type { Card } from "./stop";
-import type { OwnSessionHelper } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionHelper, OwnSessionPullRequestFailed } from "@evoloop/contracts/own-sessions";
+import { notOpened } from "./prWords";
+import { OpenFile } from "./context";
 import { unheard } from "./Release";
 import { Stopped } from "./Stopped";
 import type { Line } from "./line";
@@ -88,7 +91,7 @@ export interface Speaker {
   /** When the service asks the model again for what it was told. */
   retryAt?: string | undefined;
   /** One's own Session, by its ID there: what stops its helpers goes by that. `helpers`: some are at work, as far as is known. */
-  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[] } | undefined;
+  own?: { id: string; helpers: boolean; /** Those it opened, as the service lists them; left out when none are, and when that is not known. */ list?: readonly OwnSessionHelper[]; /** Its pull request was asked for and is not there as it was to be. */ prFailed?: OwnSessionPullRequestFailed | undefined } | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
@@ -178,6 +181,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const waitsToTry = !offline && !!who.retryAt && (view?.session ?? who.state) === "idle";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined }, who.own);
+  const openChanges = useContext(OpenFile);
   // Helpers it opened go on after its Turn. Until the conversation is read it is not known whether that is over.
   const helped = !!who.own?.helpers && !!view && !offline;
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
@@ -273,6 +277,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // not before the conversation is read, not while words of theirs are on the way or wait, nor while the service sets it going again by itself.
   const comesBack = !busy && (hold?.state === "resuming" || waitsToTry && !waiting);
   const idle = (state: AtWork["state"], doing: string): AtWork => ({ state, doing, target: "", since: null });
+  // Of one that is stopped or cannot be told the head's word for it stands.
+  const prFailed = !busy && (!view?.session || view.session === "idle") ? notOpened(who.own?.prFailed) : null;
   const atWork = ((): AtWork => {
     // There is nothing of a Turn to say of one not made yet.
     if (making) return offline ? idle("done", "连不上服务") : idle("writing", "正在准备");
@@ -284,7 +290,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (after || handing) return idle("writing", `${overWords(helperList)}，在接着做`);
     // With no step under way to name, what is waited for is the helpers.
     if (atHelpers && (!running || !steps)) return idle("command", `等 ${listedHelpers!.length} 个帮手`);
-    if (work) return { ...work, timed: true };
+    // Asked for and not there: nothing is said to be done over that.
+    if (work && !(prFailed && work.state === "done")) return { ...work, timed: true };
     if (offline) return idle("done", "连不上服务");
     if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
     // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
@@ -296,6 +303,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     if (comesBack) return idle("writing", "正在接上");
     if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
     if (queued) return idle("done", "话排着");
+    if (prFailed) return { ...idle("done", prFailed), amiss: true };
     if (released) return idle("done", "等你开口");
     // In the words the head has for it.
     return !view.session || view.session === "idle" ? idle("done", "等你开口") : idle(view.session === "working" || view.session === "starting" ? "writing" : "done", sessionStates[view.session].word);
@@ -429,7 +437,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         </div>
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
-            ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go && <GoButton go={more.go} />}
+            ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go ? <GoButton go={more.go} /> : atWork.amiss && openChanges && <Button variant="secondary" size="compact" onClick={() => openChanges(null)}>看原因</Button>}
             over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>

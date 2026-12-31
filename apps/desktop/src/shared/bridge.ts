@@ -18,7 +18,7 @@ import { resourceRef, type ResourceName, type ResourceTypes } from "./resources"
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionPullRequestFixRequest } from "@evoloop/contracts/own-session-fix";
 import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionCheckLog, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
-import { ownSessionReviewRequest, ownSessionReviewSkipRequest, type OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewRequest, ownSessionReviewFixRequest, ownSessionReviewSkipRequest, type OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 import { copiedPictureLimit } from "./picture";
 import type { DocFound } from "./docs";
@@ -373,6 +373,7 @@ export const requestSchemas = {
   "own.askReview": ownSessionReviewRequest.extend({ spaceId, id: z.uuid() }),
   "own.skipReview": ownSessionReviewSkipRequest.extend({ spaceId, id: z.uuid() }),
   "own.stopReview": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  "own.fixReview": ownSessionReviewFixRequest.extend({ spaceId, id: z.uuid() }),
   /** The same request again is answered by what it did the first time: keep it until there is an answer. */
   "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
   /** Another model of the same company, or another step, from the next Turn on. */
@@ -475,6 +476,7 @@ export interface RequestValues {
   "own.askReview": OwnSessionReviews;
   "own.skipReview": OwnSessionReviews;
   "own.stopReview": OwnSessionReviews;
+  "own.fixReview": OwnSessionReviews;
   "own.create": OwnSession;
   "own.model": OwnSessionModelReply;
   "own.retry": OwnSession;

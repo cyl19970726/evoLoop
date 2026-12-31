@@ -62,7 +62,8 @@ const io: SceneIO = {
   useReviewer: () => [useSyncExternalStore(subscribe, () => kept.get("reviewer") ?? given.reviewer ?? null), model => { note("reviewer", model); kept.set("reviewer", model); tell(); }],
   review: {
     ask: async (model, after) => { note("review.ask", model, after); return reviewed(); },
-    skip: async (reviewId, finding, skip) => { note("review.skip", reviewId, finding, skip); return reviewed(); },
+    skip: async (reviewId, findings, skip) => { note("review.skip", reviewId, findings, skip); return reviewed(); },
+    fix: async (reviewId, findings) => { note("review.fix", reviewId, findings ?? null); return reviewed(); },
     stop: async reviewId => { note("review.stop", reviewId); return reviewed(); },
   },
   useZone: () => "Asia/Shanghai",
