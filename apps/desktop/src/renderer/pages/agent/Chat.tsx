@@ -33,12 +33,15 @@ import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
 import { planOf, timeSteps, type StepTimes } from "./plan";
 import { PlanBar, type AtWork } from "./PlanBar";
-import { triesAt } from "../../shell/state";
+import { sessionStates, triesAt } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
 import { lastStop, ownWaiting, stoppedWork, waitingWords, waitsForStop, whileStopped, whileStopping, type Pressed } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
-import { CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
+import { cardOf, useGo, type Latest } from "./StopCard";
+import { unheard } from "./Release";
+import { Stopped } from "./Stopped";
+import type { Line } from "./line";
 import { useElsewhere } from "./elsewhere";
 import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
@@ -99,7 +102,7 @@ export interface ChatHead {
 }
 
 /** `above`: what is asked and already stands elsewhere on this page: its card is not drawn a second time in the chat. */
-export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, marks, composer, opening, footer, area = "", covered = false }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
+export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, above, marks, composer, opening, footer, area = "", note = null }: { who: Speaker; target: ChatTarget; head: (chat: ChatHead) => ReactNode; onOpenAgent: (memberId: string) => void;
   /** A Task's card opens its page; `taskHere`: the Task whose page this chat stands on, which is not opened again. */
   onOpenTask?: ((taskId: string) => void) | undefined; taskHere?: string | undefined; above?: ReadonlySet<string> | undefined;
   /** What else happened here, each a line where it happened. */
@@ -112,8 +115,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   footer?: ReactNode;
   /** More of how the part above the box is laid out, on a page that lays something over it. */
   area?: string;
-  /** Something is over the part above the box just now: what stands there is not seen. */
-  covered?: boolean }) {
+  /** What happened to this conversation's work outside it, on the strip while it has nothing else to say. */
+  note?: string | null }) {
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
@@ -216,8 +219,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop. What the card says is there to be
   // said long before the card is drawn, and longer; one that says it is coming back has no 环环.
   const yours = !offline && !((failure || alone) && hold?.state !== "resuming") && (blockedOnYou || !busy && pending.length > 0);
-  const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
-  const latest: Latest | null = card && { hold, card, go, another, boxed };
+  // With a box there is the strip on it, and the latest stop is said there; without one, on its card in the conversation.
+  const boxed = !footer && maySpeak;
+  const latest: Latest | null = card && { hold, card, go, another };
   // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
   // and how the Session is are read apart, and one can be behind the other.
   // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.
@@ -225,19 +229,49 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // What it wrote beside its steps the card does not say: that stays where it was.
   const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
   const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && (row.state === "done" || !busy) ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
-  const listedRows = alone ? withHeld(settled) : settled;
+  const listedRows = alone && !boxed ? withHeld(settled) : settled;
   // What it is doing stands on the box, not among the words: the line of it is taken out of the list, and the strip shows it.
   const work = listedRows.find((row): row is Extract<Row, { kind: "working" }> => row.kind === "working");
   const shown = work ? listedRows.filter(row => row !== work) : listedRows;
-  const atWork: AtWork | null = yours ? { state: "waiting", doing: "等你定", target: "", since: null } : work ?? null;
+  // The strip says the stop, unless it stands still for an answer.
+  const stopped = boxed && !yours && !busy && (failure || alone) ? latest : null;
+  // Where there is nothing to say of its work, the strip stands all the same, and says whose turn it is. It is the person's only where that is known:
+  // not before the conversation is read, not while words of theirs are on the way or wait, nor while the service sets it going again by itself.
+  const comesBack = !busy && (hold?.state === "resuming" || waitsToTry && !waiting);
+  const idle = (state: AtWork["state"], doing: string): AtWork => ({ state, doing, target: "", since: null });
+  const atWork = ((): AtWork => {
+    if (yours) return idle("waiting", "等你定");
+    if (work) return work;
+    if (offline) return idle("done", "连不上服务");
+    if (!view) return idle("done", chat.freshness === "failed" ? "对话读不到" : "正在读");
+    // Words of theirs that wait. They are said to be queued only where that is known, not of one that is only saved. Let go with nothing waiting and
+    // no Turn to go on with, it is theirs to speak: nothing is sent for them.
+    const own = view.outgoing.filter(item => !item.other), released = hold?.state === "released", queued = own.some(item => item.state === "waiting");
+    const saved = !!last?.entries.some(item => item.kind === "message" && item.role === "input" && item.state === "pending");
+    if (going.length || saved || released && queued) return idle("writing", "等它接手");
+    // In the head's words. When it tries again is said there, and only on the way over it.
+    if (comesBack) return idle("writing", "正在接上");
+    if (own.some(item => item.state === "unconfirmed")) return idle("done", "这句还没确认发到");
+    if (queued) return idle("done", "话排着");
+    if (released) return idle("done", "等你开口");
+    // In the words the head has for it.
+    return !view.session || view.session === "idle" ? idle("done", "等你开口") : idle(view.session === "working" || view.session === "starting" ? "writing" : "done", sessionStates[view.session].word);
+  })();
   // The steps of the Turn under way, or of the one that ended last.
   const turnAt = running ?? last?.turns.find(turn => turn.id === last.entries.at(-1)?.turnId) ?? null;
-  const plan = atWork && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
+  const plan = (work || yours) && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
   const steps = plan ? planOf(plan.body).steps : null;
   // Seen under way with nothing listed yet: the first list of it was then seen being written. Offline nothing is seen.
   if (running && !offline && !last?.entries.some(item => item.kind === "plan" && item.turnId === running.id)) memo.bare.add(running.id);
   if (plan && steps) memo.times.set(plan.id, timeSteps(memo.times.get(plan.id) ?? (memo.bare.has(plan.turnId!) ? { words: [], state: [], from: [], ms: [] } : undefined), steps, Date.parse(plan.observedAt)));
   const barPlan = plan?.id ?? null;
+
+  // ---- The one sentence of the strip's second line -----------------------------------------------------------------------------------------
+  // What the box could not send or stop, then a press that did not go through, then what is not known.
+  const [boxSaid, setBoxSaid] = useState<Line | null>(null);
+  const said: Line | null = boxSaid?.tone === "bad" ? boxSaid : go?.trouble && !stopped ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" }
+    // Offline is told at the head. Without the reading, a question of its Turns could be waiting and nothing on this page would say so.
+    : boxSaid ?? (unread && !offline && !stopped?.card.line && atWork.state !== "waiting" ? { words: "没读到它有没有在问你", tone: "quiet" } : null);
   const actions = useMemo<ChatActions>(() => ({
     barPlan,
     showPlan: () => { kept(name).open = new Set(kept(name).open).add("plan-bar"); redraw(); },
@@ -271,7 +305,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
 
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
+    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -286,7 +320,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
-  const nothing = view && !listedRows.length && !pending.length && !outgoing.length;
+  const nothing = view && !alone && !listedRows.length && !pending.length && !outgoing.length;
 
   // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
   // Only words to a seat carry anything, and only where there is a box.
@@ -310,9 +344,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     },
   };
   return (
-    <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
+    <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
-      {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, resuming: comesBack, retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
       <div className="flex min-h-0 flex-1 flex-col">
@@ -340,20 +374,17 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
           </button>}
           <Picked />
         </div>
-        {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
-        {/* Offline is told at the head. */}
-        {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
-        {atWork && <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""}
-          began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />}
+        {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
+          : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
+            began={running?.startedAt ?? null} over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
+        {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
       {footer ?? (maySpeak
-        // The button is in the box when the card's head is not in sight, or there is no card. Never while it works. Where the conversation is
-        // covered the card is not seen though its head still reads as in sight.
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} go={!busy && (covered || sight === "none" || sight === "away") ? go : null} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach}
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} onSaid={setBoxSaid} {...composer} attach={attach}
           carry={carrying ? { sessionId: view?.uploadsTo?.sessionId ?? null, takesImages: view?.uploadsTo?.takesImages, outgoing: view?.outgoing ?? [], dragging } : undefined} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </div>
-    </CardSight.Provider></Standing.Provider></Changed.Provider></ChatContext.Provider>
+    </Standing.Provider></Changed.Provider></ChatContext.Provider>
   );
 }
 

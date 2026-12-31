@@ -60,9 +60,9 @@ const previewText=(text:string):string=>{
 };
 /** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address. */
 export const redactSecrets=(text:string):string=>text
-  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
-  .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
-  .replace(/(:\/\/[^\s/:@]{1,200}:)[^\s/@]{1,500}@/g,'$1[redacted]@');
+  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
+  .replace(/\b(?:ghs_\d{1,20}_[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
+  .replace(/(:\/\/[^\s/:@"',]{0,200}:)[^\s/@"',]{1,500}@/g,'$1[redacted]@');
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');

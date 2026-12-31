@@ -29,7 +29,7 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
   await t.test("the step under way over what its hands are at; pressed, the steps unfold with how long each took; done, all green until more is said", async t => {
     const { page } = await open(t, dist, { chat: busy() });
     const { strip, talk, status, squares, row, list } = parts(page);
-    await status.filter({ hasText: "正在处理" }).waitFor({ timeout: 5_000 });
+    await status.filter({ hasText: "正在想" }).waitFor({ timeout: 5_000 });
     assert.equal(await strip.locator("[data-step]").count(), 0, "nothing is listed: no squares, and none are made up");
     assert.equal(await strip.getByRole("button").count(), 0);
     assert.equal(await row(), 56);
@@ -64,7 +64,7 @@ test("the desktop pages: what it listed to do stands on the box", { skip, timeou
     // Something more is said: the next Turn has listed nothing, and the finished list goes.
     await push(page, "chat", says(chatOf([asked, listed(["completed", "completed", "completed"]), { ...words("q2", "再看看", "t2"), occurredAt: at(6) }],
       [turn(), turn({ id: "t2", state: "running", startedAt: at(6), completedAt: null })], { session: "working" })));
-    await status.filter({ hasText: "正在处理" }).waitFor({ timeout: 3_000 });
+    await status.filter({ hasText: "正在想" }).waitFor({ timeout: 3_000 });
     assert.equal(await strip.locator("[data-step]").count(), 0);
   });
 

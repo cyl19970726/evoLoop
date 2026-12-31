@@ -1024,10 +1024,16 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     assert.equal(await page.locator("ol").getAttribute("start"), "3");
     await page.getByRole("link", { name: "旧地址" }).click();
     await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
-    // Asked how only once something is typed.
+    // Asked how only once something is typed: the choice stands where who answers does, and the box keeps its height (board 145).
+    const box = page.locator("form"), answers = box.getByRole("group", { name: "谁在答" }), height = async () => (await box.boundingBox())!.height;
+    // Nobody to name on this one: its place is there all the same.
+    await answers.waitFor({ state: "attached", timeout: 5_000 });
+    const before = await height();
     await page.getByRole("textbox", { name: /发消息/ }).fill("先等一下");
     const ways = page.getByRole("radiogroup", { name: "怎么发" });
     await ways.getByRole("radio", { name: "插进这一轮", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await answers.count(), 0);
+    assert.equal(await height(), before);
     assert.equal(await ways.getByRole("radio", { name: "这轮完了再说", exact: true }).isChecked(), false);
   });
 

@@ -94,6 +94,9 @@ export async function defaultTip(repository: string, defaultBranch: string): Pro
   throw new DomainError("DEFAULT_BRANCH_MISSING", `仓库里没有默认分支 ${defaultBranch}。`);
 }
 
+/** Whether the branch ends in that commit, and the working directory has nothing after it: on no branch, or on another, more may be committed there. */
+export const endsIn = async (repository: string, cwd: string, branch: string, commit: string): Promise<boolean> =>
+  (await Promise.all([branchTip(repository, branch), attempt(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"])])).every(tip => tip === commit);
 export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
 export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);
 /** A working directory neither there nor removed: its disk may not be connected, or nobody may read it. One that somebody removed leaves the directory around it. */
@@ -378,8 +381,6 @@ export async function unpushed(cwd: string, branch: string | null, baseCommit: s
   const from = remote ? [remote] : everywhere ? ["--remotes"] : baseCommit ? [baseCommit] : null;
   return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
-/** The commit a branch ends in; null when there is none. */
-export const tipOf = (repository: string, branch: string): Promise<string | null> => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
 /**
  * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
  * cannot be read. After a push to an address instead of `origin` this copy is an old one, and commits that are there count here all the same.

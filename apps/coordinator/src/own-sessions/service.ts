@@ -333,7 +333,7 @@ export class OwnSessionService {
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const checks = record.repository && record.pullRequest?.state === "open" ? this.checks.shown(prKey(record), record.pullRequest.number) : null;
-    const pushed = !!checks?.head && !!record.branch && await repo.tipOf(record.repository!.path, record.branch) === checks.head;
+    const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
@@ -965,7 +965,7 @@ export class OwnSessionService {
       if (/HTTP (404|410)/.test(why)) return fail("NOT_FOUND", "GitHub 那边还没有这份日志，或者已经删了。");
       console.warn(`The log of a check could not be read: ${why}`);
       if ((error as { code?: unknown }).code === 4 || /HTTP 401/.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录失效了，要重新登录才看得到日志。");
-      if (/HTTP 403/.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录看不了这份日志。");
+      if (/HTTP 403/.test(why) && !/rate limit/i.test(why)) return fail("CAPABILITY_UNAVAILABLE", "服务那台电脑的 GitHub 登录看不了这份日志。");
       return fail("CAPABILITY_UNAVAILABLE", "没取到日志，过一会儿再试。");
     });
     if (text === null) return fail("INVALID_STATE", "这一项的日志不在 GitHub 上，点开它自己的网页看。");

@@ -48,7 +48,7 @@ export interface OwnSessionChecks {
   conflict: "conflict" | "none" | "unknown";
   /** The last time it was asked there was no answer; the rest is as of `at`. */
   unread?: true;
-  /** The Session's branch ends in that very commit now: whatever is committed there is on the pull request. Missing: it is not, or that is not known. What is not committed is in `changes`. */
+  /** The Session's branch, and its working directory, are at that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
   pushed?: true;
 }
 
