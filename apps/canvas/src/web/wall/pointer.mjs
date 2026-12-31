@@ -97,9 +97,11 @@ function wheel(event) {
   event.preventDefault(); closeMenu();
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
   if (event.ctrlKey || event.metaKey) { const by = clamp(event.deltaY * unit, -120, 120); return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(-by * (event.ctrlKey && Math.abs(event.deltaY) < 50 ? 0.01 : 0.0035))); }
-  if (event.shiftKey && !event.deltaX) return pan(-event.deltaY * unit, 0);
-  const begins = event.timeStamp - roll.at > 250;
-  if (begins) roll = { at: 0, sideways: Math.abs(event.deltaX) > Math.abs(event.deltaY), notched: notched(event) };
+  // With ⇧ it goes sideways, whichever way the machine hands it over.
+  if (event.shiftKey && !(event.deltaX && event.deltaY)) return pan(-(event.deltaX || event.deltaY) * unit, 0);
+  const across = Math.abs(event.deltaX), along = Math.abs(event.deltaY), gap = event.timeStamp - roll.at, begins = gap > 250;
+  // A run goes the way it began, until it goes plainly the other: what it began with is often only a tremor of the finger.
+  if (begins || Math.max(across, along) >= 2 && (roll.sideways ? along > 2 * across : across > 2 * along)) roll = { at: 0, sideways: across > along, notched: notched(event) };
   roll.at = event.timeStamp;
   if (roll.sideways) return pan(-event.deltaX * unit, -event.deltaY * unit);
   // Not while something is held: it is pulled by how far the hand went on the screen.
@@ -109,9 +111,10 @@ function wheel(event) {
     const old = /** @type {any} */ (event).wheelDeltaY, steps = event.deltaMode ? -Math.sign(event.deltaY) : Math.sign(old) * clamp(Math.round(Math.abs(old) / 120), 1, 3);
     return zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(steps * 0.14));
   }
-  // Else by how far it went. The first of a run is a step that can be seen, however little it says.
-  const far = -clamp(event.deltaY * unit, -120, 120) * 0.0035;
-  zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(begins ? Math.sign(far) * Math.max(Math.abs(far), 0.07) : far));
+  // Else by how far it went: one by itself counts in full; those of a stream, as fingers slide and run on, for half, or a flick would go to the end of the range.
+  const far = -clamp(event.deltaY * unit, -120, 120) * (gap > 40 ? 0.0035 : 0.0018);
+  // The first of a run is a step that can be seen, however little it says.
+  zoomAt(event.clientX, event.clientY, S.cam.z * Math.exp(begins && !across ? Math.sign(far) * Math.max(Math.abs(far), 0.07) : far));
 }
 
 /** @type {Map<number, { x: number, y: number }>} */
