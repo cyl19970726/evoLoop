@@ -7,7 +7,7 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
-import { useDraft, useResource, useSceneRead, useSpace } from "../../data/hooks";
+import { useDraft, useResource, useSceneRead, useSpace, useZone } from "../../data/hooks";
 import { ask } from "../../data/store";
 import { keepHere } from "../view/keepHere";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
@@ -102,6 +102,13 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         const done = await write(["pullRequest", ownId], operationId => ask("own.pullRequest", { spaceId, id: ownId, operationId }));
         return done.ok ? null : done.refused;
       },
+      // Not kept by the service: asked twice, it asks twice.
+      checks: async () => {
+        if (!ownId) return { message: missing };
+        const reply = await ask("own.checks", { spaceId, id: ownId, operationId: crypto.randomUUID() });
+        return reply.ok ? null : { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} };
+      },
+      useZone,
       openExternal: url => { void ask("external.open", { url }); },
       // The Session's own key, whether or not it is one's own: a team member's is looked at too.
       media: async (mediaId, variant) => {
