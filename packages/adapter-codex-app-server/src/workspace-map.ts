@@ -58,11 +58,40 @@ const previewText=(text:string):string=>{
   const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
-/** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address. */
-export const redactSecrets=(text:string):string=>text
-  .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
-  .replace(/\b(?:ghs_\d{1,20}_[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,})/g,'[redacted]')
-  .replace(/(:\/\/[^\s/:@"',]{0,200}:)[^\s/@"',]{1,500}@/g,'$1[redacted]@');
+/** What a credential looks like; `gap`: what may stand between any two of its characters. */
+const shapes=(gap:''|'\u200b'):Array<[RegExp,string]>=>{
+  const g=gap&&`${gap}?`,word=(text:string)=>Array.from(text).join(g)+g,names=['TOKEN','SECRET','PASSWORD','API_KEY','SECRET_ACCESS_KEY'].map(word).join('|');
+  return [
+    [new RegExp(String.raw`\b(?:${word('sk-')}[A-Za-z0-9_${gap}-]{12,}|${word('Bearer')}[\s${gap}]+[^\s'"\x60]+)|(?:\b[\w${gap}-]{0,200})?(?:${names})=${g}(?:"[^"]*"|'[^']*'|[^\s;&|]+)`,'gi'),'[redacted]'],
+    [new RegExp(String.raw`\b(?:${word('ghs_')}[\d${gap}]{1,20}_[\w${gap}-]{10,2000}\.[\w${gap}-]{10,4000}\.[\w${gap}-]{10,}|${word('gh')}[pousr]${g}_${g}(?:[A-Za-z0-9]${g}){20,}|${word('github_pat_')}[\w${gap}]{20,}|${word('A')}(?:${word('KIA')}|${word('SIA')})(?:[0-9A-Z]${g}){16}|${word('xox')}[abeoprs]${g}-[\w${gap}-]{10,}|${word('eyJ')}[\w${gap}-]{10,2000}\.[\w${gap}-]{10,4000}\.[\w${gap}-]{10,})`,'g'),'[redacted]'],
+    [new RegExp(String.raw`(${word('://')}[^\s/:@"',]{0,200}:)[^\s/@"',]{1,500}@`,'g'),'$1[redacted]@'],
+  ];
+};
+const PLAIN=shapes(''),LOOSE=shapes('\u200b');
+const masked=(text:string,all:typeof PLAIN):string=>all.reduce((left,[shape,instead])=>left.replace(shape,instead),text);
+/** What a terminal is told that is a text of its own, the title of a window or where a link goes. */
+const TOLD=/(\x1b\])([^\x07\x1b\n]*)(\x07|\x1b\\)/g;
+/** Everything nobody sees as one character: what a terminal is told, colors for one, control characters other than blanks. A letter that ends what a terminal is told does not where a credential begins with it.
+ * After a letter that is not ASCII what joins or colors it stays, an emoji for one: no credential has such a letter. */
+const marked=(text:string):string=>text.replace(TOLD,'\u200b')
+  .replace(/(?:(?:\x1b\[|\x9b)[0-?]*[ -/]*|\x1b[ -/]?)(?=sk-|Bearer\s|gh[pousr]_|github_pat_|A[KS]IA|xox[abeoprs]-|eyJ|[\w-]{0,200}(?:TOKEN|SECRET|PASSWORD|API_KEY|SECRET_ACCESS_KEY)=)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b(?:[ -/][0-~]|[78=>McDEH])|[^\P{Cc}\n\r\t]/giu,'\u200b')
+  .replace(/[\p{Cf}\p{DI}]+/gu,(run,at:number,whole:string)=>whole.charCodeAt(at-1)>0x7f&&/^[\u200c\u200d\ufe0f]+$/.test(run)?run:'\u200b');
+const unhidden=(text:string):string=>marked(text).replaceAll('\u200b','');
+/** Credentials that must not reach a page: provider keys, bearer tokens, NAME=value pairs for token/secret/password/API-key names, the tokens of GitHub, AWS and Slack by their shape, JWTs, and the password of an address.
+ * What nobody sees may stand before one or in the middle of one; it goes only where one is found. */
+export const redactSecrets=(text:string):string=>{
+  if(!/[\p{Cf}\p{DI}]|[^\P{Cc}\n\r\t]/u.test(text))return masked(text,PLAIN);
+  const told=text.replace(TOLD,(_,start:string,words:string,end:string)=>start+redactSecrets(words)+end),gaps=marked(told),left=masked(gaps,LOOSE);
+  return left===gaps?masked(told,PLAIN):left.replaceAll('\u200b','');
+};
+/** Without the last word, which a cut may have gone through: half a credential has no shape. None is longer than this, or has a letter that is not ASCII. */
+const wholeWords=(text:string):string=>{let end=text.length;while(end>0&&text.length-end<8_000&&/[\x21-\x7e\p{Cf}\p{DI}]/u.test(text[end-1]!))end-=1;return text.slice(0,end);};
+const LOOKED=20_000;
+/** What is shown of a text somebody else wrote: credentials go first, with what nobody sees, and only then it is cut. Lines and tabs stay. */
+export const shownText=(text:string,most:number):string=>{
+  const plain=unhidden(redactSecrets(text.slice(0,LOOKED))).replace(/\r(?=\n|$)/g,'').replace(/\r/g,' ');
+  return (text.length>LOOKED?wholeWords(plain):plain).slice(0,most);
+};
 /** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
@@ -75,7 +104,7 @@ export function commandPreview(value:unknown,elsewhere=false):{preview:string;co
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
   // Display only. No shell expansion or re-tokenization for execution.
-  const clean=(text:string):string=>redactSecrets(text)
+  const clean=(text:string):string=>unhidden(redactSecrets(text))
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
@@ -129,7 +158,7 @@ export function mapFileChanges(changes:unknown,cwd:string,detail:boolean):{files
     if(moved)file.movedTo=path(moved,cwd);
     if(detail&&diff){
       const cut=clipped(diff,Math.max(0,Math.min(FILE_DIFF_BYTES,budget)));
-      file.diff=redactSecrets(cut.value);file.diffTruncated=cut.truncated;
+      file.diff=redactSecrets(cut.value);if(cut.truncated)file.diff=wholeWords(file.diff);file.diffTruncated=cut.truncated;
       budget-=Buffer.byteLength(cut.value,'utf8');
       if(cut.truncated)truncated=true;
     }
@@ -144,7 +173,7 @@ const cleanUrl=(value:unknown):string|null=>{
 /** What a native `webSearch` Item searched or opened; the terms are kept (bounded, credentials removed), a URL loses its query string. */
 export function mapWebSearch(item:Record<string,unknown>):WorkspaceWebSearch{
   const action=obj(item.action);const type=str(action?.type);
-  const text=(value:unknown,max=300):string|null=>{const raw=str(value)?.replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();return raw?redactSecrets(clipped(raw,max).value):null;};
+  const text=(value:unknown,max=300):string|null=>{const raw=shownText(str(value)??'',LOOKED).replace(/\s+/gu,' ').trim();return raw?clipped(raw,max).value:null;};
   if(type==='openPage')return {action:'open_page',query:text(item.query),url:cleanUrl(action?.url)};
   if(type==='findInPage')return {action:'find_in_page',query:text(item.query),url:cleanUrl(action?.url),pattern:text(action?.pattern,160)};
   const queries=Array.isArray(action?.queries)?action!.queries.flatMap(q=>{const t=text(q);return t?[t]:[]}).slice(0,5):[];
@@ -278,7 +307,7 @@ function turnFailureOf(t:Record<string,unknown>,turnState:WorkspaceState,complet
   const error=obj(t.error);
   if(error){
     const classified=turnFailure(error,completedAt?new Date(completedAt):null);
-    const message=redactSecrets(clipped(error.message,600).value).replace(/[\p{Cc}\p{Cf}]+/gu,' ').trim();
+    const message=clipped(shownText(str(error.message)??'',LOOKED).replace(/\s+/gu,' ').trim(),600).value;
     return {category:classified?.category??'native_failure',summary:classified?.summary??'Native turn failed',message:message||null,
       httpStatus:classified?.httpStatus??null,providerCode:classified?.providerCode??null};
   }
