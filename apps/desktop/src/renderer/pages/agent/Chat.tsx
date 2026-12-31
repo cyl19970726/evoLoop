@@ -235,9 +235,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const shown = work ? listedRows.filter(row => row !== work) : listedRows;
   // The strip says the stop, unless something waits for an answer: that comes first.
   const stopped = boxed && !yours && !busy && (failure || alone) ? latest : null;
-  // Where there is nothing to say of it, the strip stands all the same, and says whose turn it is to speak.
-  const atWork: AtWork = yours ? { state: "waiting", doing: "等你定", target: "", since: null }
-    : work ?? (offline ? { state: "done", doing: "连不上服务", target: "", since: null } : going.length ? { state: "thinking", doing: "正在发", target: "", since: null } : { state: "done", doing: "等你开口", target: "", since: null });
+  // Where there is nothing to say of its work, the strip stands all the same, and says whose turn it is. It is not the person's while their words are
+  // on the way, nor while the service sets it going again by itself.
+  const comesBack = !busy && (hold?.state === "resuming" || waitsToTry && !waiting);
+  const idle = (state: AtWork["state"], doing: string): AtWork => ({ state, doing, target: "", since: null });
+  const atWork: AtWork = yours ? idle("waiting", "等你定") : work ?? (offline ? idle("done", "连不上服务") : going.length ? idle("writing", "等它接手")
+    : comesBack ? idle("writing", hold?.state === "resuming" ? "正在接上" : "等一会儿，它自己再试") : idle("done", "等你开口"));
   // The steps of the Turn under way, or of the one that ended last.
   const turnAt = running ?? last?.turns.find(turn => turn.id === last.entries.at(-1)?.turnId) ?? null;
   const plan = (work || yours) && turnAt ? last?.entries.findLast((item): item is WorkspaceRecord => item.kind === "plan" && item.turnId === turnAt.id && planOf(item.body).steps.length > 0) ?? null : null;
@@ -301,7 +304,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
-  const nothing = view && !listedRows.length && !pending.length && !outgoing.length;
+  const nothing = view && !alone && !listedRows.length && !pending.length && !outgoing.length;
 
   // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
   // Only words to a seat carry anything, and only where there is a box.
@@ -327,7 +330,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
-      {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, resuming: comesBack, retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       {/* The conversation and the strip share what the head and the box leave: unfolded, the strip takes half of it at most. */}
       <div className="flex min-h-0 flex-1 flex-col">

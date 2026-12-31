@@ -29,7 +29,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       undo: { available: false, reason: files === null ? "这一轮没有改文件" : "这一轮已经撤销了。", restore: files === null ? null : { undoId: uuid(900), at: at(2), files } } });
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: taken(2) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
-    const foot = page.locator("form").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
+    const foot = page.locator("[data-dock]").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
     await foot.waitFor({ timeout: 5_000 });
     // Put back, by whichever way: the service says the changes moved, and the line goes.
     await page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, taken(null));
@@ -50,7 +50,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(places.every(place => place >= 0), said);
     assert.deepEqual([...places].sort((a, b) => a - b), places, said);
     // Nothing is said a second time at the foot.
-    assert.equal(await page.locator("form").getByText("已撤销").count(), 0);
+    assert.equal(await page.locator("[data-dock]").getByText("已撤销").count(), 0);
   });
 
   await t.test("it is said as well over one put aside, and a reading of it that fails is asked again", async t => {
@@ -971,9 +971,8 @@ test("the desktop pages: sessions of one's own, the box and a new one", { skip, 
         assert.equal(await radio.getAttribute("title"), `${name} ${key}`);
         assert.equal((await radio.boundingBox())!.height, 32, `at ${wanted} ${name} folded`);
       }
-      const who = page.getByRole("group", { name: "谁在答" });
-      assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
-      for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
+      // While there is a choice of how to send, it stands where who answers does.
+      assert.equal(await page.getByRole("group", { name: "谁在答" }).count(), 0);
     }
   });
 

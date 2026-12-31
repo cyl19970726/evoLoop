@@ -44,12 +44,14 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     assert.equal(await dot.evaluate((element: any) => element.kept), true);
   });
 
-  await t.test("with no connection: no line", async t => {
+  await t.test("with no connection: nothing is said to be going on", async t => {
     const { page } = await open(t, dist, { chat: busy(tool("c", "npm test")) });
     const dot = page.locator("[data-dock] .buddy");
     await dot.waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
-    await dot.waitFor({ state: "detached", timeout: 3_000 });
+    await page.locator("[data-dock]").getByText("连不上服务", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.locator("[data-dock]").getByText(/正在/).count(), 0);
+    assert.equal(await dot.getAttribute("data-mood"), "rest");
   });
 
   await t.test("one of one's own still being made has the same line", async t => {

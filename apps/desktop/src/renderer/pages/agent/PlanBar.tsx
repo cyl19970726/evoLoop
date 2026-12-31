@@ -31,7 +31,7 @@ export function Dock({ unfolded, children }: { unfolded: boolean; children: Reac
 
 /** The second line where something did not go through, or is not known. */
 export function SaidLine({ said }: { said: Line }) {
-  return <span role={said.tone === "quiet" ? undefined : "alert"} className={`block text-caption [overflow-wrap:anywhere] ${said.tone === "bad" ? "text-destructive" : "text-text-secondary"}`}>{said.words}</span>;
+  return <span role={said.tone === "quiet" ? "status" : "alert"} className={`block text-caption [overflow-wrap:anywhere] ${said.tone === "bad" ? "text-destructive" : "text-text-secondary"}`}>{said.words}</span>;
 }
 
 /** `asked`: what waits for the person, in its words. `began`: when the Turn under way began. `note`: what stands on the second line when it has nothing else. */

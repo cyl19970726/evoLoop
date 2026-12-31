@@ -245,7 +245,7 @@ test("the desktop pages: its helpers are still at work after its Turn", { skip, 
     const { page } = await open(t, dist, given(helped(), over(), { sceneReads: { changes: taken } }));
     await enter(page, title);
     await page.getByRole("button", { name: "撤销本轮" }).waitFor({ timeout: 5_000 });
-    const back = page.getByRole("button", { name: "恢复", exact: true }), foot = page.locator("form").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
+    const back = page.getByRole("button", { name: "恢复", exact: true }), foot = page.locator("[data-dock]").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
     assert.deepEqual([await back.count(), await foot.count()], [0, 0]);
     await push(page, "resource:ownSessions", lists(mine()));
     await back.first().waitFor({ timeout: 5_000 });

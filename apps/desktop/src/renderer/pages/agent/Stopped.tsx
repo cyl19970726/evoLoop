@@ -3,6 +3,7 @@
  * and the rest unfold upward, and are open until folded.
  */
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { Buddy } from "./Buddy";
 import { useSettles } from "./settle";
 import { Dock, SaidLine } from "./PlanBar";
 import { longAgo, StopBody } from "./RowView";
@@ -29,7 +30,10 @@ export function Stopped({ row, latest, said, folded, fold }: { row: Extract<Row,
           <StopBody row={row} latest={latest} />
         </div>}
         <div className="flex min-h-14 flex-none items-center gap-3 py-1 pl-3 pr-4">
-          <span className="flex w-7 flex-none justify-center"><Mark mark={card.mark} title={card.title} now still={still} size={28} /></span>
+          {/* 环环 stays at the left of the strip, also where a card would turn a ring: coming back, or why it stopped still being read. */}
+          <span role={card.mark === "spin" && !card.title ? "img" : undefined} aria-label={card.mark === "spin" && !card.title ? "正在读" : undefined} className="flex w-7 flex-none justify-center">
+            {card.mark === "spin" ? <Buddy mood="think" size={28} /> : <Mark mark={card.mark} title={card.title} now still={still} size={28} />}
+          </span>
           <div className="min-w-0 flex-1">
             <h3 className="truncate text-label font-semibold" title={card.title || undefined}>{card.title}</h3>
             {why ? <SaidLine said={why} /> : card.line && <p role={hold?.state === "released" ? "status" : undefined} className="text-caption text-text-secondary">{card.line}</p>}
