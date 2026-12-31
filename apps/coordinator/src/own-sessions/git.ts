@@ -870,12 +870,14 @@ async function whyNoGitHub(error: unknown, cwd: string) {
 
 /** What `gh` says of a pull request now. */
 export interface PullRequestNow { state: OwnSessionPullRequest["state"]; headRefOid: string | null; mergedAt: string | null; isDraft: boolean;
+  /** The branch it goes into; null when `gh` does not say. */
+  base: string | null;
   /** Whether it can be merged with the branch it goes into as it is; null while GitHub has not worked it out. */
   mergeable: boolean | null;
   /** All that GitHub names, one that ran again as often as it did; `latest` are those that count, null when GitHub does not let this login see them. */
   checks: PullRequestCheck[]; latest: PullRequestCheck[] | null }
 /** The same and what is needed to have it tried: asked only for a project that names who tries (./work.ts). */
-export interface PullRequestDetails extends PullRequestNow {
+export interface PullRequestDetails extends Omit<PullRequestNow, "base"> {
   title: string; body: string; base: string;
   /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
   mergeCommit: string | null;
@@ -895,7 +897,7 @@ export interface PullRequestDetails extends PullRequestNow {
  * closed least of all.
  */
 export async function pullRequestState(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestNow> {
-  const state = "state,headRefOid,mergedAt,isDraft", ask = (fields: string) => askPullRequest(repository, url, fields, timeoutMs, signal);
+  const state = "state,headRefOid,baseRefName,mergedAt,isDraft", ask = (fields: string) => askPullRequest(repository, url, fields, timeoutMs, signal);
   try { return pullRequestNow(await ask(`${state},mergeable,statusCheckRollup`)); }
   catch (error) {
     // A login that may read pull requests and no checks is refused all of it: whether it was merged is known all the same.
@@ -957,7 +959,7 @@ function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;
   if (!state) throw new Error(`gh 回了认不得的状态：${String(found.state).slice(0, 40)}`);
   const rollup = Array.isArray(found.statusCheckRollup) ? found.statusCheckRollup as unknown[] : [];
-  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true,
+  return { state, mergedAt, headRefOid: typeof found.headRefOid === "string" && found.headRefOid ? found.headRefOid : null, isDraft: found.isDraft === true, base: typeof found.baseRefName === "string" && found.baseRefName ? found.baseRefName : null,
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null, checks: rollup.map(checkOf), latest: latestOf(rollup) };
 }
 /**

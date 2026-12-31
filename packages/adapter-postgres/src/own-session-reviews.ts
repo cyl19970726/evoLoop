@@ -1,6 +1,6 @@
 import type { Pool, QueryResultRow } from "pg";
 import type { OwnSessionReviewRecord } from "@evoloop/contracts/own-session-store";
-import { ownSessionReviewFixLead } from "@evoloop/contracts/own-session-review";
+import { ownSessionWrittenFor } from "@evoloop/contracts/own-session-fix";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 
 // The reviews of own Sessions (233, docs/architecture/own-sessions.md, 请另一个 AI 审).
@@ -51,7 +51,7 @@ const WORDS = 12_000, ONE = 4_000;
 export async function saidByOwner(db: Db, projectId: string, id: string): Promise<string[]> {
   const { rows } = await db.query(`SELECT m.content FROM own_session s JOIN agent_seat_message m ON m.project_id=s.project_id AND m.seat_id=s.seat_id
       AND m.sender_actor_id=s.owner_actor_id AND m.state<>'cancelled'
-    WHERE s.project_id=$1 AND s.own_session_id=$2 AND NOT (m.content = ANY($3::text[])) AND NOT starts_with(m.content,$4) ORDER BY m.created_at,m.position`, [projectId, id, ownSessionPullRequestTexts, `${ownSessionReviewFixLead}\n`]);
+    WHERE s.project_id=$1 AND s.own_session_id=$2 AND NOT (m.content = ANY($3::text[])) AND NOT EXISTS (SELECT 1 FROM unnest($4::text[]) lead WHERE starts_with(m.content,lead)) ORDER BY m.created_at,m.position`, [projectId, id, ownSessionPullRequestTexts, ownSessionWrittenFor]);
   const said = rows.map(row => { const text = String(row.content); return text.length > ONE ? `${text.slice(0, ONE)}…` : text; });
   const kept = said.slice(0, 1); let room = WORDS - (kept[0]?.length ?? 0);
   const rest: string[] = [];
