@@ -437,7 +437,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         {boxed && (stopped ? <Stopped key={failure?.turn.id ?? "held"} row={failure} latest={stopped} said={said} note={note} folded={memo.open.has(`folded:${failure?.turn.id}`)} fold={() => actions.toggle(`folded:${failure?.turn.id}`)} />
           : <PlanBar key={name} at={atWork} plan={plan ? { steps: steps!, times: memo.times.get(plan.id)! } : null} asked={atWork.state === "waiting" && pending[0] ? askedAbout(pending[0]) : ""} said={said} note={atWork.state === "done" ? note : null}
             ask={pending.some(item => !above?.has(pendingId(item))) ? goToAsked : undefined} helpers={helperList} unlisted={!listedHelpers?.length} tally={tally} action={more.go ? <GoButton go={more.go} /> : atWork.state === "waiting" && atWork.sub !== undefined && openChanges && <Button variant="secondary" size="compact" onClick={() => openChanges(null)}>看改动</Button>}
-            over={!running && atWork.state !== "done" && atWork.state !== "waiting"} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
+            over={!running && atWork.state !== "done" && (atWork.state !== "waiting" || atWork.sub !== undefined)} open={memo.open.has("plan-bar")} toggle={() => actions.toggle("plan-bar")} />)}
         {!boxed && unread && !offline && <p role="status" className={`${column} pb-1.5 text-label text-text-secondary`}>没读到它有没有在问你</p>}
       </div>
       {footer ?? (maySpeak

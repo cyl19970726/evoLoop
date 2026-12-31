@@ -472,7 +472,7 @@ function NotedRow({ noted, at }: { noted: NonNullable<Receipt["noted"]>; at: str
     <span className="min-w-0 flex-1 truncate">{noted.words}</span>
     <time className="flex-none text-caption text-muted-foreground" dateTime={at}>{readTime(at, zone)}</time>
   </>;
-  const frame = "my-2 flex min-h-11 w-full items-center gap-3 rounded-lg border border-border px-3.5 py-2 text-left";
+  const frame = "my-2 flex min-h-12 w-full items-center gap-3 rounded-lg border border-border px-3.5 py-2 text-left";
   return open ? <button type="button" className={`${frame} hover:bg-selected`} onClick={() => open(null)}>{said}</button> : <div className={frame}>{said}</div>;
 }
 
