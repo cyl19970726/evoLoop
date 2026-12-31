@@ -11,6 +11,7 @@ import type { TeamMember } from "../../../shared/team";
 import { useListIf, useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
+import { plainCodeText } from "../agent/Markdown";
 import { Face } from "./Face";
 import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Person } from "./Person";
@@ -68,7 +69,7 @@ function Recent({ all, members, titleOf, onPerson, onOpenAgent, onToday }: { all
       <h2 id="heard-latest" className="flex h-8 items-center text-label font-semibold">最近的</h2>
       <ul className="@container rounded-lg border border-line-strong bg-card px-4">
         {all.map(({ id, at, from, squad, to, asked, inserted }) => {
-          const read = words.get(id), said = asked?.words ?? read?.data?.words;
+          const read = words.get(id), said = asked ? plainCodeText(asked.words) : read?.data?.words;
           return (
             <li key={id} className="grid min-h-12 grid-cols-[44px_minmax(0,1fr)_14px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 border-t border-border py-2 first:border-t-0 @[640px]:grid-cols-[44px_132px_14px_104px_minmax(0,1fr)_auto]">
               <time dateTime={at} className="text-label tabular-nums text-text-secondary">{clockTime(at, zone)}</time>

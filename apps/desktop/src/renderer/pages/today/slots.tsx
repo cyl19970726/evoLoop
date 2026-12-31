@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Minus } from "lucide-react";
+import { InlineCode } from "../agent/Markdown";
 
 const stays = 2_000;
 /** What stays of it among what was done today. */
@@ -93,16 +94,16 @@ export function useSlots(present: ReadonlySet<string>, known: boolean, read: (id
   };
 }
 
-/** The line in a card's place. `about`: which thing it was, where the line does not say that itself. */
-export function Line({ about, children, height }: { about?: string | undefined; children: string; height?: number }) {
+/** The line in a card's place. `about`: which thing it was, where the line does not say that itself. `code`: format question and answer code spans. */
+export function Line({ about, children, height, code }: { about?: string | undefined; children: string; height?: number; code: boolean }) {
   return (
     <div data-kept="" tabIndex={-1} style={{ minHeight: height }} className="rounded-lg border border-border px-3 py-2 -outline-offset-2">
       <p role="status" className="appear flex items-center gap-2.5">
         {/* Gone with nothing to say it was done: no tick. */}
         {children === unseen.line ? <Minus size={16} aria-hidden="true" className="flex-none text-muted-foreground" /> : <Check size={16} aria-hidden="true" className="flex-none text-(--role-green)" />}
         <span className="flex min-w-0 flex-1 font-semibold">
-          {about && <><span className="min-w-0 truncate">{about}</span><span className="flex-none">：</span></>}
-          <span className={about ? "max-w-[60%] flex-none truncate" : "min-w-0 truncate"}>{children}</span>
+          {about && <><span className="min-w-0 truncate">{code ? <InlineCode source={about} /> : about}</span><span className="flex-none">：</span></>}
+          <span className={about ? "max-w-[60%] flex-none truncate" : "min-w-0 truncate"}>{code ? <InlineCode source={children} /> : children}</span>
         </span>
       </p>
     </div>
@@ -110,7 +111,7 @@ export function Line({ about, children, height }: { about?: string | undefined; 
 }
 
 /** The line of one done here. It calls `onLeave` when it may go: not while the person is among the cards. */
-export function Kept({ about, line, height, doneAt, held, onLeave }: { about?: string | undefined; line: string; height: number; doneAt: number; held: boolean; onLeave: () => void }) {
+export function Kept({ about, line, height, doneAt, held, onLeave, code }: { about?: string | undefined; line: string; height: number; doneAt: number; held: boolean; onLeave: () => void; code: boolean }) {
   const leave = useRef(onLeave);
   useLayoutEffect(() => { leave.current = onLeave; });
   useEffect(() => {
@@ -118,7 +119,7 @@ export function Kept({ about, line, height, doneAt, held, onLeave }: { about?: s
     const timer = setTimeout(() => leave.current(), Math.max(0, doneAt + stays - Date.now()));
     return () => clearTimeout(timer);
   }, [doneAt, held]);
-  return <Line about={about} height={height}>{line}</Line>;
+  return <Line about={about} height={height} code={code}>{line}</Line>;
 }
 
 /**

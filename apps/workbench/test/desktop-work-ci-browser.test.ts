@@ -56,6 +56,20 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.equal(await page.getByRole("tab", { name: "任务" }).count(), 0);
   });
 
+  for (const [added, removed, totals] of [[22, 0, ["+22"]], [0, 9, ["−9"]], [0, 0, []], [22, 9, ["+22", "−9"]]] as const) {
+    await t.test(`the PR footer shows the file count and nonzero totals (${added} added, ${removed} removed)`, async t => {
+      const checks = { at: at(30), head: "a".repeat(40), items: [], more: 0, conflict: "none", pushed: true };
+      const made = scene(session({ checks }));
+      const branch = made.sceneReads["changes:branch"], file = branch.files[0]!;
+      branch.files = [{ ...file, added, removed }, { ...file, path: "src/styles.css", added: 0, removed: 0 }];
+      const { page } = await open(t, dist, made);
+      const panel = await toTab(page, "PR");
+      const footer = panel.getByRole("button", { name: "看改动" }).locator("..");
+      await footer.getByText("2 个文件", { exact: true }).waitFor({ timeout: 5_000 });
+      assert.deepEqual((await footer.innerText()).match(/[+−]\d+/g) ?? [], totals);
+    });
+  }
+
   await t.test("it failed twice and is being changed: what failed is first, with what was seen, and the count is said", async t => {
     const detail = task({ deliveries: [delivery(1), delivery(2)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["failed", "按钮被键盘挡住"]]), looked(2, 2, [["passed", "按钮右边离屏幕 24"], ["failed", "横过来拿还是挡住"]])] });
     const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }), activity: "working" }), detail));
