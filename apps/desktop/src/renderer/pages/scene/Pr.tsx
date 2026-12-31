@@ -4,6 +4,7 @@ import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch, LoaderCircle } from "lucide-react";
 import type { OwnSession, OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewBrief } from "@evoloop/contracts/own-session-review";
+import type { SceneProps } from "../session/slot";
 import { readTime } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
@@ -147,7 +148,7 @@ function Checks({ checks, pr }: { checks: NonNullable<OwnSession["checks"]>; pr:
   );
 }
 
-export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void }) {
+export function Pr({ sessionId, own, reviewed, toChanges, end }: { sessionId: string; own: OwnSession; /** How the last review stands, as far as it is known here. */ reviewed: OwnSessionReviewBrief | undefined; /** To all that the branch changes. */ toChanges: () => void; end?: SceneProps["end"] }) {
   const io = useIO(), zone = io.useZone();
   const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [asking, setAsking] = useState(false), [unasked, setUnasked] = useState<Refused | null>(null);
@@ -273,6 +274,8 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
         <div className="flex flex-wrap justify-end gap-2">
           {/* White only when another has looked and there is nothing left to see to. */}
           <Button variant={view.words === "等你" && stageOf(reviewed) === "clear" && !offered && !behind ? "primary" : "secondary"} size="compact" onClick={() => io.openExternal(pr.url)}>在 GitHub 打开</Button>
+          {/* Merged, what is left to do is to end the Session. */}
+          {pr.state === "merged" && end && <Button variant={offered ? "secondary" : "primary"} size="compact" onClick={end}>结束会话</Button>}
           {offered && press}
           {behind && <Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.off ? button.words : "更新 PR"}</Button>}
           {/* One white button: a pull request still to be asked for has it. */}
