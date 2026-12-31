@@ -43,6 +43,9 @@ export class Helpers {
   /** Which of all that was heard the end of the last tool of a Session's Turn was, or of the last request to its model. What the model says after that is asked for
    * anew, with whatever ended before then in front of it. */
   private readonly askedAnew = new Map<string, number>();
+  /** By the Thread of a Session: what it had used in all when that was told last, and which of all that was heard the last thought or remark on the way was. */
+  private readonly used = new Map<string, string>();
+  private readonly remarked = new Map<string, number>();
   private heard = 0;
   /** The Threads of Sessions that have helpers at work, as was told last. */
   private told: string[] = [];
@@ -56,8 +59,7 @@ export class Helpers {
     this.heard += 1;
     if (item) for (const helper of namedIn(item)) this.named(helper, threadId);
     if (item?.type === "commandExecution" && text(item.id) && !this.session(threadId)) this.command(threadId, item.id, method === "item/completed", item.durationMs);
-    // Told at the end of each request, also of one the engine cut short because a helper had answered, and after the tools it opened (seen on 0.170.0). Not every provider counts.
-    if (method === "thread/tokenUsage/updated" && this.session(threadId)) this.askedAnew.set(threadId, this.heard);
+    if (method === "thread/tokenUsage/updated" && this.session(threadId)) this.requestOver(threadId, JSON.stringify(record(params.tokenUsage)?.total ?? null));
     if (item && this.session(threadId)) this.read(threadId, method, item);
     if (item?.type === "userMessage") { const work = this.works.get(threadId); if (work && work.asked === null) work.asked = shown(wordsOf(item)) || null; }
     if (method === "turn/started" && text(turnId)) {
@@ -100,6 +102,16 @@ export class Helpers {
   /** The engine is gone, and its helpers with it; a command one left may not be. */
   clear(): void { for (const [helper, turnId] of [...this.running]) this.over(helper, turnId, "failed", "引擎断了"); this.stopped.clear(); }
 
+  /**
+   * Told at the end of each request, after the tools it opened (seen on 0.170.0); not every provider counts. With no more used than before it was not
+   * answered to its end: the engine cut it short because a helper had answered, which it does only after a thought or a remark on the way; or the connection
+   * broke, and then the same is asked again without what a helper answered meanwhile. A first count says neither.
+   */
+  private requestOver(threadId: string, total: string): void {
+    const before = this.used.get(threadId), at = before !== undefined && before !== total ? this.heard : this.remarked.get(threadId);
+    this.used.set(threadId, total);
+    if (at !== undefined) this.askedAnew.set(threadId, Math.max(at, this.askedAnew.get(threadId) ?? 0));
+  }
   /** What the Session's Turn has had before it. Only what its model says once it was asked anew shows that: what it says in the same breath does not. */
   private read(threadId: string, method: string, item: Record<string, unknown>): void {
     if (method === "item/completed" && isTool(item)) {
@@ -110,6 +122,7 @@ export class Helpers {
         if (work && ["completed", "errored", "interrupted", "shutdown"].includes(String(record(now)?.status))) work.given = true;
       }
     }
+    if (method === "item/completed" && (item.type === "reasoning" || item.type === "agentMessage" && text(item.phase) && item.phase !== "final_answer")) this.remarked.set(threadId, this.heard);
     const at = this.askedAnew.get(threadId);
     if (method === "item/started" && (item.type === "agentMessage" || item.type === "reasoning") && at !== undefined)
       for (const [helper, work] of this.works) if (this.openedBy.get(helper) === threadId && work.endedAt !== null && work.endedAs < at) work.unread = false;
@@ -117,7 +130,7 @@ export class Helpers {
   /** Its Turn has all of them before it. They are still named beside one that is at work. */
   private begun(threadId: string): void {
     const its = [...this.works].filter(([helper]) => this.openedBy.get(helper) === threadId), busy = this.working(threadId);
-    this.askedAnew.delete(threadId);
+    this.askedAnew.delete(threadId); this.remarked.delete(threadId);
     for (const [helper, work] of its) if (work.endedAt !== null) if (busy) work.unread = false; else this.works.delete(helper);
   }
 
