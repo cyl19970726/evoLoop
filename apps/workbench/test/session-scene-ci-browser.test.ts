@@ -763,6 +763,7 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await become({ checks: checks(["pending", "success", "success"]) });
   await status("在检查");
   await tab.getByText("2 / 3", { exact: true }).waitFor();
+  assert.deepEqual(await marks(), ["做：完", "检查：在跑"]);
   // Nothing begun is not all passed.
   await become({ checks: checks([]) });
   await tab.getByText("检查还没开始", { exact: true }).waitFor();
@@ -800,6 +801,18 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   await page.evaluate(() => { (window as any).h.refuseChecks = "现在连不上服务，没有做。"; (window as any).h.answerChecks(); });
   await tab.getByRole("alert").filter({ hasText: "现在连不上服务" }).waitFor();
   await button("重试").waitFor();
+  // Asked again, and read by itself before the answer: a refusal that comes then is not kept either.
+  await button("重试").click();
+  await become({ checks: checks(["success"]) });
+  await status("都过了");
+  await page.evaluate(() => (window as any).h.answerChecks());
+  await become({ checks: checks(["failure", "success"], { unread: true }) });
+  await status("没读到");
+  await button("重试").waitFor();
+  assert.equal(await tab.getByRole("alert").count(), 0);
+  await button("重试").click();
+  await page.evaluate(() => (window as any).h.answerChecks());
+  await tab.getByRole("alert").filter({ hasText: "现在连不上服务" }).waitFor();
   // Read since: the refusal does not come back the next time the reading fails.
   await become({ checks: checks(["success"]) });
   await status("都过了");
@@ -824,6 +837,17 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   // Nobody has looked it over: that place leads to the changes.
   await button(/没审/).click();
   await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
+
+  // Asked to send what was changed, and nothing left to commit: until that is said to be done, the files are not counted as the pull request's.
+  const sending = await open(t, scene({ tab: "changes", own: { ...made, changes: { files: 2, added: 1, removed: 1 }, checks: checks(["success"]) } }));
+  const region = sending.getByRole("region", { name: "PR" });
+  await sending.getByRole("button", { name: "提交并更新 PR" }).click();
+  await sending.getByRole("tab", { name: /^PR/ }).click();
+  await sending.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...made, checks: checks(["success"]) });
+  await region.getByText("改动", { exact: true }).waitFor();
+  // The branch is read anew with the tab, and until then there is nothing to count either way.
+  await sending.waitForTimeout(500);
+  assert.equal(await region.getByText(/个文件/).count(), 0);
 });
 
 test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {

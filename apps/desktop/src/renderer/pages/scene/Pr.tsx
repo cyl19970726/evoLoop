@@ -37,7 +37,7 @@ function Steps({ steps }: { steps: Step[] }) {
     <ol aria-label="走到哪" className="grid grid-cols-4 pt-4">
       {steps.map(({ name, mark, note, press }, at) => {
         const inside = <>
-          <Ring mark={mark} {...mark ? { label: `${name}：${said[mark]}` } : {}} />
+          <Ring mark={mark} {...mark ? { label: `${name}：${mark === "now" && note || said[mark]}` } : {}} />
           <span className="text-small font-semibold">{name}</span>
           <span className={`min-h-4 max-w-full px-1 text-caption wrap-anywhere ${mark === "red" ? "text-destructive" : mark === "now" ? "text-running" : "text-text-secondary"}`}>{note}</span>
         </>;
@@ -112,7 +112,8 @@ export function Pr({ sessionId, own, toChanges }: { sessionId: string; own: OwnS
   const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
   const { checks } = own, view = pr ? prShown(pr.state, checks) : null, retriable = view?.line === "unread" || view?.line === "not_yet";
   // Read since by itself: what came of pressing 重试 is over, and does not come back with a later failure to read.
-  useEffect(() => { if (!retriable) setUnasked(null); }, [retriable]);
+  // A refusal that arrives after that read is over too.
+  useEffect(() => { if (!retriable && unasked) setUnasked(null); }, [retriable, unasked]);
   const ask = async () => {
     setBusy(true); setTrouble(null);
     const result = await io.pullRequest();
