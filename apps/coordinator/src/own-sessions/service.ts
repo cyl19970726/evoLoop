@@ -22,6 +22,7 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { PullRequestChecks } from "./checks.js";
+import type { OwnSessionReviewService } from "./reviews.js";
 import { GitHubLogins } from "./github-login.js";
 import { titleOf, type OwnSessionNames } from "./naming.js";
 import { OwnSessionModelWork, type OwnSessionModelDeps } from "./model.js";
@@ -94,6 +95,8 @@ export interface OwnSessionServiceDeps extends Pick<OwnSessionModelDeps, "models
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
   pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
+  /** Has another AI look at what a Session changed (./reviews.ts); not there, nobody can be asked. */
+  reviews?: Pick<OwnSessionReviewService, "brief" | "look" | "stop">;
   /** Gives a Session a short name after its first Turn, or the one asked for in it (./naming.ts); not there, it keeps its first words. */
   names?: Pick<OwnSessionNames, "look" | "stop">;
   /** Looks whether an answer has come to something asked of the team (./questions.ts). */
@@ -214,7 +217,7 @@ export class OwnSessionService {
     // A repository's prepare command may take minutes: it is cut off, and run again after the next start.
     this.halt.abort();
     if (this.timer) clearInterval(this.timer);
-    await this.deps.names?.stop();
+    await Promise.all([this.deps.names?.stop(), this.deps.reviews?.stop()]);
     await Promise.allSettled([...this.running.values(), ...this.resting.values(), ...[...this.quieted.values()].map(value => value.work)]);
     await this.logins.drain();
     await this.untold.drain();
@@ -316,14 +319,14 @@ export class OwnSessionService {
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = await this.work(record), blocked = this.logins.why(record);
+    const work = await this.work(record), blocked = this.logins.why(record), review = await this.deps.reviews?.brief(record, working);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, ...facts.first ? { firstWords: cutShort(facts.first.content, FIRST_WORDS) } : {}, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting,
-      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...record.repository && record.pullRequest?.state === "open" ? { checks: this.checks.shown(prKey(record), record.pullRequest.number) } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {},
+      ...this.deps.hooks?.helpersAtWork?.(record.sessionId) ? { helpersAtWork: true as const } : {}, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...record.repository && record.pullRequest?.state === "open" ? { checks: this.checks.shown(prKey(record), record.pullRequest.number) } : {}, ...blocked ? { pullRequestBlocked: blocked } : {}, ...work ? { work } : {}, ...review ? { review } : {},
       repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
@@ -934,6 +937,7 @@ export class OwnSessionService {
     void this.untold.tell();
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
+    void this.deps.reviews?.look();
     await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();

@@ -1114,11 +1114,12 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
    * not read, the Role's skills as plugins. What it said and what it cost; the caller judges the answer. This runtime has no question of
    * its own (AskUserQuestion is off), so `asked` is never true.
    */
-  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = 360_000): Promise<CapabilityTrialTurnResult> {
+  async trialTurn(spec: CapabilityTrialTurn, timeoutMs = spec.timeoutMs ?? 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
     const unfit = await this.unfit();
     if (unfit) return { outcome: "error", detail: unfit, usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
+    const read = new Set<string>(); let commands = 0;
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
     let timedOut = false, assistantError: string | null = null;
@@ -1131,7 +1132,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const plan = spec.skills.claudePlan;
     // The SDK ends its stream only once the process is gone; one that does not go must not keep the trial, or the service's stop, for good.
     const cut = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("the trial was cut off")), { once: true }));
-    const read = async (): Promise<CapabilityTrialTurnResult> => {
+    const answer = async (): Promise<CapabilityTrialTurnResult> => {
       const trial = startClaude(spec.prompt, {
         abortController: controller, cwd: spec.cwd, env: { ...this.childEnv }, persistSession: false, settingSources: [],
         settings: { ...CHILD_SETTINGS, ...(plan ? skillSettingsOf(plan) : {}) },
@@ -1139,6 +1140,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         // Plain: no tool at all, so there is nothing to permit.
         ...(spec.plain ? { permissionMode: "dontAsk" as const, tools: [], systemPrompt: spec.plain.instructions }
           : { permissionMode: "bypassPermissions" as const, allowDangerouslySkipPermissions: true }),
+        ...(spec.review ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: spec.review.instructions } } : {}),
         disallowedTools: [...(this.options.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS)],
         ...(spec.model ? { model: spec.model } : {}),
         ...(spec.plain ? { maxTurns: 1 } : this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
@@ -1151,15 +1153,20 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       });
       for await (const message of trial) {
         if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
+        if (message.type === "assistant") for (const part of message.message.content) {
+          if (part.type !== "tool_use") continue;
+          const input = part.input as { file_path?: unknown } | null;
+          if (part.name === "Bash") commands++; else if (part.name === "Read" && typeof input?.file_path === "string") read.add(input.file_path);
+        }
         if (message.type !== "result") continue;
         const usage = usageOf(message.usage);
         const classified = classifyResult(message as ObservedResult, { assistantError, interruptRequested: false });
-        return classified.status === "completed" ? { outcome: "answered", text: message.subtype === "success" ? message.result : "", asked: false, usage }
+        return classified.status === "completed" ? { outcome: "answered", text: message.subtype === "success" ? message.result : "", asked: false, usage, ...(spec.review ? { looked: { files: read.size, commands } } : {}) }
           : classified.status === "failed" ? { outcome: "refused", failure: classified.error, usage } : { outcome: "error", detail: "the trial was interrupted", usage };
       }
       return { outcome: "error", detail: "the trial ended without a result", usage: null };
     };
-    try { return await Promise.race([read(), cut]); }
+    try { return await Promise.race([answer(), cut]); }
     catch {
       return { outcome: "error", detail: timedOut ? `no answer within ${Math.round(timeoutMs / 1000)} s` : controller.signal.aborted ? "the trial was stopped" : "Claude process failed during the trial", usage: null };
     } finally {
