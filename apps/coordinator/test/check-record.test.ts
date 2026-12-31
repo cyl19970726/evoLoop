@@ -30,6 +30,9 @@ async function said(steps: Array<[line: string, exit: number, wanted: [string, b
 test("one that did not pass stays until it is run again itself and passes", async () => {
   await said([["npm test", 1, ["npm test", false]], ["npm run typecheck", 0, ["npm test", false]], ["npm run build", 0, ["npm test", false]], ["npm test", 0, ["npm test", true]], ["npm run build", 0, ["npm run build", true]]]);
   await said([["npm test", 1, ["npm test", false]], ["node --test test/cart.test.js", 0, ["npm test", false]], ["npm test -- cart", 0, ["npm test", false]]]);
+  const file = "node --import tsx --test a.test.ts";
+  await said([[file, 1, [file, false]], [`TEST_DATABASE_URL=x ${file}`, 0, [file, true]]]);
+  await said([[`TMPDIR=/old ${file}`, 1, [file, false]], [`TMPDIR=/new ${file}`, 0, [file, true]]]);
   // Where only a part is run again, the line that did not pass is still told whole: which of them it was is not known.
   const all = "npm test && npm run typecheck && npm run build";
   await said([[all, 1, [all, false]], ["npm run typecheck && npm run build", 0, [all, false]], ["npm test", 0, ["npm test", true]]]);
@@ -67,6 +70,18 @@ test("on the same code a whole Node test file passing clears a failed selection 
   await said([[`${selected} <(cat test/checkout.test.ts)`, 1, [selected, false]], [whole, 0, [selected, false]]]);
 });
 
+test("a passing whole Node test file settles a filtered run whose exit code came from a pipe", async () => {
+  const whole = "node --import tsx --test test/cart.test.ts";
+  const selected = "node --import tsx --test --test-name-pattern='adds an item' test/cart.test.ts";
+  await said([[`${selected} | tail`, 0, [selected, null]], [`TMPDIR=/different ${whole}`, 0, [selected, null]], [whole, 0, [whole, true]]]);
+});
+
+test("a whole Node test file can cover a failed selection with the same test timeout", async () => {
+  const whole = "node --import tsx --test --test-timeout=400000 test/cart.test.ts";
+  const selected = "node --import tsx --test --test-timeout=400000 --test-name-pattern='adds an item' test/cart.test.ts";
+  await said([[selected, 1, [selected, false]], [whole.replace("400000", "200000"), 0, [selected, false]], [whole, 0, [whole, true]]]);
+});
+
 test("in the service: whole-file coverage requires exactly the same inline environment after a restart", async t => {
   const file = "test/购物车.test.ts", w = await world(t, { [file]: "" });
   const env = 'EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE="$PWD/.local/x/index.js" EVOLOOP_BROWSER_TEST_REQUIRED=1 TMPDIR="$PWD/.local"';
@@ -89,7 +104,7 @@ test("in the service: whole-file coverage requires exactly the same inline envir
   assert.deepEqual(await run(`${env.replace('/x/', '/y/')} ${whole}`, 0), failed);
   assert.deepEqual(await run(`${env} ${whole}`, 0), { command: whole, passed: true, staleSinceChange: false });
   assert.deepEqual(await run(`${env} ${selected}`, 1), failed);
-  assert.deepEqual(await run(`${env.replace("REQUIRED=1", "REQUIRED=0")} ${selected}`, 0), failed);
+  assert.deepEqual(await run(`${env.replace("REQUIRED=1", "REQUIRED=0")} ${selected}`, 0), { command: selected, passed: true, staleSinceChange: false });
 });
 
 test("nor does one that passed stand for one of which it is not known; what is known to have failed comes first", async () => {

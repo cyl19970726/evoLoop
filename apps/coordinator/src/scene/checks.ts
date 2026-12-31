@@ -196,11 +196,11 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination)$/;
+const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination|test-timeout)$/;
 const literalWord = /^(?:[\p{L}\p{M}\p{N}_@%+=:,./-]|'[^']*'|"[^"$`\\!]*")+$/u;
 // A plain assignment may contain quoted text and simple variable references, but cannot execute another command.
 const environmentWord = /^(?!NODE_OPTIONS=)[A-Za-z_]\w*=(?:[\w@%+=:,./-]|'[^']*'|"(?:[^"$`\\!]|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*"|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*$/;
-const nodeFileOptions = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--test-reporter", "--test-reporter-destination", "--test-concurrency"]);
+const nodeFileOptions = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout"]);
 
 /** A direct Node test of one literal file, with options whose effect on file and test selection is known. */
 function nodeFileTest({ words, written, processSubstitution }: Simple, at = 0): { file: string; setup: string; filtered: boolean } | null {

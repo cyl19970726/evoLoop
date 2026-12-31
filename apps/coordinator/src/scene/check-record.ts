@@ -12,10 +12,9 @@ export interface CheckRun { command: string; passed: boolean | null; ran: (Check
 /** More than anybody runs on one and the same code; the oldest go first. */
 const MOST = 100;
 const ends = (path: string, end: string) => !end || path === end || path.endsWith(`/${end}`);
-const knownNodeFile = ({ nodeFile }: CheckKey) => nodeFile === "whole" || nodeFile === "filtered";
-/** Of two that are not both known whole: that they may be one and the same directory. */
+/** The same name and directory, ignoring inline assignments on a rerun of the same check. */
 export function sameCheck(a: CheckKey, b: CheckKey): boolean {
-  if (a.name !== b.name || knownNodeFile(a) && knownNodeFile(b) && a.nodeEnvironment !== b.nodeEnvironment) return false;
+  if (a.name !== b.name) return false;
   return a.whole && b.whole ? a.dir === b.dir : !b.whole && ends(a.dir, b.dir) || !a.whole && ends(b.dir, a.dir);
 }
 /**
@@ -66,8 +65,8 @@ export function withCheck(before: OpenCheck[], run: CheckRun): { command: string
     open = [...without(open, ran, (one, other, check) => (passed === false || check.passed === null) && sameCheck(one, other)), { command, passed, ran }];
   };
   const clear = (gone: CheckKey[]) => {
-    open = without(open, gone, (one, other, check) => sameCheck(one, other) ||
-      check.passed === false && other.nodeFile === "whole" && one.nodeFile === "filtered" && one.nodeEnvironment === other.nodeEnvironment &&
+    open = without(open, gone, (one, other) => sameCheck(one, other) ||
+      other.nodeFile === "whole" && one.nodeFile === "filtered" && one.nodeEnvironment === other.nodeEnvironment &&
       other.whole && one.whole && one.dir === other.dir && coversNodeFileTest(other.name, one.name, one.dir));
   };
   // Of those the exit code said nothing of, one settled otherwise (a tally in its output) can clear an open check.
