@@ -33,6 +33,16 @@ test("a helper at work after the Turn is said, and there is no undo; stopped by 
   await press(session); await until("its command is gone", async () => alive(running), there => !there);
 });
 
+test("what a helper runs now is said, and whoever looks is told when that is another command", async () => {
+  const its = command("exec sleep 600"), session = await open("放个帮手"), first = await its.nth(1); await helped(session, true);
+  const running = () => until("its command is said", () => ok(`/own-sessions/${session.id}`), view => !!view.helpers?.[0]?.runs), one = (await running()).helpers[0];
+  assert.deepEqual([one.state, one.runs.command, one.runs.startedAt >= one.startedAt], ["working", "bash command.sh", true]);
+  await wait(6_500); const before = await told(session); await wait(5_000); assert.equal(await told(session), before, "the same one is not told again");
+  // It runs it once more: neither did a helper begin, nor is one over.
+  process.kill(-first.pid, "SIGKILL"); await its.nth(2); await until("whoever looks is told", () => told(session), count => count > before);
+  assert.ok((await running()).helpers[0].runs.startedAt > one.runs.startedAt);
+});
+
 test("the service is killed while a helper is at work: it is not said any more, and the next words go to it as ever", async () => {
   const its = command("exec sleep 600"), session = await open("放个帮手"); await its.nth(1); await helped(session, true);
   await crash(); await helped(session, false);
@@ -48,6 +58,7 @@ test("its helpers are over after its Turn: it goes on by itself, once, told whic
   const session = await open("放两个帮手"); await its.nth(1); await over(session.id);
   const during = await until("one has failed, the other is at work", () => ok(`/own-sessions/${session.id}`), view => view.helpers?.some((one: { state: string }) => one.state === "failed"));
   assert.deepEqual(during.helpers.map((one: Record<string, unknown>) => [one.asked, one.state, one.problem, typeof one.startedAt, one.endedAt === null]), [["数一遍文件", "working", undefined, "string", true], ["核对一遍数字", "failed", "模型那边没有额度了", "string", false]]);
+  const [works, failed] = during.helpers; assert.deepEqual([works.runs.command, typeof works.runs.startedAt, "runs" in failed], ["bash command.sh", "string", false]);
   await wait(2_500); assert.deepEqual(await goneOn(session), [], "one is at work still");
   writeFileSync(at("go"), ""); const [said] = await until("it goes on", () => goneOn(session), found => found.length === 1 && found[0]!.state === "replied");
   assert.match(said!.content, /2 个里 1 个交了、1 个没做成/); assert.match(said!.content, /交了：数一遍文件/); assert.match(said!.content, /没办成：核对一遍数字（原因：模型那边没有额度了）/);

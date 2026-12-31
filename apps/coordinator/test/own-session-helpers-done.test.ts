@@ -10,7 +10,7 @@ import { GOES_ON, HelpersDone, helpersText, saidForHelpers, toTell } from "../sr
 import { senderPreamble } from "../src/session-messages/sender.js";
 import { messageEntry } from "../src/session-timeline/index.js";
 
-const helper = (over: Partial<RuntimeHelper> = {}): RuntimeHelper => ({ id: "one", asked: "看小屏", state: "done", startedAt: 1_000, endedAt: 2_000, problem: null, unread: true, rested: false, ...over });
+const helper = (over: Partial<RuntimeHelper> = {}): RuntimeHelper => ({ id: "one", asked: "看小屏", state: "done", startedAt: 1_000, endedAt: 2_000, problem: null, unread: true, rested: false, runs: null, ...over });
 const record = { projectId: "p", id: "o", seatId: "seat", sessionId: "s", state: "open", pullRequestMessageId: null, owner: "me", createdAt: "2026-01-01T00:00:00.000Z" } as unknown as OwnSessionRecord;
 
 test("only once all are over, with one its model has not had before it, and none of those told to stop", () => {

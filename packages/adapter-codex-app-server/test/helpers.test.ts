@@ -105,6 +105,20 @@ test("when the commands of helpers ran is known, also once they are stopped or t
   for (let n = 0; n <= 10_000; n += 1) runs("main", `${n}`); assert.equal(helpers.ran("main").length, 3);
 });
 
+test("which command a helper runs now is told in one line without credentials, and none once it is over", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100_000 });
+  const { helpers, begins, ends, opens } = engine(), now = () => helpers.of("main")[0]!.runs;
+  const runs = (id: string, command: string, status?: string, threadId = "one") => helpers.notice(status ? "item/completed" : "item/started", { threadId, turnId: "t", item: { type: "commandExecution", id, command, status, durationMs: null } });
+  begins("main", "m1"); opens("main", "one"); begins("one", "h1"); assert.equal(now(), null);
+  runs("a", `/bin/zsh -lc 'API_KEY=${"a1".repeat(12)} npm test\n'`); assert.deepEqual(now(), { command: "[redacted] npm test", startedAt: 100_000 });
+  // Beside another it is the one begun last; then the other again.
+  t.mock.timers.setTime(101_000); runs("b", "ls"); assert.deepEqual(now(), { command: "ls", startedAt: 101_000 });
+  runs("b", "ls", "completed"); assert.equal(now()!.startedAt, 100_000);
+  opens("one", "nested"); begins("nested", "n1"); runs("c", "pwd", undefined, "nested"); assert.equal(now()!.startedAt, 100_000, "that of its own helper is not its");
+  runs("a", "x", "completed"); assert.equal(now(), null);
+  runs("d", "sleep 9"); ends("one", "h1"); assert.equal(now(), null);
+});
+
 test("a Session is told of whenever a helper of its own begins or is over, and when the last of all is", () => {
   const { helpers, told, begins, ends, opens, spawns } = engine();
   begins("main", "m1"); assert.deepEqual([told, helpers.busy()], [[], []], "its own Turn is none");

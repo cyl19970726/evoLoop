@@ -111,6 +111,9 @@ export interface OwnSessionHelper {
   startedAt: string; endedAt: string | null;
   /** Only with `failed`: why, as the engine says it. */
   problem?: string;
+  /** Only with `working`: the command it runs now, in one line without credentials. Left out while it runs none. Whoever looks is told of another one
+   * every few seconds at most, so a short one may never show. */
+  runs?: { command: string; startedAt: string };
 }
 
 export interface OwnSessionOptions {

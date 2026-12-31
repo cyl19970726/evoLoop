@@ -518,6 +518,8 @@ export interface RuntimeHelper {
   unread: boolean;
   /** It was asked from here to stop, whatever became of that. */
   rested: boolean;
+  /** The command it runs now, in one line without credentials, and since when. Null when it runs none, and once it is over. */
+  runs: { command: string; startedAt: number } | null;
 }
 /** What `listItems` adds to the items, only when asked. */
 export interface ListItemsOptions { commandTimes?: boolean }

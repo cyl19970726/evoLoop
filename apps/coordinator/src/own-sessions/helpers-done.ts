@@ -21,7 +21,8 @@ const NAMED = 60, WHY = 160, LISTED = 20;
 
 /** As clients are shown them. */
 export const helperShown = (one: RuntimeHelper): OwnSessionHelper => ({ id: one.id, asked: one.asked, state: one.state, startedAt: new Date(one.startedAt).toISOString(),
-  endedAt: one.endedAt === null ? null : new Date(one.endedAt).toISOString(), ...one.problem ? { problem: one.problem } : {} });
+  endedAt: one.endedAt === null ? null : new Date(one.endedAt).toISOString(), ...one.problem ? { problem: one.problem } : {},
+  ...one.runs ? { runs: { command: one.runs.command, startedAt: new Date(one.runs.startedAt).toISOString() } } : {} });
 
 /** Those whose end its model has not had before it, once all are over; null while one is at work, when there are none, and when one of them was told to stop: whoever did that did not ask for more. */
 export function toTell(helpers: readonly RuntimeHelper[]): RuntimeHelper[] | null {
