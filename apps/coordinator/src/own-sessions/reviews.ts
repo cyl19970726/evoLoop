@@ -246,7 +246,10 @@ export class OwnSessionReviewService {
         await this.deps.say(principal, record, messageId, await this.words(record, places, round), { later: true, write: async tx => {
           const records = store(tx), now = await records.reviewById(review.id);
           if (now?.fix?.state !== "asked" || now.fix.messageId !== messageId) throw new NotSaid(null);
-          if (await records.activity(record.sessionId) === "blocked") throw new NotSaid("stopped");
+          // Put aside or ended meanwhile: these words would take it up again.
+          if ((await records.get(record.id))?.state !== "open") throw new NotSaid(null);
+          // Also one whose stop was pressed and is not over yet: said now, they would let go of it once it is.
+          if (await records.activity(record.sessionId) === "blocked" || (await records.turnsSince(record.sessionId, review.createdAt))[0]?.stopped) throw new NotSaid("stopped");
           if (!await records.updateReview({ ...now, findings: marked(now.findings, places) }, true)) throw new NotSaid(null);
         } });
       } catch (error) {
