@@ -87,3 +87,9 @@ test("a plan is read as the service writes it: its steps, and the words beside t
   assert.deepEqual(planOf("先读再改\n1. [completed] 读\n2. [inProgress] 改"), { steps: [{ state: "completed", words: "读" }, { state: "inProgress", words: "改" }], rest: "先读再改" });
   assert.deepEqual(planOf("一段话"), { steps: [], rest: "一段话" });
 });
+
+test("after one's own stop, a command it was at is not said to have failed: it is over, or did not get to its end", () => {
+  const mine = (more: object) => { const at = stoppedAt(tool(more), true)!; return `${at.before}${at.after}`; };
+  assert.equal(mine({ state: "failed", exitCode: 1 }), "停在跑完一条命令以后");
+  assert.equal(mine({ state: "failed", exitCode: 130 }), "停在跑一条命令，没跑完");
+});

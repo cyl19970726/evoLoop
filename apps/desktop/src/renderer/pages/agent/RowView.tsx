@@ -311,7 +311,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
 
 /** The native source's records, in words. */
 const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图",
-  "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
+  "Subagent activity": "用了帮手", "Review started": "开始复查", "Review ended": "复查结束" };
 /** A plan as the native source writes it: "1. [inProgress] step". */
 
 /**
@@ -389,14 +389,14 @@ function Failure({ row, latest, docked }: { row: Extract<Row, { kind: "failure" 
 
 /** Under the title of the latest stop: where it stopped, what it left at work, and the rest that can be done or looked at. */
 export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest }) {
-  const { turn, last } = row, { sessionId } = useChatActions(), openFile = useContext(OpenFile);
+  const { turn, last } = row, { sessionId, byYou } = useChatActions(), openFile = useContext(OpenFile);
   const [opened, setOpened] = useState(false), details = useId();
   const failure = turn.failure, coming = latest.hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <>
-      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at))} />}
+      {!coming && <StopList lines={stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at, byYou.has(turn.id)))} />}
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

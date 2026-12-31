@@ -253,6 +253,7 @@ const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Tur
 /** The saved message whose words began this Turn. One the model had no room for is sent again as it is, and each try is a Turn. */
 const wordsOf = (turn: WorkspaceTurn): string | null => turn.origin?.kind === "message" ? turn.origin.id : null;
 const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
+const saysHelper = (row: Row | undefined): boolean => row?.kind === "record" && row.entry.kind === "notice" && row.entry.label === "Subagent activity";
 /** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
 const silent = (entry: WorkspaceEntry): boolean =>
   entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
@@ -401,7 +402,9 @@ export function rowBuilder() {
             const running = working && current && entry.state === "running" && turn?.state === "running" && !turn.failure;
             push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke, running }, entry.occurredAt);
           }
-          else push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null, ...entry.kind === "plan" && { open: opened.open.has(entry.id) } }, entry.occurredAt);
+          // Each word that passes between it and a helper is a record of its own, and they say the same: one line for those one after another.
+          else if (!(entry.kind === "notice" && entry.label === "Subagent activity" && saysHelper(rows.at(-1))))
+            push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null, ...entry.kind === "plan" && { open: opened.open.has(entry.id) } }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
         }

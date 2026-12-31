@@ -29,7 +29,7 @@ const longMs = 10_000;
 /** The thing to say now. One thing it does holds its place for a moment before the next; a question, and that it is done, do not wait, nor
  * anything where `now`: what stands beside it has changed already. */
 function useStays(given: AtWork, now: boolean): AtWork {
-  const keyOf = (at: AtWork) => `${at.state}\n${at.doing}\n${at.target}`, going = (at: AtWork) => at.state !== "waiting" && at.state !== "done";
+  const keyOf = (at: AtWork) => `${at.state}\n${at.doing}\n${at.target}`, going = (at: AtWork) => at.state !== "waiting" && at.state !== "done" && at.state !== "stopping";
   const [shown, setShown] = useState(() => ({ at: given, since: Date.now() })), latest = useRef(given);
   latest.current = given;
   const key = keyOf(given), changed = keyOf(shown.at) !== key;

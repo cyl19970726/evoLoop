@@ -1199,6 +1199,8 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     const { page, sent } = await open(t, dist, { chat: working() });
     await page.getByRole("button", { name: "停下", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "正在停" }).isDisabled(), true);
+    // The strip says so at once, and no more that it is at its work.
+    await page.locator("[data-dock]").getByText("正在停", { exact: true }).waitFor({ timeout: 3_000 });
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 

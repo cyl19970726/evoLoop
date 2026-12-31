@@ -274,6 +274,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const atWork = ((): AtWork => {
     // There is nothing of a Turn to say of one not made yet.
     if (making) return offline ? idle("done", "连不上服务") : idle("writing", "正在准备");
+    // Pressed and not stood yet: it is said at once, whatever it was at.
+    if (stopping.phase !== "ready" && !offline) return idle("stopping", "正在停");
     if (yours) return idle("waiting", "等你定");
     // They are over and it has not said so: not done, whatever the conversation says of its last Turn.
     if (after?.is === "yours") return idle("waiting", `${overWords(helperList)}，等你说一句`);
@@ -340,7 +342,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds, barPlan]);
 
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
-    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
+    : stopping.phase !== "ready" && row.id === latestFailure ? null : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} docked={stopped && row.id === latestFailure ? card : null} />;
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
