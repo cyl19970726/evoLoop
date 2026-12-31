@@ -161,9 +161,10 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
   const [stopping, setStopping] = useState(false);
   const fix = fixShown(own, stopping && own.activity === "working"), put = own.pullRequestFix;
   // What was asked for goes on its way: not taken again until the Session says something new of it, or nothing has come of it for a while.
-  const [fixSent, setFixSent] = useState<string | null>(null), whole = useRef<HTMLElement>(null), held = useRef(false);
+  const [fixSent, setFixSent] = useState<string | null>(null), [fixAnswered, setFixAnswered] = useState(false), whole = useRef<HTMLElement>(null), held = useRef(false);
   const standing = JSON.stringify(put ?? null), waiting = fixSent === standing;
-  useEffect(() => { if (!waiting) return; const later = setTimeout(() => setFixSent(null), 15_000); return () => clearTimeout(later); }, [waiting]);
+  useEffect(() => { if (fixSent !== null && !waiting) setFixSent(null); }, [fixSent, waiting]);
+  useEffect(() => { if (!waiting || !fixAnswered) return; const later = setTimeout(() => setFixSent(null), 15_000); return () => clearTimeout(later); }, [waiting, fixAnswered]);
   useEffect(() => { if (stopping && own.activity !== "working" && put?.state === "over") setStopping(false); }, [stopping, own.activity, put?.state]);
   // A button pressed goes away with what comes of it: the keyboard stays in the page, unless it has gone elsewhere meanwhile.
   const hold = () => { held.current = !!whole.current?.contains(document.activeElement); };
@@ -188,8 +189,9 @@ export function Pr({ sessionId, own, reviewed, toChanges }: { sessionId: string;
     setAsking(false);
   };
   const putRight = async (what: "checks" | "conflict") => {
-    hold(); setFixSent(standing); setTrouble(null); setStopping(false);
+    hold(); setFixSent(standing); setFixAnswered(false); setTrouble(null); setStopping(false);
     const result = await io.fixPullRequest(what);
+    setFixAnswered(true);
     if (result) { setFixSent(null); setTrouble(result); }
   };
   const noMore = async () => {
