@@ -118,7 +118,8 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       return session ? runner.lastSaidIn(session, nativeTurnId) : "";
     } });
   const ownSessionReviews = runner && !databaseIsNewer ? new OwnSessionReviewService({ uow, ...reviewEngine(() => integrations.runtime, drivenRuntimeProviders), underWay: () => reviewsUnderWay(pool), root: reviewRoot,
-    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
+    own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), principal: record => ownSessions.principal(record), asked: (record, messageId) => ownSessions.asked(record, messageId), rests: record => ownSessions.rests(record),
+    say: async (principal, record, messageId, content, along) => { await seatService.send(principal, record.projectId, record.seatId, { messageId, operationId: messageId, content, whenBusy: "queue" }, undefined, along); seatPump.nudge(); messagePump?.nudge(); }, canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
     project: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).ownSessions?.projects.find(value => value.projectId === projectId) ?? null }) : null;
   // The owner's own Sessions (docs/architecture/own-sessions.md). Without an ownSessions entry every request says so.
   const ownSessions: OwnSessionService = new OwnSessionService({ uow, work: pullRequestWork, answers: () => ownSessionQuestions.look(), ...(names ? { names } : {}), ...(ownSessionReviews ? { reviews: ownSessionReviews } : {}), canWrite: lease.canWrite, now: () => clock.now(), newId: () => ids.next(),
