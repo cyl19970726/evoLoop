@@ -121,6 +121,8 @@ export interface OwnSessionReviewRecord {
   tree: string | null;
   /** How often it was begun: again after the service was started in the middle of it. */
   attempts: number;
+  /** How hard it was told to think, when it was begun last; null: nothing was said, and the engine decided. */
+  effort: string | null;
   files: number | null; commands: number | null;
   findings: OwnSessionReviewPlace[]; untried: string[]; problem: string | null;
   createdAt: string; endedAt: string | null;

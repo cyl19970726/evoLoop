@@ -1116,6 +1116,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
    */
   async trialTurn(spec: CapabilityTrialTurn, timeoutMs = spec.timeoutMs ?? 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.isReady()) return { outcome: "error", detail: "Claude runtime is not ready", usage: null };
+    if (spec.effort !== undefined && !EFFORTS.has(spec.effort)) return { outcome: "error", detail: "reasoning effort is not supported by Claude", usage: null };
     const unfit = await this.unfit();
     if (unfit) return { outcome: "error", detail: unfit, usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
@@ -1143,6 +1144,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         ...(spec.review ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: spec.review.instructions } } : {}),
         disallowedTools: [...(this.options.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS)],
         ...(spec.model ? { model: spec.model } : {}),
+        ...(spec.effort ? { effort: spec.effort as NonNullable<Options["effort"]> } : {}),
         ...(spec.plain ? { maxTurns: 1 } : this.options.maxTurns ? { maxTurns: this.options.maxTurns } : {}),
         ...(this.options.maxBudgetUsd ? { maxBudgetUsd: this.options.maxBudgetUsd } : {}),
         ...(this.options.executable ? { pathToClaudeCodeExecutable: this.options.executable } : {}),

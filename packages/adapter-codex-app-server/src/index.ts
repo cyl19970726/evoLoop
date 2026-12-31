@@ -1338,6 +1338,7 @@ export class CodexAppServerAdapter implements RuntimePort {
    */
   async trialTurn(spec: CapabilityTrialTurn, timeoutMs = spec.timeoutMs ?? 360_000): Promise<CapabilityTrialTurnResult> {
     if (!this.ready) return { outcome: "error", detail: "App Server not ready", usage: null };
+    if (spec.effort !== undefined && !CODEX_REASONING_EFFORTS.includes(spec.effort)) return { outcome: "error", detail: "reasoning effort is not supported by Codex", usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     let threadId: string | null = null;
     let timer: NodeJS.Timeout | undefined;
@@ -1368,7 +1369,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       spec.signal?.addEventListener("abort", stop, { once: true });
       if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
       open = true;
-      const acknowledged = call("turn/start", { threadId: id, input: [{ type: "text", text: spec.prompt }] }).then(answer => trial!.turnIs(object(object(answer)?.turn)?.id));
+      const acknowledged = call("turn/start", { threadId: id, input: [{ type: "text", text: spec.prompt }], ...(spec.effort ? { effort: spec.effort } : {}) }).then(answer => trial!.turnIs(object(object(answer)?.turn)?.id));
       const turn = await Promise.race([ended, acknowledged.then(() => ended)]);
       open = turn === "timeout" || turn === "stopped";
       const usage = trial.usage;

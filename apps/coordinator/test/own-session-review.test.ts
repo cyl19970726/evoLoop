@@ -9,7 +9,8 @@ import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
 import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
 import { fixAsked, leftSaid, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
-import { makerOf } from "../src/own-sessions/reviews.js";
+import { makerOf, OwnSessionReviewService, type OwnSessionReviewDeps } from "../src/own-sessions/reviews.js";
+import { ownSessionsConfigurationSchema } from "../src/own-sessions/config.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-review-")));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -123,4 +124,25 @@ test("why it left a place is what it wrote as it was asked to, by the number the
 test("whose model it is", () => {
   assert.deepEqual(["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "kimi-code-cn/kimi-for-coding", "gpt-6-sol"].map(model => makerOf({ model, runtime: "codex" })), ["codex", "codex", "kimi-code-cn", "gpt"]);
   assert.equal(makerOf({ model: "opus", runtime: "claude" }), "claude");
+});
+
+test("how hard it thinks and how long it may take are the model's own setting, as it is when it begins; not set, the engine decides and it is 20 minutes", async () => {
+  const cwd = session("depth"), at = "2026-01-01T00:00:00.000Z", asked: Array<{ effort?: string; timeoutMs?: number }> = [];
+  const project = (review?: unknown) => ownSessionsConfigurationSchema.parse({ projects: [{ projectId: randomUUID(), actorId: "a", root: join(home, "own"), repositories: [], models: [{ model: "k", name: "K", runtime: "codex", review }] }] }).projects[0]!;
+  const look = async (review?: unknown) => {
+    let row = { projectId: "p", id: randomUUID(), ownSessionId: "s", state: "waiting", runtime: "codex", model: "k", modelName: "K", tree: null, attempts: 0, effort: null as string | null, files: null, commands: null,
+      findings: [], untried: [], problem: null as string | null, createdAt: at, endedAt: null as string | null, round: 1, byItself: false, fix: null, rest: null };
+    const records = { get: async () => ({ id: "s", projectId: "p", state: "open", cwd, baseCommit: "HEAD", baseRef: null, branch: null }), reviewBefore: async () => null, saidByOwner: async () => [], updateReview: async (next: typeof row) => { row = next; return true; } };
+    const within = async (_: string, work: (value: unknown) => unknown) => work({ ownSessions: records });
+    const service = new OwnSessionReviewService({ uow: { read: within, transaction: within }, project: async () => project(review), underWay: async () => row.endedAt ? [] : [row], root: join(home, "depths"), canWrite: () => true, now: () => at, newId: randomUUID,
+      turn: async (_: string, spec: { effort?: string; timeoutMs?: number }) => { asked.push(spec); return { outcome: "error", detail: "no answer within 1 s", usage: null }; } } as unknown as OwnSessionReviewDeps);
+    await service.look(); for (let tries = 0; !row.endedAt && tries < 500; tries++) await new Promise(done => setTimeout(done, 10));
+    return [asked.at(-1)!.effort, asked.at(-1)!.timeoutMs, row.effort, row.problem];
+  };
+  assert.deepEqual(await look(), [undefined, 1_200_000, null, "20 分钟还没审完，停掉了。"]);
+  assert.deepEqual(await look({ effort: "high", minutes: 45 }), ["high", 2_700_000, "high", "45 分钟还没审完，停掉了。"]);
+  assert.deepEqual(await look({ minutes: 30 }), [undefined, 1_800_000, null, "30 分钟还没审完，停掉了。"]);
+  for (const review of [{ effort: "very" }, { minutes: 4 }, { minutes: 61 }, { minutes: 7.5 }, { depth: "high" }]) assert.throws(() => project(review));
+  const claude = { model: "c", name: "C", runtime: "claude", review: { effort: "minimal" } }, whole = { ...project(), models: [claude] };
+  assert.equal(ownSessionsConfigurationSchema.safeParse({ projects: [whole] }).success, false); assert.ok(ownSessionsConfigurationSchema.safeParse({ projects: [{ ...whole, models: [{ ...claude, review: { effort: "max" } }] }] }).success);
 });

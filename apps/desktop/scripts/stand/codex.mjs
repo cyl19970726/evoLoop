@@ -253,7 +253,7 @@ const passingTurn = (threadId, input) => {
   return { turn: { id, status: "inProgress" } };
 };
 /** One that looks at a copy of a Session's files. */
-const reviewTurn = (threadId, input) => {
+const reviewTurn = (threadId, input, effort) => {
   const thread = passing.get(threadId), id = randomUUID(), file = join(dirname(state), "switch", "review");
   let over = false;
   thread.stop = () => { if (over) return; over = true; send({ method: "turn/completed", params: { threadId, turn: { id, status: "interrupted" } } }); };
@@ -261,7 +261,7 @@ const reviewTurn = (threadId, input) => {
   const base = /git diff ([0-9a-f]{40}|HEAD)/.exec(input[0].text)?.[1] ?? "HEAD";
   const changed = [...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
   // Written down once it has read what changed: whoever waits for this may touch the copy.
-  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
+  appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, effort: effort ?? null, text: input[0].text, pid: process.pid })}\n`);
   const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
   // Looked at again, there is one less each time.
   const before = /一处一处看改好没有.*\n((?:- .*\n?)*)/.exec(input[0].text)?.[1]?.split("\n").filter(line => line.startsWith("- ") && !line.includes("上次没挑出来")).length;
@@ -304,7 +304,7 @@ const methods = {
   "thread/unsubscribe": ({ threadId }) => { passing.delete(threadId); return {}; },
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
   "turn/start": ({ threadId, input, clientUserMessageId, model, effort }) => {
-    if (passing.has(threadId)) return (passing.get(threadId).review ? reviewTurn : passingTurn)(threadId, input);
+    if (passing.has(threadId)) return (passing.get(threadId).review ? reviewTurn : passingTurn)(threadId, input, effort);
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };

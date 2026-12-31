@@ -53,13 +53,13 @@ const over = (review: OwnSessionReviewRecord) => review.endedAt !== null;
 export const makerOf = (model: { model: string; runtime: RuntimeProvider }): string =>
   model.runtime === "claude" ? "claude" : (model.model.includes("/") ? model.model.split("/", 1)[0]! : /^[a-z]+/i.exec(model.model)?.[0] ?? model.model).toLowerCase();
 
-const ROUNDS = 3, AT_ONCE = 2, LOOK_MS = 20 * 60_000, BEGUN = 2;
+const ROUNDS = 3, AT_ONCE = 2, LOOK_MINUTES = 20, BEGUN = 2;
 const FAILED: Record<string, (name: string) => string> = {
   quota_exhausted: name => `${name} 的额度用完了。`, authentication_failed: name => `${name} 的登录失效了。`, rate_limited: name => `${name} 正在限流，过一会儿再审。`,
   unsupported_model: name => `这个账号用不了 ${name}。`, provider_rejected: name => `${name} 那边没有接受。`, provider_unavailable: name => `${name} 的服务连不上。`,
   connection_lost: name => `跟 ${name} 的连接断了。`, context_window_exceeded: name => `改动太长，${name} 装不下。`,
 };
-const FRESH = { tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null };
+const FRESH = { tree: null, attempts: 0, effort: null, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null };
 /** Why it came to nothing, for the owner to read. */
 class NotReviewed extends Error {}
 /** Not said, and why it goes no further; null: that was decided elsewhere. */
@@ -288,6 +288,9 @@ export class OwnSessionReviewService {
     let cwd = join(this.deps.root, review.id); const end = (change: Partial<OwnSessionReviewRecord>) => this.write({ ...review, ...change, endedAt: this.deps.now() });
     try {
       if (asked.attempts >= BEGUN) { await end({ state: "failed", problem: "审到一半，服务重启了两次，没审完。" }); return; }
+      // As it is set now, also for one that is begun again: what is written down is what it was looked at with.
+      const { effort, minutes = LOOK_MINUTES } = (await this.deps.project(record.projectId))?.models.find(model => model.model === review.model)?.review ?? {};
+      review = { ...review, effort: effort ?? null };
       if (!await this.write(review)) return;
       const before = await this.read(record.projectId, records => records.reviewBefore(record.id, review.id));
       const { tree, base, copy } = await this.copied(record, review, signal);
@@ -298,13 +301,13 @@ export class OwnSessionReviewService {
       const skipped = before?.findings.filter(place => place.skipped) ?? [];
       const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null;
       const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
-      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, timeoutMs: LOOK_MS, signal });
+      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, ...(effort ? { effort } : {}), timeoutMs: minutes * 60_000, signal });
       if (signal.aborted) return;
       if (!result) throw new NotReviewed(`${review.modelName} 的引擎没开着。`);
       if (result.outcome === "refused") throw new NotReviewed(FAILED[result.failure.category]?.(review.modelName) ?? `${review.modelName} 审到一半断了。`);
       if (result.outcome === "error") {
         console.warn(`A review of an own Session was not finished: ${result.detail}`);
-        throw new NotReviewed(/no answer within/.test(result.detail) ? "二十分钟还没审完，停掉了。" : `${review.modelName} 审到一半断了。`);
+        throw new NotReviewed(/no answer within/.test(result.detail) ? `${minutes} 分钟还没审完，停掉了。` : `${review.modelName} 审到一半断了。`);
       }
       const answer = readReview(result.text);
       if (!answer) throw new NotReviewed(`${review.modelName} 没有照样子回，看不出它审得怎样。`);

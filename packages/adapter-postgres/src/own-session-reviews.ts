@@ -8,7 +8,7 @@ import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 type Db = Pick<Pool, "query">;
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const record = (r: QueryResultRow): OwnSessionReviewRecord => ({ projectId: r.project_id, id: r.review_id, ownSessionId: r.own_session_id, state: r.state,
-  runtime: r.runtime_provider, model: r.model, modelName: r.model_name, tree: r.tree, attempts: r.attempts, files: r.files_read, commands: r.commands_run,
+  runtime: r.runtime_provider, model: r.model, modelName: r.model_name, tree: r.tree, attempts: r.attempts, effort: r.effort, files: r.files_read, commands: r.commands_run,
   findings: r.findings, untried: r.untried, problem: r.problem, createdAt: iso(r.created_at), endedAt: r.ended_at && iso(r.ended_at),
   round: r.round, byItself: r.by_itself, rest: r.rest, fix: r.fix_state && { messageId: r.fix_message_id, state: r.fix_state, round: r.fix_round, tree: r.fix_tree } });
 
@@ -47,10 +47,10 @@ export async function addReview(db: Db, v: OwnSessionReviewRecord): Promise<bool
 }
 export async function updateReview(db: Db, v: OwnSessionReviewRecord, over: boolean): Promise<boolean> {
   const { rowCount } = await db.query(`UPDATE own_session_review SET state=$3,tree=$4,attempts=$5,files_read=$6,commands_run=$7,findings=$8,untried=$9,problem=$10,ended_at=$11,
-      fix_message_id=$13,fix_state=$14,fix_round=$15,fix_tree=$16,rest=$17
+      fix_message_id=$13,fix_state=$14,fix_round=$15,fix_tree=$16,rest=$17,effort=$18
     WHERE project_id=$1 AND review_id=$2 AND (ended_at IS NOT NULL)=$12`,
   [v.projectId, v.id, v.state, v.tree, v.attempts, v.files, v.commands, JSON.stringify(v.findings), JSON.stringify(v.untried), v.problem, v.endedAt, over,
-    v.fix?.messageId ?? null, v.fix?.state ?? null, v.fix?.round ?? null, v.fix?.tree ?? null, v.rest]);
+    v.fix?.messageId ?? null, v.fix?.state ?? null, v.fix?.round ?? null, v.fix?.tree ?? null, v.rest, v.effort]);
   if (rowCount) await tell(db, v);
   return rowCount === 1;
 }
