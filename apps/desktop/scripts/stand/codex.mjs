@@ -23,6 +23,7 @@
  * <stand>/switch/name, `无` without one, once there is no <stand>/switch/name-later, and leaves nothing but a line in <state>/questions.jsonl.
  * Asked to look at what a Session changed (an ephemeral thread with instructions beside the engine's own), it reads the changed files of the copy it is given, runs
  * its tests, tries to write beside it, and finds two places; <stand>/switch/review says something else in its place, and it waits while there is a <stand>/switch/review-later.
+ * Asked again after changes, it finds one place less.
  * In a stand made with `--own`, the words in scenes.mjs make it really change the working tree of its thread (有哪些场面 lists them).
  */
 import { execFileSync } from "node:child_process";
@@ -262,9 +263,11 @@ const reviewTurn = (threadId, input) => {
   // Written down once it has read what changed: whoever waits for this may touch the copy.
   appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
   const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
-  const [first, second = first] = changed, made = { findings: first ? [
+  // Looked at again, there is one less each time.
+  const before = /一处一处看改好没有.*\n((?:- .*\n?)*)/.exec(input[0].text)?.[1]?.split("\n").filter(line => line.startsWith("- ") && !line.includes("上次没挑出来")).length;
+  const [first, second = first] = changed, made = { findings: (first ? [
     { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: first, line: 1 },
-    { says: "没有填东西的时候会显示 undefined。", how: null, file: second, line: null }] : [], untried: ["没有在真的手机上看过。"] };
+    { says: "没有填东西的时候会显示 undefined。", how: null, file: second, line: null }] : []).slice(0, before === undefined ? 2 : Math.max(0, before - 1)), untried: ["没有在真的手机上看过。"] };
   const answer = () => {
     if (over) return; if (existsSync(`${file}-later`)) return void setTimeout(answer, 50).unref();
     over = true;

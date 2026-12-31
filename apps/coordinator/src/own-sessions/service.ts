@@ -1050,7 +1050,7 @@ export class OwnSessionService {
     return work;
   }
 
-  private async principal(record: OwnSessionRecord, actorId = record.owner): Promise<Principal | null> {
+  async principal(record: OwnSessionRecord, actorId = record.owner): Promise<Principal | null> {
     return (await this.deps.identities()).filter(entry => entry.actorId === actorId && entry.projectIds.includes(record.projectId))
       .map(principalFromAuthEntry).find(entry => hasPermission(entry, record.projectId, "session")) ?? null;
   }
@@ -1182,7 +1182,7 @@ export class OwnSessionService {
   }
 
   /** Whether the Turn that was asked for is over, and what the seat says of the words. */
-  private async asked(record: OwnSessionRecord, messageId: string): Promise<"waiting" | "over" | "lost"> {
+  async asked(record: OwnSessionRecord, messageId: string): Promise<"waiting" | "over" | "lost"> {
     return this.read(record.projectId, async (records, reader) => {
       const message = await reader.seats?.message(messageId);
       if (!message) return "lost";
@@ -1190,8 +1190,16 @@ export class OwnSessionService {
       if (message.state !== "sent") return "over";
       if (message.delivery === "interjected") return await records.activity(record.sessionId) === "idle" ? "over" : "waiting";
       const processing = await reader.sessionMessages?.getSessionMessageProcessing(message.sessionMessageId!);
-      return processing && !ACTIVE_TURN.includes(processing.state) ? "over" : "waiting";
+      // Taken back while it waited in the Session: no Turn comes of it.
+      if (!processing) return (await reader.sessionMessages?.getSessionMessage(message.sessionMessageId!))?.state === "cancelled" ? "over" : "waiting";
+      return ACTIVE_TURN.includes(processing.state) ? "waiting" : "over";
     });
+  }
+
+  /** Nothing is under way in the Session and nothing waits to be; nor is one of its helpers at work, or over with the Session still to go on for it. */
+  async rests(record: OwnSessionRecord): Promise<boolean> {
+    if (record.pullRequestMessageId || this.deps.hooks?.helpersAtWork?.(record.sessionId) || this.helpersDone.due(record)) return false;
+    return this.read(record.projectId, async records => await records.activity(record.sessionId) === "idle" && !(await records.unsent(record.seatId, record.sessionId)).length && !(await records.unfinishedTurns(record.sessionId)).length);
   }
 
   private async checkPullRequest(record: OwnSessionRecord): Promise<void> {
