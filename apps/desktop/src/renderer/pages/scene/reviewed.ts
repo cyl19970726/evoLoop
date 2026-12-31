@@ -20,8 +20,10 @@ export function stageOf(review: OwnSessionReviewBrief | null | undefined): Stage
 /** Of two sayings of one review, where reading it again failed and nothing tells which is the later one: neither makes it cleaner than the other does. One that is over is later than one that is not. */
 export function worse(read: OwnSessionReviewBrief, listed: OwnSessionReviewBrief): OwnSessionReviewBrief {
   const over = (one: OwnSessionReviewBrief) => one.state !== "waiting" && one.state !== "looking";
+  // One that is under way is told of with the counts of the one before: nothing of those is taken over.
+  if (over(read) !== over(listed)) return over(read) ? read : listed;
   const since = [read.changedSince, listed.changedSince], most = Math.max(...since.map(count => count ?? 0));
-  return { ...over(read) ? read : listed, found: Math.max(read.found, listed.found), open: Math.max(read.open, listed.open), changedSince: most || (since.includes(null) ? null : 0) };
+  return { ...read, found: Math.max(read.found, listed.found), open: Math.max(read.open, listed.open), changedSince: most || (since.includes(null) ? null : 0) };
 }
 
 /** What the one that is done came to. How many it named is said only while none was set aside: those set aside the time before are among them, and the service does not say which. */
@@ -144,8 +146,10 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
   const choose = useCallback((model: string, over?: string) => { picks.set(key, { model, over: over ?? picks.get(key)?.over ?? null }); keep(model); drawn(times => times + 1); }, [key, keep]);
   if (!wanted || !read.data && read.code === "HTTP_404") return null;
   const review = data?.review ?? null, reviewers = data?.reviewers ?? [];
-  // The list of Sessions can know of a later one than what was read; and, where reading again failed, more of that one.
-  const said = !data || brief && (!review || brief.startedAt > review.startedAt) ? brief : review && brief?.id === review.id && read.error ? worse(review, brief) : review;
+  // As the list of Sessions tells it: what one that was not done found is what the last done one did, which is still to be seen to.
+  const told = review && review.state !== "done" && data?.before ? { ...review, found: data.before.found, open: data.before.open } : review;
+  // The list can know of a later one than what was read; and, where reading again failed, more of that one.
+  const said = !data || brief && (!told || brief.startedAt > told.startedAt) ? brief : told && brief?.id === told.id && read.error ? worse(told, brief) : told;
   const whole = review && said && review.id === said.id && review.state === said.state ? review : null;
   return {
     data, brief: said, last: whole, done: said?.state === "done" ? whole : review?.state === "done" ? review : data?.before ?? null, unread: !!read.error, again,

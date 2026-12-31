@@ -2755,9 +2755,16 @@ test("the PR tab: who looked and what came of it, and to the changes from there"
   await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
   await steps.getByRole("img", { name: "审：GPT，挑出 1 处" }).waitFor();
   // What the one before found is still to be seen to, also when a later one came to nothing.
-  await stand(asReviews(looked({ id: "r2", state: "failed", problem: "断了。", found: 3, open: 3 })), { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } });
-  await steps.getByText("GPT 没审成", { exact: true }).waitFor();
-  await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
+  // As the service sends it: the latest has none of its own, the list of Sessions carries those of the one before.
+  const checked = { pullRequest: pull, checks: { at: at(0), head: "a".repeat(40), more: 0, conflict: "none", items: [{ name: "test", status: "success", detailsUrl: null }] } };
+  await stand(asReviews(looked()), checked);
+  await tab.getByRole("status").getByText("都过了", { exact: true }).waitFor();
+  for (const state of ["failed", "stopped", "looking"]) {
+    const latest = looked({ id: `r-${state}`, state, problem: state === "failed" ? "断了。" : null, files: null, commands: null });
+    await stand(asReviews(latest, { before: looked({}, [place("旧")]) }), { ...checked, review: { ...latest, found: 1, open: 1 } });
+    await steps.getByText(state === "failed" ? "GPT 没审成" : state === "stopped" ? "停了，没审完" : "GPT 在审", { exact: true }).waitFor();
+    await tab.getByRole("status").getByText("检查都过了", { exact: true }).waitFor();
+  }
   // Read since the list of Sessions was: files were edited by hand, and that is what is said.
   const listed = looked();
   await stand(asReviews(listed), { pullRequest: pull });

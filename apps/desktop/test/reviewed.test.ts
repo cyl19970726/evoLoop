@@ -35,8 +35,9 @@ test("where reading again failed, neither what was read nor what the list says m
   assert.deepEqual(seen({ changedSince: 0 }, { changedSince: 3 }), ["done", 0, 0, 3]);
   assert.deepEqual(seen({ changedSince: null }, {}), ["done", 0, 0, null]);
   assert.deepEqual(seen({ found: 2, open: 2 }, { found: 2, open: 0 }), ["done", 2, 2, 0]);
-  assert.deepEqual(seen({ state: "looking" }, { state: "failed" }), ["failed", 0, 0, 0]);
-  assert.deepEqual(seen({ state: "stopped" }, { state: "looking" }), ["stopped", 0, 0, 0]);
+  // One that is over is the later: the counts the other carries are the previous review's.
+  assert.deepEqual(seen({ state: "looking", found: 3, open: 3 }, { state: "done" }), ["done", 0, 0, 0]);
+  assert.deepEqual(seen({}, { state: "looking", found: 3, open: 3, changedSince: 2 }), ["done", 0, 0, 0]);
 });
 
 test("who is asked: picked here, else picked last unless it wrote it, else the service's choice", () => {
