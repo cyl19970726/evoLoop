@@ -23,7 +23,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
       await line.filter({ hasText: pattern }).waitFor({ timeout: 3_000 });
       assert.equal(await dot.count(), 1, `${pattern}: one line that moves`);
     };
-    await says(/正在处理/);
+    await says(/正在想/);
     await dot.evaluate((element: any) => { element.kept = true; });
     const next = async (pattern: RegExp, chat: unknown) => {
       await push(page, "chat", { kind: "snapshot", snapshot: read(chat) });
@@ -38,7 +38,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     await next(/正在改\s*cat\.css/, busy(tool("p", "apply_patch <<'EOF' *** Begin Patch *** Update File: web/cat.css @@ -a +b *** End Patch EOF")));
     // The fold above it says the same kind of thing, and draws no line of its own.
     await talk.getByRole("button", { name: /改了 1 个文件/ }).waitFor({ timeout: 3_000 });
-    await next(/正在处理/, busy(tool("c", "npm test", done)));
+    await next(/正在想/, busy(tool("c", "npm test", done)));
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, tool("c", "npm test", done), answer("好了", "completed")], [turn()])) });
     await says(/做完了/);
     assert.equal(await dot.evaluate((element: any) => element.kept), true);

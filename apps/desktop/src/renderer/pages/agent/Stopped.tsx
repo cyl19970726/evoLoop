@@ -8,6 +8,7 @@ import { Dock, SaidLine } from "./PlanBar";
 import { longAgo, StopBody } from "./RowView";
 import type { Row } from "./rows";
 import type { Line } from "./line";
+import { stoppedAt, stopLines } from "./stopLines";
 import { GoButton, Mark, type Latest } from "./StopCard";
 import { unheard } from "./Release";
 
@@ -16,13 +17,15 @@ export function Stopped({ row, latest, said, folded, fold }: { row: Extract<Row,
   const { card, go, hold } = latest, settles = useSettles();
   const still = row ? longAgo(row.turn.completedAt) : longAgo(hold?.since ?? null);
   // Why it stands is not read yet: the mark that turns, and nothing to unfold.
-  const unfolds = !!row && !!card.title, unfolded = unfolds && !folded;
-  const why: Line | null = said ?? (go?.trouble ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" } : null);
+  const unfolds = !!row && !!card.title && (hold?.state !== "resuming" && stopLines(row.plan?.body ?? null, row.said, stoppedAt(row.at)).length > 0
+    || !!latest.another || row.changed > 0 || !!row.turn.failure || row.turn.state === "interrupted"), unfolded = unfolds && !folded;
+  // What did not go through comes before what is only not known.
+  const why: Line | null = said?.tone === "bad" ? said : go?.trouble ? { words: go.trouble, tone: go.trouble === unheard ? "unsure" : "bad" } : said;
   const Chevron = unfolded ? ChevronDown : ChevronUp;
   return (
     <Dock unfolded={unfolded}>
-      <section ref={settles} aria-label={row ? "这一轮停了" : "停住了"} className="flex min-h-0 flex-col">
-        {unfolded && <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto border-b border-border p-4 *:flex-none" tabIndex={0}>
+      <section ref={settles} aria-label={row ? "这一轮停了" : card.title ? "停住了" : undefined} className="flex min-h-0 flex-col">
+        {unfolded && <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto border-b border-border p-4 empty:hidden *:flex-none" tabIndex={0}>
           <StopBody row={row} latest={latest} />
         </div>}
         <div className="flex min-h-14 flex-none items-center gap-3 py-1 pl-3 pr-4">

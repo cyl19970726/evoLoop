@@ -193,7 +193,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     await page.evaluate(() => document.documentElement.removeAttribute("data-away"));
     assert.deepEqual(await state(), ["running"]);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    for (const [chat, mood, said] of [[busy(), "think", "正在处理"], [busy(command), "work", "正在运行"], [done(), "rest", "做完了"]] as const) {
+    for (const [chat, mood, said] of [[busy(), "think", "正在想"], [busy(command), "work", "正在运行"], [done(), "rest", "做完了"]] as const) {
       await push(page, "chat", says(chat));
       await is(page, mood, `still-${mood}`);
       await page.locator("[data-doing]").getByText(said).waitFor({ timeout: 3_000 });
