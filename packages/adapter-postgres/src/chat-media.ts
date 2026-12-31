@@ -81,6 +81,10 @@ export class PgSessionMedia {
     const r = await this.pool.query("SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=$3", [projectId, sessionId, mediaId]);
     return r.rows[0] ? mediaOf(r.rows[0]) : null;
   }
+  /** The Session that has this upload of this identity; null when it is none of theirs. */
+  async uploadedTo(projectId: string, mediaId: string, actorId: string): Promise<string | null> {
+    return (await this.pool.query("SELECT session_id FROM session_media WHERE project_id=$1 AND media_id=$2 AND actor_id=$3 AND origin='upload'", [projectId, mediaId, actorId])).rows[0]?.session_id ?? null;
+  }
   async getMany(projectId: string, sessionId: string, ids: string[]): Promise<MediaRow[]> {
     if (!ids.length) return [];
     const r = await this.pool.query("SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=ANY($3::uuid[]) ORDER BY created_at, media_id", [projectId, sessionId, ids]);

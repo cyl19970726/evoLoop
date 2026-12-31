@@ -16,7 +16,7 @@
 | `GET /changes?range=uncommitted` | 还没提交的全部改动 |
 | `GET /changes?range=branch` | 和默认分支分开以后的全部改动，含没提交的 |
 | `GET /tree?path=` | 目录的一层。被忽略的不列，每个文件标改过、新加或删掉。读最上面一层时另带 `root`（会话当前的工作目录），客户端拿它认回话里的完整路径 |
-| `GET /processes` | 最近跑过的命令、它开着的端口、最近一次检查 |
+| `GET /processes` | 最近跑过的命令、它开着的端口、最近一次检查。每条命令的 `text` 是写下来的原话：密钥遮掉、外面套的 shell 去掉，最多 2000 字，后面还有就带 `textCut`；`command` 是短的，用来认是哪一条 |
 | `POST /undo` | 撤销最近一轮：`operationId`、`turnId`、`expectedTree`，可带 `include`（分不清的也退）和 `exclude`（默认会退的留下） |
 | `POST /undo/:undoId/restore` | 把刚撤销的拿回来：`operationId`、`expectedTree` |
 
