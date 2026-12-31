@@ -345,7 +345,7 @@ export const runningTail=(before:string,piece:string,most:number,lost=false):{wr
     written=written.slice(-WRITTEN);const line=written.indexOf('\n');
     written=line>=0&&line<8_000?written.slice(line+1):written.replace(/^[\x21-\x7e\p{Cf}\p{DI}]{1,8000}/u,'');
   }
-  const seen=marked(written.replace(/(?:\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b\n]{0,500}|[ -/])?|\x9b[0-?]*[ -/]*)$/,'')).replace(OPEN,'');
+  const seen=marked(written.replace(/(?:\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b\n]{0,500}\x1b?|[ -/])?|\x9b[0-?]*[ -/]*)$/,'')).replace(OPEN,'');
   let last=seen.length;while(last>0&&!/\s/.test(seen[last-1]!))last-=1;
   const plain=masked(seen.slice(0,last)+seen.slice(last).replace(BEGUN,''),LOOSE).replaceAll('\u200b','');
   // As strings of their own: a part of a longer one keeps all of that in memory.

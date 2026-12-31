@@ -162,6 +162,7 @@ test("what a running command wrote shows no part of a credential, wherever its p
   const halves = (text: string) => { for (const size of [1, 2, 7, 19]) for (const { shown } of run(text.match(new RegExp(`[^]{1,${size}}`, "gu"))!)) none(shown); };
   for (const key of credentials) for (const gap of unseen) { halves(`ok ${gap}${key}${gap}\nend\n`); halves(`ok ${key.slice(0, 2)}${gap}${key.slice(2, 14)}${gap}${key.slice(14)}\n`); }
   for (const text of [`PASSWORD="my ${part}; ${part}"\n`, `A_SECRET='${part} & ${part}' x`, `postgres://用户:密${part}@db\n`, `SK-${part}\n`]) halves(text);
+  for (const { shown } of run([`ghp_${part.slice(0, 9)}\x1b]0;my title\x1b`, `\\${part}\n`])) none(shown);
   assert.doesNotMatch(run(["postgres://me:99887766", "5544@db"])[0]!.shown, /99/); none(run([`${"a".repeat(8180)} ghp_${part.slice(0, 9)}`]).at(-1)!.shown);
   const lost = runningTail("", `${"a".repeat(8180)} ghp_${part.slice(0, 7)}`, 4000, true); none(runningTail(lost.written, "\nnext", 4000).shown); assert.match(runningTail(lost.written, "\nnext", 4000).shown, /…\nnext$/);
   none(run([`Bearer ${part}\n${`A_TOKEN=${"z".repeat(300)}\n`.repeat(52)}`])[0]!.shown); assert.equal(run(["\x1b[32m✓\x1b[0m good\x1b[3"])[0]!.shown, "✓ good"); assert.equal(run([`X_TOKEN='\n${"line\n".repeat(200)}`])[0]!.shown.includes("line"), true);
