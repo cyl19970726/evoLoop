@@ -176,19 +176,24 @@ function telling(items: Item[]): Item[] {
 }
 const tells = ({ part }: Item): boolean => part.to !== null && part.to !== "/dev/null" || !quiet.test(part.words[0]!);
 
-/** grep and rg end with 1 when there is nothing to find: that is no failure. Only where the exit code is surely the search's own: the line does nothing else,
- * and what stands after it says something and no more. */
+/** What may stand before a search without its failing passing for the search's, and after it without taking over its exit code. */
+const before = /^(?:cd|export|echo|printf|true)$/, after = /^(?:echo|printf|true)$/;
+/** What only reads: where it pipes into the search, a 1 is not a crash of its own gone unseen. */
+const reads = /^(?:cat|ls|find|git|ps|echo|printf|grep|egrep|fgrep|rg|head|tail|sort|uniq|awk|sed|cut|tr|wc)$/;
+
+/** grep and rg end with 1 when there is nothing to find: that is no failure. Only where the exit code is surely the search's own; in doubt it stays one. */
 export function foundNothing(command: string, exitCode: number | null): boolean {
   if (exitCode !== 1) return false;
   const { text, cut } = typedAs(command);
-  // Of one that was cut it is not known what came after; `!` turns the code around.
-  if (cut || /(?:^|[;&|(]|-[a-z]*c ['"])\s*!\s/.test(text)) return false;
+  // Of one that was cut it is not known what came after; `!` turns the code around; with `pipefail` it can be another's of the pipe.
+  if (cut || /(?:^|[\s;&|({'"])!\s|pipefail/.test(text)) return false;
   const whole = done(text), kept = telling(whole), [one] = kept;
   if (kept.length !== 1 || !one) return false;
-  const at = whole.indexOf(one);
-  if (whole.slice(at + 1).some(item => !/^(?:echo|printf|true)$/.test(item.part.words[0]!))) return false;
-  const [program, ...rest] = whole[at]!.end.words;
-  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(base(program!)) || base(program!) === "git" && rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] === "grep";
+  const at = whole.indexOf(one), program = (part: Part) => base(part.words[0]!);
+  if (!whole.slice(0, at).every(item => item.run.length === 1 && before.test(program(item.part))) || !whole.slice(at + 1).every(item => after.test(program(item.part)))) return false;
+  const last = one.end.words, rest = last.slice(1);
+  if (!one.run.slice(0, -1).every(part => reads.test(program(part)))) return false;
+  return /^(?:grep|egrep|fgrep|rg|ag)$/.test(program(one.end)) || program(one.end) === "git" && rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] === "grep";
 }
 
 /** A test file's name is what it tests. */
@@ -307,10 +312,10 @@ function told({ words, to, fed }: Part): Told {
 }
 
 /** An address as it is said: where and what, without how it is reached, who asks and what is asked of it. */
-const isAddress = (word: string): boolean => /^https?:\/\//.test(word);
+const isAddress = (word: string): boolean => /^https?:\/\//i.test(word);
 function address(word: string): string {
   const at = URL.canParse(word) ? new URL(word) : null;
-  return at ? at.host + (at.pathname === "/" ? "" : at.pathname) : word.replace(/^https?:\/\//, "").replace(/[?#].*$/, "").replace(/^[^/]*@/, "");
+  return at ? at.host + (at.pathname === "/" ? "" : at.pathname) : word.replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/^[^/]*@/, "");
 }
 /** The first word to a program: not an option, nor the word that goes with one (board 148) — an address is a word to it wherever it stands. */
 function firstWord(words: string[]): string | undefined {
@@ -329,7 +334,7 @@ function asTyped(words: string[]): Told {
   const program = base(words[0]!), rest = words.slice(1);
   // Of a script, and of what is run by it, the script and the word to it: their own options take nothing as a rule.
   if (/^(?:node|tsx|python3?|ruby|bash|zsh|sh)$/.test(program)) {
-    const [script, word] = given(rest);
+    const [script, word] = given(rest).map(each => isAddress(each) ? address(each) : each);
     return { name: [program, script === undefined ? "" : base(script), word].filter(Boolean).join(" "), mono: true };
   }
   const first = program === "git" ? rest.filter((word, i) => !word.startsWith("-") && !/^-[Cc]$/.test(rest[i - 1] ?? ""))[0] : firstWord(rest);
