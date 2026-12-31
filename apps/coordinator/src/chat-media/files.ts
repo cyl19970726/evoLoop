@@ -32,6 +32,9 @@ export class MediaFiles {
     // Under a name of its own first: a try that broke off is cleared away like any file nobody refers to.
     const part = this.keyOf(key.split("/")[0]!, randomUUID());
     try { await this.put(part, bytes); await rename(this.pathOf(part), this.pathOf(key)); } catch (error) { await this.remove([part]); throw error; }
+    // Its name as well: the copy it was made from goes once the database says that this one is there.
+    const directory = await open(join(this.root, key.split("/")[0]!), constants.O_RDONLY);
+    try { await directory.sync(); } finally { await directory.close(); }
   }
   async read(key: string, limit: number): Promise<Buffer> {
     const handle = await open(this.pathOf(key), constants.O_RDONLY | constants.O_NOFOLLOW);
