@@ -96,6 +96,20 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "开一个会话" }).click();
   });
 
+  await t.test("one the person stopped is grey wherever it is listed, and red is for one that broke", async t => {
+    const mine = session(1, "自己停的", { activity: "blocked" }), broke = session(2, "出错停的", { activity: "blocked" });
+    const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([mine, broke]),
+      [`resource:recovery:${mine.sessionId}`]: read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true }),
+      [`resource:recovery:${broke.sessionId}`]: read(stopped(true)) } });
+    await page.getByRole("button", { name: /^新会话/ }).click();
+    for (const list of [page.getByRole("region", { name: "接着做" }), page.getByRole("navigation", { name: "我的会话" })]) {
+      const dot = (name: RegExp) => list.getByRole("button", { name }).locator("span[aria-hidden]").first().getAttribute("class");
+      await list.getByRole("button", { name: /自己停的/ }).waitFor({ timeout: 5_000 });
+      assert.match(await dot(/自己停的/), /bg-idle/);
+      assert.match(await dot(/出错停的/), /bg-destructive/);
+    }
+  });
+
   await t.test("rows of one name say after it who each is, and keep that whole where the name has no room", async t => {
     const name = "登录页改一遍，顺便把找回密码那几步也理清楚", codexModel = { model: "n", name: "另一家的", runtime: "codex" };
     const claude = session(1, name), codex = session(2, name, { model: codexModel }), alone = session(5, "核对口径");
