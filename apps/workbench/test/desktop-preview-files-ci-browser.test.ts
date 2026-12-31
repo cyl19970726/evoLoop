@@ -113,15 +113,14 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     assert.deepEqual((await gone(sent))[1], [3000, "/", true]);
   });
 
-  await t.test("a server the Turn started and stopped again does not keep the file from being shown", async t => {
+  await t.test("a server the Turn started and stopped again is not turned to, and does not keep the file from being shown", async t => {
     const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
     await says(page, true, edit("index.html"));
     await serve(page, listening([3000, 1]));
-    await wentTo(page, 1);
     await serve(page, listening());
     await says(page, false, edit("index.html"), reply("做好了。"));
-    await wentTo(page, 2);
-    assert.deepEqual((await gone(sent)).map(go => go[0]), [3000, 0]);
+    await wentTo(page, 1);
+    assert.deepEqual((await gone(sent)).map(go => go[0]), [0]);
   });
 
   await t.test("come back to, the preview still shows the file, though something that is no page listens", async t => {

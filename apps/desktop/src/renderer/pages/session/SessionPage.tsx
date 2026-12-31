@@ -31,6 +31,7 @@ import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
+import { lands } from "./landing";
 import { PrAgain } from "./PrAgain";
 import { useEdited } from "./useEdited";
 import { isWebFile } from "./opening";
@@ -114,6 +115,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   // The preview is put away before the dialog is opened over the page.
   const [ending, setEnding] = useFloating();
   // Come here from a new one that turned out to be made already: the words changed since have not been sent.
+  // Come from a new one as its words were sent: it stands where that box comes down to (landing.ts).
+  const [landed] = useState(lands);
   const [left, setLeft] = useState(() => notSent.get(session.id));
   useEffect(() => { notSent.delete(session.id); }, [session.id]);
   const blocked = offline ? "离线，发不出去" : me?.mayMessage === false ? "你没有发话的权限" : coming ? "会话还没建好"
@@ -168,7 +171,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const taking = useMemo(() => unread && { seatId: session.seatId, sessionId: session.sessionId, messageId: unread.messageId, text: unread.text, files: unread.attachments ?? [] },
     [unread, session.seatId, session.sessionId]);
   return (
-    <div className="appear @container relative flex min-h-0 flex-1">
+    <div className={`${landed ? "" : "appear "}@container relative flex min-h-0 flex-1`}>
       <div ref={column} style={style} className={`flex min-h-0 min-w-0 flex-col ${narrow ? "flex-1" : besideScene(right.open, right.wide)}`}>
         {session.state === "failed" ? <>
           {head}
