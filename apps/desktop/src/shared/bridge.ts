@@ -17,6 +17,7 @@ import type { WorkspaceEntry, WorkspaceTool, WorkspaceTurn } from "@evoloop/cont
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
+import { ownSessionReviewRequest, ownSessionReviewSkipRequest, type OwnSessionReviews } from "@evoloop/contracts/own-session-review";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 import { copiedPictureLimit } from "./picture";
 import type { DocFound } from "./docs";
@@ -361,6 +362,11 @@ export const requestSchemas = {
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** GitHub is asked now about the pull request's checks and conflicts. */
   "own.checks": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
+  /** Another AI looks at what was changed (contracts/own-session-review.ts): how that stands and who can be asked; asked for; these need no change; stopped. */
+  "own.review": z.strictObject({ spaceId, id: z.uuid() }),
+  "own.askReview": ownSessionReviewRequest.extend({ spaceId, id: z.uuid() }),
+  "own.skipReview": ownSessionReviewSkipRequest.extend({ spaceId, id: z.uuid() }),
+  "own.stopReview": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** The same request again is answered by what it did the first time: keep it until there is an answer. */
   "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
   /** Another model of the same company, or another step, from the next Turn on. */
@@ -386,9 +392,9 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths"]), id: z.uuid().optional() }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths", "reviewer"]), id: z.uuid().optional() }),
   /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths", "reviewer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
   /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
@@ -456,6 +462,10 @@ export interface RequestValues {
   "terminal.resize": null;
   "own.pullRequest": OwnSession;
   "own.checks": OwnSession;
+  "own.review": OwnSessionReviews;
+  "own.askReview": OwnSessionReviews;
+  "own.skipReview": OwnSessionReviews;
+  "own.stopReview": OwnSessionReviews;
   "own.create": OwnSession;
   "own.model": OwnSessionModelReply;
   "own.retry": OwnSession;
