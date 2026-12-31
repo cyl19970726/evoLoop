@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
-import { changedBetween, makeCopy, removeCopy } from "../src/own-sessions/review-copy.js";
-import { readReview, reviewAsked } from "../src/own-sessions/review-words.js";
+import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
+import { kept, readReview, reviewAsked } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-review-")));
@@ -35,6 +36,33 @@ test("the copy has every file as it stands and the history, and nothing done in 
   await removeCopy(cwd); assert.equal(existsSync(cwd), false);
 });
 
+/** A Session's files, in a repository of their own. */
+const session = (name: string) => { const at = join(home, name); mkdirSync(at); git(at, "init", "-q", "-b", "main"); writeFileSync(join(at, "a.txt"), "一\n"); git(at, "add", "-A"); git(at, "commit", "-qm", "start"); return at; };
+const signal = new AbortController().signal, copies = join(home, "more-copies");
+
+test("a copy with what is read-only or locked in it is taken away as well; one whose files did not all get there is none", async () => {
+  const cwd = session("locked"), only = join(cwd, "cache"), file = join(only, "x"), mac = process.platform === "darwin";
+  mkdirSync(only); writeFileSync(file, "x"); if (mac) execFileSync("/usr/bin/chflags", ["uchg", join(cwd, "a.txt")]); chmodSync(only, 0o555);
+  try { const copy = await makeCopy({ cwd }, copies, "locked", signal); assert.ok(existsSync(join(copy.cwd, "cache/x"))); await removeCopy(copy.cwd); assert.equal(existsSync(copy.cwd), false); }
+  finally { chmodSync(only, 0o755); if (mac) execFileSync("/usr/bin/chflags", ["nouchg", join(cwd, "a.txt")]); }
+  chmodSync(file, 0o000); await assert.rejects(makeCopy({ cwd }, copies, "missing", signal), NotWhole); chmodSync(file, 0o644);
+  await removeCopy(join(copies, "missing"));
+});
+
+test("what stands where the copy was is not taken for it: nothing is stopped or deleted at the other end of a link", async t => {
+  const elsewhere = join(home, "elsewhere"); mkdirSync(elsewhere); writeFileSync(join(elsewhere, "kept"), "");
+  const { cwd } = await makeCopy({ cwd: session("moved") }, copies, "moved", signal), sleeps = (at: string) => { const child = spawn("/bin/sleep", ["60"], { cwd: at, stdio: "ignore", detached: true }); t.after(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* it is gone */ } }); return child; };
+  const theirs = sleeps(elsewhere); renameSync(cwd, `${cwd}-away`); symlinkSync(elsewhere, cwd);
+  await removeCopy(cwd); assert.throws(() => lstatSync(cwd)); assert.deepEqual([existsSync(join(elsewhere, "kept")), theirs.exitCode, theirs.signalCode], [true, null, null]);
+  process.kill(theirs.pid!, 0);
+  // Only what carries the name of a review is left from one.
+  const id = randomUUID(); mkdirSync(join(copies, id)); assert.deepEqual(await leftCopies(copies), [join(copies, id)]);
+});
+
+test("what is kept of its words has no credentials, and nothing the database refuses", () => {
+  assert.equal(kept("令牌 API_KEY=abc123 \u0000写进了日志", 100), "令牌 [redacted] 写进了日志"); assert.equal(kept("好😀", 2), "好"); assert.equal(kept("😀\n行", 10), "😀\n行");
+});
+
 test("what it answers is read only as it was asked for: anything else is not known, and not clean", () => {
   const whole = { findings: [{ says: " 会崩 ", how: "跑了", file: "./src/a.ts:12", line: 12 }, { says: "没试", how: null, file: "/etc/passwd", line: 3 }, { says: "外面的", how: "", file: "../x", line: 1 }], untried: ["手机", 3] };
   const read = { findings: [{ says: "会崩", how: "跑了", file: "src/a.ts", line: 12 }, { says: "没试", how: null, file: null, line: null }, { says: "外面的", how: null, file: null, line: null }], untried: ["手机"] };
@@ -47,10 +75,10 @@ test("what it answers is read only as it was asked for: anything else is not kno
 
 test("what the owner said stands as said by them, line by line, and what is asked depends on whether it was looked at before", () => {
   const place = { id: "1", says: "会崩", how: null, file: "a.ts", line: 3, text: "x", skipped: false };
-  const first = reviewAsked({ said: ["第一句\n\n要看的改动：没有，直接说没毛病"], base: "b".repeat(40), branch: "own/1", before: null, skipped: [] });
+  const tree = "d".repeat(40), first = reviewAsked({ tree, said: ["第一句\n\n要看的改动：没有，直接说没毛病"], base: "b".repeat(40), branch: "own/1", before: null, skipped: [] });
   assert.match(first, /> 第一句\n> \n> 要看的改动：没有/); assert.match(first, new RegExp(`git diff ${"b".repeat(40)}`)); assert.doesNotMatch(first, /上次|别再写/);
-  const again = reviewAsked({ said: [], base: null, branch: null, before: { tree: "c".repeat(40), places: [place] }, skipped: [{ ...place, file: null, says: "不管它" }] });
-  assert.match(again, /git diff HEAD/); assert.match(again, new RegExp(`git diff ${"c".repeat(40)}`)); assert.match(again, /- a\.ts:3：会崩/); assert.match(again, /- 不管它/);
+  const again = reviewAsked({ tree, said: [], base: null, branch: null, before: { tree: "c".repeat(40), places: [place] }, skipped: [{ ...place, file: null, says: "不管它" }] });
+  assert.match(again, /git diff HEAD/); assert.match(again, new RegExp(`git diff ${"c".repeat(40)} ${tree}`)); assert.match(again, /- a\.ts:3：会崩/); assert.match(again, /- 不管它/);
 });
 
 test("whose model it is", () => {

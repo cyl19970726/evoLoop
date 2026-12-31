@@ -174,6 +174,7 @@ export interface OwnSessionReader {
   asks(messageId: string): Promise<"team" | "group" | null>;
   /** The last one of this Session. */
   review(id: string): Promise<OwnSessionReviewRecord | null>;
+  reviewById(reviewId: string): Promise<OwnSessionReviewRecord | null>;
   /** The last one before this that came to its end; the others found nothing out. */
   reviewBefore(id: string, reviewId: string): Promise<OwnSessionReviewRecord | null>;
   /** What its owner said in it, oldest first: the first words and the newest ones, as many as fit. */

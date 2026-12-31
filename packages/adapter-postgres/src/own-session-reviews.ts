@@ -13,6 +13,10 @@ export async function lastReview(db: Db, projectId: string, id: string): Promise
   const { rows } = await db.query("SELECT * FROM own_session_review WHERE project_id=$1 AND own_session_id=$2 ORDER BY created_at DESC,review_id LIMIT 1", [projectId, id]);
   return rows[0] ? record(rows[0]) : null;
 }
+export async function reviewById(db: Db, projectId: string, reviewId: string): Promise<OwnSessionReviewRecord | null> {
+  const { rows } = await db.query("SELECT * FROM own_session_review WHERE project_id=$1 AND review_id=$2", [projectId, reviewId]);
+  return rows[0] ? record(rows[0]) : null;
+}
 export async function reviewBefore(db: Db, projectId: string, id: string, reviewId: string): Promise<OwnSessionReviewRecord | null> {
   const { rows } = await db.query(`SELECT * FROM own_session_review WHERE project_id=$1 AND own_session_id=$2 AND review_id<>$3 AND state='done'
     ORDER BY created_at DESC,review_id LIMIT 1`, [projectId, id, reviewId]);

@@ -62,6 +62,8 @@ const CHILD_ENV_KEYS = [
   "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
   "http_proxy", "https_proxy", "all_proxy", "no_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+  // Which copy the cage of a review lets it write in.
+  "EVOLOOP_REVIEW_COPY",
 ] as const;
 function childEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
@@ -1346,10 +1348,10 @@ export class CodexAppServerAdapter implements RuntimePort {
     try {
       // Plain: nor what the project tells whoever works in it.
       const config = spec.plain ? { ...spec.skills.codexConfig, project_doc_max_bytes: 0 }
-        // Its own cage lets what it runs write in `cwd` and in the directory for temporary files; `/tmp` is anybody's.
-        : spec.review ? { ...spec.skills.codexConfig, ...(spec.review.caged ? {} : { sandbox_workspace_write: { network_access: true, exclude_slash_tmp: true } }) }
+        // Not trusted: nothing the repository names is started, and the copy, which is gone soon, is not written down as trusted in the owner's configuration.
+        : spec.review ? { ...spec.skills.codexConfig, projects: { [spec.cwd]: { trust_level: "untrusted" } } }
           : spec.skills.codexConfig;
-      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : spec.review && !spec.review.caged ? "workspace-write" : "danger-full-access",
+      const started = object(await call("thread/start", { cwd: spec.cwd, ...(spec.model ? { model: spec.model } : {}), sandbox: spec.plain ? "read-only" : "danger-full-access",
         approvalPolicy: "never", serviceName: "evoloop", ephemeral: true, ...(spec.plain ? { baseInstructions: spec.plain.instructions } : {}), ...(spec.review ? { developerInstructions: spec.review.instructions } : {}), ...(config ? { config } : {}) }));
       const id = object(started?.thread)?.id;
       if (!nonempty(id)) return { outcome: "error", detail: "thread/start returned no thread", usage: null };

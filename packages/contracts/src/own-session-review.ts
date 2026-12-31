@@ -16,7 +16,7 @@ export type OwnSessionReviewSkipRequest = z.infer<typeof ownSessionReviewSkipReq
 export type OwnSessionReviewState = "waiting" | "looking" | "done" | "failed" | "stopped";
 /** Who can be asked. `maker`: whose model it is; `same`: the same as the one that wrote it. */
 export interface OwnSessionReviewer { model: string; name: string; runtime: RuntimeProvider; maker: string; same: boolean; default: boolean }
-/** What the list of Sessions shows of the last review. */
+/** What the list of Sessions shows of the last review. What was found, and what changed since, is that of the last one that was done: one that is under way, or came to nothing, takes nothing back. */
 export interface OwnSessionReviewBrief {
   id: string; state: OwnSessionReviewState; by: { model: string; name: string };
   startedAt: string; endedAt: string | null;
@@ -39,6 +39,7 @@ export interface OwnSessionReviewFinding {
   changed: boolean;
   skipped: boolean;
 }
+/** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {
   /** The files it read and the commands it ran; null until it is done, and when the engine did not say. */
   files: number | null; commands: number | null;
@@ -51,6 +52,8 @@ export interface OwnSessionReview extends OwnSessionReviewBrief {
 export interface OwnSessionReviews {
   /** The last one; null: nobody was ever asked. */
   review: OwnSessionReview | null;
+  /** The last one that was done, when `review` is not: what it found still stands, and can be set aside unless another one is under way. */
+  before: OwnSessionReview | null;
   reviewers: OwnSessionReviewer[];
   /** Why nobody can be asked now, in plain words. */
   blocked: string | null;

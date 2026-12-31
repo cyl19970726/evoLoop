@@ -984,12 +984,11 @@ test("a plain question is told one thing only, has no tools, and may change noth
   } finally { await h.cleanup(); }
 });
 
-test("Claude looks at a copy only in a cage: its own tools would write anywhere", async () => {
+test("what Claude read and ran while it looked at a copy is counted", async () => {
   const h = await setup("ok");
   try {
     const spec = { model: "claude-fake-1", cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} };
-    assert.equal((await h.adapter.trialTurn({ ...spec, review: { instructions: "Look.", caged: false } })).outcome, "error"); assert.equal((await h.launches()).length, 0);
-    const result = await h.adapter.trialTurn({ ...spec, review: { instructions: "Look at what the other one changed.", caged: true } });
+    const result = await h.adapter.trialTurn({ ...spec, review: { instructions: "Look at what the other one changed." } });
     assert.ok(result.outcome === "answered" && result.looked, JSON.stringify(result)); assert.equal((await h.launches()).length, 1);
   } finally { await h.cleanup(); }
 });

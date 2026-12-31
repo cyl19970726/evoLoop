@@ -342,9 +342,9 @@ export interface CapabilityTrialTurn {
   plain?: { instructions: string };
   /**
    * Somebody who looks at a copy of what a Session changed and tries it out: told this beside all the engine tells, and free to change that copy (`cwd`)
-   * and nothing else. `caged`: the engine as a whole was started so that it cannot; otherwise it has to keep what it runs to that itself.
+   * and nothing else. That is kept by the cage the engine as a whole was started in, not by the engine.
    */
-  review?: { instructions: string; caged: boolean };
+  review?: { instructions: string };
   /** How long it may take; the engine's own limit for a trial when it is not given. */
   timeoutMs?: number;
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */

@@ -47,16 +47,13 @@ test("a plain question is told one thing only, and may change nothing", async ()
   assert.deepEqual(started, { cwd: "/tmp/trial", model: "gpt-6-sol", sandbox: "read-only", approvalPolicy: "never", ephemeral: true, baseInstructions: "只回名字。", config: { project_doc_max_bytes: 0 } });
 });
 
-test("one that looks at a copy may write there only, is told it beside all the engine tells, and what it read and ran is counted", async () => {
+test("nothing the copy names is started for one that looks at it; it is told so beside all the engine tells, and what it read and ran is counted", async () => {
   const command = (...commandActions: Message[]) => notice("item/completed", { turnId: "t", item: { type: "commandExecution", id: "c", command: "x", commandActions } });
   const script = [said("先看看"), command({ type: "read", path: "/tmp/trial/a.ts" }, { type: "read", path: "/tmp/trial/b.ts" }), command({ type: "read", path: "/tmp/trial/a.ts" }), command({ type: "unknown" }), said("{}"), ended()];
-  for (const caged of [false, true]) {
-    const { adapter, requests } = connected(script), result = await adapter.trialTurn({ ...spec, questionReply: null, review: { instructions: "你来审。", caged } });
-    assert.deepEqual(result, { outcome: "answered", text: "{}", asked: false, usage: null, looked: { files: 2, commands: 3 } }, "what it said last, whole");
-    const { serviceName: _serviceName, ...started } = requests[0]!.params;
-    assert.deepEqual(started, { cwd: "/tmp/trial", model: "gpt-6-sol", sandbox: caged ? "danger-full-access" : "workspace-write", approvalPolicy: "never", ephemeral: true, developerInstructions: "你来审。",
-      config: caged ? {} : { sandbox_workspace_write: { network_access: true, exclude_slash_tmp: true } } });
-  }
+  const { adapter, requests } = connected(script), result = await adapter.trialTurn({ ...spec, questionReply: null, review: { instructions: "你来审。" } });
+  assert.deepEqual(result, { outcome: "answered", text: "{}", asked: false, usage: null, looked: { files: 2, commands: 3 } }, "what it said last, whole");
+  const { serviceName: _serviceName, ...started } = requests[0]!.params;
+  assert.deepEqual(started, { cwd: "/tmp/trial", model: "gpt-6-sol", sandbox: "danger-full-access", approvalPolicy: "never", ephemeral: true, developerInstructions: "你来审。", config: { projects: { "/tmp/trial": { trust_level: "untrusted" } } } });
 });
 
 test("without a word to answer with, a question is refused; other requests are never granted", async () => {

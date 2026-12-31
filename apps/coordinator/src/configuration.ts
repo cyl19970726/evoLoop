@@ -330,8 +330,8 @@ const integrationSchema = z.strictObject({
     }).optional(),
     /**
      * The engines another AI looks at an own Session's changes with (docs/architecture/own-sessions.md, 请另一个 AI 审), put in a cage by whoever installs them:
-     * they may write in the directory of the copies (EVOLOOP_REVIEW_ROOT) and in the engine's own places, nowhere else. Without `codex` it is the ordinary
-     * one, which then keeps its commands to the copy itself; without `claude` Claude is not asked.
+     * they may write in the one copy, whose path stands in EVOLOOP_REVIEW_COPY, and in the engine's own places, nowhere else, and may not move that copy away.
+     * What is not named here is not asked: neither engine keeps what it runs to the copy by itself.
      */
     review: z.strictObject({ codex: absolute.optional(), claude: absolute.optional() }).optional(),
     /** Claude Agent SDK runtime; required when this coordinator drives claude. No credential is stored here. */

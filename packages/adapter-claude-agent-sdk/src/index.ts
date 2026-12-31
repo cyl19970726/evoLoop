@@ -1119,8 +1119,6 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const unfit = await this.unfit();
     if (unfit) return { outcome: "error", detail: unfit, usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
-    // Its tools write wherever the process may.
-    if (spec.review && !spec.review.caged) return { outcome: "error", detail: "a review needs an engine that was started in a cage", usage: null };
     const read = new Set<string>(); let commands = 0;
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
