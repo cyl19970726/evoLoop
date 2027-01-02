@@ -26,6 +26,12 @@ let working = !!given.working;
 /** Every reading asked for, once: what was never asked for was never read. */
 const asked = new Set<string>();
 const keyOf = (name: string, input: any) => name === "scene.changes" ? `changes:${input.range}` : name === "scene.tree" ? `tree:${input.path}` : name === "scene.file" ? `file:${input.path}` : "processes";
+function useReading(key: string | null) {
+  const value = useSyncExternalStore(subscribe, () => key ? reads.get(key) : undefined);
+  if (key) asked.add(key);
+  const again = () => note("again", key);
+  return !key ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
+}
 const io: SceneIO = {
   useRead: ((name: string, input: unknown) => {
     const key = input === null ? "" : keyOf(name, input);
@@ -59,6 +65,10 @@ const io: SceneIO = {
   useReviews: on => { const value = useSyncExternalStore(subscribe, () => reads.get("reviews")); if (on) asked.add("reviews");
     const again = () => note("again", "reviews");
     return !on ? none : !value ? { ...none, error: "这个服务还没有这个功能。", code: "HTTP_404", again } : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again }; },
+  // What the test says nothing of cannot be read.
+  useReviewSteps: reviewId => useReading(reviewId && `steps:${reviewId}`),
+  useReviewRound: reviewId => useReading(reviewId && `round:${reviewId}`),
+  reviewStep: async (reviewId, n) => { note("reviewStep", reviewId, n); return (window as any).h.stepDetails?.[n] ?? { message: "读不到。" }; },
   useReviewer: () => [useSyncExternalStore(subscribe, () => kept.get("reviewer") ?? given.reviewer ?? null), model => { note("reviewer", model); kept.set("reviewer", model); tell(); }],
   review: {
     ask: async (model, after) => { note("review.ask", model, after); return reviewed(); },

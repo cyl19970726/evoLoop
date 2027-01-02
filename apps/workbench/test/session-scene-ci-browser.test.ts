@@ -3386,3 +3386,191 @@ test("in the application: a review is read through the bridge, asked for, set as
   await until(async () => (await looking.sent("own.stopReview")).length === 1, "not stopped");
   assert.deepEqual(shape((await looking.sent("own.stopReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true });
 });
+
+// ---- How it was gone about (board 158) ----
+
+const when = "2026-01-02T01:20:00Z";
+const base = (id: string, author = "system") => ({ id, turnId: null, nativeItemId: id, nativeKind: null, author: { kind: author, id: "review", label: "审" }, origin: null, occurredAt: when, observedAt: when });
+const step = (id: string, name: string, preview: string, more: Record<string, unknown> = {}) => ({ ...base(id), kind: "tool", name, summary: name, preview, nativeKind: name === "Command" ? "commandExecution" : null, state: "completed",
+  durationMs: 4_000, exitCode: name === "Command" ? 0 : null, detailAvailable: true, detailReason: null, ...more });
+const did = (entry: unknown) => ({ kind: "entry", entry });
+const says = (id: string, body: string) => did({ ...base(id, "runtime"), kind: "message", role: "assistant", phase: "commentary", body, clientId: null, state: "completed", truncated: false });
+/** As the service numbers them: from 1 through the whole review. */
+const numbered = (items: readonly object[]) => items.map((item, index) => ({ n: index + 1, ...item }));
+const went = [
+  says("m1", "先看使用者要的是什么，再看改了哪些文件。"),
+  did(step("s1", "Read", "check-record.ts")), did(step("s2", "Read", "checks.ts")), did(step("s3", "Command", "npm test -- check-record")),
+  says("m2", "都过了。里头没有“跑到一半被掐断”的，我自己写一条来试。"),
+  did(step("s4", "File change", "check-record.killed.test.ts", { files: [{ path: "check-record.killed.test.ts", added: 18, removed: 0 }], changeTotals: { files: 1, added: 18, removed: 0 } })),
+  did(step("s5", "Command", "node try-three.mjs --list")), did(step("s6", "Command", "node try-three.mjs")),
+  says("m3", "再看循环里跑测试的，这种没有现成的样例。"),
+  did(step("s7", "Read", "loop.ts")), did(step("s8", "Search", "runTests")),
+];
+// `step`: the number of the one it was tried or read in.
+const wrong = [place("f1", { says: "测试跑到一半被掐断，会写成“过了”", step: 7, file: "src/login/login.css", line: 20 }), place("f2", { says: "一样没过，连累别的也写成没过", step: 8, how: "三样里错一样，三样全红", line: 21 }),
+  place("f3", { says: "循环里跑测试，只看最后一遍", step: 10, how: null, file: "src/login/LoginPage.tsx", line: 4 })];
+const gathered = (review: any, items: readonly object[] = went) => ({ state: review.state, kept: true, steps: numbered(items) });
+const pass = (id: string, more: Record<string, unknown> = {}) => ({ id, by: { model: "gpt", name: "GPT" }, state: "done", startedAt: when, endedAt: when, found: 0, round: 1, kept: true, ...more });
+/** A Session's page with a review whose steps were kept, as the service of board 158 says it. */
+const watched = async (t: TestContext, review: any, more: Record<string, unknown> = {}, items: readonly object[] = went) => {
+  const opened = await reviewing(t, asReviews(review, { rounds: [pass(review.id, { state: review.state })], ...more }), {}, { "steps:r1": gathered(review, items) });
+  await opened.page.evaluate((entry: unknown) => { (window as any).h.stepDetails = { 8: { n: 8, entry } }; },
+    step("s6", "Command", "node try-three.mjs", { detail: { input: "node try-three.mjs", output: "三样一起跑，只有格式错了", error: null, resources: [] } }));
+  const panel = opened.page.getByRole("region", { name: "它怎么审的" });
+  return { ...opened, panel, group: (words: RegExp) => panel.getByRole("button", { name: words }) };
+};
+const put = (page: any, key: string, value: unknown) => page.evaluate(([name, said]: any[]) => (window as any).h.set(name, said), [key, value]);
+
+test("how a review went is opened from the second line: groups shut, places under what they came from, and a place goes to its step and back to the code", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, group, button, bar } = await watched(t, looked({ round: 1 }, wrong));
+  await page.setViewportSize({ width: 420 + 760, height: 900 });
+  const second = bar.getByRole("button", { name: /读了 9 个文件/ });
+  assert.equal(await second.getAttribute("aria-expanded"), "false");
+  await second.click();
+  await panel.waitFor();
+  assert.equal(await second.getAttribute("aria-expanded"), "true");
+  await panel.getByText("第 1 遍", { exact: true }).waitFor();
+  // Steps as in a conversation; what was changed is said to be of the copy, and comes first.
+  assert.equal(await group(/读了 2 个文件，跑了 1 条命令/).getAttribute("aria-expanded"), "false");
+  await group(/^在副本里改了 1 个文件，跑了 2 条命令/).waitFor();
+  assert.equal(await panel.getByText("try-three.mjs").count(), 0);
+  // The places stand on the left, and each again under what it was tried or read in.
+  const places = panel.getByRole("list", { name: "几处毛病" });
+  assert.equal(await places.getByRole("button").count(), 3);
+  assert.match(await places.getByRole("button").nth(2).innerText(), /读出来的，没试/);
+  assert.equal(await panel.getByRole("group").count(), 3);
+  assert.equal(await panel.getByRole("button", { name: /处毛病/ }).isVisible(), false);
+  await places.getByRole("button", { name: /一样没过/ }).click();
+  await panel.getByText("三样一起跑，只有格式错了").waitFor();
+  assert.deepEqual(await calls(page, "reviewStep"), [["r1", 8]]);
+  assert.equal(await group(/^在副本里改了/).getAttribute("aria-expanded"), "true");
+  assert.equal(await panel.locator("[data-lit]").count(), 1);
+  await until(async () => await panel.locator("[data-lit]").count() === 0, "the light goes out");
+  // From a place to its line of code, and from the card there back to the step.
+  await panel.getByRole("group", { name: wrong[0]!.says }).getByRole("button", { name: "看代码" }).click();
+  await panel.waitFor({ state: "hidden" });
+  const card = page.getByRole("group", { name: wrong[1]!.says });
+  await card.getByRole("button", { name: /试过：三样里错一样/ }).click();
+  await panel.getByText("三样一起跑，只有格式错了").waitFor();
+  // The keyboard goes to what shuts it, and back to the line that opens it.
+  await until(() => button("收起").evaluate((element: Element) => element === document.activeElement), "on 收起");
+  await button("收起").click();
+  await panel.waitFor({ state: "hidden" });
+  await until(() => second.evaluate((element: Element) => element === document.activeElement), "on the second line");
+  // How many were found is pressed to go to them on the lines: what lies over those goes.
+  await second.click();
+  await bar.getByRole("button", { name: /审完，挑出 3 处/ }).click();
+  await panel.waitFor({ state: "hidden" });
+  // Asked for from outside this half, on another tab: the changes are turned to with it open. A file asked for closes it.
+  await page.getByRole("tab", { name: "文件" }).click();
+  await page.evaluate("window.h.setProps({ watch: {} })");
+  await panel.waitFor();
+  assert.equal(await page.getByRole("tab", { name: /改动/ }).getAttribute("aria-selected"), "true");
+  await page.evaluate("window.h.setProps({ watch: null, file: { path: 'src/login/login.css' } })");
+  await panel.waitFor({ state: "hidden" });
+});
+
+test("a step with nothing to unfold is only lit, and thinking with nothing to read is no step", { skip, timeout: 60_000 }, async t => {
+  const thought = { ...base("r9", "runtime"), kind: "reasoning", source: "none", readable: false, body: "", unavailableReason: "encrypted", state: "completed" };
+  const items = [says("m1", "先读一遍。"), did(step("s1", "Read file", "loop.ts", { detailAvailable: false })), did(thought), did(step("s2", "Command", "ls"))];
+  const { page, panel, group, bar } = await watched(t, looked({}, [place("f1", { says: "只读出来的这一处", step: 2, how: null })]), {}, items);
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  await group(/读了 1 个文件，跑了 1 条命令/).waitFor();
+  assert.equal(await panel.getByText(/想了/).count(), 0);
+  await panel.getByRole("button", { name: "1 处毛病" }).or(panel.getByRole("list", { name: "几处毛病" }).getByRole("button")).first().click();
+  if (await page.getByRole("menuitem").count()) await page.getByRole("menuitem").first().click();
+  await panel.locator("[data-lit]").waitFor();
+  assert.equal(await panel.getByText("正在读").count(), 0);
+  assert.deepEqual(await calls(page, "reviewStep"), []);
+});
+
+test("an earlier pass that cannot be read says so, and does not pass for one with nothing in it", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, bar } = await watched(t, looked({ round: 2 }), { rounds: [pass("r0", { found: 3 }), pass("r1", { round: 2 })] });
+  await put(page, "steps:r0", gathered({ state: "done" }));
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  await panel.getByRole("button", { name: "第 2 遍" }).click();
+  await page.getByRole("menuitem", { name: /挑出 3 处/ }).click();
+  await panel.getByRole("button", { name: "重试" }).waitFor();
+  assert.equal(await panel.getByText("先看使用者要的是什么").count(), 0);
+});
+
+test("what is read of one pass stays when a newer one takes its place", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, group, stand } = await watched(t, looked({ round: 1 }, wrong));
+  await page.getByRole("group", { name: wrong[1]!.says }).getByRole("button", { name: /试过/ }).click();
+  await group(/读了 2 个文件，跑了 1 条命令/).click();
+  // Another was done since: the one being read is asked for by itself, and until that is answered what was read stays.
+  await page.evaluate(() => { (window as any).h.set("steps:r1", undefined); });
+  await stand(asReviews(looked({ id: "r2", round: 1 }), { rounds: [pass("r1", { found: 3 }), pass("r2")] }));
+  await page.waitForTimeout(200);
+  assert.equal(await group(/读了 2 个文件，跑了 1 条命令/).getAttribute("aria-expanded"), "true");
+  await panel.getByRole("group", { name: wrong[0]!.says }).waitFor();
+});
+
+test("a narrow right half keeps the places behind a button", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, bar } = await watched(t, looked({}, wrong));
+  await page.setViewportSize({ width: 420 + 480, height: 800 });
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  assert.equal(await panel.getByRole("list", { name: "几处毛病" }).isVisible(), false);
+  await panel.getByRole("button", { name: "3 处毛病" }).click();
+  await page.getByRole("menuitem", { name: /一样没过/ }).click();
+  await panel.getByText("三样一起跑，只有格式错了").waitFor();
+});
+
+test("one under way grows with its last group open and is not shut when it is done; broken off it stands where it stopped", { skip, timeout: 60_000 }, async t => {
+  const running = step("s9", "Command", "npm test", { state: "running", durationMs: null, exitCode: null });
+  const under = looked({ state: "looking", endedAt: null, found: 0, open: 0, files: null, commands: null });
+  const { page, panel, group, bar, stand } = await watched(t, under, {}, [...went, did(running)]);
+  // What it is doing is said before anything is opened.
+  // A change at work is said once: 正在副本里改.
+  await put(page, "steps:r1", gathered(under, [...went, did(step("s9", "File change", "a.test.ts", { state: "running", durationMs: null }))]));
+  await bar.getByRole("button", { name: /正在副本里改 a\.test\.ts/ }).waitFor();
+  await put(page, "steps:r1", gathered(under, [...went, did(running)]));
+  await bar.getByRole("button", { name: /正在运行 npm test/ }).click();
+  assert.equal(await group(/正在运行 npm test/).getAttribute("aria-expanded"), "true");
+  assert.equal(await panel.getByText("check-record.ts").count(), 0);
+  await panel.getByText("runTests").waitFor();
+  // Not yet a screen full, it stands at the foot.
+  const room = async () => { const outer = (await panel.boundingBox())!, last = (await panel.getByText("runTests").boundingBox())!; return outer.y + outer.height - last.y; };
+  assert.ok(await room() < 100, `at the foot: ${await room()}`);
+  // Done: what was open stays so, and the places come by themselves.
+  const over = looked({}, wrong);
+  await put(page, "steps:r1", gathered(over, [...went, did(step("s9", "Command", "npm test"))]));
+  await stand(asReviews(over, { rounds: [pass("r1", { found: 3 })] }));
+  await panel.getByRole("group", { name: wrong[2]!.says }).waitFor();
+  assert.ok(await room() < 160, `and stays there once done: ${await room()}`);
+  assert.equal(await group(/读了 1 个文件，查了 1 次，跑了 1 条命令/).getAttribute("aria-expanded"), "true");
+  // Stopped: the step whose result never came says so, and its group stands open.
+  const cut = looked({ state: "stopped", found: 0, open: 0 });
+  await put(page, "steps:r1", gathered(cut, [{ kind: "missing", count: 12 }, { kind: "again", at: when }, ...went.slice(0, 4),
+    did(step("s9", "Command", "npm test", { state: "unknown", durationMs: null, exitCode: null }))]));
+  await stand(asReviews(cut, { rounds: [pass("r1", { state: "stopped", found: null })] }));
+  await panel.getByText("停在这").waitFor();
+  await panel.getByText("这里有 12 步没存下来").waitFor();
+  await panel.getByText("09:20 服务重启，从头再审").waitFor();
+});
+
+test("the passes are picked from their line; one whose going was not kept cannot be opened, and then the second line has no arrow", { skip, timeout: 60_000 }, async t => {
+  const at = (time: string) => ({ startedAt: time, endedAt: time });
+  const rounds = [pass("r0", { found: 1, kept: false, ...at("2025-12-31T02:00:00Z") }), pass("r2", { found: 3, ...at("2026-01-02T01:22:00Z") }), pass("r1", { round: 2, ...at("2026-01-02T02:31:00Z") })];
+  const { page, panel, bar, stand } = await watched(t, looked({ round: 2 }), { rounds });
+  await put(page, "steps:r2", gathered({ state: "done" }));
+  await put(page, "round:r2", looked({ id: "r2", round: 1 }, wrong));
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  await panel.getByRole("button", { name: "第 2 遍" }).click();
+  const rows = page.getByRole("menuitem");
+  assert.equal(await rows.count(), 3);
+  assert.match(await rows.nth(0).innerText(), /第 2 遍[\s\S]*GPT，没挑出毛病[\s\S]*10:31/);
+  assert.match(await rows.nth(2).innerText(), /过程没存/);
+  assert.equal(await rows.nth(2).getAttribute("aria-disabled"), "true");
+  await page.getByRole("separator").filter({ hasText: "12-31" }).waitFor();
+  await rows.nth(1).click();
+  await panel.getByRole("group", { name: wrong[0]!.says }).waitFor();
+  await panel.getByRole("button", { name: "第 1 遍" }).click();
+  await rows.nth(0).click();
+  await panel.getByRole("button", { name: "第 2 遍" }).waitFor();
+  // One looked at before steps were kept: nothing to open.
+  await stand(asReviews(looked(), { rounds: [pass("r1", { kept: false })] }));
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(await bar.getByRole("button", { name: /读了 9 个文件/ }).count(), 0);
+  await bar.getByText(/读了 9 个文件/).waitFor();
+});

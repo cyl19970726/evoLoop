@@ -14,10 +14,10 @@ import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/wait
 import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
 import { readWebdoc, type WebdocRead } from "./webdoc-source";
-import { branchesFit, endingFits, resourceFits, sceneFits, checkLogFits, reviewsFit, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
+import { branchesFit, endingFits, resourceFits, sceneFits, checkLogFits, reviewsFit, reviewStepsFit, reviewStepFits, reviewRoundFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
 import { stopCurrent, stopTurn, type Stopped } from "./stop";
-import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReview, OwnSessionReviews, OwnSessionReviewSteps, OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import type { OwnSession, OwnSessionBranch, OwnSessionCheckLog, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
@@ -682,6 +682,11 @@ export class Space {
   checkLog(id: string, url: string): Promise<Reply<OwnSessionCheckLog>> { return this.ask("ownCheckLog", `/own-sessions/${id}/checks/log?${new URLSearchParams({ url })}`, checkLogFits, 30_000); }
   /** What another AI made of its changes; every press on that is answered by how it stands then. */
   reviews(id: string): Promise<Reply<OwnSessionReviews>> { return this.ask("ownReviews", `/own-sessions/${id}/review`, reviewsFit); }
+  reviewSteps(id: string, reviewId: string, after: string | undefined): Promise<Reply<OwnSessionReviewSteps>> {
+    return this.ask("ownReviewSteps", `/own-sessions/${id}/review/${reviewId}/steps${after === undefined ? "" : `?${new URLSearchParams({ after })}`}`, reviewStepsFit);
+  }
+  reviewStep(id: string, reviewId: string, n: number): Promise<Reply<OwnSessionReviewStepWhole>> { return this.ask("ownReviewStep", `/own-sessions/${id}/review/${reviewId}/steps/${n}`, reviewStepFits); }
+  reviewRound(id: string, reviewId: string): Promise<Reply<OwnSessionReview>> { return this.ask("ownReviewRound", `/own-sessions/${id}/review/${reviewId}`, reviewRoundFits); }
   async actOnReview(path: string, body: unknown): Promise<Reply<OwnSessionReviews>> {
     const reply = await this.act<OwnSessionReviews>(path, body);
     return !reply.ok || reviewsFit(reply.value) ? reply : { ok: false, error: this.unfit("ownReviews").failure };

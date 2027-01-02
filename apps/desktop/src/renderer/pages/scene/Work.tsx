@@ -14,6 +14,7 @@ import { Asks, useTaskAsks } from "../task/Asks";
 import { conversationSessionOf, deliveryOf, standingOf, type Facts } from "../task/model";
 import type { Mark } from "../task/results";
 import { askedInChat, knownName, whoseTurn } from "../task/side";
+import { Counts } from "./FileList";
 import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
@@ -148,7 +149,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
             <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={16} aria-hidden="true" /></button>
             {work.size && <>
               <span className="flex-none text-text-secondary">{work.size.files} 个文件</span>
-              <span className="ml-auto flex-none font-mono text-label"><span className="text-(--role-green)">+{work.size.added}</span> <span className="text-destructive">−{work.size.removed}</span></span>
+              <Counts added={work.size.added} removed={work.size.removed} className="ml-auto" />
             </>}
             <button type="button" className={`flex-none text-text-secondary hover:text-foreground ${work.size ? "" : "ml-auto"}`} onClick={toChanges}>看改动</button>
           </p>

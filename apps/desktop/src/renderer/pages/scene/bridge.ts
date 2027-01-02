@@ -3,7 +3,8 @@
  * (shared/scene.ts), the preview's native view (shared/preview.ts), terminals (shared/terminal.ts), words half typed, links, and a command's output.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReview, OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import { merged, type Gathered } from "./review-steps";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import { isLocal } from "../../../shared/local";
@@ -50,6 +51,53 @@ function useReviews(spaceId: string, ownId: string | undefined, on: boolean): Re
     return () => { gone = true; now.current = () => undefined; };
   }, [spaceId, ownId, on]); // eslint-disable-line react-hooks/exhaustive-deps
   return { ...state, again };
+}
+/** While one is under way it is asked about this often; and this long after a question nobody answered. */
+const stepsMs = 1_000, againMs = 3_000;
+/** The steps of one review, gathered by their numbers and asked for again while there is more to come. */
+function useReviewSteps(spaceId: string, ownId: string | undefined, reviewId: string | null): Read<Gathered> {
+  const [state, setState] = useState<{ of: string | null; data: Gathered | null; error: string | null }>({ of: null, data: null, error: null }), now = useRef<() => void>(() => undefined);
+  const again = useCallback(() => now.current(), []);
+  useEffect(() => {
+    if (!ownId || !reviewId) return;
+    let gone = false, busy = false, after: string | undefined, steps: Gathered["steps"] = [], timer: ReturnType<typeof setTimeout> | undefined;
+    setState({ of: reviewId, data: null, error: null });
+    const run = async () => {
+      clearTimeout(timer);
+      if (busy) return;
+      busy = true;
+      const reply = await ask("own.reviewSteps", { spaceId, id: ownId, reviewId, ...after === undefined ? {} : { after } });
+      busy = false;
+      if (gone) return;
+      if (!reply.ok) { setState(before => ({ ...before, error: reply.error.message })); timer = setTimeout(() => void run(), againMs); return; }
+      const { state: at, kept, more, cursor } = reply.value;
+      after = cursor;
+      steps = merged(steps, reply.value.steps);
+      setState(before => before.data && before.error === null && before.data.steps === steps && before.data.state === at && before.data.kept === kept ? before : { of: reviewId, data: { state: at, kept, steps }, error: null });
+      // Also of one that is over: the service says there is more for as long as it still holds it, and all there is comes with each answer.
+      if (more) timer = setTimeout(() => void run(), stepsMs);
+    };
+    now.current = () => void run();
+    void run();
+    return () => { gone = true; clearTimeout(timer); now.current = () => undefined; };
+  }, [spaceId, ownId, reviewId]);
+  const mine = state.of === reviewId;
+  return { data: mine ? state.data : null, error: mine ? state.error : null, reading: false, again };
+}
+/** One review of the past, read once. */
+function useReviewRound(spaceId: string, ownId: string | undefined, reviewId: string | null): Read<OwnSessionReview> {
+  const [state, setState] = useState<{ of: string | null; data: OwnSessionReview | null; error: string | null }>({ of: null, data: null, error: null }), [asked, setAsked] = useState(0);
+  const again = useCallback(() => setAsked(count => count + 1), []);
+  useEffect(() => {
+    if (!ownId || !reviewId) return;
+    let gone = false;
+    void ask("own.reviewRound", { spaceId, id: ownId, reviewId }).then(reply => {
+      if (!gone) setState(reply.ok ? { of: reviewId, data: reply.value, error: null } : { of: reviewId, data: null, error: reply.error.message });
+    });
+    return () => { gone = true; };
+  }, [spaceId, ownId, reviewId, asked]);
+  const mine = state.of === reviewId;
+  return { data: mine ? state.data : null, error: mine ? state.error : null, reading: false, again };
 }
 /** Who was picked last to look, one for the project. */
 const reviewers = new Map<string, string>();
@@ -173,6 +221,12 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         return reply.ok ? reply.value : { message: reply.error.message };
       },
       useReviews: on => useReviews(spaceId, ownId, on),
+      useReviewSteps: reviewId => useReviewSteps(spaceId, ownId, reviewId),
+      useReviewRound: reviewId => useReviewRound(spaceId, ownId, reviewId),
+      reviewStep: async (reviewId, n) => {
+        const reply = await ask("own.reviewStep", { spaceId, id: ownId!, reviewId, n });
+        return reply.ok ? reply.value : { message: reply.error.message };
+      },
       useReviewer: () => useReviewer(spaceId),
       review: {
         ask: async (model, after) => {

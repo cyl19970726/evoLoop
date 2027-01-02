@@ -40,6 +40,7 @@ function Side(props: Props) {
   const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
   // A file to be brought to the top of the changes; a new one each time it is asked for, so asking again goes there again.
   const [focus, setFocus] = useState<{ path: string } | null>(null);
+  const [watch, setWatch] = useState<object | null>(null);
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
   // Come from 看改动, all of the branch is looked at, for this once: what the person picked themselves is left as it was.
@@ -48,7 +49,7 @@ function Side(props: Props) {
   useAskedForPr(props.sessionId, props.own);
   useEffect(() => { if (chosen !== "changes") setFromWork(false); }, [chosen]);
   const wanted: SceneRange | null = fromWork && chosen === "changes" ? "branch" : picked;
-  const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
+  const to = (next: SceneTab) => { setFocus(null); setWatch(null); props.onTab(next); };
   const toBranch = () => { to("changes"); setFromWork(true); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
   const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
@@ -72,6 +73,12 @@ function Side(props: Props) {
     else { to("changes"); if (asked.path !== null) setFocus({ path: asked.path }); }
     props.sought?.();
   }, [props.file]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!props.watch) return;
+    to("changes");
+    setWatch(props.watch);
+    props.watched?.();
+  }, [props.watch]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
   // request an ended one made is still its own.
   const none = props.own?.state === "preparing" ? "正在准备" : props.own?.state === "failed" ? "会话没建成。"
@@ -141,7 +148,7 @@ function Side(props: Props) {
       {put && <div ref={panel} role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className={`flex min-h-0 flex-1 flex-col${chatting ? " invisible" : ""}`}>
         {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={shown} port={port} setPort={setPort} unseen={chatting} />}
-          {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} review={review} />}
+          {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} review={review} watch={watch} />}
           {tab === "terminal" && <TerminalTab called={called} leaveCursor={view.widened} props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
