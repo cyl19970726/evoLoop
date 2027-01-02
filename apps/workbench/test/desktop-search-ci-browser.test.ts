@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readSearchTitles } from "../../desktop/src/shared/search";
 import { at, modulePath, open, pages, push, read, skip, taskId, uuid } from "./desktop-pages-harness";
 import { options, session } from "./desktop-session-fixtures";
 import { taskKit } from "./desktop-task-kit";
@@ -23,8 +22,8 @@ const toWork = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click();
 };
-const answerWith = (page: any, matches: unknown[], counts: { task: number | null; document: number | null }) =>
-  page.evaluate((result: unknown) => { (window as any).searchAnswer = (_query: string, done: (result: unknown) => void) => done(result); }, readSearchTitles({ matches, counts }));
+const answerWith = (page: any, matches: unknown[], counts: { task: number | null; document: number | null }, possiblyCapped?: Array<"task" | "document">) =>
+  page.evaluate((result: unknown) => { (window as any).searchAnswer = (_query: string, done: (result: unknown) => void) => done(result); }, { matches, counts, possiblyCapped });
 const titleHit = (n: number, title: string, state = "in_progress") => ({ kind: "task", id: uuid(n), title, state, closedAt: null });
 
 test("desktop project search", { skip, timeout: 90_000 }, async t => {
@@ -137,6 +136,20 @@ test("desktop project search", { skip, timeout: 90_000 }, async t => {
     await dialog.getByRole("combobox").fill("开发乙");
     await dialog.getByRole("option", { name: /开发乙/ }).click();
     await page.getByRole("heading", { name: "开发乙", level: 1 }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("the shortcut closes a dropdown before the search takes the first click", async t => {
+    const { page } = await open(t, dist, kit.scene(task));
+    const project = page.getByRole("button", { name: "示例项目" });
+    await project.click();
+    const menu = page.getByRole("menu");
+    await menu.waitFor({ timeout: 2_000 });
+    await page.keyboard.press("Meta+k");
+    const dialog = page.getByRole("dialog", { name: "搜索项目" });
+    await dialog.getByRole("button", { name: "关闭搜索" }).click({ timeout: 2_000 });
+    assert.equal(await menu.count(), 0);
+    await dialog.waitFor({ state: "detached", timeout: 2_000 });
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "示例项目", undefined, { timeout: 2_000 });
   });
 
   await t.test("offline search includes tasks still visible in team work", async t => {
@@ -258,9 +271,10 @@ test("desktop project search", { skip, timeout: 90_000 }, async t => {
   });
 
   await t.test("a full reply keeps its hint even when a record and the total are missing", async t => {
-    const hits = Array.from({ length: 10 }, (_, index) => index === 5 ? null : titleHit(900 + index, `补单任务 ${index + 1}`));
+    // The main process has dropped one bad hit from a full page before it hands the reply to the window.
+    const hits = Array.from({ length: 9 }, (_, index) => titleHit(900 + index, `补单任务 ${index + 1}`));
     const { page } = await open(t, dist, kit.scene(task));
-    await answerWith(page, hits, { task: null, document: null });
+    await answerWith(page, hits, { task: null, document: null }, ["task"]);
     const { dialog, box } = await showSearch(page);
     await box.fill("补单");
     await dialog.getByText("还有，多写几个字", { exact: true }).waitFor({ timeout: 2_000 });
@@ -416,12 +430,21 @@ test("desktop project search", { skip, timeout: 90_000 }, async t => {
     await box.fill("报销单");
     const shortLine = dialog.locator(`span[title="${fits}"]`), longLine = dialog.locator(`span[title="${long}"]`);
     await shortLine.waitFor({ timeout: 3_000 });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     assert.equal(await shortLine.innerText(), fits);
     const longFrame = await longLine.boundingBox(), middle = await longLine.locator("strong").boundingBox();
     assert.ok(middle.x > longFrame.x && middle.x - longFrame.x < 66, "a little text before the match");
     assert.ok(longFrame.x + longFrame.width - middle.x - middle.width > 150, "room for words after the match");
-    await page.setViewportSize({ width: 460, height: 650 });
-    await page.waitForFunction(title => document.querySelector<HTMLElement>(`dialog span[title="${title}"]`)?.innerText.startsWith("…"), fits);
+    const narrowWidth = await shortLine.evaluate((line: HTMLElement) => {
+      const range = document.createRange();
+      range.selectNodeContents(line.lastElementChild!);
+      const panel = line.closest("dialog")!.firstElementChild!;
+      const outsideTitle = panel.getBoundingClientRect().width - line.getBoundingClientRect().width;
+      // Keep the 16 px gutters and take 24 px out of what this font actually needs.
+      return Math.floor(outsideTitle + range.getBoundingClientRect().width + 32 - 24);
+    });
+    await page.setViewportSize({ width: narrowWidth, height: 650 });
+    await page.waitForFunction(title => document.querySelector<HTMLElement>(`dialog span[title="${title}"]`)?.innerText.startsWith("…"), fits, { timeout: 3_000 });
     const match = shortLine.locator("strong:visible");
     assert.ok((await match.boundingBox()).x + (await match.boundingBox()).width <= (await shortLine.boundingBox()).x + (await shortLine.boundingBox()).width);
     await page.setViewportSize({ width: 1280, height: 800 });

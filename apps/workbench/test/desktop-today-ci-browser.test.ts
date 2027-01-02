@@ -759,7 +759,7 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     assert.equal((await focused(page)).words, "看全部任务");
 
     // The search box keeps the keyboard when what is found runs out and comes back.
-    await page.getByRole("button", { name: /搜索|查找|找任务/ }).first().click();
+    await page.getByRole("main").getByRole("button", { name: "搜索任务", exact: true }).click();
     await page.keyboard.type("没有这种事");
     await page.getByText("没有这样的任务").waitFor({ timeout: 3_000 });
     assert.equal((await focused(page)).tag, "INPUT");

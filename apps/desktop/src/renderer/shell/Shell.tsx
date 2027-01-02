@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { AppView } from "../../shared/bridge";
 import type { SearchTarget } from "../../shared/search";
 import { ask, useResource, useSpace } from "../data/hooks";
@@ -41,7 +42,11 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const [focusStamp, setFocusStamp] = useState(0), { id: spaceId } = useSpace();
   const showSearch = useCallback((trigger?: HTMLElement) => {
     if (document.querySelector("[role=dialog],[role=alertdialog]")) return;
-    returnFocus.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const menu = document.querySelector<HTMLElement>('[role="menu"][data-state="open"]');
+    const menuTrigger = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
+    returnFocus.current = trigger ?? menuTrigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    // Let the open dropdown release its focus and outside-click guard before showing the search dialog.
+    if (menu) flushSync(() => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     setSearching(true);
   }, [setSearching]);
   useEffect(() => {

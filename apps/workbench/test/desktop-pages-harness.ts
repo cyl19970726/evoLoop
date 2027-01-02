@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import type { SearchCache } from "../../desktop/src/shared/search";
 
 export const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 
@@ -51,7 +50,8 @@ export interface Scene { /** With the bars that scroll drawn, as a browser is to
   /** How the review of a session's changes stands. */ reviews?: unknown;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown>;
   /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]>;
-  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string>; searchCache?: SearchCache }
+  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string>;
+  /** What the main process already has available for offline search. */ searchCache?: unknown }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {

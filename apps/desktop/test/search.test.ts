@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { jumpResultLimit } from "@evoloop/contracts/object-jump";
 import { requestHandler } from "../src/main/requests";
 import { appendRows, findRows, searchPattern, type SearchRow } from "../src/renderer/shell/searchRows";
 import { client, seeLink, service, signedIn, tempDir, token } from "./fixture/setup";
@@ -63,12 +64,18 @@ test("one malformed title result is dropped before it reaches the search window"
   const matches = [{ ...task, href: "/t", closedAt: null }, null, { kind: "task", id: uuid(72), title: "  ", state: "done" },
     { kind: "task", id: uuid(73), title: "未知状态", state: "unknown" }, { ...document, href: "/d", documentKind: null, published: true }];
   const counts = { task: 1, document: 1 };
-  from.routes = (_method, path) => path === "/jump/titles" ? { status: 200, body: { matches, counts } } : null;
+  let body: unknown = { matches, counts };
+  from.routes = (_method, path) => path === "/jump/titles" ? { status: 200, body } : null;
   const spaceId = await signedIn(made, from);
   await seeLink(made, spaceId).until(link => link.state === "online");
   const handle = requestHandler(made, async () => undefined);
   const reply = await handle("search.titles", { spaceId, query: "检查" });
   assert.deepEqual(reply, { ok: true, value: { matches: [task, document], counts } });
+
+  const fullPage = Array.from({ length: jumpResultLimit - 1 }, (_, index) => ({ ...task, id: uuid(80 + index) }));
+  body = { matches: [...fullPage, null] };
+  assert.deepEqual(await handle("search.titles", { spaceId, query: "检查" }), { ok: true,
+    value: { matches: fullPage, counts: { task: null, document: null }, possiblyCapped: ["task"] } });
 });
 
 test("a whole malformed title response is a failed service read, even if it has a matches array", async t => {

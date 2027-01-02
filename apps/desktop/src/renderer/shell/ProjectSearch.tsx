@@ -158,7 +158,7 @@ export function ProjectSearch({ own, returnFocus, close, go, fill }: {
         if (event.target === event.currentTarget) dismiss();
       }}
       className="fixed inset-0 z-50 m-0 size-full max-h-none max-w-none border-0 bg-transparent p-0 text-foreground backdrop:bg-[var(--scrim)]">
-      <div className="absolute left-1/2 top-[min(120px,25dvh)] flex max-h-[calc(100%-min(120px,25dvh)-16px)] w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-raised shadow-[var(--shadow-overlay)]">
+      <div className="absolute left-1/2 top-[min(120px,25dvh)] flex max-h-[calc(100%-min(120px,25dvh)-16px)] w-[min(640px,calc(100%-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-lg bg-popover shadow-[var(--shadow-overlay)]">
         <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5 text-muted-foreground">
           <LineIcon name="search" />
           <input ref={input} autoFocus role="combobox" aria-label="搜会话、任务、文档、团队" aria-autocomplete="list" aria-expanded={rows.length > 0}
