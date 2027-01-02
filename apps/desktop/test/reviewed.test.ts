@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding } from "@evoloop/contracts/own-session-review";
 import { diffLines } from "../src/renderer/pages/scene/diff";
-import { lookedAt, nextAfter, pickOf, placed, prReview, spent, stageOf, whereOf, worse } from "../src/renderer/pages/scene/reviewed";
+import { keptPick, lookedAt, nextAfter, pickKept, pickOf, placed, prReview, spent, stageOf, whereOf, worse } from "../src/renderer/pages/scene/reviewed";
 
 const brief = (more: Partial<OwnSessionReviewBrief> = {}): OwnSessionReviewBrief =>
   ({ id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: "2026-01-01T00:00:00Z", endedAt: null, found: 0, open: 0, changedSince: 0, ...more });
@@ -40,14 +40,19 @@ test("where reading again failed, neither what was read nor what the list says m
   assert.deepEqual(seen({}, { state: "looking", found: 3, open: 3, changedSince: 2 }), ["done", 0, 0, 0]);
 });
 
-test("who is asked: picked here, else picked last unless it wrote it, else the service's choice", () => {
+test("who is asked: picked here, else picked last, else the service's choice", () => {
   const all = [kimi, gpt, claude];
   assert.equal(pickOf(all, null, null), gpt);
   assert.equal(pickOf(all, null, "claude"), claude);
-  assert.equal(pickOf(all, null, "kimi"), gpt, "picked in another Session, where it had not written it");
+  assert.equal(pickOf(all, null, "kimi"), kimi, "also for its own work: that is what was picked");
   assert.equal(pickOf(all, "kimi", "claude"), kimi);
   assert.equal(pickOf(all, "gone", "gone"), gpt);
   assert.equal(pickOf([], "gpt", "gpt"), null);
+});
+
+test("who was picked last is kept; what was kept before a GPT was asked by default stands no more", () => {
+  assert.equal(pickKept(keptPick("kimi-code-cn/kimi-for-coding")), "kimi-code-cn/kimi-for-coding");
+  for (const text of [null, "", "kimi-code-cn/kimi-for-coding", "7", "null", "{}", '{"model":7}', '{"model":""}']) assert.equal(pickKept(text), null, String(text));
 });
 
 test("after one that was not finished: another where the fault was its own, else the same once more", () => {
@@ -59,6 +64,10 @@ test("after one that was not finished: another where the fault was its own, else
   // Nobody else but the one that wrote it: it is not offered as another.
   assert.deepEqual(nextAfter(failed("GPT 的额度用完了。"), [kimi, gpt], gpt), { who: gpt, other: false });
   assert.deepEqual(nextAfter(failed("GPT 审到一半断了。"), [claude], claude), { who: claude, other: true });
+  // A GPT is asked for what a GPT wrote as well, before the others; where it cannot, somebody else is.
+  const wrote = { ...gpt, same: true }, free = { ...kimi, same: false };
+  assert.deepEqual(nextAfter({ ...failed("Claude 的额度用完了。"), by: { model: "claude", name: "Claude" } }, [free, claude, wrote], claude), { who: wrote, other: true });
+  assert.deepEqual(nextAfter(failed("GPT 的额度用完了。"), [wrote, free], wrote), { who: free, other: true });
 });
 
 test("a place goes on its line only where that line is shown as it was; else to the top of its file, or over all of them", () => {

@@ -23,7 +23,9 @@ export type OwnSessionReviewRest = "unchanged" | "stopped" | "failed" | "limit";
 export const ownSessionReviewFixLead = "另一个 AI 审了这次的改动，下面这几处请你改：";
 /** How many places these words take back; null when they are others. */
 export const ownSessionReviewFixPlaces = (text: string): number | null => text.startsWith(`${ownSessionReviewFixLead}\n`) ? text.split("\n").filter(line => /^\d+\. /.test(line)).length : null;
-/** Who can be asked. `maker`: whose model it is; `same`: the same as the one that wrote it. */
+/** A GPT, wherever the engine gets it: `codex/gpt-…`. The first of them is asked unless the owner picks another one, also for what a GPT wrote: of those tried, they found the most. */
+export const ownSessionReviewGpt = (model: string): boolean => /(?:^|\/)gpt(?:-[^/]*)?$/i.test(model);
+/** Who can be asked. `maker`: whose model it is; `same`: the same as the one that wrote it; `default`: who is asked when nobody is picked. */
 export interface OwnSessionReviewer { model: string; name: string; runtime: RuntimeProvider; maker: string; same: boolean; default: boolean }
 /** What the list of Sessions shows of the last review. What was found, and what changed since, is that of the last one that was done: one that is under way, or came to nothing, takes nothing back. */
 export interface OwnSessionReviewBrief {

@@ -513,7 +513,7 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
             : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : request.at === "unpushed" ? "更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
             : canCommit && pr && <Button variant={white} size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
-          {askable && <Ask review={review} own={own!} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
+          {askable && <Ask review={review} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
         </span>
       </div>
     </div>

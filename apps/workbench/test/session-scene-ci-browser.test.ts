@@ -2840,7 +2840,7 @@ test("another AI is asked at the foot: who is picked there and kept, one white b
   await button("请 GPT 审一遍").waitFor();
   assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await button("提交并创建 PR").isEnabled(), await bar.count()], [true, false, true, 0]);
   await button("换谁来审").click();
-  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议，换一家看", "Claude", "Kimi 写的就是它"]);
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议", "Claude", "Kimi"]);
   // Picking asks nobody yet.
   await page.getByRole("menuitem", { name: "Claude" }).click();
   await button("请 Claude 审一遍").waitFor();
@@ -2863,12 +2863,22 @@ test("another AI is asked at the foot: who is picked there and kept, one white b
   assert.deepEqual([await white("提交并更新 PR"), await white("请 Claude 审一遍")], [true, false]);
 });
 
-test("the one picked last is picked in the next session, but not to look at its own work; a service from before says nothing of it", { skip, timeout: 60_000 }, async t => {
+test("the one picked last is picked in the next session, also to look at its own work; a service from before says nothing of it", { skip, timeout: 60_000 }, async t => {
   await (await reviewing(t, asReviews(null), { reviewer: "claude" })).button("请 Claude 审一遍").waitFor();
-  await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 GPT 审一遍").waitFor();
+  await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 Kimi 审一遍").waitFor();
   const page = await open(t, scene({ own: written }));
   await page.getByRole("button", { name: "提交并创建 PR" }).waitFor();
   assert.deepEqual([await page.getByRole("button", { name: /审|重试/ }).count(), await page.getByRole("group", { name: "审得怎样" }).count()], [0, 0]);
+});
+
+test("a GPT is asked for what it wrote like anybody else: nothing is said of it, also where nobody else can be asked", { skip, timeout: 60_000 }, async t => {
+  const wrote = { ...whos[0], same: true }, model = { model: "gpt", name: "GPT", runtime: "codex" };
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [wrote] }));
+  await stand(asReviews(null, { reviewers: [wrote] }), { model });
+  await button("请 GPT 审一遍").waitFor();
+  assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await bar.count()], [true, false, 0]);
+  await button("请 GPT 审一遍").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["gpt", null]]);
 });
 
 test("only its own maker can be asked: that is said, and sending it off stays white; nobody at all: why, on the button", { skip, timeout: 60_000 }, async t => {
