@@ -3277,8 +3277,8 @@ test("in the application: a review is read through the bridge, asked for, set as
   const session = (review: any) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "登录页修一下", mode: "branch_new",
     repository: { id: "r", name: "示例仓库" }, branch: "fix/login-mobile", model: { model: "kimi", name: "Kimi", runtime: "codex" }, state: "open", problem: null, firstMessage: null,
     activity: "idle", waitingYou: false, changes: { files: 1, added: 2, removed: 2 }, pullRequest: null, createdAt: at(0), lastAt: at(0), version: 1, ...review ? { review } : {} });
-  const app = async (reviews: any) => {
-    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
+  const app = async (reviews: any, reviewer?: string) => {
+    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, ...reviewer ? { places: { reviewer } } : {}, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
       resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session(reviews.review)]) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     return { page, sent };
@@ -3290,7 +3290,12 @@ test("in the application: a review is read through the bridge, asked for, set as
   await never.page.getByRole("button", { name: "请 Claude 审一遍" }).click();
   await until(async () => (await never.sent("own.askReview")).length === 1, "not asked");
   assert.deepEqual(shape((await never.sent("own.askReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true, model: "claude" });
-  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ["claude"]);
+  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ['{"model":"claude"}']);
+  await (await app(asReviews(null), '{"model":"claude"}')).page.getByRole("button", { name: "请 Claude 审一遍" }).waitFor();
+  // Kept before a GPT was asked by default: a bare name.
+  const before = await app(asReviews(null), "claude");
+  await until(async () => (await before.sent("place.read")).some((input: any) => input.page === "reviewer"), "not read"); await before.page.waitForTimeout(300);
+  await before.page.getByRole("button", { name: "请 GPT 审一遍" }).waitFor();
   // Read again after the press, without waiting to be told.
   await until(async () => (await never.sent("own.review")).length > 1, "not read again");
   const found = await app(asReviews(looked({ id: uuid(900) }, [place(uuid(901))])));
