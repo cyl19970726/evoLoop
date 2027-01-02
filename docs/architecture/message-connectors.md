@@ -37,6 +37,8 @@ evoLoop 持有路由、平台消息及其来源关联；wx-cli 持有原事件�
 
 入站泵（`ConnectorIngressPump`）按 `messageConnectors.pollIntervalMs`（默认 2000 毫秒）轮询；每轮最多看 20 条路由，项目之间轮流。每一步之前都重读路由并重做资格检查（[第 4 节](#4-谁能启用谁能触发)），协调服务失去写锁或开关关闭就停下。
 
+换负责人时，微信宿主负责提供新 `owner/epoch` 下的会话和 Thread 绑定。evoLoop 保存路由上的 `owner/epoch/sessionRef`，启用与入站时都从宿主读回实际绑定并逐项核对。宿主绑定为空时保持暂停或停用，待宿主恢复精确绑定再启用。已完成的 delivery 仍按原 owner、epoch、sessionRef 和 delivery ID 读取回执。在途记录应在切换前核清。操作顺序见[换负责人后重新启用](../development/wechat-standard-connector.md#换负责人后重新启用)。
+
 | 阶段 | 做什么 | 留下的记录 |
 | --- | --- | --- |
 | 核对绑定 | `binding` 返回的会话、`owner`、`epoch`、`control=active`、`owner_session_ref`、`thread_id` 必须与路由的 `owner/epoch/sessionRef/targetThreadId` 逐项相等 | — |

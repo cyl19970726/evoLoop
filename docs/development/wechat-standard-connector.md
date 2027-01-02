@@ -30,6 +30,12 @@
 
 这是所需字段片段，实际文件还要保留已有的 coordinator、runtime、`residentQueue.roleActors` 或当前 Session 的 `runtime.materialCli` 身份绑定及项目配置。`connectorReceivers` 的 `receiverActorId` 和路由 `targetActorId` 应为 `RECEIVER_ACTOR`，不能填写预留者。原 runtime grant 应授权 `SESSION_REQUESTER_ACTOR` 的现有 scope，不应为 Connector 改动已准备 Session 的 scope 或 Thread。内部转交目标另需普通 `sessionMessages.grants`，明确 `senderActorId=RECEIVER_ACTOR`、目标 Session/Role/actor/cwd 与额度；路由 `internalTargets` 只提供第二层目标限制。先用项目现有准备流程合法 prepare/activate 接收 Session 和 profile，再通过 Workbench“微信 Connector”创建 disabled 标准路由，核对来源、目标、actor、owner/epoch/sessionRef、哈希及版本，最后使用原操作 ID 更新为 active。停订将路由更新为 paused；原消息、原 wx delivery 和在途 Turn 仍须按 ID 核对。
 
+## 换负责人后重新启用
+
+先暂停旧路由，沿原 delivery 核清已完成回执、在途 Turn 和待核对发送。由微信宿主完成负责人切换，并读回新 `owner/epoch`、为新负责人绑定的 `owner_session_ref` 和目标 `thread_id`。读回值需属于同一来源会话，分别与路由的新 `sessionRef` 和已批准的目标 Thread 相等。若宿主读回的绑定为空，保持路由暂停或停用，由宿主负责人处理。
+
+在工作台按已验证的宿主值更新路由的 `owner/epoch/sessionRef`，保留原来源和目标 Session，再启用标准模式。若需改目标 Session，按新路由的审核流程准备。启用后核对一条新入站消息确实进入目标 Session，并按原 ID 读回切换前的回执。
+
 ## 启用已观察回复
 
 这是可选的逐群协议。应用到迁移 141，在测试环境核 [wx-cli #16 固定合同](https://github.com/cyl19970726/wx-cli/blob/90c308488f057a7af95d34c47df503de29761546/docs/APPLICATION_CLIENT.md)。先升级 Rust CLI，再升级网关和客户端。核对 `binding` 的 `thread_id`、`application_id`、`observed_reply` 与 `reply_policy`，以及 `inbox_status` 的分页字段。启用的应用须有明确的会话、Session 和 Thread 限定、`authorized` 回复策略及对应权限。停止或隔离旧发送入口，核清同一来源的未结认领、出站队列、转运和既有发送。无法确认切换边界时保持原路由暂停，不能靠安装新版本获得发送授权。

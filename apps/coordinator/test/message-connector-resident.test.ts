@@ -8,12 +8,14 @@ import type {WorkflowService} from '@evoloop/core';
 import {SessionMessageService} from '@evoloop/core/session-messages';
 import type {RuntimeSessionRecord} from '@evoloop/contracts/runtime';
 import type {ConnectorRoute, VersionedConnectorRoute} from '@evoloop/contracts/message-connectors';
-import {migrate, PgConnectorRoutes, PgConnectorMessageLinks, PostgresUnitOfWork} from '@evoloop/adapter-postgres';
+import {migrate, PgConnectorRoutes, PgConnectorMessageLinks, PgConnectorDeliveryDecisions, PostgresUnitOfWork} from '@evoloop/adapter-postgres';
 import {authConfigSchema} from '../src/auth.ts';
 import {loadIntegrations} from '../src/configuration.ts';
 import {currentConnectorBusinessActor} from '../src/message-connectors/business-actor.ts';
 import {qualifyStandardConnectorRoute} from '../src/message-connectors/qualification.ts';
 import {buildServer} from '../src/server.ts';
+import {ConnectorIngressPump, type ConnectorIngressPumpDeps} from '../src/message-connectors/pump.ts';
+import {SessionMessagePump} from '../src/session-messages/pump.ts';
 import {writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -45,6 +47,10 @@ const credentials=authConfigSchema.parse([
   {token:'g'.repeat(40),actorId:sender,projectIds:[projectId],permissions:['task','document','session']},
 ]);
 let gatewayActive=true,nativeActive=true;
+const hostBindings = new Map<string, {
+  conversation_id: string; owner: string; epoch: number; control: 'active';
+  owner_session_ref: string | null; thread_id: string | null;
+}>();
 function config(){return {runtime:{enabled:true,grants:[{projectId,actorId:requester,roleId,
   authorizationScope:scope,cwd,sandbox:'danger-full-access',model:'gpt-6-sol',approvalPolicy:'never',networkAccess:true}],
   materialCli:[{projectId,sessionId,sessionActorId:requester,cliActorId:business,command:'/bin/true'}]},
@@ -79,8 +85,8 @@ async function qualify(input:VersionedConnectorRoute){
           cwd:s.cwd,sandbox:s.sandbox,model:s.model,approvalPolicy:s.approvalPolicy});
     },
     cwdCurrent:async value=>value===cwd,nativeReady:async()=>nativeActive,
-    gatewayBinding:async id=>gatewayActive?{conversation_id:id,owner:route.owner,epoch:route.epoch,
-      control:'active',owner_session_ref:route.sessionRef,thread_id:route.targetThreadId}:null,
+    gatewayBinding:async id=>gatewayActive?(hostBindings.get(id)??{conversation_id:id,owner:route.owner,epoch:route.epoch,
+      control:'active',owner_session_ref:route.sessionRef,thread_id:route.targetThreadId}):null,
   });
 }
 let app:Awaited<ReturnType<typeof buildServer>>;
@@ -170,4 +176,136 @@ test('HTTP activation and trusted message admission use existing requester scope
   const repolicyConfig=config();repolicyConfig.sessionMessages.connectorReceivers[0]!.policyHash='b'.repeat(64);
   await saveConfig(repolicyConfig);
   await assert.rejects(messages.preflightDispatch(projectId,intent.messageId),/source/i);
+});
+
+test('a synthetic gateway owner transfer requires the new host binding before the same route can deliver again', async () => {
+  const conversationId = '0123456789abcdef0123456789abcdef';
+  const initial = { ...route, bindingId: randomUUID(), source: { ...route.source, conversationId },
+    targetSessionId: otherSessionId, targetThreadId: `thread-${otherSessionId}`, sendTargets: [conversationId] };
+  const path = `/api/projects/${projectId}/message-connectors/routes`;
+  const headers = { authorization: `Bearer ${'r'.repeat(40)}` };
+  const configured = config();
+  const grant = { ...configured.sessionMessages.connectorReceivers[0]!, bindingId: initial.bindingId, sessionId: otherSessionId };
+  configured.sessionMessages.connectorReceivers = [grant];
+  configured.runtime.materialCli[0]!.sessionId = otherSessionId;
+  await saveConfig(configured);
+  const host = { conversation_id: conversationId, owner: initial.owner, epoch: initial.epoch, control: 'active' as const,
+    owner_session_ref: initial.sessionRef as string | null, thread_id: initial.targetThreadId as string | null };
+  hostBindings.set(conversationId, host);
+  const pair = (owner: string, epoch: number, sessionRef: string) => ({ owner, epoch, sessionRef });
+  const update = (candidate: VersionedConnectorRoute) => app.inject({ method: 'PUT', url: `${path}/${initial.bindingId}`, headers,
+    payload: { operationId: randomUUID(), expectedVersion: candidate.version - 1, route: candidate } });
+  const created = await app.inject({ method: 'POST', url: path, headers, payload: { operationId: randomUUID(), route: initial } });
+  assert.equal(created.statusCode, 200, created.body);
+  const active = { ...initial, state: 'active' as const, version: 2 };
+  const enabled = await update(active);
+  assert.equal(enabled.statusCode, 200, enabled.body);
+
+  // The earlier delivery has already been settled under its original identity.
+  const decisions = new PgConnectorDeliveryDecisions(pool);
+  const oldDelivery = { projectId, bindingId: active.bindingId, deliveryId: 41, routeVersion: active.version,
+    routeOwner: active.owner, routeEpoch: active.epoch, routeSessionRef: active.sessionRef,
+    conversationId, cursorStart: 5, cursorEnd: 5, decision: 'skip' as const, requestId: null, content: null };
+  const oldIntent = await decisions.prepare(oldDelivery);
+  assert.equal(await decisions.markCompleteAttempted(oldIntent), true);
+  assert.equal(await decisions.markCompleted({ ...oldIntent, state: 'complete_attempted' }, {
+    ...pair(active.owner, active.epoch, active.sessionRef), conversationId, cursorStart: 5, cursorEnd: 5,
+    status: 'skipped', requestId: null,
+  }), true);
+  const oldReceipt = await decisions.get(projectId, active.bindingId, 41);
+  assert.equal(oldReceipt?.state, 'completed');
+
+  const calls: string[] = [], errors: unknown[] = [];
+  let deliveryState = 'pending', turnState: string | null = null;
+  const next = { ...active, ...pair('next-owner', 2, 'next-session-ref') };
+  const gateway: ConnectorIngressPumpDeps['gateway'] = { call: async method => {
+    calls.push(method);
+    const delivery = { conversation_id: conversationId, delivery_id: 42, owner: host.owner, epoch: host.epoch,
+      session_ref: host.owner_session_ref, cursor_start: 6, cursor_end: 6, status: deliveryState };
+    let result: Record<string, unknown>;
+    switch (method) {
+      case 'binding': result = { ...host }; break;
+      case 'inbox_status': result = { conversation_id: conversationId, owner: host.owner, epoch: host.epoch, deliveries: [
+        { ...delivery, delivery_id: 41, owner: active.owner, epoch: active.epoch, session_ref: active.sessionRef,
+          cursor_start: 5, cursor_end: 5, status: 'skipped' }, delivery,
+      ] }; break;
+      case 'inbox_claim':
+        deliveryState = 'claimed';
+        result = { ...delivery, status: deliveryState, token: 'fixture-claim' };
+        break;
+      case 'inbox_show': result = { ...delivery, token: 'fixture-claim', turn_state: turnState }; break;
+      case 'transport_status': result = { conversation_id: conversationId, deliveries: turnState
+        ? [{ ...delivery, turn_state: turnState, transport_token: 'fixture-transport' }] : [] }; break;
+      case 'reserve_turn':
+        turnState = 'reserved';
+        result = { delivery_id: 42, turn_state: turnState, session_ref: host.owner_session_ref };
+        break;
+      case 'events': result = { conversation_id: conversationId, delivery_id: 42, next_cursor: 6, has_more: false,
+        events: [{ direction: 'incoming', kind: 'message_observed', cursor: 6,
+          message: { sender: 'external-person', content: { Text: 'Message after the owner transfer' } } }] }; break;
+      default: throw new Error(`Unexpected synthetic gateway method: ${method}`);
+    }
+    return { state: 'ok', method, businessRequestId: null, correlationId: 'fixture', result };
+  } };
+  const ingress = new ConnectorIngressPump({ gateway, projects: async () => [projectId], routes, links, decisions,
+    canWrite: () => true, enabled: async () => true, qualifyReceiver: qualify,
+    pollIntervalMs: 1000, onError: error => errors.push(error) });
+
+  // The synthetic host performs the owner transfer. Its new pin is initially absent.
+  Object.assign(host, { owner: next.owner, epoch: next.epoch, owner_session_ref: null, thread_id: null });
+  await ingress.tick();
+  assert.deepEqual(calls, []);
+  const paused = await update({ ...active, state: 'paused', version: 3 });
+  assert.equal(paused.statusCode, 200, paused.body);
+  const disabled = await update({ ...next, state: 'disabled', version: 4 });
+  assert.equal(disabled.statusCode, 200, disabled.body);
+  const candidate = { ...next, version: 5 };
+  const refused = await update(candidate);
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.equal(refused.json().code, 'CONNECTOR_ACTIVATION_UNAVAILABLE');
+  await ingress.tick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await decisions.messages(projectId, active.bindingId, 42), []);
+
+  // Only the host supplies the new pin. Retry the same activation with the same receiver and new gateway identity.
+  Object.assign(host, { owner_session_ref: next.sessionRef, thread_id: next.targetThreadId });
+  const reenabled = await update(candidate);
+  assert.equal(reenabled.statusCode, 200, reenabled.body);
+  assert.equal(reenabled.json().route.targetSessionId, otherSessionId);
+  await ingress.tick();
+  const queued = await decisions.messages(projectId, active.bindingId, 42);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.messageState, 'queued');
+
+  const messages = new SessionMessageService({ uow: new PostgresUnitOfWork(pool),
+    clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID },
+    grantFor: async message => {
+      const link = await links.getByMessageId(message.projectId, message.id);
+      const current = await routes.get(projectId, initial.bindingId);
+      if (!link || !current || !await qualify(current)) return null;
+      return { ...grant, connector: { mode: 'standard', bindingId: current.bindingId,
+        routeVersion: link.routeVersion, epoch: link.routeEpoch, policyHash: link.routePolicyHash } };
+    } });
+  const starts: string[] = [];
+  const dispatch = new SessionMessagePump({ service: messages, projects: async () => [projectId],
+    canStart: async () => true, canWrite: () => true, pollIntervalMs: 1000, onError: error => errors.push(error),
+    connectorSource: async message => !!await links.getByMessageId(message.projectId, message.id),
+    runtime: () => ({ isReady: () => true, registerBinding: async () => {},
+      qualifyConversationThread: async () => ({ available: true, reason: 'fixture', fingerprint: policyHash }),
+      startConversationTurn: async (binding, input) => {
+        assert.match(input, /Message after the owner transfer/);
+        starts.push(binding.nativeThreadId);
+        return { id: 'fixture-new-owner-turn', status: 'inProgress' };
+      },
+      listTurns: async () => ({ data: [], nextCursor: null }), listItems: async () => ({ data: [], nextCursor: null }),
+    }),
+  });
+  await dispatch.tick();
+  assert.deepEqual(starts, [active.targetThreadId]);
+  await ingress.tick();
+  assert.deepEqual(errors, []);
+  assert.equal((await decisions.messages(projectId, active.bindingId, 42))[0]?.nativeTurnId, 'fixture-new-owner-turn');
+  assert.equal(calls.filter(method => method === 'inbox_claim').length, 1);
+  assert.equal(calls.includes('complete'), false);
+  assert.deepEqual(await decisions.get(projectId, active.bindingId, 41), oldReceipt);
 });
