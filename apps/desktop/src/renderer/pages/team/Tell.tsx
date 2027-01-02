@@ -71,7 +71,7 @@ export function Tell({ about, lead, onOpenAgent, compose, onSent }: { about: Abo
           className="max-h-[168px] w-full resize-none bg-transparent px-1 py-0.5 leading-6 outline-none [field-sizing:content]" />
         <div className="flex items-center justify-end gap-2.5">
           <span className="min-w-0 truncate text-label text-text-secondary">发给{lead.name}</span>
-          <button type="submit" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || kept !== null}
+          <button type="submit" data-send="" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || kept !== null}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40"><ArrowUp size={16} aria-hidden="true" /></button>
         </div>
       </div>

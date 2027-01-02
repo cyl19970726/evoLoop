@@ -22,7 +22,7 @@ export function declareScheme(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: pageScheme, privileges: { standard: true, secure: true, codeCache: true } },
     { scheme: webdocScheme, privileges: { standard: true, secure: true, stream: true } }]);
 }
-export function servePages(session: Session, root: string): void {
+export function servePages(session: Session, root: string, written: (html: string) => string): void {
   session.protocol.handle(pageScheme, async request => {
     const url = new URL(request.url), missing = () => new Response("not found", { status: 404 });
     if (request.method !== "GET" || url.host !== "app") return missing();
@@ -32,7 +32,7 @@ export function servePages(session: Session, root: string): void {
     try {
       let body: Uint8Array | string = await readFile(file);
       const nonce = randomBytes(16).toString("base64");
-      if (extname(file) === ".html") body = body.toString().replaceAll("__NONCE__", nonce);
+      if (extname(file) === ".html") body = written(body.toString().replaceAll("__NONCE__", nonce));
       return new Response(body as BodyInit, { headers: { "Content-Type": type, "Content-Security-Policy": policy(nonce), "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" } });
     } catch { return missing(); }
   });

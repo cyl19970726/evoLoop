@@ -528,8 +528,12 @@ test("changes: a check that did not pass is not ticked, nor one that is out of d
 test("a check whose failures the old code has too says so after 检查没过 and keeps it red; where that is not known nothing is added", { skip, timeout: 60_000 }, async t => {
   const names = Array.from({ length: 7 }, (_, n) => `登录页 › 第 ${n + 1} 条`), words = "旧代码上跑，这 7 条也没过";
   const failed = { command: "npm test", passed: false, staleSinceChange: false };
-  const given = { ...processes, check: { ...failed, failedOnOldToo: { count: 7, names } } };
-  const page = await open(t, scene({}, { processes: given }));
+  // The same command once on the code and then on the old code, and another one.
+  const ran = (entryId: string, command: string, check: boolean) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, check });
+  const given = { ...processes, services: [], check: { ...failed, failedOnOldToo: { count: 7, names, runs: [{ nativeItemId: "c1", count: 7, names }] } },
+    commands: [ran("c1", "npm test 2>&1 | tail -20", false), ran("c2", "cd .local/before && npm test", false), ran("c3", "npm run lint", true)] };
+  const output = (text: string) => ({ output: `${text}\n`, cut: false });
+  const page = await open(t, { ...scene({}, { processes: given }), outputs: { c1: output("on the code"), c2: output("on the old code"), c3: output("lint") } });
   const line = page.getByRole("button", { name: /检查没过/ }), half = line.getByText(words);
   await half.waitFor();
   const colour = (on: any) => on.evaluate((element: Element) => getComputedStyle(element).color);
@@ -550,7 +554,43 @@ test("a check whose failures the old code has too says so after 检查没过 and
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: "PR" }).click();
   await page.getByRole("region", { name: "PR" }).getByText(`检查没过，${words}`).waitFor();
-  // Not given: nothing is said of the old code, on either page.
+  await page.getByRole("tab", { name: "终端" }).click();
+  const left = page.getByRole("navigation", { name: "终端" }), out = page.getByRole("region", { name: "命令的输出" }), list = out.getByRole("list", { name: "旧代码上也没过的" });
+  await left.getByText(words).waitFor();
+  // Opened, the line shows the run on the code, not the one on the old code that came after it.
+  await left.getByRole("button", { name: /全部测试/ }).click();
+  await out.getByText("on the code").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 5);
+  await out.getByRole("button", { name: "还有 2 条" }).click();
+  assert.equal(await list.getByRole("listitem").count(), 7);
+  // Read, it does not turn by itself when the code changes and nothing is said any more.
+  const set = (next: unknown) => page.evaluate((value: unknown) => (window as any).h.set("processes", value), next);
+  await set({ ...given, check: { ...given.check, staleSinceChange: true } });
+  await list.waitFor({ state: "detached" });
+  await out.getByText("on the code").waitFor();
+  await set(given); await list.waitFor();
+  await out.getByRole("button", { name: /第 1 遍/ }).click();
+  await page.getByRole("menuitem", { name: /第 2 遍/ }).click();
+  await out.getByText("on the old code").waitFor();
+  assert.equal(await list.count(), 0);
+  // Another command: nothing of the first stays over its output, however often one turns between them.
+  for (const at of [1, 2]) {
+    await left.getByRole("button", { name: /全部测试/ }).click(); await list.waitFor();
+    await left.getByRole("button", { name: /查写法/ }).click(); await out.getByText("lint", { exact: true }).waitFor();
+    assert.equal(await list.count(), 0, `turn ${at}`);
+    assert.equal(await out.getByRole("button", { name: "看全原话" }).count(), 1, `turn ${at}`);
+  }
+  // A run that comes after takes over from the one the press opened.
+  await left.getByRole("button", { name: /全部测试/ }).click(); await out.getByText("on the code").waitFor();
+  await set({ ...given, commands: [...given.commands, ran("c4", "npm test", false)] });
+  await out.getByRole("button", { name: /第 3 遍/ }).waitFor();
+  await set(given);
+  // Not given: nothing is said of the old code, on any of the three.
+  await left.getByRole("button", { name: /全部测试/ }).click(); await list.waitFor();
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
+  await list.waitFor({ state: "detached" });
+  assert.equal(await page.getByText(/旧代码上跑/).count(), 0);
+  await page.getByRole("tab", { name: "PR" }).click();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
   await page.getByRole("region", { name: "PR" }).getByText(/检查没过/).filter({ hasNotText: "旧代码" }).waitFor();
   await page.getByRole("tab", { name: "改动" }).click();
@@ -2861,7 +2901,7 @@ test("another AI is asked at the foot: who is picked there and kept, one white b
   await button("请 GPT 审一遍").waitFor();
   assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await button("提交并创建 PR").isEnabled(), await bar.count()], [true, false, true, 0]);
   await button("换谁来审").click();
-  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议，换一家看", "Claude", "Kimi 写的就是它"]);
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议", "Claude", "Kimi"]);
   // Picking asks nobody yet.
   await page.getByRole("menuitem", { name: "Claude" }).click();
   await button("请 Claude 审一遍").waitFor();
@@ -2892,6 +2932,16 @@ test("the one picked last is picked in the next session, but not to look at its 
   assert.deepEqual([await page.getByRole("button", { name: /审|重试/ }).count(), await page.getByRole("group", { name: "审得怎样" }).count()], [0, 0]);
 });
 
+test("a GPT is asked for what it wrote like anybody else: nothing is said of it, also where nobody else can be asked", { skip, timeout: 60_000 }, async t => {
+  const wrote = { ...whos[0], same: true }, model = { model: "gpt", name: "GPT", runtime: "codex" };
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [wrote] }));
+  await stand(asReviews(null, { reviewers: [wrote] }), { model });
+  await button("请 GPT 审一遍").waitFor();
+  assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await bar.count()], [true, false, 0]);
+  await button("请 GPT 审一遍").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["gpt", null]]);
+});
+
 test("only its own maker can be asked: that is said, and sending it off stays white; nobody at all: why, on the button", { skip, timeout: 60_000 }, async t => {
   const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [{ ...whos[2], default: true }] }));
   await bar.getByText("没有别家能审", { exact: true }).waitFor();
@@ -2900,6 +2950,8 @@ test("only its own maker can be asked: that is said, and sending it off stays wh
   await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }] }), { model: { model: "kimi-mini", name: "Kimi mini", runtime: "codex" } });
   await bar.getByText("Kimi 跟写的是一家，容易漏掉同一处").waitFor();
   assert.deepEqual([await white("还是请 Kimi 审"), await white("提交并创建 PR"), await button(/审一遍/).count()], [false, true, 0]);
+  await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }, { ...whos[2], model: "kimi-mini", name: "Kimi mini" }] }));
+  await button("换谁来审").click(); assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.trim()), ["Kimi", "Kimi mini"]); await page.keyboard.press("Escape");
   await button("还是请 Kimi 审").click();
   assert.deepEqual(await calls(page, "review.ask"), [["kimi", null]]);
   // Also after one that came to nothing, and after the files changed: never white for whoever wrote it.
@@ -3286,8 +3338,8 @@ test("in the application: a review is read through the bridge, asked for, set as
   const session = (review: any) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "登录页修一下", mode: "branch_new",
     repository: { id: "r", name: "示例仓库" }, branch: "fix/login-mobile", model: { model: "kimi", name: "Kimi", runtime: "codex" }, state: "open", problem: null, firstMessage: null,
     activity: "idle", waitingYou: false, changes: { files: 1, added: 2, removed: 2 }, pullRequest: null, createdAt: at(0), lastAt: at(0), version: 1, ...review ? { review } : {} });
-  const app = async (reviews: any) => {
-    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
+  const app = async (reviews: any, reviewer?: string) => {
+    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, ...reviewer ? { places: { reviewer } } : {}, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
       resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session(reviews.review)]) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     return { page, sent };
@@ -3299,7 +3351,12 @@ test("in the application: a review is read through the bridge, asked for, set as
   await never.page.getByRole("button", { name: "请 Claude 审一遍" }).click();
   await until(async () => (await never.sent("own.askReview")).length === 1, "not asked");
   assert.deepEqual(shape((await never.sent("own.askReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true, model: "claude" });
-  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ["claude"]);
+  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ['{"model":"claude"}']);
+  await (await app(asReviews(null), '{"model":"claude"}')).page.getByRole("button", { name: "请 Claude 审一遍" }).waitFor();
+  // Kept before a GPT was asked by default: a bare name.
+  const before = await app(asReviews(null), "claude");
+  await until(async () => (await before.sent("place.read")).some((input: any) => input.page === "reviewer"), "not read"); await before.page.waitForTimeout(300);
+  await before.page.getByRole("button", { name: "请 GPT 审一遍" }).waitFor();
   // Read again after the press, without waiting to be told.
   await until(async () => (await never.sent("own.review")).length > 1, "not read again");
   const found = await app(asReviews(looked({ id: uuid(900) }, [place(uuid(901))])));

@@ -12,6 +12,7 @@ import { useDraft, useResource, useSceneRead, useSpace, useZone } from "../../da
 import { ask } from "../../data/store";
 import { keepHere } from "../view/keepHere";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
+import { keptPick, pickKept } from "./reviewed";
 
 const missing = "这一版还读不到";
 
@@ -59,13 +60,14 @@ function useReviewer(spaceId: string): [string | null, (model: string) => void] 
     let gone = false;
     void ask("place.read", { spaceId, page: "reviewer" }).then(reply => {
       // Picked while it was being read: that stands.
-      if (gone || reviewers.has(spaceId) || !reply.ok || !reply.value.text) return;
-      reviewers.set(spaceId, reply.value.text);
-      setModel(reply.value.text);
+      const kept = reply.ok ? pickKept(reply.value.text) : null;
+      if (gone || reviewers.has(spaceId) || !kept) return;
+      reviewers.set(spaceId, kept);
+      setModel(kept);
     });
     return () => { gone = true; };
   }, [spaceId]);
-  return [model, useCallback(next => { reviewers.set(spaceId, next); setModel(next); void ask("place.write", { spaceId, page: "reviewer", text: next }); }, [spaceId])];
+  return [model, useCallback(next => { reviewers.set(spaceId, next); setModel(next); void ask("place.write", { spaceId, page: "reviewer", text: keptPick(next) }); }, [spaceId])];
 }
 
 /** The one view of this session: the page says where it stands, the main process draws it. */

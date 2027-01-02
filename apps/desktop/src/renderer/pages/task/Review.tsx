@@ -86,7 +86,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
             const writing = !!marked && !marked.seen && !marked.said && !place.recorded && !closed;
             return (
               <li key={place.number} aria-current={now ? "step" : undefined} className={`flex gap-3 rounded-lg border p-3.5 ${now ? "border-muted-foreground" : "border-border"} bg-card`}>
-                <span className={`flex size-6 flex-none items-center justify-center rounded-full text-label font-semibold ${place.state === "passed" ? "bg-(--role-green) text-background" : place.state === "failed" ? "bg-destructive text-background" : now ? "bg-warning text-background" : "border border-line-strong text-muted-foreground"}`}>
+                <span className={`flex size-6 flex-none items-center justify-center rounded-full text-label font-semibold ${place.state === "passed" ? "bg-(--role-green) text-background" : place.state === "failed" ? "bg-destructive text-background" : now ? "bg-warning text-(--on-warning)" : "border border-line-strong text-muted-foreground"}`}>
                   {place.state === "passed" ? <Check size={16} aria-label="看到了" /> : place.state === "failed" ? <X size={16} aria-label="不对" /> : of(place.number)}
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">

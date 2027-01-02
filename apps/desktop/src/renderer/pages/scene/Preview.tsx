@@ -353,7 +353,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
             <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
               disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null || state.port === FILES} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
             {/* Its corner lies over the edge of the question under it. */}
-            {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-card" />}
+            {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-popover" />}
           </span>
         )}
         {(services.length > 1 || fromTerminal || shownPort === FILES && services.length > 0) && (
@@ -392,7 +392,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
-            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-6 shadow-[var(--shadow-overlay)]">
+            className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-popover px-4 py-3.5 text-body leading-6 shadow-[var(--shadow-overlay)]">
             <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
             <span id="outside-words">它能连外网，也可能读到你别的网页的登录。</span>
             <div className="flex justify-end gap-2.5">
@@ -427,7 +427,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
                 {picking && marked && (
                   <>
                     <div aria-hidden="true" className="pointer-events-none absolute border-2 border-running" style={{ left: marked.rect.x * scale, top: marked.rect.y * scale, width: marked.rect.width * scale, height: marked.rect.height * scale }} />
-                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-black" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
+                    <span className="pointer-events-none absolute max-w-full truncate bg-running px-1.5 font-mono text-label text-(--on-running)" style={{ left: marked.rect.x * scale, top: Math.max(0, marked.rect.y * scale - 20) }}>
                       {shownName(pointedFromElement("", still.width, marked))} {Math.round(marked.rect.width)} × {Math.round(marked.rect.height)}
                     </span>
                   </>
