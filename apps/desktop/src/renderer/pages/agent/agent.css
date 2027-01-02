@@ -59,6 +59,8 @@ textarea[data-reading] { caret-color: transparent; }
 .buddy-box:not(:focus-within) { border-color: var(--buddy-line); }
 /* What was listed lies straight on the blue, with no card of its own. */
 .buddy-ground [data-steps-done], .buddy-ground [data-steps-done] li { border: 0; background: transparent; }
+/* Their squares stand where the plan's do. */
+.buddy-ground [data-steps-done] li { padding-inline: 0; }
 /* A card held at its height (pages/today): what has just been said in it, and the button that sets an agent going, stay in view though the
    card is longer now. */
 [data-locked] :is([role=alert], [role=status], [data-release]) { position: sticky; bottom: 0; background: linear-gradient(var(--card-ground, transparent) 0 0) var(--background); }

@@ -53,7 +53,7 @@ test("a Session that writes in a repository is told how to run and stop a servic
   state.tried = []; await snapshot.refresh();
   assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己用 curl 请求一次地址，拿到页面了再说开好了", "不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜", "不要跟别的命令接在一条里，后面也不要接 `| tail`", "几样检查之间用 `&&` 接着跑可以。他给了原样命令的，照他的跑"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己用 curl 请求一次地址，拿到页面了再说开好了", "不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜", "那是加上去的，不是换掉原来的", "他说了不做、先停、换成别的，才照他说的停或换", "不要跟别的命令接在一条里，后面也不要接 `| tail`", "几样检查之间用 `&&` 接着跑可以。他给了原样命令的，照他的跑"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
 });
 
 test("every own Session is told to ask with the tool that asks; one that is not only looking, to run the command it was given", async () => {
@@ -63,7 +63,7 @@ test("every own Session is told to ask with the tool that asks; one that is not 
   const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
   const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", renames = "他让你给这个会话改名字，左边列表里的名字会照他的话换", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
   await snapshot.refresh();
-  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, "别用 `request_user_input_async`", renames]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
+  for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) for (const words of [asks, "别用 `request_user_input_async`", renames, "那是加上去的，不是换掉原来的"]) assert.equal(told(id).split(words).length, 2, `${id} is told once`);
   // The tool for a list of steps is Codex's, and a list is of use where something is done.
   assert.deepEqual(["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"].filter(id => told(id).split("动手前先用 `update_plan` 工具列出步骤").length === 2), ["session-talk", "session-free"]);
   for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);
