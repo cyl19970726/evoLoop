@@ -24,7 +24,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
   // With several of one role the Task does not say whose it is.
   const doers = members.filter(member => member.roleId === task.owner), doer = doers.length === 1 ? doers[0]!.name : null;
   return (
-    <section ref={settles} data-pop="" aria-label={`任务：${task.title}`} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3.5 overflow-y-auto rounded-lg border border-line-strong bg-card p-4 shadow-lg">
+    <section ref={settles} data-pop="" aria-label={`任务：${task.title}`} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3.5 overflow-y-auto rounded-lg border border-line-strong bg-popover p-4 shadow-lg">
       <div className="flex items-start gap-2">
         <h2 ref={top} tabIndex={-1} className="outline-none min-w-0 flex-1 select-text text-body font-semibold">{task.title}</h2>
         <button type="button" aria-label="关闭" onClick={onClose} className="-mr-1.5 -mt-1 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>

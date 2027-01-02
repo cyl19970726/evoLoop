@@ -45,6 +45,22 @@ textarea[data-reading] { caret-color: transparent; }
 [data-settling] :is(button, summary) { opacity: .5; }
 /* On the strip the buttons come as they are: dimmed and lit again they would flash as the stop stands (board 145). */
 [data-dock] [data-settling] :is(button, summary):not([aria-disabled="true"]) { opacity: 1; }
+/* 环环's strip and the box, one block of its blue (board 151). It is always this blue: what waits, is cut off or is done is said by the words, the
+   squares and 环环. */
+.buddy-ground { background: var(--buddy-ground); }
+/* On the blue itself, not in the box: the lines are the block's own, a grey button has its edge, and the third grey is not used. */
+.buddy-on { --border: var(--buddy-line); --border-strong: var(--buddy-edge); --elevation-button: inset 0 0 0 1px var(--buddy-edge), var(--highlight-button); --text-muted: var(--text-secondary); }
+/* What is pressed on the blue answers in the block's own line: the grey of a chosen row is not seen there. A row pressed by a button laid over
+   its words (PlanBar) answers under them. */
+.buddy-on button:not(.bg-brand, [data-over]):hover:not(:disabled, [aria-disabled="true"]) { background-color: var(--buddy-line); color: var(--text); }
+.buddy-on [data-doing]:has(> [data-over]:hover) { background-color: var(--buddy-line); border-radius: var(--radius-card); --text-secondary: var(--text); }
+/* The box stands on it, of the page's own ground; its edge is the block's line until it is written in. */
+.buddy-box { background: var(--background); }
+.buddy-box:not(:focus-within) { border-color: var(--buddy-line); }
+/* What was listed lies straight on the blue, with no card of its own. */
+.buddy-ground [data-steps-done], .buddy-ground [data-steps-done] li { border: 0; background: transparent; }
 /* A card held at its height (pages/today): what has just been said in it, and the button that sets an agent going, stay in view though the
    card is longer now. */
-[data-locked] :is([role=alert], [role=status], [data-release]) { position: sticky; bottom: 0; background: var(--background); }
+[data-locked] :is([role=alert], [role=status], [data-release]) { position: sticky; bottom: 0; background: linear-gradient(var(--card-ground, transparent) 0 0) var(--background); }
+/* A card that waits for the person (pages/today, and a question in a conversation): what is held inside it is painted with the same ground. */
+.waiting-card { --card-ground: var(--waiting-card); background: var(--card-ground); }

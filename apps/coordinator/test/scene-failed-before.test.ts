@@ -50,9 +50,12 @@ async function session(t: Parameters<typeof world>[0], files: Record<string, str
   };
   const check = async () => {
     await (w.state.scene as unknown as { places: Map<string, { read: Promise<void> }> }).places.get(w.wt)!.read;
-    const { check } = (await w.get<SceneProcesses>("processes")).body; assert.equal(check?.passed, false); return check.failedOnOldToo;
+    const { check } = (await w.get<SceneProcesses>("processes")).body; assert.equal(check?.passed, false); if (!check.failedOnOldToo) return undefined;
+    const { runs, ...all } = check.failedOnOldToo; told = runs; return all;
   };
-  return { w, id, run, check };
+  let told: NonNullable<NonNullable<SceneProcesses["check"]>["failedOnOldToo"]>["runs"] = [];
+  /** Of each command, as it was told by the last `check`; and the one that ran last. */
+  return { w, id, run, check, runs: () => told, last: () => `c${n}` };
 }
 const copied = (copy = ".local/before") => `mkdir -p ${copy} && git archive HEAD | tar -x -C ${copy}`, test1 = "node --test --test-reporter=spec", inOld = (command: string) => `cd .local/before && ${command}`;
 const plain = (...tests: string[]) => `const test = require("node:test"), assert = require("node:assert"), fs = require("node:fs"), path = require("node:path");\n${tests.join("\n")}\n`;
@@ -101,6 +104,25 @@ test("another beginning is other old code; and a file two runs wrote to tells of
   assert.deepEqual(w.notes, []);
 });
 
+test("old-code evidence follows the latest failure of a command rerun with different inline variables", async t => {
+  const { run, check } = await session(t, {
+    ".gitignore": ".local/\n",
+    "package.json": "{}",
+    "a.test.js": plain(
+      'test("A", () => assert.notEqual(process.env.MODE, "a", "A failed"));',
+      'test("B", () => assert.notEqual(process.env.MODE, "b", "B failed"));',
+    ),
+  });
+  const testFile = `${test1} a.test.js`;
+  run(copied());
+  run(`MODE=a ${testFile}`);
+  run(`MODE=b ${testFile}`);
+  run(inOld(`MODE=a ${testFile}`));
+  assert.equal(await check(), undefined);
+  run(inOld(`MODE=b ${testFile}`));
+  assert.deepEqual(await check(), { count: 1, names: ["B"] });
+});
+
 test("in the service: what failed on the old code too is said beside the failure, and only where that is so of each", async t => {
   const { w, id, run, check } = await session(t, first), copy = ".local/before";
   const now = "node --test --test-reporter=spec test/a.test.js", old = `node --test --test-reporter=spec ${copy}/test/a.test.js`, both = { count: 2, names: ["no tool here", "within"] };
@@ -133,4 +155,23 @@ test("in the service: what failed on the old code too is said beside the failure
 test("a test file whose name means something to Git: the check that did not pass is kept all the same", async t => {
   const { run, check } = await session(t, { ":(x)a.test.js": plain('test("A", () => assert.ok(false, "no"));') });
   run(`${test1} './:(x)a.test.js'`); assert.equal(await check(), undefined);
+});
+
+test("of each command that did not pass its own tests are told, by the run on the code and not the one on the copy", async t => {
+  const { run, check, runs, last } = await session(t, { ".gitignore": ".local/\n", "package.json": "{}", "v.txt": "bad", "w.txt": "bad", "a.test.js": plain(reads("A"), reads("B", "w.txt")), "b.test.js": plain(reads("C")) });
+  const [a, b] = ["a", "b"].map(name => `${test1} ${name}.test.js`) as [string, string];
+  run(copied()); run(a); const first = last(); run(inOld(a)); assert.deepEqual([await check(), runs()], [{ count: 2, names: ["A", "B"] }, [{ nativeItemId: first, count: 2, names: ["A", "B"] }]]);
+  run(b); const second = last(); assert.equal(await check(), undefined, "one of them is not known"); run(inOld(b));
+  assert.deepEqual([await check(), runs()], [{ count: 3, names: ["A", "B", "C"] }, [{ nativeItemId: first, count: 2, names: ["A", "B"] }, { nativeItemId: second, count: 1, names: ["C"] }]]);
+  // Run again it is that one; and what failed in two of them is one test.
+  run(a); const again = last(), some = `${test1} --test-name-pattern=A a.test.js`; run(some); const third = last(), all = await check();
+  assert.equal(all?.count, 3); assert.deepEqual(new Map(runs().map(one => [one.nativeItemId, one.names])), new Map([[again, ["A", "B"]], [second, ["C"]], [third, ["A"]]]));
+});
+
+test("a check that ran, and then ran into a pipe, is one run and told once", async t => {
+  const { run, check, runs, last } = await session(t, { ".gitignore": ".local/\n", "package.json": "{}", "v.txt": "bad", "a.test.js": plain(reads("A")) });
+  const plainly = `${test1} a.test.js`, written = `${test1} --test-reporter-destination=.local/r.log a.test.js`;
+  run(copied()); run(plainly); run(inOld(plainly)); run(written); run(`${written} 2>&1 | tail -5`);
+  const piped = last(); assert.deepEqual(await check(), { count: 1, names: ["A"] });
+  assert.equal(runs().filter(one => one.nativeItemId === piped).length, 1); assert.equal(new Set(runs().map(one => one.nativeItemId)).size, runs().length);
 });

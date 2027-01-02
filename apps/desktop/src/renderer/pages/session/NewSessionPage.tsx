@@ -63,7 +63,7 @@ function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOpti
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   // No more may be open: what the service said, and the words that were to be sent. Under it the ones that can be ended.
   const [full, setFull] = useState<{ said: string; words: string } | null>(null), roomed = useRef(() => {});
-  const strip = useRef<HTMLDivElement>(null);
+  const block = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   // Left, a send that waits for an upload is taken back: it would go with the words as this page last had them.
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; hanging.disarm(); }; }, [hanging]);
@@ -174,7 +174,7 @@ function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOpti
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
     if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
-    leaving(strip.current);
+    leaving(block.current);
     // Sent again as it was: a press that still waits for it is over.
     if (again) keepGoing(again.id);
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
@@ -209,11 +209,13 @@ function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOpti
       {(hung.over || trouble || hung.trouble) && <p role="alert" className="text-label">{hung.over ? `${mostAtOnce}，拿掉几个` : trouble ?? hung.trouble}</p>}
       {full && <Full said={full.said} most={options.maxOpen} onOpen={onOpenSession} onRoom={() => roomed.current()} />}
       {/* 环环 stands on the box from here on (board 145). */}
-      <div ref={strip} data-dock="" className="flex min-h-14 items-center gap-3 rounded-lg border border-border bg-raised pl-3 pr-4">
+      {/* One block of 环环's blue holds it and the box (board 151). */}
+      <div ref={block} className="buddy-ground -mx-1.5 -mb-1.5 flex flex-col rounded-lg px-1.5 pb-1.5">
+      <div data-dock="" className="buddy-on flex min-h-14 items-center gap-3 pl-3 pr-4">
         <span data-buddy="" className="flex flex-none transition-[rotate] duration-200 motion-reduce:transition-none data-looking:rotate-12"><Buddy mood={sending ? "think" : "rest"} still={!sending} /></span>
         <p role="status" className="text-label font-semibold">{stopping ? "正在撤回" : sending ? "正在建" : full ? "开满了，先结束一个" : "等你开口"}</p>
       </div>
-      <div className="flex flex-col gap-3 rounded-lg border border-line-strong bg-raised p-3 transition-colors duration-150 focus-within:border-figure-rest">
+      <div className="buddy-box flex flex-col gap-3 rounded-md border p-3 transition-colors duration-150 focus-within:border-figure-rest">
         <Tray tiles={tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder={tiles.some(tile => !tile.bad?.passing) ? "说一句要它做什么" : "要做什么"} onChange={event => { setText(event.target.value); tilt(event.target); }} onKeyDown={onKeyDown}
           onPaste={event => {
@@ -251,11 +253,12 @@ function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOpti
           </button>}
           {hung.armed
             ? <button type="submit" title="再按一次就不发了" className={`${model ? "" : "ml-auto "}flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover`}>传完就发</button>
-            : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
+            : <button type="submit" data-send="" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
               className={`${model || sending ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
               <ArrowUp size={16} aria-hidden="true" />
             </button>}
         </div>
+      </div>
       </div>
     </form>
   );

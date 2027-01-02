@@ -56,6 +56,7 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
   rmSync(hook); git("push", "-q", "origin", "HEAD");
   assert.equal(await said(), null);
   assert.equal(await stored(), stale.problem);
+  git("commit", "-q", "--allow-empty", "-m", "又提交一次，没推"); assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。", "that one was not refused"); git("reset", "-q", "--hard", "HEAD~1");
   writeFileSync(join(cwd, "more.txt"), "推成以后又改了\n"); assert.equal(await said(), "推上去了，但后来又改了 1 个文件，还没推。", "it is not the older version that is there");
   git("checkout", "--", "more.txt"); assert.equal(await said(), null);
   refuse();

@@ -409,6 +409,8 @@ export const requestSchemas = {
   "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths", "reviewer"]), id: z.uuid().optional() }),
   /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
   "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side", "widths", "reviewer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
+  /** Light, dark, or as the computer is: kept on this computer (main/look.ts). */
+  "look.set": z.strictObject({ look: z.enum(["light", "dark", "system"]) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
   /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
@@ -422,6 +424,7 @@ export const requestSchemas = {
   "picture.reveal": z.strictObject({ id: z.uuid() }),
 } as const;
 export type RequestName = keyof typeof requestSchemas;
+export type Look = z.infer<typeof requestSchemas["look.set"]>["look"];
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
 export interface TaskPicture {
   /** Where the attachment sits in its document: `current/…`, `target/…` or another. */
@@ -517,6 +520,7 @@ export interface RequestValues {
   /** Null: nothing was kept. */
   "place.read": { text: string | null };
   "place.write": null;
+  "look.set": null;
   "external.open": null;
   "picture.copy": null;
   "picture.save": { id: string; name: string };

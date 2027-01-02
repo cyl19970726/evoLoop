@@ -46,8 +46,10 @@ function useStays(given: AtWork, now: boolean): AtWork {
 /** The frame on the box, as wide as the box. Unfolded it takes half of what it shares with the conversation at most, and in a small window gives way down to its row. */
 export function Dock({ unfolded, children }: { unfolded: boolean; children: ReactNode }) {
   return (
-    <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 pb-1 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
-      <div className="flex min-h-0 flex-col rounded-lg border border-border bg-raised">{children}</div>
+    // The upper half of the block; the lower is round the box (Composer.tsx). 6 beyond the box at the sides and below; the row of 56 is all there
+    // is between the top of the blue and the box. What unfolds over the row brings its own 6, so that nothing is added where it shows nothing.
+    <div data-dock="" className={`mx-auto flex w-full max-w-[1192px] flex-none flex-col px-7 ${unfolded ? "max-h-[50%] min-h-14" : ""}`}>
+      <div className="buddy-ground buddy-on -mx-1.5 flex min-h-0 flex-col rounded-t-lg px-1.5">{children}</div>
     </div>
   );
 }
@@ -105,7 +107,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const worked = useRef(false);
   if (!done) worked.current = true;
   const square = (each: PlanStep, index: number) => each.state === "completed" ? "bg-(--role-green) transition-colors duration-300 motion-reduce:transition-none"
-    : !done && index === on && waiting && at.sub === undefined ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-idle";
+    : !done && index === on && waiting && at.sub === undefined ? "bg-warning" : !done && !over && each.state === "inProgress" ? "bg-running" : "border-[1.5px] border-(--unstarted)";
   const buddy = useRef<HTMLSpanElement>(null), mood = moods[at.state], was = useRef(mood);
   // A question, and work of the conversation's that is done, are worth a small jump.
   const jumps = waiting || done && !!at.timed;
@@ -122,7 +124,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
   const timed = (words: string) => long && words === activity ? <span className="flex min-w-0"><span className="truncate">{words}</span><span aria-hidden="true" className="flex-none tabular-nums">，{spell}</span></span> : words;
   return (
     <Dock unfolded={unfolded}>
-        {unfolded && <div className="grid min-h-0 grid-rows-[1fr] border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
+        {unfolded && <div className="grid min-h-0 grid-rows-[1fr] pt-1.5 border-b border-border transition-[grid-template-rows] duration-200 motion-reduce:transition-none starting:grid-rows-[0fr]">
           {count === 0 ? <div tabIndex={0} className="min-h-0 overflow-y-auto py-2"><Helpers list={helpers!} unlisted={unlisted} /></div>
           : <ol aria-label="计划的步子" tabIndex={0} className="min-h-0 overflow-y-auto py-2">
             {steps.map((each, index) => {
@@ -152,7 +154,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
           </div>
           {action && <span className="relative z-10 flex flex-none">{action}</span>}
           {/* Asked something, the row goes to it; the steps are unfolded by their squares. */}
-          {ask && waiting && <button type="button" aria-label="看它问的那道题" title={[first, second].filter(Boolean).join("\n")} onClick={ask} className="absolute inset-0 rounded-lg hover:bg-selected/40" />}
+          {ask && waiting && <button type="button" aria-label="看它问的那道题" title={[first, second].filter(Boolean).join("\n")} data-over="" onClick={ask} className="absolute inset-0 rounded-lg" />}
           {unfolds && <>
             {count > 0 && <span role="img" aria-label={`计划 ${count} 步，做完 ${finished} 步`} className="flex flex-none items-center gap-1">
               {count <= mostSquares ? steps.map((each, index) => <i key={index} data-step={each.state} className={`size-3 rounded-[2px] ${square(each, index)}`} />)
@@ -160,7 +162,7 @@ export function PlanBar({ at: given, plan, asked, over, open, toggle, said = nul
             </span>}
             <Chevron size={16} aria-hidden="true" className="flex-none text-text-secondary" />
             {/* The whole row is pressed; the words in it stay the status, not the name of a button. */}
-            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} onClick={toggle} className={ask && waiting ? "absolute inset-y-0 right-0 w-10 rounded-lg hover:bg-selected/40" : "absolute inset-0 rounded-lg hover:bg-selected/40"} />
+            <button type="button" aria-expanded={unfolded} aria-label={`${unfolded ? "收起" : "展开"}${count > 0 ? "计划" : "帮手"}`} title={[first, second].filter(Boolean).join("\n")} data-over="" onClick={toggle} className={ask && waiting ? "absolute inset-y-0 right-0 w-10 rounded-lg" : "absolute inset-0 rounded-lg"} />
           </>}
         </div>
     </Dock>

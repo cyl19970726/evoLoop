@@ -157,7 +157,7 @@ export interface OwnSession {
  * another branch; files not committed; GitHub has commits of others on the branch; commits that are not there yet; closed or merged meanwhile; nobody
  * saw the agent try; `other`: `says` quotes the line that `git` or `gh` wrote; `unknown`: nobody could tell.
  */
-export type OwnSessionPullRequestReason = "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "offline" | "nothing_new" | "other_branch"
+export type OwnSessionPullRequestReason = "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "too_often" | "offline" | "nothing_new" | "other_branch"
   | "uncommitted" | "others_pushed" | "not_pushed" | "closed" | "not_tried" | "other" | "unknown";
 export interface OwnSessionPullRequestFailed {
   /** None is open, or the open one was not brought up to date. */

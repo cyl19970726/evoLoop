@@ -7,7 +7,7 @@ import { copyTwo } from "./copy";
 /** The height `barFrame` draws, for placing it. */
 export const barHeight = 24;
 export const barButton = "flex flex-none self-stretch items-center gap-1.5 rounded-md px-2 text-label text-foreground hover:bg-selected";
-export const barFrame = "appear z-20 flex h-6 items-center gap-0.5 rounded-md border border-line-strong bg-raised px-0.5 shadow-[var(--shadow-popover)]";
+export const barFrame = "appear z-20 flex h-6 items-center gap-0.5 rounded-md border border-line-strong bg-popover px-0.5 shadow-[var(--shadow-popover)]";
 
 /** What a button says of its last copy, for a moment: null nothing, true the system took it, false it did not. */
 export function useCopied(): [boolean | null, (html: string | null, text: string) => void] {

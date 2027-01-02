@@ -1,4 +1,4 @@
-import { requestSchemas, topicSchema, type Failure, type Reply, type RequestName, type RequestValues, type Topic } from "../shared/bridge";
+import { requestSchemas, topicSchema, type Failure, type Look, type Reply, type RequestName, type RequestValues, type Topic } from "../shared/bridge";
 import type { z } from "zod";
 import type { OwnSession, OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
@@ -26,6 +26,7 @@ export interface Computer {
   copyPicture(png: Uint8Array): Promise<void>;
   downloads(): string;
   reveal(path: string): void;
+  look?(next: Look): void;
 }
 const noComputer: Computer = { copyPicture: () => Promise.reject(new Error("none")), downloads: () => { throw new Error("none"); }, reveal: () => undefined };
 const notSaved: Record<NotSaved["code"], string> = { TOO_LARGE: "超过 20 MB，没有存。", NOT_AN_IMAGE: "这不是图片，没有存。", NAME_TAKEN: "“下载”里同名的太多了，没有存。" };
@@ -66,6 +67,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
       // Writing never throws (a full disk, say): whether it is there is read back, for the page that must not go on without it.
       return space.store.place(placeOf(input)) === input.text ? done : { ok: false, error: { code: "NOT_KEPT", message: "没能记在这台电脑上。" } };
     }),
+    "look.set": async ({ look }) => { computer.look?.(look); return done; },
     "external.open": async input => {
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };

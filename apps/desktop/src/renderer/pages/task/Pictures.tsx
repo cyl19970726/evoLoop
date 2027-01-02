@@ -98,7 +98,7 @@ function Viewer({ picture, called, onClose }: { picture: Shown; called: string; 
   }, [onClose]);
   const round = "flex size-8 items-center justify-center rounded-full bg-raised hover:bg-selected", turn = () => setWhole(value => !value);
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={called || "图片"} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
+    <div role="dialog" aria-modal="true" aria-label={called || "图片"} className="appear window-still fixed inset-0 z-50 flex flex-col bg-(--backdrop)">
       <div ref={head} className="flex items-center gap-3 px-5 py-3">
         <p className="min-w-0 flex-1 truncate text-label text-text-secondary">{called}</p>
         <button type="button" aria-label={whole ? "缩回适应窗口" : "看原大"} onClick={turn} className={round}>
