@@ -246,7 +246,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </button>}
           {hung.armed
             ? <button type="submit" title="再按一次就不发了" className={`${model ? "" : "ml-auto "}flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover`}>传完就发</button>
-            : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
+            : <button type="submit" data-send="" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
               className={`${model || sending ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
               <ArrowUp size={16} aria-hidden="true" />
             </button>}
