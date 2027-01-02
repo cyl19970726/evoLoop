@@ -35,7 +35,7 @@ const run = (file: string, args: readonly string[], options: { cwd: string; env:
       encoding: "utf8" }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       const said = stderr.trim().split("\n").slice(-4).join(" ").slice(0, 600);
-      reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code, stderr: stderr.slice(-4_000) }));
+      reject(Object.assign(new Error(said || error.message.slice(0, 600)), { code: error.code, stderr: stderr.slice(-4_000), stdout: stdout.slice(0, 64_000) }));
     });
   });
 const QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];

@@ -314,9 +314,9 @@ export interface Given { path: string; as: "aimed" | "other" | "perhaps" }
 export interface SettledIn extends CheckIn { passed: boolean | null }
 /**
  * Whether a command has a check in it, its name, and how it ended. `passed` is the last check's own verdict as the exit code tells it — null when the code
- * belongs to something else (`npm test | tail` ends as `tail` does), or was not reported. `line` is the whole line's: false when any check in it is known
- * to have failed, null when any is not known, true when all passed; where the code does not tell, the end of `output` is read for what a test run says of
- * itself. `ran`: the checks the exit code spoke for. `others`: those it said nothing of, with what else is known of them (a tally settles one).
+ * belongs to something else (`npm test | tail` ends as `tail` does), was not reported, or the tally shows no tests ran. `line` is the whole line's: false
+ * when any check in it is known to have failed, null when any is not known, true when all passed. The end of `output` can also tell how a test run ended.
+ * `ran`: the checks the exit code spoke for. `others`: those it said nothing of, with what else is known of them (a tally settles one).
  * `errexit`: whether `set -e` holds where the line ran. `shell`: which one ran it, null when that is not known.
  * `told`: whether `exitCode` was really reported. A caller that has no code passes 0 and `false`: what the code says is then ignored, only the output speaks.
  */
@@ -349,12 +349,18 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
         // One that runs its test over and over — in a loop, through xargs or find -exec, or in every workspace — prints a tally for each run, and a pipe may
         // have kept only the last: "passed" is not to be believed then. "failed" is. What the exit code said of such a line stands — it speaks for all runs.
         const many = new Set(runsThroughOthers(all) ? runs : runs.filter(i => runsMoreThanOnce(all, i)));
-        for (const [n, i] of runs.entries()) if (verdicts.get(i) === null) verdicts.set(i, many.has(i) && tallies[n] === true ? null : tallies[n]!);
+        for (const [n, i] of runs.entries()) {
+          const tally = tallies[n] ?? null;
+          if (tally === "no-tests") {
+            // Going through the runner without running a test cannot settle an earlier failure. One tally cannot say that of several runs.
+            if (!many.has(i) && verdicts.get(i) === true) verdicts.set(i, null);
+          } else if (verdicts.get(i) === null) verdicts.set(i, many.has(i) && tally === true ? null : tally);
+        }
       }
     }
   }
-  // The last check's own verdict is what the code said of it; the whole line passed only when every check in it did.
-  const passed: boolean | null = told ? came : null;
+  // Only the exit code speaks for the last check here, and a run with no tests cannot supply a pass.
+  const passed = !told || came === true && verdicts.get(at) === null ? null : came;
   const settled = (i: number): SettledIn => {
     const check = { ...one(i), passed: verdicts.get(i) ?? null };
     const simple = all[i]!, { words, written } = simple, program = start(words);
@@ -406,12 +412,13 @@ function runsThroughOthers(all: Simple[]): boolean {
     return false;
   });
 }
+type TallyVerdict = boolean | "no-tests" | null;
 /** Every "ℹ pass N" with the "ℹ fail N" and the "ℹ cancelled N" that follow it in the output, in the order the runs went, true for a run that passed.
  * The last pair counts only near the end: what stood after it is another command's text, and an echo of such lines is not a tally. */
-function talliesIn(output: string): (boolean | null)[] {
+function talliesIn(output: string): TallyVerdict[] {
   if (!output) return [];
   const from = output.length - TALLY_CHARS, tail = from > 0 ? output.slice(output.indexOf("\n", from) + 1) : output;
-  const lines = tail.split("\n"), tallies: { endAt: number; passed: boolean | null }[] = [];
+  const lines = tail.split("\n"), tallies: { endAt: number; passed: TallyVerdict }[] = [];
   for (let at = 0; at < lines.length; at++) {
     const pass = tallyLine.exec(lines[at]!);
     if (!pass || pass[1] !== "pass") continue;
@@ -422,7 +429,7 @@ function talliesIn(output: string): (boolean | null)[] {
     let endAt = failAt, cancelled: number | null = null;
     for (let next = failAt + 1; next < Math.min(lines.length, failAt + 4); next++) { const said = cancelLine.exec(lines[next]!); if (said) { cancelled = Number(said[1]); endAt = next; break; } if (tallyLine.exec(lines[next]!)) break; }
     const failed = Number(tallyLine.exec(lines[failAt]!)![2]!), passed = Number(pass[2]!);
-    tallies.push({ endAt, passed: cancelled === null ? null : failed > 0 || cancelled > 0 ? false : passed > 0 ? true : null });
+    tallies.push({ endAt, passed: cancelled === null ? null : failed > 0 || cancelled > 0 ? false : passed > 0 ? true : "no-tests" });
     at = endAt;
   }
   if (tallies.length && tallies.at(-1)!.endAt < lines.length - TALLY_LINES) {

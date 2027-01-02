@@ -7,6 +7,8 @@ import { steps } from "./schema";
 import type { TeamView } from "../shared/team";
 import { hangingKey } from "../shared/attach";
 import { isWordsKept } from "../shared/draft-keys";
+import { recentSearches, visitedSearchTarget, type SearchCache, type SearchTarget } from "../shared/search";
+import type { DocShelf } from "../shared/docs";
 
 /** What the identity could see when the copy was made. */
 export interface Permissions { permissions: string[]; decisions: boolean; sessionIds: string[] | null }
@@ -352,6 +354,25 @@ export class Store {
   /** Where the person was on a page. Among what came from the service: it names its objects, and goes with them. No page can ask for a resource of this name. */
   place(page: string): string | null { const body = this.resource("place", page)?.body; return typeof body === "string" ? body : null; }
   setPlace(page: string, text: string): void { this.putResource("place", page, { body: text, version: null, stale: false }); }
+  searchVisit(target: SearchTarget): void {
+    this.setPlace("search", JSON.stringify(visitedSearchTarget(recentSearches(this.place("search")), target)));
+  }
+  /** The shelf and opened objects are already on disk. Send the search box only their titles and row metadata. */
+  searchCache(): SearchCache {
+    const shelf = this.resource("docShelf", "")?.body as DocShelf | undefined;
+    const documents = new Map<string, SearchCache["documents"][number]>();
+    for (const row of Object.values(shelf?.tabs ?? {}).flat()) {
+      documents.set(row.id, { id: row.id, title: row.title, status: row.status, updatedAt: row.updatedAt });
+    }
+    const tasks = this.all(`SELECT id, json_extract(body, '$.task.title') AS title, json_extract(body, '$.task.state') AS state, read_at AS readAt
+      FROM resource WHERE name = 'task' AND json_valid(body)`) as SearchCache["tasks"];
+    const opened = this.all(`SELECT id, json_extract(body, '$.document.title') AS title, json_extract(body, '$.document.status') AS status,
+      COALESCE(json_extract(body, '$.document.updatedAt'), json_extract(body, '$.current.createdAt')) AS updatedAt
+      FROM resource WHERE name = 'document' AND json_valid(body)`) as SearchCache["documents"];
+    for (const row of opened) if (typeof row.title === "string") documents.set(row.id, { ...row });
+    return { recent: recentSearches(this.place("search")),
+      tasks: tasks.filter(row => typeof row.title === "string").map(row => ({ ...row })), documents: [...documents.values()] };
+  }
   deleteResource(name: string, id: string): void { this.write("DELETE FROM resource WHERE name = ? AND id = ?", name, id); }
   touchResource(name: string, id: string): void { this.write("UPDATE resource SET used_at = ? WHERE name = ? AND id = ?", new Date().toISOString(), name, id); }
 
