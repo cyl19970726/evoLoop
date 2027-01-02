@@ -101,6 +101,25 @@ test("another beginning is other old code; and a file two runs wrote to tells of
   assert.deepEqual(w.notes, []);
 });
 
+test("old-code evidence follows the latest failure of a command rerun with different inline variables", async t => {
+  const { run, check } = await session(t, {
+    ".gitignore": ".local/\n",
+    "package.json": "{}",
+    "a.test.js": plain(
+      'test("A", () => assert.notEqual(process.env.MODE, "a", "A failed"));',
+      'test("B", () => assert.notEqual(process.env.MODE, "b", "B failed"));',
+    ),
+  });
+  const testFile = `${test1} a.test.js`;
+  run(copied());
+  run(`MODE=a ${testFile}`);
+  run(`MODE=b ${testFile}`);
+  run(inOld(`MODE=a ${testFile}`));
+  assert.equal(await check(), undefined);
+  run(inOld(`MODE=b ${testFile}`));
+  assert.deepEqual(await check(), { count: 1, names: ["B"] });
+});
+
 test("in the service: what failed on the old code too is said beside the failure, and only where that is so of each", async t => {
   const { w, id, run, check } = await session(t, first), copy = ".local/before";
   const now = "node --test --test-reporter=spec test/a.test.js", old = `node --test --test-reporter=spec ${copy}/test/a.test.js`, both = { count: 2, names: ["no tool here", "within"] };

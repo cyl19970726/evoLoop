@@ -29,6 +29,7 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
     if (options.theme) await context.addInitScript((value: string) => { try { localStorage.setItem("evoloop.theme", value); } catch { /* default */ } }, options.theme);
     const page = await context.newPage();
     if (options.now) await page.clock.setFixedTime(new Date(NOW)); // the fixture's own day: its brief of that day is 今天, the two before it are 往日日报
+    else await page.clock.setSystemTime(new Date(NOW + 30 * 86_400_000)); // some weeks on, in the fixtures' year: their days are written without it
     const errors: string[] = []; page.on("pageerror", (e: Error) => errors.push(e.message));
     if (options.runtime) await page.route(/\/api\/projects\/[^/]+\/runtime(\?.*)?$/, async (route: any) => {
       if (options.runtime === "failed") return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }) });

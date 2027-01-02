@@ -31,6 +31,11 @@
   --role-amber: #cfa04c;
   --idle: #4a4f58;
   --buddy: #2f6bea;
+  /* The block of 环环's own blue that holds its strip and the box (board 151): the ground, the lines on it, and the grey edge of a button on it.
+     Used nowhere else. */
+  --buddy-ground: #16203a;
+  --buddy-line: #2a3a62;
+  --buddy-edge: #4a5c8a;
   --buddy-off-top: #8b95a8;
   --buddy-off: #667085;
   --checker-a: #858a92;
