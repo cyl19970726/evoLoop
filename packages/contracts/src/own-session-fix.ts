@@ -12,7 +12,7 @@ export type OwnSessionPullRequestFixRest = "unchanged" | "stopped" | "failed" | 
 export interface OwnSessionPullRequestFix {
   what: "checks" | "conflict";
   state: OwnSessionPullRequestFixState;
-  /** Which run of the checks comes of it, 2 or 3, and of which commit: null until that is pushed. Shown with `checks` only while they are of the same `head`. */
+  /** Which run of the checks comes of it, 2 or 3, and of which commit: null until that is pushed, which may be while it is still `changing`. Shown with `checks` only while they are of the same `head`. */
   round: number; head: string | null;
   /** Null while something still comes, and when it came to a good end. */
   rest: OwnSessionPullRequestFixRest | null;
