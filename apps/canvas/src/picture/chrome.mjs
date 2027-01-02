@@ -2,7 +2,7 @@
 // to a dead end except Google's fonts, ended when the work is done. Never the owner's browser or profile.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { homedir, platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CanvasError } from "../service/folder.mjs";
@@ -12,6 +12,13 @@ export function findChrome(env = process.env) {
   if (platform() === "darwin") for (const base of ["/Applications", join(homedir(), "Applications")]) some.push(`${base}/Google Chrome.app/Contents/MacOS/Google Chrome`, `${base}/Chromium.app/Contents/MacOS/Chromium`, `${base}/Microsoft Edge.app/Contents/MacOS/Microsoft Edge`);
   else for (const dir of (env.PATH ?? "").split(":").filter(Boolean)) for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"]) some.push(join(dir, name));
   return some.find(path => path && existsSync(path)) ?? null;
+}
+
+/** Where each thread of a process sleeps, so many of a name at a place; Linux tells, elsewhere nothing. @param {number} pid */
+async function waitingOn(pid) {
+  const read = (/** @type {string} */ path) => readFile(path, "utf8").then(text => text.trim(), () => "?"), of = `/proc/${pid}/task`;
+  const each = await Promise.all((await readdir(of).catch(() => [])).map(async thread => `${await read(`${of}/${thread}/comm`)} ${await read(`${of}/${thread}/wchan`)}`));
+  return [...new Set(each)].map(one => `${one} ×${each.filter(other => other === one).length}`).join("，");
 }
 
 /** Spoken to through two pipes, not through a port: no other program can listen in, and Chrome ends when this program does, however that ended. */
@@ -58,16 +65,33 @@ export class Chrome {
     const home = await mkdtemp(join(tmpdir(), "canvas-chrome-"));
     const child = spawn(program, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${home}`, "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--disable-extensions", "--disable-component-update",
       "--password-store=basic", "--use-mock-keychain", "--hide-scrollbars", "--mute-audio", "--force-color-profile=srgb", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE fonts.googleapis.com , EXCLUDE fonts.gstatic.com",
-      ...env.CANVAS_NO_SANDBOX ? ["--no-sandbox"] : [], "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+      ...env.CANVAS_NO_SANDBOX ? ["--no-sandbox"] : [], "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+    // The last of what it says for itself: what there is to go by where it does not come up. Read all along, or it would stand still on a full pipe.
+    let said = "";
+    child.stderr?.setEncoding("utf8").on("data", part => { said = (said + part).slice(-20_000); }).on("error", () => undefined);
     const gone = new Promise(done => { child.once("exit", done); child.once("error", done); });
     // Asked to go, and made to when it takes its time: the profile is a throw-away one.
     const end = async () => {
       if (child.pid && child.exitCode === null && child.signalCode === null) { void line.send("Browser.close").catch(() => undefined); await Promise.race([gone, new Promise(done => setTimeout(done, 500))]); if (child.exitCode === null && child.signalCode === null) { child.kill("SIGKILL"); await gone; } }
+      // What it started may hold this open after it has gone.
+      child.stderr?.destroy();
       await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined);
     };
     const line = new Line(child);
     try { await Promise.race([line.send("Browser.getVersion"), gone.then(code => { throw new Error(String(code)); })]); return new Chrome(line, end); }
-    catch (error) { await end(); throw new CanvasError(`Chrome 起不来（${/** @type {Error} */ (error).message}）`, "NO_CHROME"); }
+    catch (error) {
+      // Still there and silent, or gone: said with what can be told of it, for it may not happen again where somebody looks. Its pipes close before it is
+      // heard to have ended: a moment for that, and all of this before `end`, which ends it itself.
+      const moment = () => new Promise(done => setTimeout(done, 300).unref());
+      await Promise.race([gone, moment()]);
+      const left = child.signalCode ?? child.exitCode, threads = left === null && child.pid ? await waitingOn(child.pid) : "";
+      // The last of its words may still be on the way.
+      if (child.stderr && !child.stderr.closed) await Promise.race([new Promise(done => child.stderr?.once("close", done)), moment()]);
+      await end();
+      // Where it broke, it says why first and a long stack after it.
+      const lines = said.trim().split("\n"), words = [...new Set([...lines.filter(line => /FATAL|Check failed/.test(line)).slice(0, 3), ...lines.slice(-12)])].join("\n");
+      throw new CanvasError([`Chrome 起不来（${/** @type {Error} */ (error).message}）`, left !== null && `它退出了：${left}`, threads && `它的线程停在：${threads}`, words && `Chrome 自己说的：\n${words}`].filter(Boolean).join("\n"), "NO_CHROME");
+    }
   }
   /** @param {Line} line @param {() => Promise<void>} end */
   constructor(line, end) { this.line = line; this.end_ = end; }

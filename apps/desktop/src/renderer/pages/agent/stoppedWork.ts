@@ -1,6 +1,5 @@
 /** The stop a chat ends with, and what letting the agent go on would take up again. */
 import { byButton } from "./goOn";
-import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
 import type { Hold, Stopped } from "./Release";
 import { killed, unfinished, type Row } from "./rows";
 import { messageIdOf } from "./where";
@@ -54,6 +53,6 @@ export function stoppedWork(rows: readonly Row[], failure: Failure | null, more:
   if (!failure) return null;
   const run = failure.turn.origin?.kind === "run" ? failure.turn.origin : null, { last } = failure;
   const first = rows.find(row => row.kind === "input" && row.entry.turnId === failure.turn.id && row.entry.state !== "pending");
-  const began = first?.kind === "input" && !(more && rows.indexOf(first) === 0) && !byButton(first.entry.body) && ownSessionReviewFixPlaces(first.entry.body) === null && !byService(first.entry) && !run ? first.entry.body : null;
+  const began = first?.kind === "input" && !(more && rows.indexOf(first) === 0) && !byButton(first.entry.body) && !byService(first.entry) && !run ? first.entry.body : null;
   return { turnId: failure.turn.id, words: began, taskId: run?.taskId ?? null, halfDone: !!last && (unfinished(last) || killed(last) && failure.at === last) };
 }

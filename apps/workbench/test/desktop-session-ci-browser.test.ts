@@ -206,7 +206,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await strip.getAttribute("data-doing"), "waiting");
     assert.match(await strip.innerText(), /Kimi 挑出 3 处毛病[\s\S]*等你看：都让它改，还是一处一处来/);
     // What the service wrote to have them changed is not shown as words somebody typed.
-    await page.getByText("审出来的 2 处，发回去让它改").waitFor({ timeout: 5_000 });
+    await page.getByText("你让它改 2 处").waitFor({ timeout: 5_000 });
     await shot(page, "146-对话页");
     await strip.getByRole("button", { name: "看改动" }).click();
     await page.getByRole("region", { name: "现场" }).getByRole("tab", { name: /改动/, selected: true }).waitFor({ timeout: 5_000 });

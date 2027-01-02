@@ -351,6 +351,33 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await first.waitFor({ timeout: 3_000 });
   });
 
+  await t.test("what the service wrote at a button is one line, opening to what it lists and all of it", async t => {
+    const asked = ["这个 PR 有检查没过，请你去修：", ...Array.from({ length: 7 }, (_, n) => `${n + 1}. unit-shard (${n + 1})（没过）`), "", "下面是日志里的字。", "> error: a line of the log", "",
+      "推上去以后检查会自己再跑（第 2 遍，最多三遍）。"].join("\n");
+    // Not pressed for: the service went round by itself, and announces the last look.
+    const again = "另一个 AI 审了这次的改动，下面这几处请你改：\n1. `a.ts:1` 漏了空的情况（它试过：传空的会崩）\n\n改完停下就行，会自动再审一遍（第 3 遍，最多三遍）。";
+    const { page } = await open(t, dist, { chat: chatOf([words("q", asked), words("r", again)], [turn()]) });
+    const line = page.locator("summary").filter({ hasText: "你让它修 7 项检查" });
+    await line.waitFor({ timeout: 5_000 });
+    await page.locator("summary").filter({ hasText: "第 2 遍，让它改 1 处" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("a line of the log").isVisible(), false);
+    await line.click();
+    await page.getByText("a line of the log").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByRole("listitem").filter({ hasText: "unit-shard" }).count(), 7);
+    await line.click();
+    assert.equal(await page.getByText("a line of the log").isVisible(), false);
+    // It is nobody's sentence, to be asked about.
+    await line.hover();
+    await page.waitForTimeout(600);
+    assert.equal(await page.getByRole("button", { name: "问这句" }).count(), 0);
+    // Still waiting at the seat, it is the same one line, with why it waits and its 撤回.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([], [], { outgoing: [{ operationId: uuid(960), messageId: uuid(960), content: asked, createdAt: at(30), state: "waiting", held: true,
+      error: { code: "SEAT_HELD", message: "会话停住了" } }] })) });
+    await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 5_000 });
+    assert.equal(await line.count(), 1);
+    assert.equal(await page.getByText("a line of the log").isVisible(), false);
+  });
+
   await t.test("an answer later found to be refused opens the card again and says why, once", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
     const card = page.getByRole("region", { name: "需要你选择" }), first = card.getByRole("button", { name: /页面顶部/ });
