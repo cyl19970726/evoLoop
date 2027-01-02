@@ -130,7 +130,9 @@ function spent(steps: readonly Step[]): number | null {
 }
 
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
-export function groupSummary(steps: readonly Step[], running: boolean, cut: string | null = null): { words: string; failures: number } {
+export function groupSummary(steps: readonly Step[], running: boolean, cut: string | null = null,
+  /** Taken in a copy of the files: what was changed is said first, and of the copy. */
+  copy = false): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
   let files = 0, failures = 0;
   for (const step of steps) {
@@ -145,7 +147,7 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
   add("read", n => `读了 ${n} 个文件`);
   add("search", n => `查了 ${n} 次`);
   add("command", n => `跑了 ${n} 条命令`);
-  if (files) parts.push(`改了 ${files} 个文件`);
+  if (files) { if (copy) parts.unshift(`在副本里改了 ${files} 个文件`); else parts.push(`改了 ${files} 个文件`); }
   add("web", n => `搜了 ${n} 次网页`);
   add("tool", n => `用了 ${n} 次工具`);
   const trouble = parts.length ? null : steps.map(patchTrouble).find(words => words);

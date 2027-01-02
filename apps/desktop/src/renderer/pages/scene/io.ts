@@ -12,6 +12,7 @@ import type { Zone } from "../../../shared/day";
 import type { TerminalPush } from "../../../shared/terminal";
 import type { Keep, Loaded } from "../view/keep";
 import type { PickedElement } from "./pointed";
+import type { Went } from "./review-steps";
 
 export type { PreviewState };
 
@@ -33,6 +34,7 @@ export interface Reads {
 }
 /** A sentence to show in place of what was asked for. */
 /** `unanswered`: no answer came, so it is not known whether it was done. */
+export interface StepDetail { input: string | null; output: string | null; error: string | null }
 export interface Refused { message: string; unanswered?: boolean }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
@@ -104,6 +106,10 @@ export interface SceneIO {
     fix(reviewId: string, findings?: string[]): Promise<OwnSessionReviews | Refused>;
     stop(reviewId: string): Promise<OwnSessionReviews | Refused>;
   };
+  /** How one review was gone about; asked again and again while it is `live`. Null: none is looked at. */
+  useProcess(reviewId: string | null, live: boolean): Read<Went>;
+  /** What one of its steps was given and gave back. */
+  reviewStep(reviewId: string, stepId: string): Promise<StepDetail | Refused>;
   /** The model last picked to look, kept on this computer. */
   useReviewer(): [string | null, (model: string) => void];
   /** The zone times are written in. */

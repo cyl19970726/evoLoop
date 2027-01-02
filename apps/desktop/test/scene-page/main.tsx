@@ -59,6 +59,11 @@ const io: SceneIO = {
   useReviews: on => { const value = useSyncExternalStore(subscribe, () => reads.get("reviews")); if (on) asked.add("reviews");
     const again = () => note("again", "reviews");
     return !on ? none : !value ? { ...none, error: "这个服务还没有这个功能。", code: "HTTP_404", again } : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again }; },
+  // A pass the test says nothing of cannot be read.
+  useProcess: reviewId => { const value = useSyncExternalStore(subscribe, () => reviewId ? reads.get(`process:${reviewId}`) : undefined); if (reviewId) asked.add(`process:${reviewId}`);
+    const again = () => note("again", `process:${reviewId}`);
+    return !reviewId ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again }; },
+  reviewStep: async (reviewId, stepId) => { note("reviewStep", reviewId, stepId); return (window as any).h.stepDetails?.[stepId] ?? { message: "读不到。" }; },
   useReviewer: () => [useSyncExternalStore(subscribe, () => kept.get("reviewer") ?? given.reviewer ?? null), model => { note("reviewer", model); kept.set("reviewer", model); tell(); }],
   review: {
     ask: async (model, after) => { note("review.ask", model, after); return reviewed(); },

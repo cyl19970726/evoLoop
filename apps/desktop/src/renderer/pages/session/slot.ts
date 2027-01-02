@@ -21,6 +21,9 @@ export interface SceneProps {
   /** A file pressed in the chat, to be shown in the changes, or with `whole` among the files; null path: only the changes are turned to. `sought` once it has been. */
   file?: { path: string | null; whole?: boolean } | null;
   sought?(): void;
+  /** 看它审 pressed outside this half: the changes are turned to with how the review is gone about open, and then `watched`. A new object each time. */
+  watch?: object | null;
+  watched?(): void;
   /** What stands in the chat's box now. */
   pointed: Pointed | null;
   point(next: Pointed | null): void;

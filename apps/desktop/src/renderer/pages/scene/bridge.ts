@@ -171,6 +171,9 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         return reply.ok ? reply.value : { message: reply.error.message };
       },
       useReviews: on => useReviews(spaceId, ownId, on),
+      // Not read yet: the service's half is on its way (board 158).
+      useProcess: () => ({ data: null, error: null, reading: false, again: () => undefined }),
+      reviewStep: async () => ({ message: "读不到。" }),
       useReviewer: () => useReviewer(spaceId),
       review: {
         ask: async (model, after) => {

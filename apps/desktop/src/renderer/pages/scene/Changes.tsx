@@ -22,6 +22,8 @@ import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
 import { placed, stageOf, whereOf, type Reviewing } from "./reviewed";
 import { Ask, AskTrouble, Finding, ReviewBar } from "./Review";
+import { WatchedReview } from "./ReviewSteps";
+import type { Finding as Place, Watched } from "./review-steps";
 import { useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -86,26 +88,36 @@ function rows(files: readonly TurnDiffFile[], lines: ReadonlyMap<string, ReturnT
 }
 
 /** Where to go for the place after `last`, round again from the first: a few lines over it, so that its line is seen. Counted with every file open. */
+/** The row to be at the top for the one at `at` to be seen with what it is about: a few lines over it, and its file's name. */
+function seen(all: readonly Row[], at: number): string {
+  let from = at;
+  while (from > 0 && at - from < 4 && all[from - 1]!.type === "line") from--;
+  if (from > 0 && all[from - 1]!.type === "file") from--;
+  return all[from]!.key;
+}
+
 function nextPlace(all: readonly Row[], last: string | null): { id: string; key: string; path: string; nth: number; of: number } | null {
   // `last` is looked for among the ones set aside too: the one gone to last may have been set aside since.
   const found = all.flatMap((row, at) => row.type === "finding" ? [{ row, at }] : []), places = found.filter(one => !one.row.finding.skipped);
   if (!places.length) return null;
   const next = found.slice(found.findIndex(one => one.row.finding.id === last) + 1).find(one => !one.row.finding.skipped) ?? places[0]!, { row, at } = next;
-  let from = at;
-  while (from > 0 && at - from < 4 && all[from - 1]!.type === "line") from--;
-  if (from > 0 && all[from - 1]!.type === "file") from--;
-  return { id: row.finding.id, key: all[from]!.key, path: row.path, nth: places.indexOf(next) + 1, of: places.length };
+  return { id: row.finding.id, key: seen(all, at), path: row.path, nth: places.indexOf(next) + 1, of: places.length };
 }
 
-export function Changes({ props, range, picked, bare, choose, read: fresh, focus, review }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
-  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null; /** Null: nobody can be asked about this Session here. */ review: Reviewing | null }) {
+export function Changes({ props, range, picked, bare, choose, read: fresh, focus, review, watch }: { props: SceneProps; range: SceneRange; /** What the person picked; null: the page chooses. */ picked: SceneRange | null;
+  /** No branch to look in. */ bare: boolean; choose(range: SceneRange | null): void; read: Read<SceneChanges>; focus: { path: string } | null;
+  /** Asks for how the review is gone about; a new one each time. */ watch?: object | null; /** Null: nobody can be asked about this Session here. */ review: Reviewing | null }) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
+  // How a review was gone about, looked at in place of the files and lines. `pass` null: the last one, also when another begins.
+  const [watching, setWatching] = useState<{ pass: string | null; jump: { finding: string } | null } | null>(null);
+  const [askedToWatch, setAskedToWatch] = useState<object | null>(null);
+  if ((watch ?? null) !== askedToWatch) { setAskedToWatch(watch ?? null); if (watch) setWatching({ pass: null, jump: null }); }
   // A file asked for is opened before anything is drawn, so that it is gone to as it will stand.
   const [opened, setOpened] = useState<{ path: string } | null>(null);
   // The file gone to, from the list of them or from elsewhere, stays lit until the person moves the diff by hand. And the one now at the top.
   const [went, setWent] = useState<{ key: string; path: string; glide: true } | null>(null);
   const [atTop, setAtTop] = useState<string | null>(null), [held, setHeld] = useState(false);
-  if (focus !== opened) { setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
+  if (focus !== opened) { if (focus) setWatching(null); setOpened(focus); setWent(null); setHeld(!!focus); if (focus && shut.has(focus.path)) setShut(new Set([...shut].filter(path => path !== focus.path))); }
   // What was picked, on the changes as they were then: they do not move while the person writes about them.
   const [pick, setPick] = useState<{ range: Range; on: SceneChanges; of: SceneRange; pointed: ReturnType<typeof pointedFromDiff>; findings: readonly OwnSessionReviewFinding[]; focus: boolean; review: string | undefined } | null>(null);
   const saying = !!pick && samePointed(pick.pointed, props.pointed);
@@ -195,9 +207,24 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   };
 
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
+  const latest = review?.last as Watched | null | undefined, counted = review?.done as Watched | null | undefined;
+  const pass = !watching ? null : watching.pass ?? (latest?.kept ? latest.id : null);
+  const toCode = (finding: Place) => {
+    setWatching(null);
+    const all = rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine);
+    const at = all.findIndex(row => row.type === "finding" && row.finding.id === finding.id), row = all[at];
+    // One of an earlier pass that is not on the lines now: its file is gone to.
+    if (!row || row.type !== "finding") { if (finding.file) go(finding.file); return; }
+    if (shut.has(row.path)) setShut(new Set([...shut].filter(path => path !== row.path)));
+    byHand.current = false;
+    setHeld(true);
+    setWent({ key: seen(all, at), path: row.path, glide: true });
+    setShown({ id: finding.id });
+  };
   const render = useCallback((row: Row) => {
     if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} lit={shown?.id === row.finding.id} skip={skip => review?.skip([row.finding.id], skip)}
       fix={review?.done?.fixing === undefined || props.own?.state !== "open" ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
+      watch={counted?.kept && (row.finding as Place).step ? () => setWatching({ pass: counted.id, jump: { finding: row.finding.id } }) : null}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">
@@ -249,6 +276,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   // Gone to once: another span, or the list taken away and put back, does not go there again.
   const sought = useRef<object | null>(null), byHand = useRef(false);
   const go = (path: string) => {
+    // A file asked for is its code.
+    setWatching(null);
     if (shut.has(path)) setShut(new Set([...shut].filter(other => other !== path)));
     byHand.current = false;
     setHeld(true);
@@ -272,7 +301,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[180px]">
             {(Object.keys(rangeNames) as SceneRange[]).map(key => (
-              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); setHeld(false); choose(key); if (saying) props.point(null); }}>
+              <DropdownMenuItem key={key} onSelect={() => { if (search.current) search.current.over = true; setLost(focus && { of: focus, say: false }); setHeld(false); choose(key); if (saying) props.point(null); setWatching(null); }}>
                 <span className="min-w-0 flex-1">{rangeNames[key]}</span>
                 {key === showing && <Check size={16} aria-label="已选" />}
               </DropdownMenuItem>
@@ -283,7 +312,11 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
-      {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null} />}
+      {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null}
+        watch={latest?.kept ? { open: !!pass, press: () => setWatching(pass ? null : { pass: null, jump: null }) } : null} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* Kept as it is under what is laid over it, so that closing that comes back to the same line. */}
+      <div inert={!!pass} className={`flex min-h-0 flex-1 flex-col ${pass ? "invisible" : ""}`}>
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>
@@ -298,6 +331,11 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           </div>
         </div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}
+      </div>
+      {pass && review && <div className="absolute inset-0 flex flex-col">
+        <WatchedReview review={review} pass={pass} jump={watching!.jump} choose={next => setWatching({ pass: next === latest?.id ? null : next, jump: null })} close={() => setWatching(null)} toCode={toCode} />
+      </div>}
+      </div>
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} review={something ? review : null} />
     </section>
   );

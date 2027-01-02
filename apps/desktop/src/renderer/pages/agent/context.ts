@@ -50,6 +50,21 @@ export interface ChatActions {
   /** Resolves with what to say when it did not go through. */
   withdraw(messageId: string): Promise<string | null>;
 }
+/**
+ * What a step and a group of steps need of whoever draws them outside a chat: a review's steps (scene/Process.tsx). Inside a chat there is none,
+ * and its own actions do.
+ */
+export interface StepActions extends Pick<ChatActions, "toggle" | "readDetail"> {
+  /** The steps were taken in a copy of the files: a change is said to be one of the copy. */
+  copy?: boolean;
+}
+export const StepsOf = createContext<StepActions | null>(null);
+export function useStepActions(): StepActions {
+  const own = useContext(StepsOf), chat = useContext(ChatContext);
+  const value = own ?? chat;
+  if (!value) throw new Error("steps are drawn inside a chat or given what they need");
+  return value;
+}
 /** Where the page has a right half, opens its changes at a file; null: one whose path cannot be read, and only the changes are opened. */
 export const OpenFile = createContext<((path: string | null) => void) | null>(null);
 /**

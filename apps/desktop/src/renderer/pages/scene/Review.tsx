@@ -1,12 +1,13 @@
 /** Another AI looks at the changes (canvas board 146): who is asked, how it stands over the files, and each place it named. */
 import { useEffect, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { ArrowDown, ChevronDown, LoaderCircle } from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronRight, LoaderCircle } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { OwnSessionReviewFinding, OwnSessionReviewer } from "@evoloop/contracts/own-session-review";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { cameTo, lookedAt, nextAfter, restSaid, roundSaid, spent, stageOf, type Reviewing, type Trouble } from "./reviewed";
+import { doing, type Watched } from "./review-steps";
 import { Ring } from "./Ring";
 
 const turning = <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
@@ -50,17 +51,21 @@ function Spent({ since }: { since: string }) {
 const Dot = ({ look }: { look: string }) => <i aria-hidden="true" className={`size-2 rounded-full ${look}`} />;
 
 /** Over the files and the lines. `something`: there are changes to look at. */
-export function ReviewBar({ review, own, something, go, at }: { review: Reviewing; own: OwnSession; something: boolean; /** To the next place found; null: none can be gone to. */ go: (() => void) | null
-  /** Which one was last gone to, of how many. */ at: { nth: number; of: number } | null }) {
+export function ReviewBar({ review, own, something, go, at, watch }: { review: Reviewing; own: OwnSession; something: boolean; /** To the next place found; null: none can be gone to. */ go: (() => void) | null
+  /** Which one was last gone to, of how many. */ at: { nth: number; of: number } | null;
+  /** How the last one was gone about, opened and shut by the second line; null: it was not kept. */ watch?: { open: boolean; press(): void } | null }) {
   const { brief, last, data, trouble } = review, stage = stageOf(brief), name = brief?.by.name;
   // Somebody picked over this one stands before what would be offered by itself.
   const over = !!last && review.picked === last.id;
   const said = trouble?.at === "bar" ? <AskTrouble trouble={trouble} className="w-full text-small" /> : null;
-  const line = (sign: React.ReactNode, words: React.ReactNode, under: string | null, red: boolean, right: React.ReactNode, rest: React.ReactNode = null) => (
+  const line = (sign: React.ReactNode, words: React.ReactNode, second: string | null, red: boolean, right: React.ReactNode, rest: React.ReactNode = null, under = second || (watch ? "看它怎么审的" : null)) => (
     <div role="group" aria-label="审得怎样" className="flex-none border-b border-border bg-raised">
       <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
         <span className="flex w-[18px] flex-none items-center justify-center">{sign}</span>
-        <span role="status" className="min-w-0 flex-1 basis-32 select-text wrap-anywhere"><span className="block text-small font-semibold">{words}</span>{under && <span className={`block text-caption ${red ? "text-destructive" : "text-text-secondary"}`}>{under}</span>}</span>
+        <span role="status" className="min-w-0 flex-1 basis-32 select-text wrap-anywhere"><span className="block text-small font-semibold">{words}</span>{under && (watch
+          ? <button type="button" aria-expanded={watch.open} aria-live="off" onClick={watch.press} className={`-mx-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption font-normal hover:bg-selected ${red ? "text-destructive" : "text-text-secondary"}`}>
+            <span className="min-w-0 wrap-anywhere">{under}</span>{watch.open ? <ChevronDown size={14} aria-hidden="true" className="flex-none" /> : <ChevronRight size={14} aria-hidden="true" className="flex-none" />}</button>
+          : <span className={`block text-caption ${red ? "text-destructive" : "text-text-secondary"}`}>{under}</span>)}</span>
         {right && <span className="ml-auto flex max-w-full flex-none items-center gap-3">{right}</span>}
         {said}
       </div>
@@ -77,12 +82,12 @@ export function ReviewBar({ review, own, something, go, at }: { review: Reviewin
   const retry = review.unread && <Button variant="secondary" size="compact" onClick={review.again}>重试</Button>;
   // What it found has gone back to the Session: its changing the files is not a change to be asked about.
   if (brief!.fixing && stage !== "under_way") return line(<Dot look="bg-running" />, "在改，改完自动再审", roundSaid(brief!.round) || null, false, retry || null);
-  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, brief!.fixing ? roundSaid(brief!.round) || null : null, false,
+  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, doing((last as Watched | null)?.doing) ?? (brief!.fixing ? roundSaid(brief!.round) || null : null), false,
     <><Spent since={brief!.startedAt} />{last && <Button variant="secondary" size="compact" className={dimmed} aria-disabled={!!review.busy || undefined} onClick={() => { if (!review.busy) review.stop(); }}>{review.busy === "stop" ? <>{turning}正在停</> : "停下"}</Button>}{retry}</>);
   if (stage === "failed" || stage === "stopped") {
     const next = last && data && nextAfter(last, data.reviewers, review.pick), who = over ? review.pick : next?.who ?? null;
     const words = !who ? "再审一次" : over ? `请 ${who.name} 审` : next!.other ? `换 ${who.name} 审` : "再审一次";
-    return line(stage === "failed" ? <Ring mark="red" /> : <Dot look="bg-idle" />, stage === "failed" ? `${name} 没审成` : "停了，没审完", last?.problem ?? null, stage === "failed",
+    return line(stage === "failed" ? <Ring mark="red" /> : <Dot look="bg-idle" />, stage === "failed" ? `${name} 没审成` : "停了，没审完", last?.problem ?? (watch && last && lookedAt(last) || null), stage === "failed",
       last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" over={last.id} /> : retry);
   }
   const untried = (stage === "clear" || stage === "unsure") && last?.untried.length ? last.untried : null;
@@ -124,8 +129,9 @@ export function ReviewBar({ review, own, something, go, at }: { review: Reviewin
 }
 
 /** One place it named, under its line. `tall`: how much room it takes, which only drawing it tells. */
-export function Finding({ finding, where, still, busy, lit, skip, fix, fixing, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; /** It was just gone to. */ lit: boolean; skip(skip: boolean): void
-  /** Has this one changed; null: the service cannot. */ fix: (() => void) | null; /** All that was found is being changed. */ fixing: boolean; tall(height: number): void }) {
+export function Finding({ finding, where, still, busy, lit, skip, fix, fixing, watch, tall }: { finding: OwnSessionReviewFinding; /** Said of one that is not under its line. */ where: string; /** Why nothing can be set aside now. */ still: string | null; /** A press is on its way: no other is taken. */ busy: boolean; /** It was just gone to. */ lit: boolean; skip(skip: boolean): void
+  /** Has this one changed; null: the service cannot. */ fix: (() => void) | null; /** All that was found is being changed. */ fixing: boolean;
+  /** Goes to the step it was tried in; null: which one cannot be told, or it was not kept. */ watch?: (() => void) | null; tall(height: number): void }) {
   const box = useRef<HTMLDivElement>(null), latest = useRef(tall);
   latest.current = tall;
   useEffect(() => {
@@ -161,7 +167,10 @@ export function Finding({ finding, where, still, busy, lit, skip, fix, fixing, t
             <span className="mt-px flex-none"><Ring mark="red" /></span>
             <span className="min-w-0 flex-1 select-text wrap-anywhere">
               <span className="block text-small font-semibold">{finding.says}</span>
-              <span className="mt-1 block text-caption text-text-secondary">{finding.how === null ? "读出来的，没试" : `试过：${finding.how}`}</span>
+              {watch && finding.how !== null
+                ? <button type="button" onClick={watch} className="-mx-1 mt-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption text-text-secondary hover:bg-selected hover:text-foreground">
+                  <span className="min-w-0 wrap-anywhere">试过：{finding.how}</span><ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>
+                : <span className="mt-1 block text-caption text-text-secondary">{finding.how === null ? "读出来的，没试" : `试过：${finding.how}`}</span>}
               {where && <span className="block text-caption text-text-secondary">{where}</span>}
             </span>
           </div>
