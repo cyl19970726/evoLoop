@@ -40,6 +40,8 @@
   --role-violet: #9a92c4;
   --role-amber: #cfa04c;
   --idle: #4a4f58;
+  /* The ground of a small mark in the box: the engine's name, the way of sending that is chosen. */
+  --chip: #363940;
   /* A step's square before it is begun. */
   --unstarted: var(--idle);
   --buddy: #2f6bea;
@@ -113,6 +115,7 @@
   --role-violet: #6250b0;
   --role-amber: #855300;
   --idle: #98a0ad;
+  --chip: #dfe3ea;
   --unstarted: #8b93a0;
   --presence-running: var(--running);
   --presence-waiting: var(--warning);

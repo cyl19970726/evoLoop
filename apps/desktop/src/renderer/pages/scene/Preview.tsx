@@ -353,7 +353,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
             <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
               disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null || state.port === FILES} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
             {/* Its corner lies over the edge of the question under it. */}
-            {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-card" />}
+            {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-popover" />}
           </span>
         )}
         {(services.length > 1 || fromTerminal || shownPort === FILES && services.length > 0) && (

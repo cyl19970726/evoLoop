@@ -244,8 +244,8 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
           <DropdownMenuLabel>外观</DropdownMenuLabel>
           {looks.map(([value, words]) => (
             <DropdownMenuItem key={value} role="menuitemradio" aria-checked={look === value} onSelect={() => choose(value)}>
+              <span className="flex w-4 flex-none justify-center">{look === value && <Check size={16} aria-hidden="true" />}</span>
               <span className="flex-1">{words}</span>
-              {look === value && <Check size={16} aria-hidden="true" />}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
