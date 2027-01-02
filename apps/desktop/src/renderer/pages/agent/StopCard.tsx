@@ -134,7 +134,7 @@ export function CardHead({ card, go, still = false, told = false }: { card: Card
 
 const marks: Record<StopLine["state"], string> = { done: "做完了", here: "停在这里", left: "还没做" };
 /** The squares of the plan's list (PlanBar), the one it stopped at in grey: yellow is for what waits for the person. */
-const squares: Record<StopLine["state"], string> = { done: "bg-(--role-green)", here: "bg-idle", left: "border-[1.5px] border-idle" };
+const squares: Record<StopLine["state"], string> = { done: "bg-(--role-green)", here: "bg-idle", left: "border-[1.5px] border-(--unstarted)" };
 
 /** What was done, where it stopped, and what is left. */
 export function StopList({ lines }: { lines: readonly StopLine[] }) {
