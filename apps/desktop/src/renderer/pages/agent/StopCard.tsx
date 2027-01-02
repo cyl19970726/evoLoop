@@ -137,7 +137,7 @@ const marks: Record<StopLine["state"], string> = { done: "做完了", here: "停
 /** What was done, where it stopped, and what is left. */
 export function StopList({ lines }: { lines: readonly StopLine[] }) {
   if (!lines.length) return null;
-  return <ol aria-label="做到哪了" className="overflow-hidden rounded-md border border-border bg-card">
+  return <ol aria-label="做到哪了" data-steps-done="" className="overflow-hidden rounded-md border border-border bg-card">
     {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-2.5 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
       <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-6"}`}>
         {state === "done" ? <Check size={16} className="text-(--role-green)" />
