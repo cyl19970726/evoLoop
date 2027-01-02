@@ -166,9 +166,7 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
       if (refused(answer)) return failed(answer.message);
       const { entry } = answer, detail = entry.kind === "tool" ? entry.detail : undefined;
       if (!detail) return failed("这一步的结果没有留下来。");
-      // Of a long output the end is kept.
-      const output = detail.output !== null && (entry as { truncated?: boolean }).truncated ? `…\n${detail.output}` : detail.output;
-      put({ state: "ready", message: null, input: detail.input, output, error: detail.error });
+      put({ state: "ready", message: null, input: detail.input, output: detail.output, error: detail.error });
     });
   }, [readStep]);
   useEffect(() => {
