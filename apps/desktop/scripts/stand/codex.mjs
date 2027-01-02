@@ -262,15 +262,21 @@ const reviewTurn = (threadId, input) => {
   const changed = [...git("diff", "--name-only", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")].filter(Boolean);
   // Written down once it has read what changed: whoever waits for this may touch the copy.
   appendFileSync(join(state, "reviews.jsonl"), `${JSON.stringify({ ...thread, text: input[0].text, pid: process.pid })}\n`);
-  const command = (text, commandActions) => send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "completed", exitCode: 0, commandActions } } });
+  const began = (text, commandActions) => { const item = { type: "commandExecution", id: randomUUID(), command: text, cwd: thread.cwd, status: "inProgress", commandActions }; send({ method: "item/started", params: { threadId, turnId: id, startedAtMs: Date.now(), item } }); return item; };
+  const ended = (item, aggregatedOutput = "") => send({ method: "item/completed", params: { threadId, turnId: id, completedAtMs: Date.now(), item: { ...item, status: "completed", exitCode: 0, durationMs: 20, aggregatedOutput } } });
+  const command = (text, commandActions, output) => ended(began(text, commandActions), output);
   // Looked at again, there is one less each time.
   const before = /一处一处看改好没有.*\n((?:- .*\n?)*)/.exec(input[0].text)?.[1]?.split("\n").filter(line => line.startsWith("- ") && !line.includes("上次没挑出来")).length;
   const [first, second = first] = changed, made = { findings: (first ? [
-    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: first, line: 1 },
+    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", ran: "node 试.mjs -5", file: first, line: 1 },
     { says: "没有填东西的时候会显示 undefined。", how: null, file: second, line: null }] : []).slice(0, before === undefined ? 2 : Math.max(0, before - 1)), untried: ["没有在真的手机上看过。"] };
+  send({ method: "item/completed", params: { threadId, turnId: id, item: { type: "agentMessage", id: `first-${id}`, phase: "commentary", text: "先看改了什么，再自己跑一遍。" } } });
+  // At work as long as it waits: whoever watches sees it, and one that is stopped has a step without a result.
+  const trying = began(`/bin/zsh -lc 'cd ${thread.cwd} && node 试.mjs -5'`, [{ type: "unknown", command: "node 试.mjs -5" }]);
   const answer = () => {
     if (over) return; if (existsSync(`${file}-later`)) return void setTimeout(answer, 50).unref();
     over = true;
+    ended(trying, "¥-5\n");
     for (const path of changed.slice(0, 5)) command(`cat ${path}`, [{ type: "read", command: `cat ${path}`, name: basename(path), path: join(thread.cwd, path) }]);
     command("npm test", [{ type: "unknown", command: "npm test" }]);
     writeFileSync(join(thread.cwd, "审的时候写的.txt"), "只在副本里\n");

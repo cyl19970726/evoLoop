@@ -3,7 +3,7 @@ export * from "./runtime-errors.js";
 import type { EvaluationFixedRef } from "./evaluation.js";
 import type { ExecutionProfileSnapshot, SessionExecutionProfile } from "./session-recovery.js";
 import type { NativeInputEvent } from "./native-input.js";
-import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "./session-timeline.js";
+import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate } from "./session-timeline.js";
 import { staffingExceptionSchema } from "./staffing.js";
 
 export const runtimeReconcileSchema = z.strictObject({ expectedVersion: z.number().int().positive(), reason: z.string().trim().min(1).max(4000), turnCursor: z.string().min(1).max(2048).optional() });
@@ -343,8 +343,9 @@ export interface CapabilityTrialTurn {
   /**
    * Somebody who looks at a copy of what a Session changed and tries it out: told this beside all the engine tells, and free to change that copy (`cwd`)
    * and nothing else. That is kept by the cage the engine as a whole was started in, not by the engine.
+   * `step`: told of each thing it does as it goes, a command once when it begins and once when it is over, with the same `id`; as the engine gave it, credentials and all.
    */
-  review?: { instructions: string };
+  review?: { instructions: string; step?: (entry: WorkspaceEntry) => void };
   /** How long it may take; the engine's own limit for a trial when it is not given. */
   timeoutMs?: number;
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */

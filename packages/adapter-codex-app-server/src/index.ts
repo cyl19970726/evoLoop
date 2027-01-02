@@ -9,12 +9,12 @@ import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ListItemsOptions, 
 import { QUOTA_SPENT_SUMMING_UP, UNREADABLE_THREAD, ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
-import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
+import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
 import { mapWorkItem } from "./work-trace.js";
-import { mapWorkspaceEvent } from "./workspace-map.js";
+import { mapWorkspaceEvent, mapWorkspaceItem } from "./workspace-map.js";
 import { WorkspaceHistoryReader } from "./workspace-read.js";
 import { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
-export { commandPreview, commandText, redactSecrets, runningTail, shownText } from "./workspace-map.js";
+export { commandPreview, commandText, commandWritten, redactSecrets, runningTail, shownText } from "./workspace-map.js";
 export { patchesOf } from "./command-patches.js";
 export { commandsOf } from "./command-text.js";
 export { unknownModel } from "./unknown-model.js";
@@ -339,7 +339,7 @@ class TrialThread {
   commands = 0;
   private turnId: string | null = null;
   private whenKnown: ((turnId: string) => void) | null = null;
-  constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void) {}
+  constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void, private readonly steps?: { binding: RuntimeBinding; step: (entry: WorkspaceEntry) => void }) {}
   /** The Turn's id, from the answer to turn/start or from anything the thread reports about it: the answer may come late or never. */
   turnIs(id: unknown): void {
     if (!nonempty(id) || this.turnId) return;
@@ -358,6 +358,17 @@ class TrialThread {
     }
     else if (method === "thread/tokenUsage/updated" && total) this.usage = trialUsage(total);
     else if (method === "turn/completed" && turn) this.settle(turn);
+    if (method === "item/started" || method === "item/completed") this.told(method, item, params);
+  }
+  /** As a Session's steps are, with all there is of each. Whoever listens cannot break the Turn. */
+  private told(method: string, item: Record<string, unknown> | null, params: Record<string, unknown>): void {
+    if (!this.steps || !this.turnId) return;
+    try {
+      const entry = mapWorkspaceItem(item, this.turnId, this.steps.binding, new Date().toISOString(), params.startedAtMs ?? params.completedAtMs, true, params, true);
+      if (!entry || entry.kind === "message" && entry.role === "input") return;
+      if (method === "item/started" && "state" in entry) entry.state = "running";
+      this.steps.step(entry);
+    } catch { /* an observer */ }
   }
 }
 /** Codex counts cached input inside `inputTokens`; evoLoop keeps the two apart. */
@@ -1360,7 +1371,8 @@ export class CodexAppServerAdapter implements RuntimePort {
       type End = Record<string, unknown> | "timeout" | "lost" | "stopped";
       let settle!: (turn: End) => void;
       const ended = new Promise<End>(done => { settle = done; });
-      trial = new TrialThread(spec.questionReply, settle);
+      const step = spec.review?.step;
+      trial = new TrialThread(spec.questionReply, settle, step && { step, binding: { sessionId: id, roleId: "", projectId: "", authorizationScope: "", cwd: spec.cwd, nativeThreadId: id, nativeSessionId: id, owner: OWNER } });
       this.trials.set(id, trial);
       timer = setTimeout(() => settle("timeout"), timeoutMs);
       lost = this.onDisconnect(() => settle("lost"));
