@@ -108,8 +108,10 @@ export interface SceneCheck {
   /**
    * Every test that failed also failed, with the same words, where the Session ran it on a copy of the code it began with. `passed` is false all the same,
    * and nothing is let through by this: such a copy may still have used what the Session changed. Left out: not known, or not of every one. At most 20 names.
+   * `runs`: the same of each command these failed in, by its `nativeItemId` in `commands`: the one on the code, never the one on that copy. A test that
+   * failed in two of them is counted once in all.
    */
-  failedOnOldToo?: { count: number; names: string[] };
+  failedOnOldToo?: { count: number; names: string[]; runs: Array<{ nativeItemId: string; count: number; names: string[] }> };
 }
 export interface SceneProcesses {
   commands: SceneCommand[];

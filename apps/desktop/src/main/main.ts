@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, Menu, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeTheme, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
 import { Client } from "./client";
 import { Previews } from "./preview";
 import { Webdocs } from "./webdoc";
@@ -6,6 +6,7 @@ import { serveRequests } from "./ipc";
 import { declareScheme, servePages } from "./page";
 import { Vault, type Cipher } from "./vault";
 import { menu } from "./menu";
+import { keptLook } from "./look";
 import { createWindow, letWindowsClose, openOutside, preloadPath, rendererPath } from "./window";
 import { join } from "node:path";
 
@@ -31,7 +32,10 @@ else {
     const pages = sessions.fromPartition("pages");
     pages.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
     pages.setPermissionCheckHandler(() => false);
-    servePages(pages, rendererPath);
+    const look = keptLook(dir, () => nativeTheme.shouldUseDarkColors);
+    const ground = () => { for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(look.ground()); };
+    nativeTheme.on("updated", ground);
+    servePages(pages, rendererPath, look.written);
     // The window of our own page: the preview views lie on it.
     const previews = new Previews({ window: () => BrowserWindow.getAllWindows()[0] ?? null,
       tunnel: (spaceId, sessionId, port) => client.opened(spaceId)?.engine.openTunnel(sessionId, port) ?? Promise.reject(new Error("gone")) });
@@ -48,11 +52,12 @@ else {
       copyPicture: png => clipboard.write([new ClipboardItem({ "image/png": new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }) })]),
       downloads: () => app.getPath("downloads"),
       reveal: path => shell.showItemInFolder(path),
+      look: next => { look.keep(next); ground(); },
     });
     app.on("before-quit", () => { letWindowsClose(); previews.close(); webdocs.close(); client.stop(); });
     const open = () => {
-      const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());
-      window.on("show", look); window.on("hide", look); window.on("minimize", look); window.on("restore", look);
+      const window = createWindow(pages, preloadPath, look.ground()), seen = () => client.setVisible(window.isVisible() && !window.isMinimized());
+      window.on("show", seen); window.on("hide", seen); window.on("minimize", seen); window.on("restore", seen);
       window.on("focus", () => client.lookedAt());
       // A page that starts over knows nothing of the views it had put up.
       window.webContents.on("did-start-navigation", details => { if (details.isMainFrame && !details.isSameDocument) { previews.hideAll(); webdocs.hideAll(); } });

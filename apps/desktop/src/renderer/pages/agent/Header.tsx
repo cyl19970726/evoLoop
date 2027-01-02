@@ -119,7 +119,7 @@ function Status({ dot, words, tone = "", title, steps }: { dot: string; words: s
       </button>
       <span role="status" className="sr-only">{words}</span>
       {open && (
-        <section aria-label="进度" className="appear absolute left-0 top-9 z-20 w-[420px] max-w-[70vw] rounded-lg border border-line-strong bg-raised px-3.5 py-2 shadow-lg">
+        <section aria-label="进度" className="appear absolute left-0 top-9 z-20 w-[420px] max-w-[70vw] rounded-lg border border-line-strong bg-popover px-3.5 py-2 shadow-lg">
           {steps.length > shownSteps && <p className="py-1 text-caption text-muted-foreground">前面还有 {steps.length - shownSteps} 步</p>}
           <ol>{steps.slice(-shownSteps).map(step => <ProgressLine key={step.id} step={step} />)}</ol>
         </section>

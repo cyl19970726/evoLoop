@@ -528,8 +528,12 @@ test("changes: a check that did not pass is not ticked, nor one that is out of d
 test("a check whose failures the old code has too says so after 检查没过 and keeps it red; where that is not known nothing is added", { skip, timeout: 60_000 }, async t => {
   const names = Array.from({ length: 7 }, (_, n) => `登录页 › 第 ${n + 1} 条`), words = "旧代码上跑，这 7 条也没过";
   const failed = { command: "npm test", passed: false, staleSinceChange: false };
-  const given = { ...processes, check: { ...failed, failedOnOldToo: { count: 7, names } } };
-  const page = await open(t, scene({}, { processes: given }));
+  // The same command once on the code and then on the old code, and another one.
+  const ran = (entryId: string, command: string, check: boolean) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: entryId, check });
+  const given = { ...processes, services: [], check: { ...failed, failedOnOldToo: { count: 7, names, runs: [{ nativeItemId: "c1", count: 7, names }] } },
+    commands: [ran("c1", "npm test 2>&1 | tail -20", false), ran("c2", "cd .local/before && npm test", false), ran("c3", "npm run lint", true)] };
+  const output = (text: string) => ({ output: `${text}\n`, cut: false });
+  const page = await open(t, { ...scene({}, { processes: given }), outputs: { c1: output("on the code"), c2: output("on the old code"), c3: output("lint") } });
   const line = page.getByRole("button", { name: /检查没过/ }), half = line.getByText(words);
   await half.waitFor();
   const colour = (on: any) => on.evaluate((element: Element) => getComputedStyle(element).color);
@@ -550,7 +554,43 @@ test("a check whose failures the old code has too says so after 检查没过 and
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: "PR" }).click();
   await page.getByRole("region", { name: "PR" }).getByText(`检查没过，${words}`).waitFor();
-  // Not given: nothing is said of the old code, on either page.
+  await page.getByRole("tab", { name: "终端" }).click();
+  const left = page.getByRole("navigation", { name: "终端" }), out = page.getByRole("region", { name: "命令的输出" }), list = out.getByRole("list", { name: "旧代码上也没过的" });
+  await left.getByText(words).waitFor();
+  // Opened, the line shows the run on the code, not the one on the old code that came after it.
+  await left.getByRole("button", { name: /全部测试/ }).click();
+  await out.getByText("on the code").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 5);
+  await out.getByRole("button", { name: "还有 2 条" }).click();
+  assert.equal(await list.getByRole("listitem").count(), 7);
+  // Read, it does not turn by itself when the code changes and nothing is said any more.
+  const set = (next: unknown) => page.evaluate((value: unknown) => (window as any).h.set("processes", value), next);
+  await set({ ...given, check: { ...given.check, staleSinceChange: true } });
+  await list.waitFor({ state: "detached" });
+  await out.getByText("on the code").waitFor();
+  await set(given); await list.waitFor();
+  await out.getByRole("button", { name: /第 1 遍/ }).click();
+  await page.getByRole("menuitem", { name: /第 2 遍/ }).click();
+  await out.getByText("on the old code").waitFor();
+  assert.equal(await list.count(), 0);
+  // Another command: nothing of the first stays over its output, however often one turns between them.
+  for (const at of [1, 2]) {
+    await left.getByRole("button", { name: /全部测试/ }).click(); await list.waitFor();
+    await left.getByRole("button", { name: /查写法/ }).click(); await out.getByText("lint", { exact: true }).waitFor();
+    assert.equal(await list.count(), 0, `turn ${at}`);
+    assert.equal(await out.getByRole("button", { name: "看全原话" }).count(), 1, `turn ${at}`);
+  }
+  // A run that comes after takes over from the one the press opened.
+  await left.getByRole("button", { name: /全部测试/ }).click(); await out.getByText("on the code").waitFor();
+  await set({ ...given, commands: [...given.commands, ran("c4", "npm test", false)] });
+  await out.getByRole("button", { name: /第 3 遍/ }).waitFor();
+  await set(given);
+  // Not given: nothing is said of the old code, on any of the three.
+  await left.getByRole("button", { name: /全部测试/ }).click(); await list.waitFor();
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
+  await list.waitFor({ state: "detached" });
+  assert.equal(await page.getByText(/旧代码上跑/).count(), 0);
+  await page.getByRole("tab", { name: "PR" }).click();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
   await page.getByRole("region", { name: "PR" }).getByText(/检查没过/).filter({ hasNotText: "旧代码" }).waitFor();
   await page.getByRole("tab", { name: "改动" }).click();

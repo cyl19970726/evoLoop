@@ -230,7 +230,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
     if (line.kind === "hunk") return <div className="mx-4 h-1/2 border-b border-dashed border-border" />;
     const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : "";
     return (
-      <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-caption leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-[color-mix(in_srgb,var(--role-green)_13%,transparent)]" : line.kind === "del" ? "bg-danger-soft" : ""}`}>
+      <div data-line={at} data-group={path} className={`flex h-full whitespace-pre text-caption leading-6 ${within(chosen, path, at) ? "bg-[color-mix(in_srgb,var(--running)_26%,transparent)]" : line.kind === "add" ? "bg-(--diff-add)" : line.kind === "del" ? "bg-(--diff-del)" : ""}`}>
         <span data-gutter="" className="w-14 flex-none cursor-pointer select-none pr-3 text-right text-text-secondary">{line.now ?? line.old ?? ""}</span>
         <span aria-hidden={!sign} className="w-6 flex-none select-none">{sign}</span>
         <span className={`select-text ${line.kind === "meta" ? "text-text-secondary" : ""}`}>{isCut(`${path}:${at}`, line.text) ? line.text.slice(0, lineLimit) : line.text}</span>
