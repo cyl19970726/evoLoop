@@ -23,7 +23,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ variant = "secondary", busy, type, className, children, ...rest }, ref) =>
-  <button ref={ref} type={type ?? "button"} className={cn(shape, looks[variant], variant === "primary" && "disabled:hover:bg-brand", className)} {...rest}>
+  <button ref={ref} type={type ?? "button"} className={cn(shape, looks[variant], variant === "primary" && "disabled:hover:bg-brand", busy && "disabled:opacity-100 aria-disabled:opacity-100", className)} {...rest}>
     {busy && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{children}
   </button>);
 Button.displayName = "Button";
