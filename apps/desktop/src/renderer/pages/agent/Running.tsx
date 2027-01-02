@@ -1,9 +1,10 @@
 /**
  * How long a command has been running. It moves once a second and draws only its own few words, not the list; it stands still with no connection,
- * while a stop holds the agent, and while the window is not in front. A command whose start is not known gets none of this.
+ * while a stop holds the agent, and while the window is hidden or minimised. Behind another window it goes on: it may be looked at from there. A command
+ * whose start is not known gets none of this.
  */
 import { useContext, useEffect, useState } from "react";
-import { inFront } from "../../shell/useInFront";
+import { onScreen } from "../../shell/useInFront";
 import { ChatContext } from "./context";
 import { elapsed, stepKind, type Step } from "./rows";
 
@@ -20,7 +21,7 @@ export function useElapsed(since: string | null): string {
     if (!since || offline || held) return;
     let timer: number;
     // Just after each whole second of its run, so that none is skipped or shown twice.
-    const next = () => { timer = window.setTimeout(() => { if (inFront()) setNow(Date.now()); next(); }, 1000 - (Math.max(0, Date.now() - Date.parse(since)) % 1000) + 20); };
+    const next = () => { timer = window.setTimeout(() => { if (onScreen()) setNow(Date.now()); next(); }, 1000 - (Math.max(0, Date.now() - Date.parse(since)) % 1000) + 20); };
     setNow(Date.now());
     next();
     return () => clearTimeout(timer);
