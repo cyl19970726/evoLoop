@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
-import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewFixPlaces, ownSessionReviewGpt } from "@evoloop/contracts/own-session-review";
 import { fixAsked, leftSaid, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
@@ -123,4 +123,5 @@ test("why it left a place is what it wrote as it was asked to, by the number the
 test("whose model it is", () => {
   assert.deepEqual(["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "kimi-code-cn/kimi-for-coding", "gpt-6-sol"].map(model => makerOf({ model, runtime: "codex" })), ["codex", "codex", "kimi-code-cn", "gpt"]);
   assert.equal(makerOf({ model: "opus", runtime: "claude" }), "claude");
+  assert.deepEqual(["codex/gpt-6.2-sol", "gpt-6-sol", "GPT-6", "kimi-code-cn/kimi-for-coding", "gpt-maker/other", "not-gpt-6", "opus"].map(ownSessionReviewGpt), [true, true, true, false, false, false, false]);
 });
