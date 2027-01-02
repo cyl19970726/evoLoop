@@ -62,25 +62,43 @@ const copyPlain = async (from: string, to: string): Promise<boolean> => {
 /** Where the branch left the one it goes into, by what this computer knows of that; null when they have nothing in common. */
 export const leftAt = async (cwd: string, base: string | null): Promise<string | null> =>
   base ? line(cwd, ["merge-base", base, "HEAD"]).catch(() => null) : null;
+/**
+ * The tree two others make when they are merged. With a conflict that stands in the file, and then the file is neither's; where git leaves no mark, as
+ * where one side deleted what the other changed, it has `theirs` as it was, and nothing would say that it had to be settled: that is not taken.
+ */
+async function mergedTree(cwd: string, base: readonly string[], ours: string, theirs: string): Promise<string> {
+  const said = await git(cwd, ["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ...base, ours, theirs])
+    // It ends with 1 where there is a conflict, and has written the tree all the same.
+    .catch((error: { code?: unknown; stdout?: unknown }) => error.code === 1 && typeof error.stdout === "string" && error.stdout.endsWith("\0") ? error.stdout : Promise.reject(error));
+  const [tree, ...conflicts] = said.split("\0").filter(Boolean);
+  if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new Error("no tree");
+  if (conflicts.length) {
+    const differ = new Set((await git(cwd, ["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z", tree!, theirs, "--", ...conflicts])).split("\0"));
+    if (conflicts.some(name => !differ.has(name))) throw new Error("a conflict that leaves no mark");
+  }
+  return tree!;
+}
 /** Merged once, it is asked for again with every look at the list. */
 const merged = new Map<string, string>();
 /**
- * What was looked at, with what came from the main line since: compared with that, a file the Session only got by merging is not changed, and one where
- * it had to settle a conflict is, since here the conflict still stands. Where that cannot be told it is `tree` itself.
+ * What was looked at, with what merging the main line brought the Session since: compared with that, a file it only got by merging is not changed, and
+ * one where it had to settle a conflict is. Where that cannot be told it is `tree` itself: rather one file too many than one that nobody looked at.
  */
 export async function withMain(cwd: string, tree: string, since: string, main: string | null): Promise<string> {
   if (!main) return tree;
   try {
-    const merges = (await line(cwd, ["log", "--first-parent", "--merges", "--reverse", "--format=%P", `--since=${since}`, "HEAD", "--"])).split("\n").map(one => one.split(" ")).filter(parents => parents.length === 2);
-    let at = tree;
-    for (const [own, other] of merges) {
-      if (!await git(cwd, ["merge-base", "--is-ancestor", other!, main]).then(() => true, () => false)) continue;
+    let commits = (await line(cwd, ["log", "--first-parent", "--reverse", "--format=%T %P", `--since=${since}`, "HEAD", "--"])).split("\n").map(one => one.split(" "));
+    // What was there when it was looked at is in it already.
+    commits = commits.slice(commits.findLastIndex(([own]) => own === tree) + 1).filter(one => one.length === 3);
+    let at = tree, mainLine: Set<string> | null = null;
+    for (const [, own, other] of commits as [string, string, string][]) {
       const key = `${at} ${own} ${other}`, known = merged.get(key);
       if (known) { at = known; continue; }
-      // It ends with 1 where there is a conflict, and has written the tree all the same.
-      const now = (await git(cwd, ["merge-tree", "--write-tree", "--no-messages", "--name-only", `--merge-base=${await line(cwd, ["merge-base", own!, other!])}`, at, other!])
-        .catch((error: { code?: unknown; stdout?: unknown }) => error.code === 1 && typeof error.stdout === "string" ? error.stdout : Promise.reject(error))).split("\n")[0]!;
-      if (!/^[0-9a-f]{40,64}$/.test(now)) return tree;
+      // On the main line itself: once the Session's own branch is merged there, all it ever had is somewhere below it.
+      mainLine ??= new Set((await line(cwd, ["rev-list", "--first-parent", "--max-count=20000", main, "--"])).split("\n"));
+      if (!mainLine.has(other)) continue;
+      // What this merge brought, and not all the main line has: of what came back to it from there, nobody may have looked at all.
+      const now = await mergedTree(cwd, [`--merge-base=${own}^{tree}`], at, await mergedTree(cwd, [], own, other));
       if (merged.size >= 500) merged.clear();
       merged.set(key, at = now);
     }

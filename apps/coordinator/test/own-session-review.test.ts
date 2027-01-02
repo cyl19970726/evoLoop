@@ -41,19 +41,46 @@ test("the copy has every file as it stands and the history, and nothing done in 
 const session = (name: string) => { const at = join(home, name); mkdirSync(at); git(at, "init", "-q", "-b", "main"); writeFileSync(join(at, "a.txt"), "一\n"); git(at, "add", "-A"); git(at, "commit", "-qm", "start"); return at; };
 const signal = new AbortController().signal, copies = join(home, "more-copies");
 
-test("what came from the main line since it was looked at is not counted as changed, where a conflict was settled is; what came from elsewhere is", async () => {
-  const cwd = session("merged"), put = (name: string, text: string) => { writeFileSync(join(cwd, name), text); }, commit = (words: string) => { git(cwd, "add", "-A"); git(cwd, "commit", "-qm", words); };
-  put("both.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n"); commit("more"); git(cwd, "checkout", "-qb", "own/1"); put("own.txt", "它写的\n"); put("a.txt", "它改的\n"); put("both.txt", "一\n2\n3\n4\n5\n6\n7\n8\n9\n"); commit("own");
+/** A Session that was looked at, its branch, and how many files it changed since. */
+async function lookedAt(name: string, files: Record<string, string>) {
+  const cwd = session(name), put = (file: string, text: string | null) => { if (text === null) rmSync(join(cwd, file)); else writeFileSync(join(cwd, file), text); }, commit = (words: string) => { git(cwd, "add", "-A"); git(cwd, "commit", "-qm", words); };
+  const on = (branch: string, ...args: string[]) => git(cwd, "checkout", "-q", ...args, branch), merge = (branch: string, ...args: string[]) => git(cwd, "merge", "-q", "--no-edit", ...args, branch);
+  for (const [file, text] of Object.entries(files)) put(file, text); commit("more"); on("own/1", "-b");
+  let tree = "", since = ""; const look = async () => { ({ tree } = await workingState(cwd)); since = new Date(Date.now() - 1_000).toISOString(); };
+  const changed = async (main: string | null = "refs/heads/main") => changedBetween(cwd, await withMain(cwd, tree, since, main), (await workingState(cwd)).tree);
+  return { cwd, put, commit, on, merge, look, changed };
+}
+const nine = (first: string, last: string) => `${first}\n2\n3\n4\n5\n6\n7\n8\n${last}\n`;
+
+test("what merging the main line brought since it was looked at is not counted as changed, where a conflict was settled is; what came from elsewhere is", async () => {
+  const { put, commit, on, merge, look, changed } = await lookedAt("merged", { "both.txt": nine("1", "9") }); put("own.txt", "它写的\n"); put("a.txt", "它改的\n"); put("both.txt", nine("一", "9")); commit("own");
   // Some of it was not committed yet when it was looked at.
-  put("later.txt", "没提交\n"); const { tree } = await workingState(cwd), since = new Date(Date.now() - 1_000).toISOString(), changed = async (main: string | null = "refs/heads/main") => changedBetween(cwd, await withMain(cwd, tree, since, main), (await workingState(cwd)).tree);
-  assert.deepEqual(await changed(), []); commit("later"); assert.deepEqual(await changed(), []);
-  git(cwd, "checkout", "-q", "main"); put("main.txt", "主线的\n"); put("both.txt", "1\n2\n3\n4\n5\n6\n7\n8\n九\n"); commit("main"); git(cwd, "checkout", "-q", "own/1"); git(cwd, "merge", "-q", "--no-edit", "main");
+  put("later.txt", "没提交\n"); await look(); assert.deepEqual(await changed(), []); commit("later"); assert.deepEqual(await changed(), []);
+  on("main"); put("main.txt", "主线的\n"); put("both.txt", nine("1", "九")); commit("main"); on("own/1"); merge("main");
   assert.deepEqual([await changed(), await changed(null)], [[], ["both.txt", "main.txt"]]);
-  git(cwd, "checkout", "-q", "main"); put("a.txt", "主线改的\n"); put("main.txt", "主线又改\n"); commit("main again"); git(cwd, "checkout", "-q", "own/1"); assert.throws(() => git(cwd, "merge", "-q", "--no-edit", "main")); put("a.txt", "两边的\n"); commit("settled");
+  on("main"); put("a.txt", "主线改的\n"); put("main.txt", "主线又改\n"); commit("main again"); on("own/1"); assert.throws(() => merge("main")); put("a.txt", "两边的\n"); commit("settled");
   assert.deepEqual(await changed(), ["a.txt"]); put("own.txt", "又改了\n"); put("main.txt", "把主线的也改了\n"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "own.txt"]); commit("own again");
-  // Merged into the main line itself: that changes nothing about it. What another branch brought was never looked at.
-  git(cwd, "checkout", "-qb", "other"); put("other.txt", "别的分支的\n"); commit("other"); git(cwd, "checkout", "-q", "own/1"); git(cwd, "merge", "-q", "--no-ff", "--no-edit", "other"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "other.txt", "own.txt"]);
-  git(cwd, "branch", "-f", "main", "own/1~1"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "other.txt", "own.txt"]);
+  on("other", "-b"); put("other.txt", "别的分支的\n"); commit("other"); on("own/1"); merge("other", "--no-ff"); const all = ["a.txt", "main.txt", "other.txt", "own.txt"]; assert.deepEqual(await changed(), all);
+  // Merged into the main line itself, and back from there: that changes nothing about it.
+  on("main"); merge("own/1", "--no-ff"); on("own/1"); assert.deepEqual(await changed(), all); merge("main");
+  const after = (await changed())!; assert.deepEqual(all.filter(name => !after.includes(name)), []);
+});
+
+test("what the Session changed after the look is changed, also when it came back by way of the main line or the main line did the same", async () => {
+  for (const how of ["merged", "squashed", "the same"]) {
+    const { put, commit, on, merge, look, changed, cwd } = await lookedAt(`back-${how}`, { "b.txt": nine("1", "9") }); put("own.txt", "它写的\n"); commit("own"); await look();
+    put("a.txt", "审过以后改的\n"); put("late.txt", "审过以后写的\n"); commit("late");
+    on("main"); put("b.txt", nine("1", "九")); if (how === "the same") put("a.txt", "审过以后改的\n"); commit("main");
+    if (how === "merged") merge("own/1", "--no-ff"); if (how === "squashed") { git(cwd, "merge", "-q", "--squash", "own/1"); commit("squashed"); }
+    on("own/1"); merge("main"); const now = (await changed())!; assert.deepEqual(["a.txt", "late.txt"].filter(name => !now.includes(name)), [], how); if (how !== "merged") assert.deepEqual(now, ["a.txt", "late.txt"], how);
+  }
+});
+
+test("where a conflict leaves no mark it is counted as it was before; what was being merged when it was looked at was looked at", async () => {
+  const one = await lookedAt("deleted", { "c.txt": "一\n" }); one.put("c.txt", null); one.commit("own"); await one.look();
+  one.on("main"); one.put("c.txt", "主线改的\n"); one.commit("main"); one.on("own/1"); assert.throws(() => one.merge("main")); one.put("c.txt", "主线改的\n"); one.commit("kept"); assert.deepEqual(await one.changed(), ["c.txt"]);
+  const two = await lookedAt("midway", { "b.txt": "一\n" }); two.put("a.txt", "它改的\n"); two.commit("own"); two.on("main"); two.put("a.txt", "主线改的\n"); two.commit("main"); two.on("own/1"); assert.throws(() => two.merge("main")); two.put("a.txt", "两边的\n");
+  await two.look(); two.commit("settled"); assert.deepEqual(await two.changed(), []); two.put("own.txt", "又写的\n"); assert.deepEqual(await two.changed(), ["own.txt"]);
 });
 
 test("a copy with what is read-only or locked in it is taken away as well; one whose files did not all get there is none", async () => {
