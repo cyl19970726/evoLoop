@@ -344,8 +344,9 @@ export interface CapabilityTrialTurn {
    * Somebody who looks at a copy of what a Session changed and tries it out: told this beside all the engine tells, and free to change that copy (`cwd`)
    * and nothing else. That is kept by the cage the engine as a whole was started in, not by the engine.
    * `step`: told of each thing it does as it goes, a command once when it begins and once when it is over, with the same `id`; as the engine gave it, credentials and all.
+   * `shown`: the lines of a file it was given to read, when it is not a command that read them.
    */
-  review?: { instructions: string; step?: (entry: WorkspaceEntry) => void };
+  review?: { instructions: string; step?: (entry: WorkspaceEntry, shown?: { file: string; from: number; to: number }) => void };
   /** How long it may take; the engine's own limit for a trial when it is not given. */
   timeoutMs?: number;
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */

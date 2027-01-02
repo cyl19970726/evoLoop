@@ -328,8 +328,9 @@ export class OwnSessionReviewService {
       const skipped = before?.findings.filter(place => place.skipped) ?? [];
       const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null;
       const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
-      const kept = steps = new ReviewSteps(rows => this.deps.uow.transaction(record.projectId, tx => store(tx).writeReviewSteps(record.projectId, review.id, rows)), cwd, await this.read(record.projectId, records => records.reviewStepsSoFar(review.id)), this.deps.now());
-      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, step: entry => { kept.see(entry); }, timeoutMs: LOOK_MS, signal });
+      // One that was asked for before steps were kept says that there are none, also when it is this service that does it.
+      const kept = steps = !review.stepsKept ? null : new ReviewSteps(rows => this.deps.uow.transaction(record.projectId, tx => store(tx).writeReviewSteps(record.projectId, review.id, rows)), cwd, await this.read(record.projectId, records => records.reviewStepsSoFar(review.id)), this.deps.now());
+      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, step: (entry, shown) => { kept?.see(entry, shown); }, timeoutMs: LOOK_MS, signal });
       if (signal.aborted) return;
       if (!result) throw new NotReviewed(`${review.modelName} 的引擎没开着。`);
       if (result.outcome === "refused") throw new NotReviewed(FAILED[result.failure.category]?.(review.modelName) ?? `${review.modelName} 审到一半断了。`);
@@ -339,14 +340,14 @@ export class OwnSessionReviewService {
       }
       const answer = readReview(result.text);
       if (!answer) throw new NotReviewed(`${review.modelName} 没有照样子回，看不出它审得怎样。`);
+      // Before it is over: whoever reads it then reads all of them, and nothing goes to one that is missing.
+      await kept?.end();
       const findings: OwnSessionReviewPlace[] = [];
       for (const { before: which, ran, ...place } of answer.findings) {
         // The same place as last time: why it was left then is why it is still there.
         const left = which ? last?.places[which - 1]?.left : undefined;
-        findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false, step: kept.stepOf({ ran, tried: place.how !== null, file: place.file, line: place.line }), ...left ? { left } : {} });
+        findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false, step: kept?.stepOf({ ran, tried: place.how !== null, file: place.file, line: place.line }) ?? null, ...left ? { left } : {} });
       }
-      // Before it is over: whoever reads it then reads all of them.
-      await kept.end();
       // What needs no change stays there, to be taken back; the step that showed it is of the review before.
       // What the owner asked for once goes on: what is still there goes back again, until it was looked at three times.
       const again = review.byItself && findings.length > 0, more = again && review.round < ROUNDS;

@@ -1,12 +1,19 @@
 import { relative } from "node:path";
-import type { RuntimeBinding, RuntimeHistoryItem } from "@evoloop/contracts/runtime";
-import type { WorkspaceEntry, WorkspaceFileChange } from "@evoloop/contracts/session-timeline";
-import { endOf, keptCommand, type CommandText, type LedgerCommand } from "./command.js";
+import type { CapabilityTrialTurn, RuntimeBinding, RuntimeHistoryItem } from "@evoloop/contracts/runtime";
+import type { WorkspaceEntry, WorkspaceFileChange, WorkspaceTool } from "@evoloop/contracts/session-timeline";
+import { endOf, keptCommand, textOf, type CommandText, type LedgerCommand } from "./command.js";
 import { entryOfItem } from "./workspace.js";
 
 interface Open { item: RuntimeHistoryItem; tool: unknown; position: number; command?: LedgerCommand; input: Record<string, unknown> }
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 const lines = (value: string): string[] => value ? value.replace(/\n$/, "").split("\n") : [];
+
+/** The lines a read gave back, by the numbers Claude Code puts before them; null when they have none. */
+function linesIn(content: unknown): { from: number; to: number } | null {
+  let from = 0, to = 0;
+  for (const row of textOf(content).split("\n")) { const n = Number(/^\s*(\d+)[→\t]/.exec(row)?.[1] ?? 0); if (!n || to && n !== to + 1) break; from ||= n; to = n; }
+  return from ? { from, to } : null;
+}
 
 /**
  * What Claude does in a Turn outside every Session, told step by step in the shape a Session's steps have. Such a Turn has no ledger, so what a tool
@@ -16,13 +23,13 @@ export class TrialSteps {
   private readonly open = new Map<string, Open>();
   private position = 0;
   private readonly binding: RuntimeBinding;
-  constructor(private readonly cwd: string, private readonly turnId: string, private readonly words: CommandText, private readonly step: (entry: WorkspaceEntry) => void) {
+  constructor(private readonly cwd: string, private readonly turnId: string, private readonly words: CommandText, private readonly step: NonNullable<NonNullable<CapabilityTrialTurn["review"]>["step"]>) {
     this.binding = { sessionId: turnId, roleId: "", projectId: "", authorizationScope: "", cwd, nativeThreadId: turnId, nativeSessionId: turnId } as unknown as RuntimeBinding;
   }
   /** Whoever listens cannot break the Turn. */
-  private tell(item: RuntimeHistoryItem, position: number, running: boolean, command?: LedgerCommand, more: object = {}): void {
+  private tell(item: RuntimeHistoryItem, position: number, running: boolean, command?: LedgerCommand, more: object = {}, shown?: { file: string; from: number; to: number }): void {
     const at = new Date().toISOString(), entry = entryOfItem(this.binding, { turnId: this.turnId, input: "", operationId: null, startedAt: at } as unknown as Parameters<typeof entryOfItem>[1], item, position, running ? "running" : "completed", at, item.id, command, true);
-    this.step({ ...entry, occurredAt: entry.occurredAt ?? at, ...more } as WorkspaceEntry);
+    this.step({ ...entry, occurredAt: entry.occurredAt ?? at, ...more } as WorkspaceEntry, shown);
   }
   assistant(parts: readonly unknown[]): void {
     for (const value of parts) try {
@@ -46,11 +53,14 @@ export class TrialSteps {
       if (open.command) {
         open.command.end = { ...await endOf(result, content.length === 1 ? message.tool_use_result : undefined, this.words), at: new Date().toISOString() };
         this.tell(open.item, open.position, false, open.command);
-      } else this.tell(open.item, open.position, false, undefined, { ...this.given(open.tool, open.input, true), ...(result.is_error === true ? { state: "failed" } : {}) });
+      } else {
+        const given = this.given(open.tool, open.input, true), file = open.tool === "Read" && result.is_error !== true ? given.preview : undefined, lines = file ? linesIn(result.content) : null;
+        this.tell(open.item, open.position, false, undefined, { ...given, ...(result.is_error === true ? { state: "failed" } : {}) }, file && lines ? { file, ...lines } : undefined);
+      }
     } catch { /* an observer */ }
   }
   /** The file a tool was given, named as the other engine's steps name it. */
-  private given(tool: unknown, input: Record<string, unknown>, over: boolean): object {
+  private given(tool: unknown, input: Record<string, unknown>, over: boolean): Partial<WorkspaceTool> {
     const file = text(input.file_path) || text(input.notebook_path), path = file && relative(this.cwd, file);
     if (!path || path.startsWith("..")) return {};
     if (tool === "Read") return { name: "Read file", summary: `Read file ${path}`, preview: path };

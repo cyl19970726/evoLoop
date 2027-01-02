@@ -79,7 +79,7 @@ export interface OwnSessionReviewSteps {
   /** There is more to come, now or later: ask again. */
   more: boolean;
 }
-/** One step with what it was given and what came back (`entry.detail`), without credentials; of a long output the end. */
+/** One step with what it was given and what came back (`entry.detail`), without credentials; of a long output its beginning and its end. */
 export interface OwnSessionReviewStepWhole { n: number; entry: WorkspaceEntry }
 /** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {

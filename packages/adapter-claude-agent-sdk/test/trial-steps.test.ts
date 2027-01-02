@@ -17,3 +17,11 @@ test("what Claude says, reads, runs and changes while it looks at a copy is told
   assert.deepEqual([ran.exitCode, ran.nativeKind, ran.detail!.input, ran.detail!.output], [1, "commandExecution", "npm test", "key [redacted]"]);
   assert.deepEqual(changed.files, [{ path: "a.ts", kind: "update", added: 2, removed: 1, diff: "-一\n+二\n+三" }]);
 });
+
+test("of a file it read the lines are told that came back, whatever it asked for; none when it has no numbers or was refused", async () => {
+  const shown: unknown[] = [], steps = new TrialSteps("/tmp/copy", "t", { preview: command => ({ preview: command }), redact: text => text }, (entry, lines) => { if (entry.kind === "tool" && entry.state !== "running") shown.push(lines); });
+  for (const [id, back, wrong] of [["a", "   880→x\n   881→y\n   882→\n\n<system-reminder>\n1→z", false], ["b", "1\tx\n2\ty", false], ["c", "an image", false], ["d", "1→x", true]] as const) {
+    steps.assistant([{ type: "tool_use", id, name: "Read", input: { file_path: "/tmp/copy/src/a.ts" } }]); await steps.results(result(id, back, wrong));
+  }
+  assert.deepEqual(shown, [{ file: "src/a.ts", from: 880, to: 882 }, { file: "src/a.ts", from: 1, to: 2 }, undefined, undefined]);
+});

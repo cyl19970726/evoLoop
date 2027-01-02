@@ -19,27 +19,52 @@ const ends = (text: string): { text: string; cut: boolean } => {
   return { text: `${kept(line > 0 ? head.slice(0, line) : "", HEAD)}\n…（太长，中间的没有留下）\n${kept(runningTail("", text.slice(-4 * TAIL), TAIL, false).shown, TAIL)}`.trimStart(), cut: true };
 };
 
-/** Lines of a file somebody saw: of all of it when there is no range. */
+/** Lines of a file somebody saw. */
 interface Seen { file: string; from: number; to: number }
-/** What a command showed of files: those it names itself, and those of a diff it wrote. Anything else is not known. */
-export function seenIn(command: string, output: string): Seen[] {
-  const seen: Seen[] = [];
-  for (const part of command.split(/&&|\|\||[;\n]/)) {
-    if (!/^\s*(?:cat|nl|sed|bat)\s/.test(part)) continue;
-    const ranges = [...part.matchAll(/(?<![\d,])(\d+),(\d+)p\b/g)].map(found => [Number(found[1]), Number(found[2])] as const);
-    // `sed` without a range, `cat x | head`: what it showed of it is not known.
-    if (!ranges.length && (/^\s*sed\s/.test(part) || part.includes("|"))) continue;
-    for (const word of part.split(/[\s|]+/).slice(1)) {
-      const file = word.replace(/^['"]|['"]$/g, "").replace(/^\.\//, "");
-      if (!file || file.startsWith("-") || /\d,\d+p$/.test(file)) continue;
-      for (const [from, to] of ranges.length ? ranges : [[1, Infinity] as const]) seen.push({ file, from, to });
+/** One command of a line of them, by what its output goes through: the words of each. */
+type Piped = string[][];
+const WORD = /(?:'[^']*'|"[^"]*"|[^\s'"|;&<>])+|&&|\|\||[|;&<>\n]/g, LONGEST = 4_000;
+/** `sed -n` with nothing but the lines it is to show. */
+const ranges = (words: readonly string[]): (readonly [number, number])[] | null => words[0] === "sed" && words[1] === "-n" && /^\d+(?:,\d+)?p(?:;\d+(?:,\d+)?p)*$/.test(words[2] ?? "")
+  ? words[2]!.split(";").map(one => { const [from, to] = one.slice(0, -1).split(",").map(Number); return [from!, to ?? from!] as const; }) : null;
+/** What of a diff is there, row by row: of one that was cut, what comes after the cut is known again from the next file on. */
+function inDiff(output: string): Seen[] {
+  const seen: Seen[] = []; let file = "", at = 0, old = 0, now = 0, one: Seen | null = null;
+  for (const line of output.split("\n")) {
+    if (old > 0 || now > 0) {
+      const sign = line[0];
+      if (sign === " " || sign === "+") { if (one) one.to = at; else seen.push(one = { file, from: at, to: at }); at++; now--; if (sign === " ") old--; continue; }
+      if (sign === "-") { old--; continue; }
+      if (sign === "\\") continue;
+      file = ""; old = now = 0;
     }
+    const named = /^\+\+\+ (?:b\/)?(.+?)\t?$/.exec(line), hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (named) file = named[1]!;
+    else if (hunk && file) { old = Number(hunk[1] ?? 1); at = Number(hunk[2]); now = Number(hunk[3] ?? 1); one = null; }
+    else if (/^(?:diff |…)/.test(line)) file = "";
   }
-  if (/\bgit\b[^;&|]*\b(?:diff|show)\b/.test(command)) {
-    let file = "";
-    for (const line of output.split("\n")) {
-      const named = /^\+\+\+ (?:b\/)?(.+?)\t?$/.exec(line), hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (named) file = named[1]!; else if (hunk && file) seen.push({ file, from: Number(hunk[1]), to: Number(hunk[1]) + Number(hunk[2] ?? 1) - 1 });
+  return seen;
+}
+/** What a command showed of files: those it names itself, and those of a diff it wrote. Only what is sure: of anything else nothing is known. */
+export function seenIn(command: string, output: string, failed = false): Seen[] {
+  if (command.length > LONGEST) return [];
+  const text = command.replace(/\s2>(?:&1|\s*\/dev\/null)(?=\s|[|;&]|$)/g, " "), words = (text.match(WORD) ?? []).map(word => word.replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
+  const all: Piped = [[]], lines: Piped[] = [all];
+  for (const word of words) { if (word === "|") lines.at(-1)!.push([]); else if (/^(?:&&|\|\||[;&\n])$/.test(word)) lines.push([[]]); else lines.at(-1)!.at(-1)!.push(word); }
+  const seen: Seen[] = [], rows = output ? output.replace(/\n$/, "").split("\n").length : 0;
+  // Its files are named from where it stands, it may not have come to them, or what it wrote went elsewhere.
+  const unsure = /[$`(){}*?\\<>]/.test(text) || words.includes("||") || words.includes("&") || failed && words.includes("&&") || lines.some(([first]) => ["cd", "pushd", "popd"].includes(first![0] ?? ""));
+  for (const [first, ...then] of lines) {
+    const [name, ...rest] = first!, through = then.map(ranges);
+    if (name === "git" && rest.includes("diff")) {
+      // By way of something that leaves rows out in between, a row does not stand where it seems to.
+      if (rest.some(word => word === "-R" || word.startsWith("--relative")) || then.some((one, n) => !["head", "tail", "cat"].includes(one[0] ?? "") && through[n]?.length !== 1)) continue;
+      seen.push(...inDiff(output));
+    } else if (!unsure && (name === "cat" || name === "nl" || name === "sed")) {
+      const own = name === "sed" ? ranges(first!) : null, files = (name === "sed" ? first!.slice(3) : rest.filter(word => !word.startsWith("-"))).map(file => file.replace(/^\.\//, ""));
+      if (name === "sed" ? !own || then.length : then.length > 1 || then.length && (!through[0] || then[0]!.length > 3 || files.length !== 1)) continue;
+      // Never more than was written.
+      for (const file of files) for (const [from, to] of own ?? through[0] ?? [[1, Infinity] as const]) if (rows) seen.push({ file, from, to: Math.min(to, from + rows - 1) });
     }
   }
   return seen;
@@ -64,8 +89,8 @@ export class ReviewSteps {
     this.names = [...new Set([real, copy])];
     if (last) this.put(++this.last, { step: { n: this.last, kind: "again", at: now }, detail: null });
   }
-  /** Never throws. */
-  see(entry: WorkspaceEntry): void {
+  /** `shown`: the lines of a file it was given, where the engine knows them. Never throws. */
+  see(entry: WorkspaceEntry, shown?: Seen): void {
     try {
       // What is said is there when it is said, and the last of it is the answer itself, which is shown as what was found.
       if ((entry.kind === "message" || entry.kind === "reasoning") && entry.state === "running") return;
@@ -76,13 +101,17 @@ export class ReviewSteps {
         this.at.set(entry.id, n = ++this.last);
       }
       if (n) this.put(n, this.cut(n, entry));
+      if (n && shown) this.seen.set(n, [shown]);
     } catch (error) { this.warn(error); }
   }
   /** What is left is written, if that can be done soon. Never throws. */
   async end(): Promise<void> {
     clearTimeout(this.timer); this.timer = undefined;
+    // Nothing runs any more: what is written late does not say so either.
+    for (const [n, one] of this.unwritten) if (one.step.kind === "entry" && "state" in one.step.entry && ["running", "pending"].includes(one.step.entry.state)) this.unwritten.set(n, { ...one, step: { ...one.step, entry: { ...one.step.entry, state: "unknown" } as WorkspaceEntry } });
+    void this.flush(); this.writing = this.writing.then(() => this.unwritten.size ? this.giveUp() : undefined);
     let wait: NodeJS.Timeout | undefined;
-    await Promise.race([this.flush().then(() => this.unwritten.size ? this.giveUp() : undefined), new Promise<void>(done => { wait = setTimeout(done, LAST_MS); })]);
+    await Promise.race([this.writing, new Promise<void>(done => { wait = setTimeout(done, LAST_MS); })]);
     clearTimeout(wait);
   }
   /**
@@ -91,10 +120,14 @@ export class ReviewSteps {
    */
   stepOf({ ran, tried, file, line }: { ran: string | null; tried: boolean; file: string | null; line: number | null }): number | null {
     if (tried) {
-      const wanted = ran === null ? "" : this.plain(ran.replace(/^\s*(?:`+|\$\s)|`+\s*$/g, "").replace(/(?:…|\.{3})\s*$/, "")), all = [...this.ran];
-      if (!wanted) return null;
-      const same = all.filter(([, text]) => text === wanted), within = same.length ? same : wanted.length < 6 ? [] : all.filter(([, text]) => text.includes(wanted));
-      return new Set(within.map(([, text]) => text)).size === 1 ? within.at(-1)![0] : null;
+      const said = (ran ?? "").replace(/^\s*(?:`+|\$\s)|`+\s*$/g, ""), all = [...this.ran];
+      // First as it stands: `./...` is the end of a command as well.
+      for (const wanted of new Set([said, said.replace(/(?:…|\.{3})\s*$/, "")].map(text => this.plain(text)))) {
+        if (!wanted) continue;
+        const same = all.filter(([, text]) => text === wanted), within = same.length ? same : wanted.length < 6 ? [] : all.filter(([, text]) => text.includes(wanted));
+        if (within.length) return new Set(within.map(([, text]) => text)).size === 1 ? within.at(-1)![0] : null;
+      }
+      return null;
     }
     return file === null ? null : [...this.seen].filter(([, seen]) => seen.some(one => one.file === file && (line === null || one.from <= line && line <= one.to))).at(-1)?.[0] ?? null;
   }
@@ -116,9 +149,10 @@ export class ReviewSteps {
     const given = detail?.input ? command ? commandWritten(detail.input) : detail.input : null, wrote = detail?.output ? ends(this.here(detail.output)) : null;
     if (command && given) {
       // As the engine gave it: one that begins with a shell of its own would lose that as well.
-      Object.assign(shown, commandPreview(this.here(detail!.input!)));
-      if (entry.state !== "running") { this.ran.set(n, this.plain(given)); this.seen.set(n, seenIn(this.here(given), this.here(detail?.output ?? ""))); }
-    } else if (entry.name === "Read file" && entry.state === "completed" && entry.preview) this.seen.set(n, [{ file: entry.preview, from: 1, to: Infinity }]);
+      Object.assign(shown, this.deep(commandPreview(this.here(detail!.input!))));
+      // One that was not let run tried nothing and showed nothing.
+      if (!["pending", "running", "declined"].includes(entry.state)) { this.ran.set(n, this.plain(given)); this.seen.set(n, seenIn(this.here(given), this.here(detail?.output ?? ""), entry.state !== "completed")); }
+    }
     if (!detail) return { step: { n, kind: "entry", entry: shown }, detail: null };
     const change = entry.nativeKind === "fileChange", long = !!given && !change && given.length > GIVEN;
     const diffs = files?.map(({ diff, diffTruncated, ...file }) => ({ ...this.deep(file), ...diff === undefined ? {} : { diff: this.clean(diff, DIFF), diffTruncated: !!diffTruncated || diff.length > DIFF } }));
@@ -148,7 +182,7 @@ export class ReviewSteps {
     const lost: number[] = [];
     for (const one of [...this.unwritten.values()].sort((a, b) => a.step.n - b.step.n)) await this.send([one]).catch(() => { lost.push(one.step.n); });
     // Not once more after this: that it is missing would be written over.
-    for (const n of lost) this.unwritten.delete(n);
+    for (const n of lost) { this.unwritten.delete(n); this.ran.delete(n); this.seen.delete(n); }
     const rows = lost.filter(n => !lost.includes(n - 1)).map(n => { let count = 1; while (lost.includes(n + count)) count++; return { step: { n, kind: "missing" as const, count }, detail: null }; });
     if (rows.length) await this.write(rows).catch(error => { this.warn(error); });
   }

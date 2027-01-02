@@ -54,10 +54,36 @@ test("what was found goes to the step that is the one it names, and to none wher
 });
 
 test("what was only read goes to where those lines were seen last, in the file or in the diff; a part of a file that does not have them is not it", async () => {
-  const { steps } = kept(), read = (file: string | null, line: number | null) => steps.stepOf({ ...at, file, line });
-  steps.see(ran("a", "git diff HEAD", "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -10,2 +10,3 @@\n x\n+y\n z\n")); steps.see(ran("b", "sed -n \"1,50p\" src/b.ts && cat ./src/c.ts")); steps.see(ran("c", "nl -ba src/b.ts | sed -n \"200,260p\"")); steps.see(ran("d", "cat src/b.ts | head")); steps.see(ran("e", "rg money src/b.ts"));
-  assert.deepEqual([read("src/a.ts", 12), read("src/a.ts", 13), read("src/b.ts", 50), read("src/b.ts", 201), read("src/b.ts", 100), read("src/b.ts", null), read("src/c.ts", 9_999), read("src/d.ts", 1), read(null, null)], [1, null, 2, 3, null, 3, 2, null, null]);
-  assert.deepEqual(seenIn("git diff --stat", " src/a.ts | 2 +-\n"), []); await steps.end();
+  const { steps } = kept(), read = (file: string | null, line: number | null) => steps.stepOf({ ...at, file, line }), rows = (n: number) => "x\n".repeat(n);
+  steps.see(ran("a", "git diff HEAD", "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -10,2 +10,3 @@\n x\n+y\n z\n")); steps.see(ran("b", "sed -n \"1,50p\" src/b.ts && cat ./src/c.ts", rows(90))); steps.see(ran("c", "nl -ba src/b.ts | sed -n \"200,260p\"", rows(61))); steps.see(ran("d", "cat src/b.ts | head", rows(10))); steps.see(ran("e", "rg money src/b.ts", rows(3)));
+  assert.deepEqual([read("src/a.ts", 12), read("src/a.ts", 13), read("src/b.ts", 50), read("src/b.ts", 201), read("src/b.ts", 100), read("src/b.ts", null), read("src/c.ts", 40), read("src/c.ts", 9_999), read("src/d.ts", 1), read(null, null)], [1, null, 2, 3, null, 3, 2, null, null, null]);
+  steps.see({ ...ran("f", "x"), nativeKind: "toolCall", name: "Read file", preview: "src/b.ts", detail: null }, { file: "src/b.ts", from: 880, to: 1_000 }); steps.see({ ...ran("g", "x"), nativeKind: "toolCall", name: "Read file", preview: "src/b.ts", detail: null }, { file: "src/b.ts", from: 1, to: 50 });
+  assert.deepEqual([read("src/b.ts", 900), read("src/b.ts", 20), read("src/b.ts", 1_001)], [6, 7, null], "a read of some lines is not one of the whole file"); await steps.end();
+});
+
+test("what a command showed is only said where that is sure", () => {
+  const rows = "x\n".repeat(400), head = "--- a/a.ts\n+++ b/a.ts\n", none = ["cd apps/desktop && cat package.json", "sed -n '1,400p' a.ts | grep import", "sed -n '1,400p' a.ts | head -5", "cat > a.ts <<'EOF'\nx\nEOF", "cat a.ts > b.ts", "cat x.ts || cat a.ts", "cat $(ls) a.ts", "cat *.ts", "sed 's/a/b/' a.ts", "sed -i -n '1,5p' a.ts", "cat a.ts b.ts | sed -n '1,5p'", `cat a.ts # ${"长".repeat(5_000)}`];
+  for (const command of none) assert.deepEqual(seenIn(command, rows), [], command.slice(0, 60));
+  assert.deepEqual(seenIn("npm test && cat a.ts", "not ok\n", true), [], "it may not have come to it"); assert.deepEqual(seenIn("cat a.ts", ""), []);
+  assert.deepEqual(seenIn("sed -n '1,3p;10,12p' a.ts 2>/dev/null; sed -n 7p 'b c.ts'", "x\n".repeat(7)), [{ file: "a.ts", from: 1, to: 3 }, { file: "a.ts", from: 10, to: 12 }, { file: "b c.ts", from: 7, to: 7 }]);
+  // Row by row: two rows of thirty, what was taken away, and a row that only looks like the name of a file.
+  assert.deepEqual(seenIn("git diff | head -5", `${head}@@ -270,30 +270,30 @@\n x\n y\n`), [{ file: "a.ts", from: 270, to: 271 }]);
+  assert.deepEqual(seenIn("git diff", `${head}@@ -1,3 +1,3 @@\n x\n--- old\n+++ new\n y\n\\ No newline at end of file\n@@ -9 +9 @@\n-a\n+b\n`), [{ file: "a.ts", from: 1, to: 3 }, { file: "a.ts", from: 9, to: 9 }]);
+  assert.deepEqual(seenIn("git diff", `${head}@@ -1,9 +1,9 @@\n x\n…（太长，中间的没有留下）\n y\n@@ -290,1 +290,1 @@\n z\ndiff --git a/c.ts b/c.ts\n--- a/c.ts\n+++ b/c.ts\n@@ -5 +5 @@\n-a\n+b\n`), [{ file: "a.ts", from: 1, to: 1 }, { file: "c.ts", from: 5, to: 5 }], "after the cut it is not known whose rows they are");
+  for (const command of ["git diff | grep '^[@+]'", "git diff -R", "cd apps && git diff --relative"]) assert.deepEqual(seenIn(command, `${head}@@ -1 +1 @@\n-a\n+b\n`), [], command);
+  const start = Date.now(); seenIn("git ".repeat(50_000), ""); seenIn("git '".repeat(790), ""); assert.ok(Date.now() - start < 500, "a long command holds nothing up");
+});
+
+test("a command that was not let run showed nothing and tried nothing; one that ends in dots is found as it stands", async () => {
+  const { steps } = kept(); steps.see(ran("a", "cat a.ts", "x\n")); steps.see(ran("b", "cat a.ts", null, "declined")); steps.see(ran("c", "node 试.mjs", null, "declined")); steps.see(ran("d", "go test ./...")); steps.see(ran("e", "go test ./pkg/a"));
+  assert.equal(steps.stepOf({ ...at, file: "a.ts", line: 1 }), 1); assert.equal(steps.stepOf({ ...at, tried: true, ran: "node 试.mjs" }), null); assert.equal(steps.stepOf({ ...at, tried: true, ran: "go test ./..." }), 4); await steps.end();
+});
+
+test("once it is over nothing is said to run, however late that is written; half a character holds no step up", async () => {
+  const held: (() => void)[] = [], rows = new Map<number, OwnSessionReviewStepRecord>();
+  const steps = new ReviewSteps(async all => { const now = structuredClone(all) as OwnSessionReviewStepRecord[]; if (!held.length) await new Promise<void>(go => { held.push(go); }); for (const one of now) rows.set(one.step.n, one); }, copy, 0, "2027-01-02T10:00:00.000Z");
+  steps.see(ran("a", "sleep 9 \ud83d", null, "running")); await new Promise(go => { setTimeout(go, 1_200); }); assert.equal(held.length, 1, "it is being written"); const over = steps.end(); held[0]!(); await over;
+  const { step } = rows.get(1)!; assert.equal(step.kind === "entry" && step.entry.kind === "tool" && step.entry.state, "unknown"); assert.doesNotMatch(JSON.stringify([...rows.values()]), /\\ud83d/);
 });
 
 test("begun again after the service was, it goes on counting, and says where", async () => {
