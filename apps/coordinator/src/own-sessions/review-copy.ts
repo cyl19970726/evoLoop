@@ -66,8 +66,8 @@ export const leftAt = async (cwd: string, base: string | null): Promise<string |
  * The tree two others make when they are merged. With a conflict that stands in the file, and then the file is neither's; where git leaves no mark, as
  * where one side deleted what the other changed, it has `theirs` as it was, and nothing would say that it had to be settled: that is not taken.
  */
-async function mergedTree(cwd: string, base: readonly string[], ours: string, theirs: string): Promise<string> {
-  const said = await git(cwd, ["merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ...base, ours, theirs])
+async function mergedTree(cwd: string, before: readonly string[], base: readonly string[], ours: string, theirs: string): Promise<string> {
+  const said = await git(cwd, [...before, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ...base, ours, theirs])
     // It ends with 1 where there is a conflict, and has written the tree all the same.
     .catch((error: { code?: unknown; stdout?: unknown }) => error.code === 1 && typeof error.stdout === "string" && error.stdout.endsWith("\0") ? error.stdout : Promise.reject(error));
   const [tree, ...conflicts] = said.split("\0").filter(Boolean);
@@ -98,7 +98,8 @@ export async function withMain(cwd: string, tree: string, since: string, main: s
       mainLine ??= new Set((await line(cwd, ["rev-list", "--first-parent", "--max-count=20000", main, "--"])).split("\n"));
       if (!mainLine.has(other)) continue;
       // What this merge brought, and not all the main line has: of what came back to it from there, nobody may have looked at all.
-      const now = await mergedTree(cwd, [`--merge-base=${own}^{tree}`], at, await mergedTree(cwd, [], own, other));
+      // Here two rows at one place are a conflict, whatever the repository wants done with them: `merge=union` would put the Session's own there unseen.
+      const none = await line(cwd, ["hash-object", "-t", "tree", "/dev/null"]), now = await mergedTree(cwd, [`--attr-source=${none}`], [`--merge-base=${own}^{tree}`], at, await mergedTree(cwd, [], [], own, other));
       if (merged.size >= 500) merged.clear();
       merged.set(key, at = now);
     }

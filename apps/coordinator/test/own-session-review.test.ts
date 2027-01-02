@@ -79,6 +79,7 @@ test("what the Session changed after the look is changed, also when it came back
 test("where a conflict leaves no mark it is counted as it was before; what was being merged when it was looked at was looked at", async () => {
   const one = await lookedAt("deleted", { "c.txt": "一\n" }); one.put("c.txt", null); one.commit("own"); await one.look();
   one.on("main"); one.put("c.txt", "主线改的\n"); one.commit("main"); one.on("own/1"); assert.throws(() => one.merge("main")); one.put("c.txt", "主线改的\n"); one.commit("kept"); assert.deepEqual(await one.changed(), ["c.txt"]);
+  const log = await lookedAt("union", { ".gitattributes": "log.md merge=union\n", "log.md": "一\n" }); await log.look(); log.put("log.md", "一\n会话审过以后写的\n"); log.commit("own"); log.on("main"); log.put("log.md", "一\n主线写的\n"); log.commit("main"); log.on("own/1"); log.merge("main"); assert.deepEqual(await log.changed(), ["log.md"]);
   const two = await lookedAt("midway", { "b.txt": "一\n" }); two.put("a.txt", "它改的\n"); two.commit("own"); two.on("main"); two.put("a.txt", "主线改的\n"); two.commit("main"); two.on("own/1"); assert.throws(() => two.merge("main")); two.put("a.txt", "两边的\n");
   await two.look(); two.commit("settled"); assert.deepEqual(await two.changed(), []); two.put("own.txt", "又写的\n"); assert.deepEqual(await two.changed(), ["own.txt"]);
 });
