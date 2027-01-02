@@ -25,8 +25,8 @@ test("a step is the same one from its beginning to its end; what it was given an
   const { steps, rows, entry } = kept();
   steps.see(said("a", "先看看。")); steps.see(ran("b", `cd ${real} && cat ${copy}/src/a.ts`, null, "running"));
   steps.see(ran("b", `cd ${real} && cat ${copy}/src/a.ts`, `${real}/src/a.ts\nAPI_KEY=abcdef123456\n`)); steps.see(said("c", "```json\n{\"findings\":[],\"untried\":[]}\n```"));
-  await steps.end();
-  assert.deepEqual([...rows.keys()], [1, 2], "the answer itself is no step");
+  steps.see(ran("d", "sh -c \"echo 1\" | node -e \"2\"")); await steps.end();
+  assert.deepEqual([...rows.keys()], [1, 2, 3], "the answer itself is no step"); assert.equal(entry(3).preview, "sh -c \"echo 1\" | node -e \"2\"");
   const row = entry(2); assert.deepEqual([row.state, row.preview, "detail" in row], ["completed", "cd . && cat src/a.ts", false]);
   assert.deepEqual(rows.get(2)!.detail!.detail, { input: "cd . && cat src/a.ts", output: "src/a.ts\n[redacted]\n", error: null, resources: [] });
   assert.doesNotMatch(JSON.stringify([...rows.values()]), /evoloop-steps-|abcdef123456/);

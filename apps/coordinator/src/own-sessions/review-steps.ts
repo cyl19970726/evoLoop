@@ -115,7 +115,8 @@ export class ReviewSteps {
     const shown: WorkspaceTool = { ...this.deep(rest), ...files ? { files: files.map(({ diff: _, diffTruncated: __, ...file }) => this.deep(file)) } : {} };
     const given = detail?.input ? command ? commandWritten(detail.input) : detail.input : null, wrote = detail?.output ? ends(this.here(detail.output)) : null;
     if (command && given) {
-      Object.assign(shown, commandPreview(this.here(given)));
+      // As the engine gave it: one that begins with a shell of its own would lose that as well.
+      Object.assign(shown, commandPreview(this.here(detail!.input!)));
       if (entry.state !== "running") { this.ran.set(n, this.plain(given)); this.seen.set(n, seenIn(this.here(given), this.here(detail?.output ?? ""))); }
     } else if (entry.name === "Read file" && entry.state === "completed" && entry.preview) this.seen.set(n, [{ file: entry.preview, from: 1, to: Infinity }]);
     if (!detail) return { step: { n, kind: "entry", entry: shown }, detail: null };
