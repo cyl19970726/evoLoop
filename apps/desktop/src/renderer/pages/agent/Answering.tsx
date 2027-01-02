@@ -2,7 +2,7 @@
 import { effortSaid, engineNames, type Engine } from "./who";
 
 export function EngineMark({ engine }: { engine: Engine }) {
-  return <span className="flex h-6 flex-none items-center rounded-md bg-line-strong px-[7px] text-label font-semibold text-foreground">{engineNames[engine]}</span>;
+  return <span className="flex h-6 flex-none items-center rounded-md bg-(--chip) px-[7px] text-label font-semibold text-foreground">{engineNames[engine]}</span>;
 }
 
 export function Answering({ engine, model, effort, instead }: { engine: Engine | undefined; model: string | null; /** Undefined: not known, so not said. Null: never set. */ effort: string | null | undefined;
