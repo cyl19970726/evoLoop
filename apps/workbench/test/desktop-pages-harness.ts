@@ -83,6 +83,7 @@ const bridge = `function (given) {
     "own.askReview": () => given.reviews, "own.skipReview": () => given.reviews, "own.stopReview": () => given.reviews,
     "place.read": input => ({ text: (given.places || {})[input.page] || null }),
     "place.write": nothingBack,
+    "look.set": nothingBack,
     // What these come back with is what a test puts in their place.
     "own.create": nothingBack,
     "own.branches": () => [],

@@ -95,13 +95,14 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
       const task = await open(1440, 900, `${root}/tasks/${work.tasks.t1.id}`, { theme });
       const page = task.page;
       const column = page.getByRole("complementary", { name: "右栏" });
-      assert.deepEqual(await column.evaluate((element: Element) => [getComputedStyle(element).borderTopWidth, getComputedStyle(element).borderLeftWidth, Math.round(element.getBoundingClientRect().top)]), ["0px", "1px", 0], `${label}: the right column starts at the top with its left line`);
+      assert.deepEqual(await column.evaluate((element: Element) => [getComputedStyle(element).borderTopWidth, getComputedStyle(element).borderLeftWidth, Math.round(element.getBoundingClientRect().top) || 0]), ["0px", "1px", 0], `${label}: the right column starts at the top with its left line`);
       assert.equal(await column.locator("[data-panel-head=quiet]").count(), 1, `${label}: with only its own facts the column's head is the quiet row`);
       assert.equal(await column.getByRole("tab").count(), 0, `${label}: no tab pill for 信息 alone`);
       // The window still scrolls the centre.
       await page.evaluate(() => window.scrollTo(0, 400)); await page.waitForTimeout(100);
       assert.ok(await page.evaluate(() => window.scrollY) > 0, `${label}: the window scrolls the centre`);
-      assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top)), 0, `${label}: the right column stays in place while the centre scrolls`);
+      // A scroll that ends between two pixels leaves the top a hair off 0, which can round to -0: that is 0 here, and half a pixel either way is what rounding allows.
+      assert.equal(await column.evaluate((element: Element) => Math.round(element.getBoundingClientRect().top) || 0), 0, `${label}: the right column stays in place while the centre scrolls`);
       await page.evaluate(() => window.scrollTo(0, 0));
       await task.context.close();
     }

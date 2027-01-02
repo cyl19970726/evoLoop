@@ -8,6 +8,7 @@ import { ChevronDown, X } from "lucide-react";
 import type { SceneCommand, SceneService } from "@evoloop/contracts/scene";
 import { clockTime, type Zone } from "../../../shared/day";
 import { apart, foundNothing, namedCommand, wordsOf, type Named, type Words } from "./command-name";
+import type { OldToo } from "./old-too";
 import { Ring } from "./Ring";
 
 export interface Group extends Named { runs: SceneCommand[] /* the earliest first */ }
@@ -77,13 +78,16 @@ const clock = (text: string) => <span className="flex-none text-label tabular-nu
 /** Beside a name in the list: where the list is narrow the name has the room, and the time is in the run's own number above the output. */
 const beside = (text: string) => <span className="flex-none text-label tabular-nums text-muted-foreground @max-[560px]:hidden">{text}</span>;
 
-function Big({ on, sign, name, mono, note, red, time, onClick }: { on: boolean; sign: ReactNode; name: string; mono?: boolean; note: string; red?: boolean; time: string; onClick(): void }) {
+/** `aside`: said after the note, greyer than it where it is red. */
+function Big({ on, sign, name, mono, note, aside, red, time, onClick }: { on: boolean; sign: ReactNode; name: string; mono?: boolean; note: string; aside?: string | undefined; red?: boolean; time: string; onClick(): void }) {
   return (
     <button type="button" aria-pressed={on} title={name} onClick={onClick} className={`${row(on)} h-12 flex-none`}>
       {sign}
       <span className="min-w-0 flex-1">
         <span className={`block truncate ${mono ? "font-mono text-caption" : "text-small"} ${on ? "font-semibold" : ""}`}>{name}</span>
-        <span className={`block truncate text-label ${red ? "text-destructive" : "text-text-secondary"}`}>{note}</span>
+        {/* With something said after it, the note stays whole and that is what is cut. */}
+        {aside ? <span title={`${note}，${aside}`} className="flex min-w-0 text-label"><span className={`flex-none ${red ? "text-destructive" : "text-text-secondary"}`}>{note}</span><span className="min-w-0 truncate text-text-secondary">，{aside}</span></span>
+          : <span className={`block truncate text-label ${red ? "text-destructive" : "text-text-secondary"}`}>{note}</span>}
       </span>
       {beside(time)}
     </button>
@@ -100,7 +104,9 @@ const Section = ({ name, children }: { name: string; children: ReactNode }) => (
 /** How many of the commands without a check are shown before the rest are asked for. */
 const few = 5;
 
-export function CommandList({ groups, services, chosen, zone, choose, open }: { groups: Group[]; services: readonly SceneService[]; chosen: string | undefined; zone: Zone
+export function CommandList({ groups, services, chosen, zone, choose, open, old }: { groups: Group[]; services: readonly SceneService[]; chosen: string | undefined; zone: Zone
+  /** What is said of a line whose failures the old code has too. */
+  old(group: Group): string | undefined
   choose(key: string): void; open(port: number): void }) {
   const [all, setAll] = useState(false);
   const last = (group: Group) => group.runs.at(-1)!;
@@ -112,7 +118,7 @@ export function CommandList({ groups, services, chosen, zone, choose, open }: { 
   const now = useNow(running.length > 0 || services.length > 0);
   const big = (group: Group) => {
     const run = last(group), how = outcome(run);
-    return <Big key={group.key} on={chosen === group.key} name={group.name} mono={group.mono} sign={<Mark run={run} check />} note={result(run, now)} red={how === "failed"}
+    return <Big key={group.key} on={chosen === group.key} name={group.name} mono={group.mono} sign={<Mark run={run} check />} note={old(group) && how === "failed" ? "没过" : result(run, now)} aside={how === "failed" ? old(group) : undefined} red={how === "failed"}
       time={clockTime(run.startedAt ?? "", run.startedAt ? zone : null)} onClick={() => choose(group.key)} />;
   };
   return (
@@ -164,6 +170,21 @@ export function Runs({ group, run, zone, choose }: { group: Group; run: SceneCom
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The tests that failed here and on the old code too, the first of them shown before the rest are asked for. */
+export function OnOld({ words, names, count }: OldToo) {
+  const [all, setAll] = useState(false);
+  const listed = all ? names : names.slice(0, few);
+  return (
+    <div className="max-h-40 flex-none overflow-y-auto border-b border-border px-4 py-1.5 text-label text-text-secondary">
+      <p>{words}</p>
+      <ul aria-label="旧代码上也没过的">{listed.map((name, at) => <li key={at} title={name} className="truncate font-mono">{name}</li>)}</ul>
+      {names.length > listed.length && <button type="button" onClick={() => setAll(true)} className="flex min-h-8 items-center gap-1 rounded-sm hover:text-foreground">
+        还有 {names.length - listed.length} 条<ChevronDown size={16} aria-hidden="true" /></button>}
+      {count > names.length && listed.length === names.length && <p>另有 {count - names.length} 条没列出来</p>}
+    </div>
   );
 }
 
