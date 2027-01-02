@@ -54,9 +54,12 @@ export function lookedAt({ files, commands }: Pick<OwnSessionReview, "files" | "
   return [files ? `读了 ${files} 个文件` : "", commands ? `自己跑了 ${commands} 条命令` : commands === 0 ? "没跑命令" : ""].filter(Boolean).join("，");
 }
 
-/** Who is asked unless told otherwise: whoever was picked in this Session; the one picked last; the service's own choice. */
+/** It is asked for what it did not write, and a GPT for its own work too. */
+const mayLook = (one: OwnSessionReviewer) => !one.same || ownSessionReviewGpt(one.model);
+/** Who is asked unless told otherwise: whoever was picked in this Session; the one picked last, unless it would look at its own maker's work and is
+ * no GPT; the service's own choice. */
 export function pickOf(reviewers: readonly OwnSessionReviewer[], here: string | null, last: string | null): OwnSessionReviewer | null {
-  return reviewers.find(one => one.model === here) ?? reviewers.find(one => one.model === last) ?? reviewers.find(one => one.default) ?? reviewers[0] ?? null;
+  return reviewers.find(one => one.model === here) ?? reviewers.find(one => one.model === last && mayLook(one)) ?? reviewers.find(one => one.default) ?? reviewers[0] ?? null;
 }
 /** Who was picked last, as it is kept on this computer. A bare name is from before a GPT was asked by default, and stands no more. */
 export const keptPick = (model: string): string => JSON.stringify({ model });
@@ -69,7 +72,7 @@ const itsOwn = /额度|登录失效|限流|用不了|没有接受|连不上|装�
  * the first. Not the one that wrote it, unless that is a GPT. */
 export function nextAfter(review: Pick<OwnSessionReview, "by" | "state" | "problem">, reviewers: readonly OwnSessionReviewer[], pick: OwnSessionReviewer | null): { who: OwnSessionReviewer | null; other: boolean } {
   const same = reviewers.find(one => one.model === review.by.model) ?? null;
-  const fits = (one: OwnSessionReviewer | null) => !!one && (!one.same || ownSessionReviewGpt(one.model)) && one.model !== review.by.model && one.maker !== same?.maker;
+  const fits = (one: OwnSessionReviewer | null) => !!one && mayLook(one) && one.model !== review.by.model && one.maker !== same?.maker;
   if (same && (review.state !== "failed" || !itsOwn.test(review.problem ?? ""))) return { who: same, other: false };
   const other = [pick, reviewers.find(one => one.default) ?? null, ...reviewers].find(fits) ?? null;
   return other ? { who: other, other: true } : { who: same ?? pick, other: !same };
@@ -171,7 +174,7 @@ export function useReview(own: OwnSession | null, on: boolean, tree: string | nu
     data, brief: said, last: whole, done: said?.state === "done" ? whole : review?.state === "done" ? review : data?.before ?? null, unread: !!read.error, again,
     pick: pickOf(reviewers, here?.model ?? null, before), picked: here?.over ?? null, choose, busy, trouble,
     blocked: own!.activity === "working" && reviewers.length ? "它还在干活，停下来再审。" : data?.blocked ?? null,
-    onlyOwn: !!reviewers.length && reviewers.every(one => one.same && !ownSessionReviewGpt(one.model)),
+    onlyOwn: !!reviewers.length && !reviewers.some(mayLook),
     ask: (model, where) => void press("ask", where, () => io.review.ask(model, review?.id ?? null)),
     stop: () => { if (review) void press("stop", "bar", () => io.review.stop(review.id)); },
     skip: (findings, skip) => { const of = standing(); if (of) void press("skip", "bar", () => io.review.skip(of.id, findings, skip)); },

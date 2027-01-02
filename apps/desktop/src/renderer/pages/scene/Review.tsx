@@ -29,7 +29,7 @@ export function Ask({ review, who, words, white, at, over, choice = true }: { re
             {review.data!.reviewers.map(one => (
               <DropdownMenuItem key={one.model} aria-current={one.model === who?.model || undefined} onSelect={() => review.choose(one.model, over)} className={`min-h-8 ${one.model === who?.model ? "bg-selected" : ""}`}>
                 <span className="min-w-0 flex-1 truncate">{one.name}</span>
-                {one.default && <span className="flex-none text-caption text-text-secondary">建议</span>}
+                {one.default && !review.onlyOwn && <span className="flex-none text-caption text-text-secondary">建议</span>}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

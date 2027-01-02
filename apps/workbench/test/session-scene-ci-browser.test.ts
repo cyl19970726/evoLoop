@@ -2863,9 +2863,9 @@ test("another AI is asked at the foot: who is picked there and kept, one white b
   assert.deepEqual([await white("提交并更新 PR"), await white("请 Claude 审一遍")], [true, false]);
 });
 
-test("the one picked last is picked in the next session, also to look at its own work; a service from before says nothing of it", { skip, timeout: 60_000 }, async t => {
+test("the one picked last is picked in the next session, but not to look at its own work; a service from before says nothing of it", { skip, timeout: 60_000 }, async t => {
   await (await reviewing(t, asReviews(null), { reviewer: "claude" })).button("请 Claude 审一遍").waitFor();
-  await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 Kimi 审一遍").waitFor();
+  await (await reviewing(t, asReviews(null), { reviewer: "kimi" })).button("请 GPT 审一遍").waitFor();
   const page = await open(t, scene({ own: written }));
   await page.getByRole("button", { name: "提交并创建 PR" }).waitFor();
   assert.deepEqual([await page.getByRole("button", { name: /审|重试/ }).count(), await page.getByRole("group", { name: "审得怎样" }).count()], [0, 0]);
@@ -2889,6 +2889,8 @@ test("only its own maker can be asked: that is said, and sending it off stays wh
   await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }] }), { model: { model: "kimi-mini", name: "Kimi mini", runtime: "codex" } });
   await bar.getByText("Kimi 跟写的是一家，容易漏掉同一处").waitFor();
   assert.deepEqual([await white("还是请 Kimi 审"), await white("提交并创建 PR"), await button(/审一遍/).count()], [false, true, 0]);
+  await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }, { ...whos[2], model: "kimi-mini", name: "Kimi mini" }] }));
+  await button("换谁来审").click(); assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.trim()), ["Kimi", "Kimi mini"]); await page.keyboard.press("Escape");
   await button("还是请 Kimi 审").click();
   assert.deepEqual(await calls(page, "review.ask"), [["kimi", null]]);
   // Also after one that came to nothing, and after the files changed: never white for whoever wrote it.

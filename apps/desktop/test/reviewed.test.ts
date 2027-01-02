@@ -40,11 +40,13 @@ test("where reading again failed, neither what was read nor what the list says m
   assert.deepEqual(seen({}, { state: "looking", found: 3, open: 3, changedSince: 2 }), ["done", 0, 0, 0]);
 });
 
-test("who is asked: picked here, else picked last, else the service's choice", () => {
+test("who is asked: picked here, else picked last unless it wrote it and is no GPT, else the service's choice", () => {
   const all = [kimi, gpt, claude];
   assert.equal(pickOf(all, null, null), gpt);
   assert.equal(pickOf(all, null, "claude"), claude);
-  assert.equal(pickOf(all, null, "kimi"), kimi, "also for its own work: that is what was picked");
+  assert.equal(pickOf(all, null, "kimi"), gpt, "picked in another Session, where it had not written it");
+  const wrote = [who("gpt-6", { same: true, default: true }), who("codex/gpt-5", { same: true }), claude];
+  assert.equal(pickOf(wrote, null, "codex/gpt-5"), wrote[1], "another GPT, for what a GPT wrote"); assert.equal(pickOf(wrote, null, null), wrote[0]);
   assert.equal(pickOf(all, "kimi", "claude"), kimi);
   assert.equal(pickOf(all, "gone", "gone"), gpt);
   assert.equal(pickOf([], "gpt", "gpt"), null);
