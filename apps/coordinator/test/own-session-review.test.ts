@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
 import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
-import { ownSessionReviewFixPlaces } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewFixPlaces, ownSessionReviewGpt } from "@evoloop/contracts/own-session-review";
 import { fixAsked, leftSaid, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
 
@@ -80,8 +80,8 @@ test("what is kept of its words has no credentials, and nothing the database ref
 });
 
 test("what it answers is read only as it was asked for: anything else is not known, and not clean", () => {
-  const whole = { findings: [{ says: " 会崩 ", how: "跑了", file: "./src/a.ts:12", line: 12 }, { says: "没试", how: null, file: "/etc/passwd", line: 3 }, { says: "外面的", how: "", file: "../x", line: 1 }], untried: ["手机", 3] };
-  const read = { findings: [{ says: "会崩", how: "跑了", file: "src/a.ts", line: 12 }, { says: "没试", how: null, file: null, line: null }, { says: "外面的", how: null, file: null, line: null }], untried: ["手机"] };
+  const whole = { findings: [{ says: " 会崩 ", how: "跑了", ran: "npm test", file: "./src/a.ts:12", line: 12 }, { says: "没试", how: null, file: "/etc/passwd", line: 3 }, { says: "外面的", how: "", file: "../x", line: 1 }], untried: ["手机", 3] };
+  const read = { findings: [{ says: "会崩", how: "跑了", ran: "npm test", file: "src/a.ts", line: 12 }, { says: "没试", how: null, ran: null, file: null, line: null }, { says: "外面的", how: null, ran: null, file: null, line: null }], untried: ["手机"] };
   assert.deepEqual(readReview(`先说两句。\n\`\`\`json\n${JSON.stringify(whole)}\n\`\`\``), read);
   assert.deepEqual(readReview(JSON.stringify(whole, null, 2)), read); assert.deepEqual(readReview(`结果：${JSON.stringify(whole)} 完`), read);
   assert.deepEqual(readReview('```json\n{"findings":[]}\n```'), { findings: [], untried: [] });
@@ -123,4 +123,5 @@ test("why it left a place is what it wrote as it was asked to, by the number the
 test("whose model it is", () => {
   assert.deepEqual(["codex/gpt-6.2-sol", "codex/gpt-6.1-sol", "kimi-code-cn/kimi-for-coding", "gpt-6-sol"].map(model => makerOf({ model, runtime: "codex" })), ["codex", "codex", "kimi-code-cn", "gpt"]);
   assert.equal(makerOf({ model: "opus", runtime: "claude" }), "claude");
+  assert.deepEqual(["codex/gpt-6.2-sol", "gpt-6-sol", "GPT-6", "kimi-code-cn/kimi-for-coding", "gpt-maker/other", "not-gpt-6", "opus"].map(ownSessionReviewGpt), [true, true, true, false, false, false, false]);
 });

@@ -42,7 +42,7 @@ function keptOutput(said: string | Parts, { redact }: CommandText): Pick<Command
 const fromWholeLine = (text: string) => text.slice((text.indexOf("\n") + 1) || text.length), toWholeLine = (text: string) => text.slice(0, text.lastIndexOf("\n") + 1);
 export const liveTail = (output: string) => lastOf(output, LIVE_TAIL_BYTES);
 
-const textOf = (content: unknown): string => typeof content === "string" ? content
+export const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map(part => (part as { text?: unknown } | null)?.text).filter((text): text is string => typeof text === "string").join("\n") : "";
 
 /**

@@ -81,6 +81,10 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   }
   if (reviews) {
     app.get(`${base}/:id/review`, async request => { const t = target(request); return reviews.list(t.principal, t.projectId, t.id); });
+    const which = (request: FastifyRequest) => parse(z.object({ reviewId: z.uuid() }), request.params).reviewId, whole = z.coerce.number().int().min(0).max(999_999_999);
+    app.get(`${base}/:id/review/:reviewId`, async request => { const t = target(request); return reviews.one(t.principal, t.projectId, t.id, which(request)); });
+    app.get(`${base}/:id/review/:reviewId/steps`, async request => { const t = target(request); return reviews.steps(t.principal, t.projectId, t.id, which(request), parse(z.strictObject({ after: whole.default(0) }), request.query).after); });
+    app.get(`${base}/:id/review/:reviewId/steps/:n`, async request => { const t = target(request); return reviews.step(t.principal, t.projectId, t.id, which(request), parse(z.object({ n: whole }), request.params).n); });
     app.post(`${base}/:id/review`, async request => { const t = target(request); return reviews.start(t.principal, t.projectId, t.id, parse(ownSessionReviewRequest, request.body)); });
     app.post(`${base}/:id/review/fix`, async request => { const t = target(request); return reviews.fix(t.principal, t.projectId, t.id, parse(ownSessionReviewFixRequest, request.body)); });
     app.post(`${base}/:id/review/skip`, async request => { const t = target(request); return reviews.skip(t.principal, t.projectId, t.id, parse(ownSessionReviewSkipRequest, request.body)); });

@@ -189,6 +189,14 @@ test("the worst checks are listed first and never among those only counted; no a
   assert.equal(checks.shown("one", 8).at, null); checks.keepOnly(new Set()); assert.equal(checks.shown("one", 7).at, null);
 });
 
+test("a draft is said to be one until GitHub says that it is none; where it does not answer, what was said stands", () => {
+  const checks = new PullRequestChecks(), heard = (isDraft: boolean | undefined, latest: [] | null = []) => checks.heard("one", 7, { headRefOid: "abc", mergeable: true, latest, base: "main", ...isDraft === undefined ? {} : { isDraft } }, "2026-01-01T00:00:00.000Z"), draft = () => checks.shown("one", 7).draft;
+  heard(false); assert.equal("draft" in checks.shown("one", 7), false);
+  assert.equal(heard(true), true, "a page is told"); assert.equal(draft(), true); assert.equal(heard(true), false);
+  checks.unread("one", 7); assert.equal(draft(), true); heard(false, null); assert.equal(draft(), true, "the checks were not to be seen: all of it is as of the time before");
+  assert.equal(heard(false), true); assert.equal("draft" in checks.shown("one", 7), false); heard(true); heard(undefined); assert.equal(draft(), undefined);
+});
+
 test("what one was merged with is kept when it is asked for no more, the last of many; not where it was not read then", () => {
   const checks = new PullRequestChecks(), now = (latest: [] | null, headRefOid = "abc") => ({ headRefOid, mergeable: true, base: "main", latest }), at = "2026-01-01T00:00:00Z", gone = () => checks.keepOnly(new Set());
   checks.heard("one", 7, now([]), at); assert.equal(checks.merged("one", 7), null, "it is open yet");

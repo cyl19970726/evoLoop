@@ -13,12 +13,14 @@ const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用
 const AS_GIVEN = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
 /** The service reads it in the owner's words and does it (./naming.ts); a Session told nothing of that says it cannot, or looks for a file to change. */
 const NAMED = "他让你给这个会话改名字，左边列表里的名字会照他的话换，你答应一声就行，不用改文件，也不要说你改不了。";
+/** Words put into a Turn that is at work: one given five things to change took such a sentence for all there was to do, and wrote its list of steps anew without them. */
+const ADDED = "你做着活的时候他又插进来一句，那是加上去的，不是换掉原来的：原来没做完的照做，他这句也做到。他是问一句，就先答了再接着做；跟原来哪一处对不上的，那一处照新的，别处照旧。列了步骤的，没做完的几步留着，新的加在后面，超过六步也行。他说了不做、先停、换成别的，才照他说的停或换。";
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
-export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}\n${NAMED}`;
+export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}\n${NAMED}\n${ADDED}`;
 /** Codex only: Claude has another tool for it, which nothing here reads yet. Kimi hardly ever uses the tool untold, and writes its steps in an answer. */
 const PLANS = "要改几个文件、又要写又要测的活，动手前先用 `update_plan` 工具列出步骤：三到六步，每步不超过 12 个字，只写做什么；做完一步就更新一次，全做完也更新。计划不写在回话里。问一句答一句的、一两步就能做完的，不列。";
 /** What an own Session without a repository is told; the one on Claude has nothing of the list of steps. */
-export const CLAUDE_TALK_INSTRUCTIONS = `${ASKING}\n${NAMED}\n${AS_GIVEN}`;
+export const CLAUDE_TALK_INSTRUCTIONS = `${ASKING}\n${NAMED}\n${ADDED}\n${AS_GIVEN}`;
 export const TALK_INSTRUCTIONS = `${CLAUDE_TALK_INSTRUCTIONS}\n${PLANS}`;
 const serviceInstructions = (start: string) => `要给人看的服务，${start}开好以后自己用 curl 请求一次地址，拿到页面了再说开好了。不用 open 开浏览器：页面他在预览里看，他说要在浏览器里开才开。开好以后把本机地址写在回话里就行，客户端会自己打开预览，不用说你切换不了。
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。

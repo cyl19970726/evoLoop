@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileS
 import { join } from "node:path";
 import test from "node:test";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
-import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReviews, OwnSessionReviewSteps } from "@evoloop/contracts/own-session-review";
 import { press, say } from "./own-session-commands.js";
 import { as, at, crash, mine, ok, origin, over, projectId, restart, rows, tokens, until, wait } from "./own-session-harness.js";
 
@@ -15,6 +15,9 @@ const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch
 const tree = (id: string) => join(at("own-worktrees"), id), copies = () => existsSync(at("reviews")) ? readdirSync(at("reviews")) : [];
 const asked = () => !existsSync(at("codex/reviews.jsonl")) ? [] : readFileSync(at("codex/reviews.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { cwd: string; model: string; sandbox: string; developerInstructions: string; text: string; pid: number });
 const reviews = (id: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`);
+/** What it did, as whoever watches reads it: each time only what is new. */
+const steps = (id: string, reviewId: string, after?: string): Promise<OwnSessionReviewSteps> => ok(`/own-sessions/${id}/review/${reviewId}/steps${after === undefined ? "" : `?after=${after}`}`);
+const told = ({ steps }: OwnSessionReviewSteps) => steps.map(step => [step.n, step.kind === "entry" ? step.entry.kind === "tool" ? `${step.entry.state} ${step.entry.preview}` : step.entry.kind === "message" ? step.entry.body : step.entry.kind : step.kind]);
 const start = (id: string, model?: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`, { operationId: randomUUID(), ...model ? { model } : {} });
 const done = (id: string, state = "done") => until(`the review is ${state}`, () => reviews(id), value => value.review?.state === state).then(value => value.review!);
 async function opened(): Promise<OwnSession> {
@@ -32,34 +35,38 @@ const withKimi = () => {
   writeFileSync(at("integrations.json"), JSON.stringify(now), { mode: 0o600 });
 };
 
-test("it looks at a copy, by the model of another maker; what it writes there never reaches the Session, and what it found is there for its owner alone", async () => {
+test("it looks at a copy, by the first GPT, which wrote it too; what it writes there never reaches the Session, and what it found is there for its owner alone", async () => {
   const one = await opened();
-  assert.deepEqual((await reviews(one.id)).reviewers, [{ model: "gpt-6-sol", name: "gpt-6-sol", runtime: "codex", maker: "gpt", same: true, default: true }], "nobody else there: the same one, and it says so");
+  assert.deepEqual((await reviews(one.id)).reviewers, [{ model: "gpt-6-sol", name: "gpt-6-sol", runtime: "codex", maker: "gpt", same: true, default: true }], "it says so");
   assert.equal("review" in one, false);
   withKimi();
   const before = await reviews(one.id);
   assert.deepEqual(before.past, []);
-  assert.deepEqual([before.review, before.blocked, before.reviewers.map(value => [value.name, value.same, value.default])], [null, null, [["gpt-6-sol", true, false], ["Kimi", false, true]]]);
+  assert.deepEqual([before.review, before.blocked, before.reviewers.map(value => [value.name, value.same, value.default])], [null, null, [["gpt-6-sol", true, true], ["Kimi", false, false]]]);
+  // As a real project names them; and where there is no GPT, somebody else than whoever wrote it.
+  const defaults = async (...models: string[]) => { const was = readFileSync(at("integrations.json"), "utf8"), now = JSON.parse(was); now.ownSessions.projects[0].models = models.map(model => ({ model, name: model, runtime: "codex" }));
+    writeFileSync(at("integrations.json"), JSON.stringify(now), { mode: 0o600 }); const { reviewers } = await reviews(one.id); writeFileSync(at("integrations.json"), was, { mode: 0o600 }); return reviewers.filter(value => value.default).map(value => value.model); };
+  assert.deepEqual(await defaults(kimi, "codex/gpt-6.2-sol", "codex/gpt-6.1-sol"), ["codex/gpt-6.2-sol"]); assert.deepEqual(await defaults("other/one", kimi), ["other/one"]);
   later();
   const operationId = randomUUID(), begun: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review`, { operationId });
-  assert.deepEqual([begun.review!.id, begun.review!.state, begun.review!.by], [operationId, "waiting", { model: kimi, name: "Kimi" }]);
+  assert.deepEqual([begun.review!.id, begun.review!.state, begun.review!.by], [operationId, "waiting", { model: "gpt-6-sol", name: "gpt-6-sol" }]);
   assert.equal((await ok(`/own-sessions/${one.id}/review`, { operationId })).review.id, operationId, "pressed twice it is one");
   assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.error?.code ?? (await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.code, "INVALID_STATE");
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/review`)).status, 404);
-  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: "gpt-6-sol" })).body.code, "OPERATION_REUSED");
+  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: kimi })).body.code, "OPERATION_REUSED");
   await done(one.id, "looking"); await until("its engine looks", async () => asked().length, value => value === 1); assert.equal(copies().length, 1);
   // The git directory of the copy is its own to write: git told there to fetch what it misses with a program of its choice is not started by the service.
   const own = join(at("reviews"), operationId, ".git"), ran = at("ran-outside"); writeFileSync(at("fetch.sh"), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
   rmSync(join(own, "objects/info/alternates")); writeFileSync(join(own, "config"), `[core]\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = ${at("app")}\n\tuploadpack = ${at("fetch.sh")}\n\tpromisor = true\n`);
   now();
   const review = await done(one.id);
-  assert.deepEqual([review.files, review.commands, review.untried, review.problem, review.changedSince], [2, 3, ["没有在真的手机上看过。"], null, 0]);
+  assert.deepEqual([review.files, review.commands, review.untried, review.problem, review.changedSince], [2, 4, ["没有在真的手机上看过。"], null, 0]);
   assert.equal(existsSync(ran), false);
   assert.deepEqual(review.findings.map(({ id: _, ...value }) => value), [
-    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, sent: false, skipped: false },
-    { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, sent: false, skipped: false }]);
+    { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, sent: false, skipped: false, step: 2 },
+    { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, sent: false, skipped: false, step: 4 }]);
   const [said] = asked();
-  assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", kimi, join(realpathSync(at("reviews")), operationId)]);
+  assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", "gpt-6-sol", join(realpathSync(at("reviews")), operationId)]);
   assert.match(said!.text, /> 金额是负数的时候，减号放在前面/); assert.match(said!.text, /git diff [0-9a-f]{40}/); assert.match(said!.developerInstructions, /你来审另一个 AI 刚改的代码/);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
   assert.equal(existsSync(join(tree(one.id), "审的时候写的.txt")), false);
@@ -79,8 +86,8 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
 
   // Again: only what is new, with what was found before; what needs no change is not asked about, and stays to be taken back.
   writeFileSync(at("switch/review"), '```json\n{"findings":[],"untried":[]}\n```');
-  await start(one.id, "gpt-6-sol"); const again = await done(one.id); rmSync(at("switch/review"));
-  assert.deepEqual([again.by.name, again.found, again.open, again.findings[0]?.skipped, again.changedSince], ["gpt-6-sol", 1, 0, true, 0]);
+  await start(one.id, kimi); const again = await done(one.id); rmSync(at("switch/review"));
+  assert.deepEqual([again.by.name, again.found, again.open, again.findings[0]?.skipped, again.changedSince], ["Kimi", 1, 0, true, 0]);
   const second = asked().at(-1)!.text;
   assert.match(second, /git diff [0-9a-f]{40} [0-9a-f]{40}/); assert.match(second, /新毛病也要写：\n1\. src\/money\.js:1：金额是负数/); assert.match(second, /别再写：\n- src\/new\.js：没有填东西/);
   assert.equal((await mine(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: review.id, findings: [review.findings[0]!.id], skip: true })).status, 409, "that was the one before");
@@ -97,7 +104,7 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   withKimi(); const one = await opened();
   writeFileSync(at("switch/review"), "看过了，没有问题。"); await start(one.id);
   const failed = await done(one.id, "failed"); rmSync(at("switch/review"));
-  assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["Kimi 没有照样子回，看不出它审得怎样。", 0, true]);
+  assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["gpt-6-sol 没有照样子回，看不出它审得怎样。", 0, true]);
   const looks = async () => { const count = asked().length; await start(one.id); await until("its engine looks", async () => asked().length, value => value === count + 1); };
   later(); await looks(); const count = asked().length;
   await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
@@ -113,6 +120,31 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   assert.match((await done(one.id, "stopped")).problem!, /会话结束了/); now();
   assert.match((await reviews(one.id)).blocked!, /结束/);
   assert.doesNotMatch(execFileSync("git", ["-C", at("app"), "worktree", "list"], { encoding: "utf8" }), /reviews/, "nothing of a copy is known to the repository");
+});
+
+test("what whoever looks does is there as it goes, step by step, for the owner alone; one that is stopped or begun again keeps what there was, and one from before has nothing", async () => {
+  const one = await opened(); later(); await start(one.id);
+  const id = (await reviews(one.id)).review!.id, first = await until("its first steps are there", () => steps(one.id, id), value => value.steps.length === 2);
+  assert.deepEqual([first.state, first.kept, first.more, told(first)], ["looking", true, true, [[1, "先看改了什么，再自己跑一遍。"], [2, "running cd . && node 试.mjs -5"]]]);
+  assert.deepEqual([(await steps(one.id, id, first.cursor)).steps, (await as(tokens.other)(`/own-sessions/${one.id}/review/${id}/steps`)).status, (await mine(`/own-sessions/${one.id}/review/${id}/steps?after=x`)).status, (await mine(`/own-sessions/${one.id}/review/${randomUUID()}/steps`)).status], [[], 404, 409, 404]);
+  // Killed in the middle: what ran has no result, and from there it begins again.
+  await crash(); const second = await until("it began again", () => steps(one.id, id, first.cursor), value => value.steps.some(step => step.n === 5));
+  assert.deepEqual(told(second), [[2, "unknown cd . && node 试.mjs -5"], [3, "again"], [4, "先看改了什么，再自己跑一遍。"], [5, "running cd . && node 试.mjs -5"]]);
+  now(); const review = await done(one.id), last = await until("nothing more comes", () => steps(one.id, id, second.cursor), value => !value.more);
+  assert.deepEqual(told(last), [[5, "completed cd . && node 试.mjs -5"], [6, "completed cat src/money.js"], [7, "completed cat src/new.js"], [8, "completed npm test"]]); assert.deepEqual(review.findings.map(place => place.step), [5, 7]);
+  const whole = await ok(`/own-sessions/${one.id}/review/${id}/steps/5`); assert.deepEqual([whole.n, whole.entry.detail], [5, { input: "cd . && node 试.mjs -5", output: "¥-5\n", error: null, resources: [] }]); assert.equal((await mine(`/own-sessions/${one.id}/review/${id}/steps/3`)).status, 404);
+  assert.equal("detail" in (await steps(one.id, id)).steps[1]!, false);
+  // What needs no change is taken along, but not to a step of another review.
+  await ok(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: id, findings: [review.findings[1]!.id], skip: true });
+  later(); await start(one.id); const other = (await reviews(one.id)).review!.id; await until("it is at work", () => steps(one.id, other), value => value.steps.length === 2);
+  await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() }); now(); const stopped = await steps(one.id, other);
+  assert.deepEqual([stopped.state, stopped.more, told(stopped).at(-1)], ["stopped", false, [2, "unknown cd . && node 试.mjs -5"]]);
+  await start(one.id); const third = await done(one.id); assert.equal(third.findings.find(place => place.skipped)!.step, null);
+  // One of a version that kept none.
+  await rows("UPDATE own_session_review SET steps_kept=false WHERE review_id=$1", [other]); await rows("DELETE FROM own_session_review_step WHERE review_id=$1", [other]);
+  assert.deepEqual((({ kept, steps, more }) => ({ kept, steps, more }))(await steps(one.id, other)), { kept: false, steps: [], more: false });
+  assert.deepEqual((await reviews(one.id)).rounds!.map(round => [round.id, round.state, round.found, round.kept, round.round]), [[id, "done", 2, true, 1], [other, "stopped", null, false, 1], [third.id, "done", third.found - 1, true, 1]]);
+  const old = await ok(`/own-sessions/${one.id}/review/${id}`); assert.deepEqual([old.id, old.findings.length, old.commands], [id, 2, 4]);
 });
 
 /** The Session's own words since, as the button sends them. */

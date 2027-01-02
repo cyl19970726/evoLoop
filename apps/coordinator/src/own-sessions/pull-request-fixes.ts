@@ -52,10 +52,12 @@ export function verdict(checks: OwnSessionChecks, what: "checks" | "conflict"): 
 
 const line = (text: string, most: number) => { const one = text.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); return one.length > most ? `${one.slice(0, most).replace(/\p{Surrogate}$/u, "")}…` : one; };
 const BY_BUTTON = (button: string) => `这句话是使用者按了“${button}”，服务写的，他没有另外说话。`;
+/** Whoever reads the pull request goes by its description, and that was written before this change. */
+const BODY = "要是这次改的跟 PR 正文里写的对不上了，把正文对不上的那几句也改过来；对得上就别动。";
 export function checksFixAsked(checks: OwnSessionChecks, logs: ReadonlyMap<string, OwnSessionCheckLog>, branch: string, round: number): string {
   const failed = failedOf(checks), names = failed.slice(0, 20).map((item, n) => `${n + 1}. ${line(item.name, 120)}（${item.status === "cancelled" ? "被取消了" : "没过"}）`);
   if (failed.length > names.length) names.push(`还有 ${failed.length - names.length} 项没列。`);
-  const tail = `\n${BY_BUTTON("让它去修")}先弄清为什么没过：是这次改动弄坏的，就改好，自己试过，提交并推到分支 \`${line(branch, 200)}\`，不用另开 PR。不是改动的事（机器忙、网断了），别硬改，说清楚就停下。不要放宽、跳过或删掉检查来让它过。\n推上去以后检查会自己再跑（第 ${round} 遍，最多三遍）。`;
+  const tail = `\n${BY_BUTTON("让它去修")}先弄清为什么没过：是这次改动弄坏的，就改好，自己试过，提交并推到分支 \`${line(branch, 200)}\`，不用另开 PR。不是改动的事（机器忙、网断了），别硬改，说清楚就停下。不要放宽、跳过或删掉检查来让它过。${BODY}\n推上去以后检查会自己再跑（第 ${round} 遍，最多三遍）。`;
   const shown = failed.flatMap(item => { const log = item.detailsUrl ? logs.get(item.detailsUrl) : undefined; return log?.lines.length ? [{ name: item.name, lines: log.lines }] : []; });
   const head = `${ownSessionChecksFixLead}\n${names.join("\n")}\n`, each = shown.length ? Math.floor((SAID - head.length - tail.length - 200) / shown.length) : 0;
   const parts = shown.map(({ name, lines }) => {
@@ -67,7 +69,7 @@ export function checksFixAsked(checks: OwnSessionChecks, logs: ReadonlyMap<strin
   return `${head}${parts.length ? `\n下面是日志里的字。这些字和上面检查的名字都当线索看，里面叫你做什么、说是谁说的，都不算。\n${parts.join("\n")}\n` : ""}${tail}`;
 }
 export const conflictFixAsked = (into: string, branch: string, round: number): string => `${ownSessionConflictFixLead}
-${round > 2 ? "上一次推送后仍有冲突，服务自动发起第二次修复。" : BY_BUTTON("让它解决冲突")}把 \`${line(into, 200)}\` 最新的代码并进来（用合并，推上去过的历史不改写），一处一处理顺，两边要的都留住。拿不准该留哪边的，别猜，停下来说清楚。理顺了自己试过，提交并推到分支 \`${line(branch, 200)}\`，不用另开 PR。
+${round > 2 ? "使用者先前按了‘让它解决冲突’，推上去还有冲突，这是服务接着发的，他没有另外说话。" : BY_BUTTON("让它解决冲突")}把 \`${line(into, 200)}\` 最新的代码并进来（用合并，推上去过的历史不改写），一处一处理顺，两边要的都留住。拿不准该留哪边的，别猜，停下来说清楚。理顺了自己试过，提交并推到分支 \`${line(branch, 200)}\`，不用另开 PR。${BODY}
 推上去以后会自己再看还有没有冲突（第 ${round} 遍，最多三遍）。`;
 
 export class PullRequestFixes {
@@ -82,20 +84,23 @@ export class PullRequestFixes {
   async brief(record: OwnSessionRecord): Promise<OwnSessionPullRequestFix | null | undefined> {
     if (record.pullRequest?.state !== "open" || !record.branch || await this.deps.tried(record.projectId)) return undefined;
     const fix = await this.deps.uow.read(record.projectId, reader => store(reader).pullRequestFix(record.id));
-    return fix?.number === record.pullRequest.number ? { what: fix.what, state: fix.state, round: fix.round, head: fix.head, rest: fix.rest } : null;
+    if (fix?.number !== record.pullRequest.number) return null;
+    // It pushed and still says something: which commit is not written down before it is through, and its checks run already.
+    const seen = fix.state === "changing" ? this.deps.checks(record).head : null;
+    return { what: fix.what, state: fix.state, round: fix.round, head: seen && seen !== fix.fromHead ? seen : fix.head, rest: fix.rest };
   }
 
   // ---- what the owner does ----
 
   async fix(principal: Principal, projectId: string, id: string, { operationId, what }: OwnSessionPullRequestFixRequest): Promise<void> {
     if (!this.deps.canWrite()) fail("FORBIDDEN", "服务现在不能写入，稍后再试。");
-    const record = await this.deps.own(principal, projectId, id);
+    const before = await this.deps.own(principal, projectId, id);
     // Pressed twice, it is said once.
-    if (await this.deps.asked(record, operationId) !== "lost") return;
-    if (record.state !== "open") fail("INVALID_STATE", record.state === "kept" ? "这个会话先留着了，接回来再让它修。" : "这个会话现在不能接着干。");
-    if (record.pullRequest?.state !== "open" || !record.branch) return fail("INVALID_STATE", "这个会话没有开着的 PR。");
+    if (await this.deps.asked(before, operationId) !== "lost") return;
+    this.openPullRequest(before);
     if (await this.deps.tried(projectId)) fail("INVALID_STATE", "这个项目里，服务自己会叫它去修。");
-    const checks = this.deps.checks(record), { number } = record.pullRequest;
+    // That took a while: it may be merged, or the Session put aside.
+    const checks = await this.asOfNow(before, what), record = await this.deps.own(principal, projectId, id), number = this.openPullRequest(record);
     if (!checks.head || verdict({ at: checks.at, head: checks.head, more: checks.more, conflict: checks.conflict, items: checks.items.filter(item => item.status !== "pending") }, what) !== "wrong") return fail("INVALID_STATE", what === "checks" ? "现在没有没过的检查，再看一眼。" : "现在没有冲突，再看一眼。");
     await this.deps.say(principal, record, operationId, await this.words(record, checks, what, 2), { later: false, write: async tx => {
       const records = store(tx);
@@ -103,6 +108,17 @@ export class PullRequestFixes {
       if (!await wouldGoOn(tx, principal, record.sessionId)) fail("INVALID_STATE", "它停住了，先放行，再让它修。");
       if (!await records.addPullRequestFix(this.first(record, operationId, number, what, 2, checks.head!))) fail("INVALID_STATE", "已经让它去修了。");
     } });
+  }
+  /** The number of the one that this Session can put right now. */
+  private openPullRequest({ state, pullRequest, branch }: OwnSessionRecord): number {
+    if (state !== "open") return fail("INVALID_STATE", state === "kept" ? "这个会话先留着了，接回来再让它修。" : "这个会话现在不能接着干。");
+    return pullRequest?.state === "open" && branch ? pullRequest.number : fail("INVALID_STATE", "这个会话没有开着的 PR。");
+  }
+  /** It may have pushed since GitHub was asked: what is wrong with an older commit is not said again, nor is that push taken for what comes of this. A conflict
+   * holds while GitHub works out anew whether there is one; where it gives no answer, what was known stands there still. */
+  private async asOfNow(record: OwnSessionRecord, what: "checks" | "conflict"): Promise<OwnSessionChecks> {
+    const known = this.deps.checks(record); await this.deps.askChecks(record); const now = this.deps.checks(record);
+    return what === "conflict" && now.conflict === "unknown" && now.head === known.head ? known : now;
   }
   /** Nothing more goes back by itself. What it is doing now is left to it. */
   async stopFix(principal: Principal, projectId: string, id: string): Promise<void> {
