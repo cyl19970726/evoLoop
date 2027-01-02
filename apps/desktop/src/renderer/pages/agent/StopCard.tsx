@@ -15,6 +15,7 @@ import { sayHint, stopCard, type Card, type Facts } from "./stop";
 import type { StopLine } from "./stopLines";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
+import { Button } from "../../shell/Button";
 
 /** What the button does, the same wherever it stands. */
 export interface Go {
@@ -100,10 +101,7 @@ export function GoButton({ go }: { go: Go }) {
   const dim = !!go.off || go.busy || go.pressed;
   // Not `disabled`: the keyboard still reaches it, and a reader of the screen hears why it takes no press.
   return <>
-    <button type="button" aria-disabled={dim || undefined} aria-describedby={go.off ? why : undefined} title={go.off ?? go.hint} onClick={() => { if (!dim) go.press(); }}
-      className="flex h-8 flex-none items-center gap-1.5 rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-brand">
-      {go.turns && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
-    </button>
+    <Button variant="primary" busy={go.turns} aria-disabled={dim || undefined} aria-describedby={go.off ? why : undefined} title={go.off ?? go.hint} onClick={() => { if (!dim) go.press(); }}>接着做</Button>
     {go.off && <span id={why} className="sr-only">{go.off}</span>}
   </>;
 }

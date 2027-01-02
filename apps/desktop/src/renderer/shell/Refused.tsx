@@ -1,4 +1,3 @@
-import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useState } from "react";
 import { ask, useOperations, useSpace, useZone } from "../data/hooks";
@@ -6,6 +5,7 @@ import { clockTime } from "../../shared/day";
 import { refusalWords } from "../pages/agent/words";
 import { unsureWords } from "../pages/task/kept";
 import { useLost } from "../pages/task/send";
+import { Button } from "./Button";
 
 /** What the person did, by command. One that is not here is called 操作. */
 const names: Partial<Record<string, string>> = { "decision.request.answer": "回答", "session.input.reply": "回复", "session.message.cancel": "撤回消息", "runtime.session.recovery.resume": "“接着做”" };
@@ -33,7 +33,7 @@ export function Refused() {
         <p className="flex items-start gap-2"><Cross />{line}</p>
         <p className="max-h-24 select-text overflow-y-auto whitespace-pre-wrap break-words">{words}</p>
       </div>
-      <Button variant="ghost" size="compact" onClick={() => seen(key)}>知道了</Button>
+      <Button variant="ghost" onClick={() => seen(key)}>知道了</Button>
     </div>
   ));
   return <>{!many ? notes : (
@@ -54,7 +54,7 @@ export function Refused() {
       <p className="min-w-0 flex-1">
         {zone ? `${clockTime(createdAt, zone)} 的` : ""}{names[type] ?? "操作"}没有成功：{error ? refusalWords(error, "服务没有接受。") : "服务没有接受。"}
       </p>
-      <Button variant="ghost" size="compact" onClick={() => void ask("operation.dismiss", { spaceId, operationId })}>知道了</Button>
+      <Button variant="ghost" onClick={() => void ask("operation.dismiss", { spaceId, operationId })}>知道了</Button>
     </div>
   ))}</>;
 }

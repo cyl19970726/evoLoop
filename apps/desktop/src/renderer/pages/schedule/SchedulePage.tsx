@@ -20,6 +20,7 @@ import { One } from "./One";
 import { Outside } from "./Outside";
 import { Table, type Who } from "./Table";
 import { Week } from "./Week";
+import { Button } from "../../shell/Button";
 
 export interface ScheduleAt { one?: string | undefined; /** The box for a new one. */ adding?: boolean | undefined }
 
@@ -52,8 +53,8 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
   /** The one who looks after one outside, as its list says: the team's member of that name where there is one. */
   const keeper = (name: string): Who => ({ id: members.find(each => each.name === name)?.id ?? name, name });
 
-  const head = <PageHead title="日程" actions={lead && <button type="button" aria-expanded={!!at.adding} onClick={() => onGo(at.adding ? {} : { adding: true })}
-    className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-foreground hover:bg-selected"><MessageSquare size={16} aria-hidden="true" />加一件定时的事</button>}>
+  const head = <PageHead title="日程" actions={lead && <Button aria-expanded={!!at.adding} onClick={() => onGo(at.adding ? {} : { adding: true })}
+    className="text-foreground"><MessageSquare size={16} aria-hidden="true" />加一件定时的事</Button>}>
     {zone && <span>{headDate(now, zone)} {clockTime(now, zone)}</span>}<Age read={read} />
   </PageHead>;
   if (!read.data) return <><PageHead title="日程" /><NothingYet read={read} thing="日程" again={[{ name: "routines" }]} /></>;
@@ -74,7 +75,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
                   <li key={trouble.id} className="flex items-center gap-3 px-4 py-2.5">
                     <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
                     <p role="alert" className="min-w-0 flex-1">{trouble.words}</p>
-                    <button type="button" onClick={() => onGo({ one: trouble.id })} className="flex-none rounded-md border border-line-strong px-3 py-1 text-label hover:bg-selected">看这件</button>
+                    <Button onClick={() => onGo({ one: trouble.id })}>看这件</Button>
                   </li>
                 ))}
               </ul>

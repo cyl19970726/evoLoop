@@ -31,6 +31,7 @@ import { Tell } from "./Tell";
 import { beganAt, byHand, checksOf, marksOf, saidOf, type Known, type Look, type Mark } from "./timeline";
 import { useSigners } from "./useSigners";
 import { Words } from "./Words";
+import { Button } from "../../shell/Button";
 
 const Part = ({ name, beside, children }: { name: string; beside?: ReactNode; children: ReactNode }) => (
   <section aria-label={name} className="flex flex-col gap-2"><h3 className="flex items-baseline gap-2.5 text-label font-semibold text-text-secondary">{name}{beside}</h3>{children}</section>
@@ -158,7 +159,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
         <header className="flex flex-col gap-2.5">
           <div className="flex items-start gap-2">
             <h2 className="line-clamp-3 min-w-0 flex-1 select-text py-1 text-label font-semibold [overflow-wrap:anywhere]">{title}</h2>
-            <button type="button" onClick={open} className="h-8 flex-none rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看这件活</button>
+            <Button onClick={open}>看这件活</Button>
             <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={16} aria-hidden="true" /></button>
           </div>
           {item && (from || to || spent) && <p className="flex min-w-0 items-center gap-2.5">

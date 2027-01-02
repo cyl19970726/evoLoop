@@ -13,6 +13,7 @@ import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import { useSay } from "./send";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
+import { Button } from "../../shell/Button";
 
 /** An agent that can be told something from here. */
 export interface Tell { to: string; target: ChatTarget }
@@ -32,10 +33,10 @@ function Told({ tell, id, words, when, situation, why, children }: { tell: Tell;
       {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={16} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>
         {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "repeat", words })} className="h-8 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground">再说一次</button>}</>
         : say.state === "waiting" ? say.resend ? <><span role="status" className="text-label">没收到回话</span>
-          {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</> : <Reading what="正在发" />
+          {!gone && <Button disabled={holding} onClick={() => press({ how: "resend", words })}>再发一次</Button>}</> : <Reading what="正在发" />
           // Not to be pressed now: it stays where it is, and says why to who rests on it.
-          : why ? <Why words={why}><button type="button" aria-disabled="true" className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold opacity-50">{children}</button></Why>
-          : !gone && <button type="button" disabled={say.state === "reading" || holding} onClick={() => press({ how: "send", words })} className="h-8 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
+          : why ? <Why words={why}><Button aria-disabled="true">{children}</Button></Why>
+          : !gone && <Button disabled={say.state === "reading" || holding} onClick={() => press({ how: "send", words })}>{children}</Button>}
     </span>
   );
 }

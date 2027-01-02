@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from 
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -32,6 +32,7 @@ import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
 import { duration, failed, nothingFound, groupSummary, listedFiles, messageFailure, patchTrouble, stepKind, stepTarget, stepVerbs, unfinished, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { Button } from "../../shell/Button";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
@@ -418,10 +419,9 @@ export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" 
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {another && <button type="button" aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}
-          className="flex h-8 items-center gap-1.5 rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
-          {another.turns && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
-        </button>}
+        {another && <Button busy={another.turns} aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}>
+          换一种办法
+        </Button>}
         {row.changed > 0 && <Changed count={row.changed} open={openFile ? () => openFile(null) : null} />}
         {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-8 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">
           看详情<ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />

@@ -24,6 +24,7 @@ import { HowToSend, useWay } from "./HowToSend";
 import { sentFromBox } from "./sentWords";
 import { offered, whenBusy, type Busy } from "./ways";
 import { modelName, type Engine } from "./who";
+import { Button } from "../../shell/Button";
 
 /** The most one message takes (shared/bridge.ts). */
 const most = 16_000;
@@ -220,7 +221,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopSaid = "�
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
             </button>}
             {hung.armed
-              ? <button type="submit" title="再按一次就不发了" className="flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
+              ? <Button type="submit" variant="primary" title="再按一次就不发了">传完就发</Button>
               : <button type="submit" data-send="" aria-label="发送" disabled={!text.trim() || offline || stuck || !!notYet} title={offline ? "离线，草稿会留着" : notYet ?? "发送"}
                 className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
                 <ArrowUp size={16} aria-hidden="true" />

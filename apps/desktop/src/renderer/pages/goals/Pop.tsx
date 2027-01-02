@@ -8,6 +8,7 @@ import { ask, useZone } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { since } from "../today/order";
 import { ink, noGoal, pileColourOf, placeOf, waited } from "./look";
+import { Button } from "../../shell/Button";
 
 /** The width it takes at the right of the canvas, with the space around it. */
 export const popRoom = 350;
@@ -38,7 +39,7 @@ export function Pop({ focus, task, map, now, members, onOpen, onTask, onClose }:
       </dl>
       <div className="flex flex-none flex-wrap gap-2">
         <button type="button" data-open="" onClick={onOpen} className="flex h-8 items-center rounded-md bg-ink px-3 text-label font-semibold text-on-ink transition-opacity duration-150 hover:opacity-90">打开任务</button>
-        {task.pullRequest && <button type="button" onClick={() => void ask("external.open", { url: task.pullRequest! })} className="flex h-8 items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">看改动{change && ` #${change}`}</button>}
+        {task.pullRequest && <Button onClick={() => void ask("external.open", { url: task.pullRequest! })}>看改动{change && ` #${change}`}</Button>}
       </div>
     </section>
   );

@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ago, sameKind, takenWith, versionRead, withoutSettings, withoutTitle, type Marked } from "../../../shared/docs";
 import { draftText, writeDraft } from "../../data/draft";
-import { Button } from "@evoloop/ui";
 import { ask, useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
@@ -19,6 +18,7 @@ import { Mark } from "./Card";
 import { useNameOf, useWords } from "./read";
 import { Selected } from "./Selected";
 import { Talk, talkKey } from "./Talk";
+import { Button } from "../../shell/Button";
 
 /** With less than this beside the sidebar the column of the same kind gives way, and with less than the second the box goes under the words. */
 const listFrom = 1000, besideFrom = 700;
@@ -84,7 +84,7 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
           {unread !== undefined ? <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-7 pb-20 text-center">
             <p className="text-heading">没读到</p>
             <p className="select-text text-text-secondary [overflow-wrap:anywhere]">{unread}</p>
-            <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "docShelf" } })}>重试</Button>
+            <Button onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "docShelf" } })}>重试</Button>
           </div> : !doc || !current ? <NothingYet read={unsure ? shelfRead : read} thing="文档" again={[{ name: "document", id }, { name: "docShelf" }]} />
             : current.format === "html" ? <Drawing key={current.id} documentId={id} revisionId={current.id} name={doc.title} when={[who, when].filter(Boolean).join("，")} />
               : <div className="min-h-0 flex-1 overflow-y-auto" tabIndex={0} aria-label="正文" role="region">

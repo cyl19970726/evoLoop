@@ -3,9 +3,9 @@ import type { Snapshot } from "../../shared/bridge";
 import type { ResourceRef } from "../../shared/resources";
 import { readTime } from "../../shared/day";
 import { ask, useSpace, useZone } from "../data/hooks";
-import { Button } from "@evoloop/ui";
 import { useTrust } from "./trust";
 import { Reading } from "../shell/Reading";
+import { Button } from "../shell/Button";
 
 /** Null while there is no reason but that it is still being read. `thing`: what the page is about, "任务". */
 export function whyNothing(read: Snapshot<unknown>, thing: string): { title: string } | null {
@@ -26,7 +26,7 @@ export function NothingYet({ read, thing, again }: { read: Snapshot<unknown>; th
   return (
     <div role="status" className="appear flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-7 pb-20 text-center">
       {why ? <p className="text-heading">{why.title}</p> : <Reading />}
-      {failed && again && <Button variant="secondary" size="compact" onClick={() => again.forEach(ref => void ask("resource.refresh", { spaceId, ref }))}>重试</Button>}
+      {failed && again && <Button onClick={() => again.forEach(ref => void ask("resource.refresh", { spaceId, ref }))}>重试</Button>}
     </div>
   );
 }

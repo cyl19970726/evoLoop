@@ -21,6 +21,7 @@ import { useSettles } from "./settle";
 import { refusalWords } from "./words";
 import { useTrust } from "../trust";
 import { InlineCode, plainCodeText } from "./Markdown";
+import { Button } from "../../shell/Button";
 
 export type Pending =
   | { kind: "decision"; item: Extract<DecisionItem, { kind: "decision_request" }> }
@@ -262,7 +263,7 @@ function Instead({ ask: asked, title, to, online, onTrouble }: { ask: string; ti
         <input autoFocus={open === true} aria-label={`${plainCodeText(title)}：跟它说一句`} value={words} onChange={event => setWords(event.target.value)} placeholder="跟它说一句" disabled={!online}
           onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}
           className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        {words.trim() && <button type="submit" disabled={!online} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">发给它</button>}
+        {words.trim() && <Button type="submit" variant="primary" disabled={!online}>发给它</Button>}
       </form> : <div className="flex min-h-8 items-center gap-3">
         <button type="button" onClick={() => { setOpen(true); setOutcome(null); }} className="rounded-sm text-label text-text-secondary hover:text-foreground">都不合适，跟它说一句</button>
         {outcome && <p role="status" className="text-label text-text-secondary">{outcome}</p>}
@@ -307,7 +308,7 @@ function PartView({ ask, part, chosen, marked, disabled, onChoose }: { ask: stri
           <span aria-hidden="true" className="w-3 flex-none text-label text-muted-foreground">{part.options.length ? "✎" : ""}</span>
           <input aria-label={`${title}：自己写回答`} value={own} onChange={event => setOwn(event.target.value)} placeholder="自己写" disabled={disabled}
             className="h-8 min-w-0 flex-1 rounded-sm bg-transparent outline-none focus-visible:shadow-[var(--focus-ring)]" />
-          {own.trim() && <button type="submit" disabled={disabled} className="flex-none rounded-md bg-brand px-3 py-1 text-label font-semibold text-on-brand">回答</button>}
+          {own.trim() && <Button type="submit" variant="primary" disabled={disabled}>回答</Button>}
         </form>
       )}
     </div>

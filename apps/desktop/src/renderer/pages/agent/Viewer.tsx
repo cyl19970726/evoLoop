@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type RefObje
 import { createPortal } from "react-dom";
 import type { TimelineMediaRef } from "@evoloop/contracts/session-media";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import { Button, IconButton } from "@evoloop/ui";
+import { IconButton } from "@evoloop/ui";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { ask, useSpace } from "../../data/hooks";
 import type { Loaded } from "../view/keep";
@@ -12,6 +12,7 @@ import { KeepTools, Measures, Stage, ZoomTools } from "../view/PictureView";
 import { usePicture } from "../view/usePicture";
 import { useZoom } from "../view/useZoom";
 import type { Size } from "../view/zoom";
+import { Button } from "../../shell/Button";
 
 /** `sessionKey`: where this one is read from, when that is not the Session of the rest: a seat may have changed its main Session since it went up. */
 export type Kept = TimelineMediaRef & { sessionKey?: SessionKey };
@@ -72,7 +73,7 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Stage zoom={zoom} size={size} url={shown?.url ?? null} alt={called} image={image} onSize={next => setNatural({ of: item.mediaId, size: next })}>
           {!shown && <div role="status" className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-small text-text-secondary">
-            {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" className="pointer-events-auto" onClick={retry}>重试</Button>}</> : "正在读…"}
+            {failed ? <>{failed.words}{failed.again && <Button className="pointer-events-auto" onClick={retry}>重试</Button>}</> : "正在读…"}
           </div>}
         </Stage>
         {pictures.length > 1 && <>

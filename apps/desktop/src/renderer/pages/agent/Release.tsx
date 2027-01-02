@@ -13,6 +13,7 @@ import { stopTitle } from "./rows";
 import { sinceStop } from "../today/useStops";
 import { comingBack } from "../../../shared/waiting";
 import { outdated, stopState, type StopState } from "./stop";
+import { Button } from "../../shell/Button";
 
 export interface Hold {
   /** `words`: their own stop, ended by saying something. `provider`: quota or login is paused. `stuck`: nobody can release it until the outcome is checked. `unpermitted`: somebody else has to.
@@ -166,7 +167,6 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
 
 /** Whether the go on arrived is not known yet: nothing failed. */
 export const unheard = "还没确认它收到，正在核对。";
-const button = "flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";
 
 /** Inside 今天's card of a stopped agent. */
 export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended: Promise<Released>) => void }) {
@@ -181,7 +181,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
       {hold.state === "unpermitted" ? <p>要统筹来点“接着做”。</p> : <>
         <p>{hold.plan}</p>
         <div data-release="" className="flex items-center gap-3">
-          <button type="button" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }} className={button}>接着做</button>
+          <Button variant="primary" busy={hold.releasing} disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }}>接着做</Button>
           {hold.trouble && <p role="alert" className={`text-label ${hold.trouble === unheard ? "text-text-secondary" : "text-destructive"}`}>{hold.trouble}</p>}
         </div>
       </>}

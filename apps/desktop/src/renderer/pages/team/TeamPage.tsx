@@ -33,6 +33,7 @@ import { useOfToday } from "./useOfToday";
 import { useVendor } from "./useVendor";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
+import { Button } from "../../shell/Button";
 
 const columns = "grid grid-cols-[minmax(96px,158px)_minmax(150px,1.9fr)_minmax(110px,1fr)_36px] gap-x-[18px] px-4";
 
@@ -59,7 +60,7 @@ function Standing({ stop, members, zone, now, onLead }: { stop: Stop; members: r
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
       <p className="min-w-0 flex-1 select-text text-pretty"><StopWords stop={stop} members={members} zone={zone} now={now} /></p>
-      {onLead && <button type="button" onClick={onLead} className="flex h-8 flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看它怎么处理</button>}
+      {onLead && <Button onClick={onLead}>看它怎么处理</Button>}
     </li>
   );
 }

@@ -27,6 +27,7 @@ import { useChoices, type Body } from "./choices";
 import { Full, What } from "./Full";
 import { justMade, notSent } from "./made";
 import { useAskForDepths } from "./depths";
+import { Button } from "../../shell/Button";
 
 const draftKey = "new-session";
 export async function fillNewSession(spaceId: string, words: string): Promise<void> {
@@ -252,7 +253,7 @@ function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOpti
             <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />
           </button>}
           {hung.armed
-            ? <button type="submit" title="再按一次就不发了" className={`${model ? "" : "ml-auto "}flex h-8 flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover`}>传完就发</button>
+            ? <Button type="submit" variant="primary" title="再按一次就不发了" className={model ? "" : "ml-auto"}>传完就发</Button>
             : <button type="submit" data-send="" aria-label="发送" disabled={!text.trim() || offline || sending || stuck || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
               className={`${model || sending ? "" : "ml-auto "}flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40`}>
               <ArrowUp size={16} aria-hidden="true" />

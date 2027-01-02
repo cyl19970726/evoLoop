@@ -12,6 +12,7 @@ import { standingOf } from "../task/model";
 import { useChatActions } from "./context";
 import type { Row } from "./rows";
 import { nameOf } from "../../../shared/team";
+import { Button } from "../../shell/Button";
 
 /** The mark 目标与任务 gives the place; grey while the map has not said. */
 export const placeDot = (place: TaskPlace | null): string => place ? `border ${roundMark[place]}` : "bg-idle";
@@ -44,7 +45,7 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
           {!!request && <Fact name="合并请求">#{request}</Fact>}
           {facts.check && <Fact name="检查"><span className={facts.check === "通过" ? "" : "text-destructive"}>{facts.check}</span></Fact>}
         </dl>
-        {member && member.id !== agentId && <button type="button" onClick={() => openMember(member.id)} className="mt-1 flex h-8 w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected">去聊天</button>}
+        {member && member.id !== agentId && <Button onClick={() => openMember(member.id)} className="mt-1 w-fit">去聊天</Button>}
       </div>
       {facts.steps.length > 0 && <div className="min-w-0 border-t border-border p-4 min-[1100px]:border-l min-[1100px]:border-t-0">
         <h4 className="mb-2 font-semibold">进度</h4>

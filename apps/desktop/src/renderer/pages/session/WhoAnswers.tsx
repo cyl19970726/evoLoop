@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Clock3, LoaderCircle, SquarePen } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { ownSessionOldModelSpent, type OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useResource, useSpace } from "../../data/hooks";
 import { EngineMark, HowHard } from "../agent/Answering";
@@ -15,6 +15,7 @@ import { useFloating } from "../scene/cover";
 import { effortSaid, engineNames, type Engine } from "../agent/who";
 import { useAskForDepths } from "./depths";
 import { useCarry } from "./useCarry";
+import { Button } from "../../shell/Button";
 
 /** What the last asking came to, and how things stood when it was said: it is said while they still stand so. */
 interface Came { role: "alert" | "status"; words: string; of: string }
@@ -92,7 +93,7 @@ export function WhoAnswers({ session: listed, instead, plain, words, onOpen }: {
   return (
     <>
       {said && <p role={said.role} className="order-first w-full text-label">{said.words}</p>}
-      {spent && <Button variant="secondary" size="compact" className="order-first" disabled={asking} onClick={() => void goOn(spent.model, spent.effort)}>带着要点新开一个</Button>}
+      {spent && <Button className="order-first" busy={asking} disabled={asking} onClick={() => void goOn(spent.model, spent.effort)}>带着要点新开一个</Button>}
       <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
         {!changeable ? written : <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>

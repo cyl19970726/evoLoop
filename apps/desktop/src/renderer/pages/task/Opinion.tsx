@@ -1,6 +1,5 @@
 /** A Task that asks for an opinion has one question and no checklist. */
 import { useRef, useState, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -14,6 +13,7 @@ import { checking, notReceived, readingBack, useKept, useStanding, useTaken } fr
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { useOnScreen } from "./Typed";
+import { Button } from "../../shell/Button";
 
 export function Opinion({ newer, handed, situation, taskId, deliveryId, question, mine, online, current, waitingFor, onSay }: { /** Why nothing can be handed in of what is being looked at: something newer is there. */ newer: string | null; /** The list of what was handed in, where it is of several. */ handed: ReactNode; situation: Situation; taskId: string; deliveryId: string; question: { context: string; question: string }; online: boolean;
   /** What the person has on record of this delivery. */
@@ -71,9 +71,8 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
         <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
           className="select-text rounded-md border border-line-strong aria-invalid:border-destructive bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {hold.note && <p role="status" className="text-label">{hold.note}</p>}
-        <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()}
-          className={`flex h-8 items-center gap-2 self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50 ${why ? "cursor-default opacity-50" : ""}`}>
-          {(busy || hold.holding) && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}发给它</button></Why>
+        <Why words={why}><Button variant="primary" busy={busy || hold.holding} type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()} className="self-start">
+          发给它</Button></Why>
       </>}
       {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
       {!busy && kept && <Reading what={checking} />}

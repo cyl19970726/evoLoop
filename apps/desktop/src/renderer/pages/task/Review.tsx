@@ -2,7 +2,7 @@
  * 等你看: one place at a time. Each is marked seen or not right and kept on this computer; nothing goes to the service until the person
  * hands it in, once. The hand-in is there when every place was looked at; something not right may go back before that.
  */
-import { Check, ChevronRight, FileText, LoaderCircle, X } from "lucide-react";
+import { Check, ChevronRight, FileText, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import type { TaskCheck } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
@@ -15,6 +15,7 @@ import { checking, readingBack } from "./send";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { placeKey, useOnScreen } from "./Typed";
+import { Button } from "../../shell/Button";
 
 const atEnd = (input: HTMLInputElement | null) => input?.setSelectionRange(input.value.length, input.value.length);
 
@@ -70,7 +71,6 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
   };
   const of = (number: number) => number || 1;
 
-  const action = "flex h-8 items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
       <h2 className="flex items-baseline gap-2.5 text-body font-semibold">{waitingFor ? `等${waitingFor}后看` : "请你看"} {places.length || 1} 处
@@ -109,13 +109,13 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
                         }} placeholder="哪里不对"
                         className="h-8 min-w-0 flex-1 rounded-md border border-line-strong bg-transparent px-2.5 outline-none focus-visible:shadow-[var(--focus-ring)]" />
                       {/* With nothing written there is nothing to lose: it may still turn out to be there. */}
-                      {!words.trim() && <button type="button" disabled={locked} onClick={() => { set(place.number, { seen: true }); setAsked(null); }} className={`${action} flex-none border border-line-strong hover:bg-selected`}>看到了</button>}
-                      <button type="submit" disabled={locked || !words.trim()} className={`${action} flex-none bg-brand text-on-brand`}>这处不对</button>
+                      {!words.trim() && <Button disabled={locked} onClick={() => { set(place.number, { seen: true }); setAsked(null); }} >看到了</Button>}
+                      <Button type="submit" disabled={locked || !words.trim()} variant="primary">这处不对</Button>
                     </form>
                   ) : now ? (
                     <span className="flex gap-2 pt-1.5">
-                      <button type="button" disabled={locked} onClick={() => set(place.number, { seen: true })} className={`${action} bg-brand text-on-brand`}><Check size={16} aria-hidden="true" />看到了</button>
-                      <button type="button" disabled={locked} onClick={() => open(place.number)} className={`${action} border border-line-strong hover:bg-selected`}>不对</button>
+                      <Button disabled={locked} onClick={() => set(place.number, { seen: true })} variant="primary"><Check size={16} aria-hidden="true" />看到了</Button>
+                      <Button disabled={locked} onClick={() => open(place.number)} >不对</Button>
                     </span>
                   ) : null}
                 </div>
@@ -129,10 +129,9 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || unsaid.length > 0)} onClick={() => why || hold.press(said)} className={`${action} bg-brand text-on-brand ${why ? "cursor-default opacity-50" : ""}`}>
-              {(busy || hold.holding) && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+            <Why words={why}><Button variant="primary" busy={busy || hold.holding} aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || unsaid.length > 0)} onClick={() => why || hold.press(said)}>
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
-            </button></Why>
+            </Button></Why>
             {unsaid.length > 0 && <span className="text-label">{`第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`}</span>}
           </div>
         )}
