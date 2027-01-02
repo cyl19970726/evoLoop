@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { workingState } from "../src/own-sessions/git.js";
-import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy } from "../src/own-sessions/review-copy.js";
+import { changedBetween, leftCopies, makeCopy, NotWhole, removeCopy, withMain } from "../src/own-sessions/review-copy.js";
 import { ownSessionReviewFixPlaces, ownSessionReviewGpt } from "@evoloop/contracts/own-session-review";
 import { fixAsked, leftSaid, kept, readReview, reviewAsked, rowsLike } from "../src/own-sessions/review-words.js";
 import { makerOf } from "../src/own-sessions/reviews.js";
@@ -40,6 +40,21 @@ test("the copy has every file as it stands and the history, and nothing done in 
 /** A Session's files, in a repository of their own. */
 const session = (name: string) => { const at = join(home, name); mkdirSync(at); git(at, "init", "-q", "-b", "main"); writeFileSync(join(at, "a.txt"), "一\n"); git(at, "add", "-A"); git(at, "commit", "-qm", "start"); return at; };
 const signal = new AbortController().signal, copies = join(home, "more-copies");
+
+test("what came from the main line since it was looked at is not counted as changed, where a conflict was settled is; what came from elsewhere is", async () => {
+  const cwd = session("merged"), put = (name: string, text: string) => { writeFileSync(join(cwd, name), text); }, commit = (words: string) => { git(cwd, "add", "-A"); git(cwd, "commit", "-qm", words); };
+  put("both.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n"); commit("more"); git(cwd, "checkout", "-qb", "own/1"); put("own.txt", "它写的\n"); put("a.txt", "它改的\n"); put("both.txt", "一\n2\n3\n4\n5\n6\n7\n8\n9\n"); commit("own");
+  // Some of it was not committed yet when it was looked at.
+  put("later.txt", "没提交\n"); const { tree } = await workingState(cwd), since = new Date(Date.now() - 1_000).toISOString(), changed = async (main: string | null = "refs/heads/main") => changedBetween(cwd, await withMain(cwd, tree, since, main), (await workingState(cwd)).tree);
+  assert.deepEqual(await changed(), []); commit("later"); assert.deepEqual(await changed(), []);
+  git(cwd, "checkout", "-q", "main"); put("main.txt", "主线的\n"); put("both.txt", "1\n2\n3\n4\n5\n6\n7\n8\n九\n"); commit("main"); git(cwd, "checkout", "-q", "own/1"); git(cwd, "merge", "-q", "--no-edit", "main");
+  assert.deepEqual([await changed(), await changed(null)], [[], ["both.txt", "main.txt"]]);
+  git(cwd, "checkout", "-q", "main"); put("a.txt", "主线改的\n"); put("main.txt", "主线又改\n"); commit("main again"); git(cwd, "checkout", "-q", "own/1"); assert.throws(() => git(cwd, "merge", "-q", "--no-edit", "main")); put("a.txt", "两边的\n"); commit("settled");
+  assert.deepEqual(await changed(), ["a.txt"]); put("own.txt", "又改了\n"); put("main.txt", "把主线的也改了\n"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "own.txt"]); commit("own again");
+  // Merged into the main line itself: that changes nothing about it. What another branch brought was never looked at.
+  git(cwd, "checkout", "-qb", "other"); put("other.txt", "别的分支的\n"); commit("other"); git(cwd, "checkout", "-q", "own/1"); git(cwd, "merge", "-q", "--no-ff", "--no-edit", "other"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "other.txt", "own.txt"]);
+  git(cwd, "branch", "-f", "main", "own/1~1"); assert.deepEqual(await changed(), ["a.txt", "main.txt", "other.txt", "own.txt"]);
+});
 
 test("a copy with what is read-only or locked in it is taken away as well; one whose files did not all get there is none", async () => {
   const cwd = session("locked"), only = join(cwd, "cache"), file = join(only, "x"), mac = process.platform === "darwin";

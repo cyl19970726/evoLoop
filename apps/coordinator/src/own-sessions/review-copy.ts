@@ -62,6 +62,31 @@ const copyPlain = async (from: string, to: string): Promise<boolean> => {
 /** Where the branch left the one it goes into, by what this computer knows of that; null when they have nothing in common. */
 export const leftAt = async (cwd: string, base: string | null): Promise<string | null> =>
   base ? line(cwd, ["merge-base", base, "HEAD"]).catch(() => null) : null;
+/** Merged once, it is asked for again with every look at the list. */
+const merged = new Map<string, string>();
+/**
+ * What was looked at, with what came from the main line since: compared with that, a file the Session only got by merging is not changed, and one where
+ * it had to settle a conflict is, since here the conflict still stands. Where that cannot be told it is `tree` itself.
+ */
+export async function withMain(cwd: string, tree: string, since: string, main: string | null): Promise<string> {
+  if (!main) return tree;
+  try {
+    const merges = (await line(cwd, ["log", "--first-parent", "--merges", "--reverse", "--format=%P", `--since=${since}`, "HEAD", "--"])).split("\n").map(one => one.split(" ")).filter(parents => parents.length === 2);
+    let at = tree;
+    for (const [own, other] of merges) {
+      if (!await git(cwd, ["merge-base", "--is-ancestor", other!, main]).then(() => true, () => false)) continue;
+      const key = `${at} ${own} ${other}`, known = merged.get(key);
+      if (known) { at = known; continue; }
+      // It ends with 1 where there is a conflict, and has written the tree all the same.
+      const now = (await git(cwd, ["merge-tree", "--write-tree", "--no-messages", "--name-only", `--merge-base=${await line(cwd, ["merge-base", own!, other!])}`, at, other!])
+        .catch((error: { code?: unknown; stdout?: unknown }) => error.code === 1 && typeof error.stdout === "string" ? error.stdout : Promise.reject(error))).split("\n")[0]!;
+      if (!/^[0-9a-f]{40,64}$/.test(now)) return tree;
+      if (merged.size >= 500) merged.clear();
+      merged.set(key, at = now);
+    }
+    return at;
+  } catch { return tree; }
+}
 /** The files that differ between two trees; null when one of them is gone. */
 export const changedBetween = async (cwd: string, before: string, after: string): Promise<string[] | null> => before === after ? []
   : git(cwd, ["diff", "--name-only", "--no-renames", "-z", before, after]).then(out => out.split("\0").filter(Boolean), () => null);

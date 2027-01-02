@@ -10,7 +10,7 @@ import { linkAbove } from "../scene/shadow.js";
 import { readPlain } from "../scene/plain-files.js";
 import type { OwnSessionsProject } from "./config.js";
 import { git, workingState, type WorkingState } from "./git.js";
-import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy } from "./review-copy.js";
+import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy, withMain } from "./review-copy.js";
 import { answersSince, endOf, mayStillSay, wouldGoOn, type Along } from "./said-for-owner.js";
 import { fixAsked, kept, leftSaid, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
 
@@ -60,6 +60,8 @@ const FAILED: Record<string, (name: string) => string> = {
   connection_lost: name => `跟 ${name} 的连接断了。`, context_window_exceeded: name => `改动太长，${name} 装不下。`,
 };
 const FRESH = { tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null };
+/** The main line, by what this computer knows of it; null for a Session that works on a branch that was there, as long as that is all that is known to be its start. */
+const mainOf = ({ baseRef, branch }: OwnSessionRecord): string | null => branch && [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].includes(baseRef ?? "") ? null : baseRef;
 /** Why it came to nothing, for the owner to read. */
 class NotReviewed extends Error {}
 /** Not said, and why it goes no further; null: that was decided elsewhere. */
@@ -86,7 +88,7 @@ export class OwnSessionReviewService {
   }
   /** `done`: the one whose findings count. */
   private async shown(record: OwnSessionRecord, review: OwnSessionReviewRecord, done: OwnSessionReviewRecord | null, working: Pick<WorkingState, "tree"> | null): Promise<OwnSessionReviewBrief> {
-    const changed = done?.tree && working ? await changedBetween(record.cwd, done.tree, working.tree) : null, findings = done?.findings ?? [];
+    const changed = done?.tree && working ? done.tree === working.tree ? [] : await changedBetween(record.cwd, await withMain(record.cwd, done.tree, done.createdAt, mainOf(record)), working.tree) : null, findings = done?.findings ?? [];
     return { id: review.id, state: review.state, by: { model: review.model, name: review.modelName }, startedAt: review.createdAt, endedAt: review.endedAt,
       found: findings.length, open: findings.filter(place => !place.skipped).length, changedSince: changed?.length ?? null,
       round: review.round, fixing: done?.fix?.state === "asked" || review.byItself && !over(review), rest: done?.rest ?? null };
@@ -296,7 +298,7 @@ export class OwnSessionReviewService {
       if (signal.aborted || !await this.write(review)) return;
       const said = await this.read(record.projectId, records => records.saidByOwner(record.id));
       const skipped = before?.findings.filter(place => place.skipped) ?? [];
-      const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null;
+      const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: await withMain(record.cwd, before.tree, before.createdAt, mainOf(record)), places: before.findings.filter(place => !place.skipped) } : null;
       const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
       const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, timeoutMs: LOOK_MS, signal });
       if (signal.aborted) return;
