@@ -50,7 +50,7 @@ test("it looks at a copy, by the first GPT, which wrote it too; what it writes t
   assert.equal((await ok(`/own-sessions/${one.id}/review`, { operationId })).review.id, operationId, "pressed twice it is one");
   assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.error?.code ?? (await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.code, "INVALID_STATE");
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/review`)).status, 404);
-  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: "gpt-6-sol" })).body.code, "OPERATION_REUSED");
+  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: kimi })).body.code, "OPERATION_REUSED");
   await done(one.id, "looking"); await until("its engine looks", async () => asked().length, value => value === 1); assert.equal(copies().length, 1);
   // The git directory of the copy is its own to write: git told there to fetch what it misses with a program of its choice is not started by the service.
   const own = join(at("reviews"), operationId, ".git"), ran = at("ran-outside"); writeFileSync(at("fetch.sh"), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
