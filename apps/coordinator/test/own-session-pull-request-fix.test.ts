@@ -25,7 +25,15 @@ test("the words name what failed with the end of its log, line by line, and stay
   const many = Array.from({ length: 60 }, (_, n) => item(`${"很长的名字".repeat(40)}${n}`, "failure", n)), logs = new Map(many.slice(0, 4).map(one => [one.detailsUrl!, { lines: Array.from({ length: 100 }, (_, n) => `${n} ${"字".repeat(500)}`), cut: true }]));
   const long = checksFixAsked(checks(many), logs, "own/a", 3); assert.ok(long.length < 15_000, `${long.length}`); assert.match(long, /还有 40 项没列/); assert.equal(long.match(/> 99 字/g)!.length, 4, "the end of each");
   const named = checksFixAsked(checks(many), new Map([...logs].map(([url, log]) => [url, { ...log, lines: ["before", "✖ failing tests:", ...log.lines] }])), "own/a", 3); assert.equal(named.match(/从没过的那几条开始：\n> ✖ failing tests:\n> 0 字/g)!.length, 4, "what failed is not cut off");
-  assert.match(conflictFixAsked("main", "own/a", 3), /^这个 PR 和主线冲突了，请你解决。\n这句话是使用者按了“让它解决冲突”.*把 `main`.*不用另开 PR。要是这次改的跟 PR 正文里写的对不上了，.*对得上就别动。\n推上去以后会自己再看还有没有冲突（第 3 遍，最多三遍）。$/);
+});
+
+test("the conflict repair request says who sent it and asks to update the PR description when needed", () => {
+  const first = conflictFixAsked("main", "own/a", 2), followUp = conflictFixAsked("main", "own/a", 3);
+  assert.match(first, /^这个 PR 和主线冲突了，请你解决。\n这句话是使用者按了“让它解决冲突”，服务写的，他没有另外说话。把 `main`/);
+  assert.match(followUp, /^这个 PR 和主线冲突了，请你解决。\n使用者先前按了‘让它解决冲突’，推上去还有冲突，这是服务接着发的，他没有另外说话。把 `main`/);
+  const body = "要是这次改的跟 PR 正文里写的对不上了，把正文对不上的那几句也改过来；对得上就别动。";
+  assert.ok(first.endsWith(`${body}\n推上去以后会自己再看还有没有冲突（第 2 遍，最多三遍）。`));
+  assert.ok(followUp.endsWith(`${body}\n推上去以后会自己再看还有没有冲突（第 3 遍，最多三遍）。`));
 });
 
 /** One Session that was told once, on a clock a test sets, looked at every four seconds. What GitHub says of it is `checks`; `answers`: whether it says anything. */

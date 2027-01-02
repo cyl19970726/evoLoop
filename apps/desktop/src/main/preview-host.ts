@@ -8,6 +8,8 @@ export interface PreviewHost {
   /** Puts the view of one session's server over `rect`; `width` null: as wide as the rectangle. */
   show(spaceId: string, sessionId: string, input: { port: number; rect: PreviewRect; width: number | null }): void;
   hide(spaceId: string, sessionId: string): void;
+  /** Put the keyboard back into the view that held it before search, once that view is visible again. */
+  restoreSearchFocus(id: number): void;
   go(spaceId: string, sessionId: string, input: { port: number; path: string; keep?: boolean }): void;
   /** Whether that address of the session's answers with a web page; nothing is shown (main/preview-probe.ts). */
   probe(spaceId: string, sessionId: string, input: { port: number; path: string }): Promise<boolean>;

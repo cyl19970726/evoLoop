@@ -21,11 +21,12 @@ export const writtenFor = (words: string): boolean => ownSessionWrittenFor.some(
  */
 export function atButton(words: string, who: string): { line: string; listed: string[] } {
   const [lead = "", ...rest] = words.split("\n"), listed: string[] = [];
-  if (lead === ownSessionConflictFixLead) return { line: `${who}让它解决冲突`, listed };
+  const automatic = /（第 3 遍，最多三遍）。\s*$/.test(words);
+  if (lead === ownSessionConflictFixLead) return { line: `${automatic ? "第 2 遍，服务" : who}让它解决冲突`, listed };
   while (/^\d+\. /.test(rest[listed.length] ?? "")) listed.push(rest[listed.length]!);
   const count = listed.length + Number(/^还有 (\d+) 项/.exec(rest[listed.length] ?? "")?.[1] ?? 0), checks = lead === ownSessionChecksFixLead;
   const what = checks ? count ? `修 ${count} 项检查` : "修检查" : count ? `改 ${count} 处` : "改";
-  return { line: `${/（第 3 遍，最多三遍）。\s*$/.test(words) ? "第 2 遍，" : who}让它${what}`, listed };
+  return { line: `${automatic ? "第 2 遍，" : who}让它${what}`, listed };
 }
 
 interface Owed {

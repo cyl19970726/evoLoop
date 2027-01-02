@@ -2,7 +2,7 @@
  * The preview views. Each session's is a page of its own, shut as every view of another's page is (main/shut-view.ts); no window opened, and no way
  * out but its proxy (main/preview-proxy.ts). It lies over our page, where the page says; what has to lie on top of it asks for a still picture first.
  */
-import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
+import { BrowserWindow, WebContentsView, webContents, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
@@ -67,6 +67,8 @@ const describe = `function () {
 export class Previews implements PreviewHost {
   private readonly entries = new Map<string, Entry>();
   private count = 0;
+  private nextSearchFocus = 0;
+  private searchFocus: { id: number; view: WebContentsView; restore: boolean } | null = null;
   constructor(private readonly deps: { window(): BrowserWindow | null; tunnel(spaceId: string, sessionId: string, port: number): Promise<Duplex> }) {}
 
   private entry(spaceId: string, sessionId: string): Entry {
@@ -88,6 +90,29 @@ export class Previews implements PreviewHost {
     return () => { entry.listeners.delete(listener); };
   }
 
+  rememberSearchFocus(contents: WebContents): number | undefined {
+    if (this.deps.window()?.webContents !== contents) return;
+    const focused = webContents.getFocusedWebContents();
+    const view = [...this.entries.values()].find(entry => entry.shown && entry.view?.webContents === focused)?.view;
+    if (!view?.getVisible()) return;
+    const id = ++this.nextSearchFocus;
+    this.searchFocus = { id, view, restore: false };
+    return id;
+  }
+
+  restoreSearchFocus(id: number): void {
+    const saved = this.searchFocus;
+    if (!saved || saved.id !== id) return;
+    saved.restore = true;
+    this.focusAfterSearch(saved.view);
+  }
+
+  private focusAfterSearch(view: WebContentsView): void {
+    if (!this.searchFocus?.restore || this.searchFocus.view !== view || !view.getVisible()) return;
+    this.searchFocus = null;
+    if (this.deps.window()?.isFocused() && !view.webContents.isDestroyed()) view.webContents.focus();
+  }
+
   show(spaceId: string, sessionId: string, { port, rect, width }: { port: number; rect: PreviewRect; width: number | null }): void {
     const entry = this.entry(spaceId, sessionId), turn = ++entry.turn;
     entry.place = { rect, width }; entry.shown = true; entry.used = Date.now();
@@ -95,6 +120,7 @@ export class Previews implements PreviewHost {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
       view.setVisible(true);
+      this.focusAfterSearch(view);
       const path = toLoad(entry.asked, entry.state, port);
       if (path === null) entry.asked = port; else this.load(entry, port, path);
       this.trim();
@@ -210,6 +236,7 @@ export class Previews implements PreviewHost {
     // First, so that what the old view still says is not taken for the page's.
     entry.view = null;
     if (view) {
+      if (this.searchFocus?.view === view) this.searchFocus = null;
       const window = this.deps.window();
       if (window && !window.isDestroyed()) window.contentView.removeChildView(view);
       // A renderer stuck in a loop does not close when asked.

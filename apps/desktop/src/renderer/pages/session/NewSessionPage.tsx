@@ -4,6 +4,7 @@ import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, Pape
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import { ownSessionsFull, type OwnSession, type OwnSessionBranch, type OwnSessionMode, type OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
+import { takenWith } from "../../../shared/docs";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { dropped, HangingBox, useHanging } from "../../data/tray";
@@ -29,18 +30,23 @@ import { useAskForDepths } from "./depths";
 import { Button } from "../../shell/Button";
 
 const draftKey = "new-session";
+export async function fillNewSession(spaceId: string, words: string): Promise<void> {
+  HangingBox.of(spaceId, draftKey, firstUploads).disarm();
+  const written = await draftText(spaceId, draftKey);
+  writeDraft(spaceId, draftKey, takenWith(written, words));
+}
 /** The words were taken: they leave the box, unless something else is in it by now. Asked of the draft itself, which the page may not have read yet. */
 const taken = (spaceId: string, words: string) => void draftText(spaceId, draftKey).then(kept => { if (kept.trim() === words) writeDraft(spaceId, draftKey, ""); });
 const modeNames: Record<OwnSessionMode, string> = { branch_new: "另开一份代码改", branch_existing: "接着已有的分支改", look: "只看代码，不改", talk: "只聊，不带代码" };
 
-export function NewSessionPage({ onOpenSession }: { onOpenSession: (id: string) => void }) {
+export function NewSessionPage({ onOpenSession, focusStamp }: { onOpenSession: (id: string) => void; focusStamp: number }) {
   const options = useResource("ownOptions").data;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="新会话" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[916px] flex-col gap-14 px-7 pb-10 pt-[min(13vh,104px)]">
-          {options && <Start options={options} onOpenSession={onOpenSession} />}
+          {options && <Start options={options} onOpenSession={onOpenSession} focusStamp={focusStamp} />}
           <GoOn onOpen={onOpenSession} />
         </div>
       </div>
@@ -48,7 +54,7 @@ export function NewSessionPage({ onOpenSession }: { onOpenSession: (id: string) 
   );
 }
 
-function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenSession: (id: string) => void }) {
+function Start({ options, onOpenSession, focusStamp }: { options: OwnSessionOptions; onOpenSession: (id: string) => void; focusStamp: number }) {
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions");
   const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
   const [hung, hanging] = useHanging(spaceId, draftKey, firstUploads), takeOff = useCallback((id: string) => hanging.remove(id), [hanging]);
@@ -62,6 +68,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   // Left, a send that waits for an upload is taken back: it would go with the words as this page last had them.
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; hanging.disarm(); }; }, [hanging]);
+  useEffect(() => { if (focusStamp) box.current?.focus(); }, [focusStamp]);
 
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
