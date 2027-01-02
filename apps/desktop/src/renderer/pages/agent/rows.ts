@@ -55,13 +55,17 @@ function patched(step: Step): string[] | null {
 const heads: Record<StepKind, Doing> = { read: "read", search: "read", web: "read", command: "command", tool: "command", edit: "edit", thought: "thinking" };
 export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查", command: "运行", edit: "改", web: "搜网页", tool: "调用", thought: "想" };
 
+/** The service ends the line of a changed file with "+a −b", also where one side is 0: that side is not written. */
+const noZeroSide = (line: string): string => line.replace(/^(\d+ 个文件.*?) · \+(\d+) −(\d+)$/, (_, head: string, added: string, removed: string) =>
+  [head, [added !== "0" && `+${added}`, removed !== "0" && `−${removed}`].filter(Boolean).join(" ")].filter(Boolean).join(" · "));
+
 /** What the step worked on. */
 export function stepTarget(step: Step): string {
   if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
   const files = patched(step);
   if (files) return files.length > 1 ? `${files[0]} 等 ${files.length} 个` : files[0] ?? "文件";
   const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
-  return step.preview || (summary !== step.name ? summary : "") || step.name;
+  return noZeroSide(step.preview ?? "") || (summary !== step.name ? summary : "") || step.name;
 }
 
 /** A search that found nothing ends with 1 and did not fail: the same as the list of commands says of it (scene/command-name.ts). */

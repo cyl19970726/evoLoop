@@ -168,7 +168,6 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   if (writtenFor(entry.body)) return <><ButtonSaid words={entry.body} who={mine ? "你" : from} at={entry.occurredAt} />{below}</>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
-  // The service's words for what was found: the first time for a press, and by itself after that, so it is not said whose doing it was.
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
