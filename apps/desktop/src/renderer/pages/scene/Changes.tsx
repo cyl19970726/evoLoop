@@ -196,6 +196,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   // 600 ms from when it is there: the list takes 300 ms to glide to it, unless less motion is asked for.
   useEffect(() => { if (!shown) return; const later = setTimeout(() => setShown(null), window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 600 : 900); return () => clearTimeout(later); }, [shown]);
   const toPlace = () => {
+    // The places are on the lines: what lies over them goes.
+    setWatching(null);
     const next = nextPlace(rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine), gone?.id ?? null);
     if (!next) return;
     setGone({ review: review?.done?.id, id: next.id, nth: next.nth, of: next.of });
@@ -214,6 +216,16 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const io = useIO(), underWay = latest?.state === "waiting" || latest?.state === "looking";
   const now = io.useReviewSteps(latest && (underWay && kept(latest.id) || pass === latest.id) ? latest.id : null);
   const earlier = io.useReviewSteps(pass && pass !== latest?.id ? pass : null);
+  // What was pressed goes with what it opened or shut (收起, 看代码, 试过 on a card): the keyboard goes to what does the opposite.
+  const over = useRef<HTMLDivElement>(null), wasOver = useRef(false);
+  useLayoutEffect(() => {
+    if (!!pass === wasOver.current) return;
+    wasOver.current = !!pass;
+    const at = document.activeElement;
+    // Standing somewhere that stays, it is left there.
+    if (at && at !== document.body && !at.closest("[inert]")) return;
+    over.current!.parentElement!.querySelector<HTMLElement>(pass ? "[data-shut]" : "[data-watch]")?.focus({ preventScroll: true });
+  }, [pass]);
   const toCode = (finding: OwnSessionReviewFinding) => {
     setWatching(null);
     const all = rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine);
@@ -320,7 +332,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null}
         doing={underWay && now.data ? doing(now.data.steps) : null}
         watch={latest && kept(latest.id) ? { open: !!pass, press: () => setWatching(pass ? null : { pass: null, jump: null }) } : null} />}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={over} className="relative flex min-h-0 flex-1 flex-col">
       {/* Kept as it is under what is laid over it, so that closing that comes back to the same line. */}
       <div inert={!!pass} className={`flex min-h-0 flex-1 flex-col ${pass ? "invisible" : ""}`}>
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}

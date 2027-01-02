@@ -16,7 +16,7 @@ export function merged(before: readonly OwnSessionReviewStep[], next: readonly O
 
 /** What is drawn as a step, as against what it said and what the service says between them. */
 export const stepIn = (item: OwnSessionReviewStep): Step | null =>
-  item.kind === "entry" && (item.entry.kind === "tool" || item.entry.kind === "reasoning") ? item.entry : null;
+  item.kind === "entry" && (item.entry.kind === "tool" || item.entry.kind === "reasoning" && item.entry.readable && item.entry.body.trim() !== "") ? item.entry : null;
 
 export type Block =
   | { type: "said"; key: string; body: string }
@@ -55,7 +55,7 @@ export function doing(items: readonly OwnSessionReviewStep[]): string | null {
     const step = stepIn(items[at]!);
     if (!step || step.state !== "running") continue;
     const kind = stepKind(step);
-    return `正在${kind === "edit" ? "在副本里改" : stepVerbs[kind]} ${stepTarget(step)}`.trimEnd();
+    return `${kind === "edit" ? "正在副本里改" : `正在${stepVerbs[kind]}`} ${stepTarget(step)}`.trimEnd();
   }
   return null;
 }

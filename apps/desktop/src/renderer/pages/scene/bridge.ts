@@ -74,8 +74,8 @@ function useReviewSteps(spaceId: string, ownId: string | undefined, reviewId: st
       after = cursor;
       steps = merged(steps, reply.value.steps);
       setState(before => before.data && before.error === null && before.data.steps === steps && before.data.state === at && before.data.kept === kept ? before : { of: reviewId, data: { state: at, kept, steps }, error: null });
-      // What is left of one that is over is read at once.
-      if (more) timer = setTimeout(() => void run(), at === "waiting" || at === "looking" ? stepsMs : 0);
+      // Also of one that is over: the service says there is more for as long as it still holds it, and all there is comes with each answer.
+      if (more) timer = setTimeout(() => void run(), stepsMs);
     };
     now.current = () => void run();
     void run();

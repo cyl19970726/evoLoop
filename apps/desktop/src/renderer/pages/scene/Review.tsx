@@ -63,7 +63,7 @@ export function ReviewBar({ review, own, something, go, at, watch, doing }: { re
       <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
         <span className="flex w-[18px] flex-none items-center justify-center">{sign}</span>
         <span role="status" className="min-w-0 flex-1 basis-32 select-text wrap-anywhere"><span className="block text-small font-semibold">{words}</span>{under && (watch
-          ? <button type="button" aria-expanded={watch.open} aria-live="off" onClick={watch.press} className={`-mx-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption font-normal hover:bg-selected ${red ? "text-destructive" : "text-text-secondary"}`}>
+          ? <button type="button" data-watch="" aria-expanded={watch.open} aria-live="off" onClick={watch.press} className={`-mx-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption font-normal hover:bg-selected ${red ? "text-destructive" : "text-text-secondary"}`}>
             <span className="min-w-0 wrap-anywhere">{under}</span>{watch.open ? <ChevronDown size={16} aria-hidden="true" className="flex-none" /> : <ChevronRight size={16} aria-hidden="true" className="flex-none" />}</button>
           : <span className={`block text-caption ${red ? "text-destructive" : "text-text-secondary"}`}>{under}</span>)}</span>
         {right && <span className="ml-auto flex max-w-full flex-none items-center gap-3">{right}</span>}

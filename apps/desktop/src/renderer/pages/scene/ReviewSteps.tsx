@@ -11,7 +11,7 @@ import { NotDone } from "../../shell/NotDone";
 import { StepsOf, type StepActions } from "../agent/context";
 import { Markdown } from "../agent/Markdown";
 import { Group, StepRow } from "../agent/Steps";
-import type { Detail, Step } from "../agent/rows";
+import { listedFiles, type Detail, type Step } from "../agent/rows";
 import "../agent/agent.css";
 import { refused, useIO, type Read, type Refused } from "./io";
 import type { Reviewing } from "./reviewed";
@@ -49,7 +49,8 @@ export function WatchedReview({ review, pass, steps, jump, choose, close, toCode
   const now = held ?? earlier.data;
   const known = now?.state ?? passes.find(one => one.id === pass)?.state ?? "done";
   return <Process passes={passes} id={pass} round={now?.round} choose={choose} close={close} jump={jump} toCode={toCode} zone={zone} state={known} findings={now?.findings ?? []}
-    items={steps.data?.steps ?? null} error={steps.error} again={steps.again} readStep={n => io.reviewStep(pass, n)} />;
+    // An earlier one that was not read says so: its steps with no places beside them would pass for one that found none.
+    items={now ? steps.data?.steps ?? null : null} error={steps.error ?? (now ? null : earlier.error)} again={() => { steps.again(); earlier.again(); }} readStep={n => io.reviewStep(pass, n)} />;
 }
 
 export function Process(props: ProcessProps) {
@@ -79,7 +80,7 @@ export function Process(props: ProcessProps) {
           </DropdownMenu>
         )}
         {passes.length > 1 ? <Passes passes={passes} id={id} choose={choose} label={label} zone={zone} /> : <span className="text-small font-semibold">{label}</span>}
-        <Button variant="secondary" size="compact" className="ml-auto" onClick={close}>收起</Button>
+        <Button variant="secondary" size="compact" className="ml-auto" data-shut="" onClick={close}>收起</Button>
       </div>
       <div className="flex min-h-0 flex-1">
         {!!findings.length && (
@@ -199,9 +200,10 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
     if (!group) return;
     gone.current = jump;
     follow.current = false;
-    const step = group.steps[group.numbers.indexOf(at!)]!;
-    setPressed(before => new Map(before).set(group.key, true).set(`step:${step.id}`, true));
-    if (step.kind === "tool" && step.detailAvailable && !details.has(step.id)) read(step);
+    const step = group.steps[group.numbers.indexOf(at!)]!, files = listedFiles(step)?.length, unfolds = step.kind === "reasoning" || !!files || step.detailAvailable;
+    // One with nothing to unfold is only lit: opened, it would wait for what is never asked for, with no way to shut it.
+    setPressed(before => { const next = new Map(before).set(group.key, true); return unfolds ? next.set(`step:${step.id}`, true) : next; });
+    if (step.kind === "tool" && !files && step.detailAvailable && !details.has(step.id)) read(step);
     setLit(step.id);
   }, [jump, blocks]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

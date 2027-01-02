@@ -3434,7 +3434,14 @@ test("how a review went is opened from the second line: groups shut, places unde
   const card = page.getByRole("group", { name: wrong[1]!.says });
   await card.getByRole("button", { name: /试过：三样里错一样/ }).click();
   await panel.getByText("三样一起跑，只有格式错了").waitFor();
+  // The keyboard goes to what shuts it, and back to the line that opens it.
+  await until(() => button("收起").evaluate((element: Element) => element === document.activeElement), "on 收起");
   await button("收起").click();
+  await panel.waitFor({ state: "hidden" });
+  await until(() => second.evaluate((element: Element) => element === document.activeElement), "on the second line");
+  // How many were found is pressed to go to them on the lines: what lies over those goes.
+  await second.click();
+  await bar.getByRole("button", { name: /审完，挑出 3 处/ }).click();
   await panel.waitFor({ state: "hidden" });
   // Asked for from outside this half, on another tab: the changes are turned to with it open. A file asked for closes it.
   await page.getByRole("tab", { name: "文件" }).click();
@@ -3443,6 +3450,30 @@ test("how a review went is opened from the second line: groups shut, places unde
   assert.equal(await page.getByRole("tab", { name: /改动/ }).getAttribute("aria-selected"), "true");
   await page.evaluate("window.h.setProps({ watch: null, file: { path: 'src/login/login.css' } })");
   await panel.waitFor({ state: "hidden" });
+});
+
+test("a step with nothing to unfold is only lit, and thinking with nothing to read is no step", { skip, timeout: 60_000 }, async t => {
+  const thought = { ...base("r9", "runtime"), kind: "reasoning", source: "none", readable: false, body: "", unavailableReason: "encrypted", state: "completed" };
+  const items = [says("m1", "先读一遍。"), did(step("s1", "Read file", "loop.ts", { detailAvailable: false })), did(thought), did(step("s2", "Command", "ls"))];
+  const { page, panel, group, bar } = await watched(t, looked({}, [place("f1", { says: "只读出来的这一处", step: 2, how: null })]), {}, items);
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  await group(/读了 1 个文件，跑了 1 条命令/).waitFor();
+  assert.equal(await panel.getByText(/想了/).count(), 0);
+  await panel.getByRole("button", { name: "1 处毛病" }).or(panel.getByRole("list", { name: "几处毛病" }).getByRole("button")).first().click();
+  if (await page.getByRole("menuitem").count()) await page.getByRole("menuitem").first().click();
+  await panel.locator("[data-lit]").waitFor();
+  assert.equal(await panel.getByText("正在读").count(), 0);
+  assert.deepEqual(await calls(page, "reviewStep"), []);
+});
+
+test("an earlier pass that cannot be read says so, and does not pass for one with nothing in it", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, bar } = await watched(t, looked({ round: 2 }), { rounds: [pass("r0", { found: 3 }), pass("r1", { round: 2 })] });
+  await put(page, "steps:r0", gathered({ state: "done" }));
+  await bar.getByRole("button", { name: /读了 9 个文件/ }).click();
+  await panel.getByRole("button", { name: "第 2 遍" }).click();
+  await page.getByRole("menuitem", { name: /挑出 3 处/ }).click();
+  await panel.getByRole("button", { name: "重试" }).waitFor();
+  assert.equal(await panel.getByText("先看使用者要的是什么").count(), 0);
 });
 
 test("a narrow right half keeps the places behind a button", { skip, timeout: 60_000 }, async t => {
@@ -3460,6 +3491,10 @@ test("one under way grows with its last group open and is not shut when it is do
   const under = looked({ state: "looking", endedAt: null, found: 0, open: 0, files: null, commands: null });
   const { page, panel, group, bar, stand } = await watched(t, under, {}, [...went, did(running)]);
   // What it is doing is said before anything is opened.
+  // A change at work is said once: 正在副本里改.
+  await put(page, "steps:r1", gathered(under, [...went, did(step("s9", "File change", "a.test.ts", { state: "running", durationMs: null }))]));
+  await bar.getByRole("button", { name: /正在副本里改 a\.test\.ts/ }).waitFor();
+  await put(page, "steps:r1", gathered(under, [...went, did(running)]));
   await bar.getByRole("button", { name: /正在运行 npm test/ }).click();
   assert.equal(await group(/正在运行 npm test/).getAttribute("aria-expanded"), "true");
   assert.equal(await panel.getByText("check-record.ts").count(), 0);
