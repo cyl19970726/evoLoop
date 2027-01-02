@@ -324,21 +324,33 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       }
       // A scroll is heard before the page looks whether the list has moved up: what the card folded by in that very frame is made up for as well, on a
       // machine so slow that one frame holds most of the card too. Made to be so here, with a card tall enough for it to show: in one and the same
-      // frame the fold is taken nearly to its end and the reader moves 150.
+      // frame the fold is taken nearly to its end and the reader moves 150. Then once more with the page's own timer, the one that notes the place
+      // when things are at rest, coming due right there: after the move and before the frame that hears of it, as a slow machine once had it.
       {
         const card = await page.addStyleTag({ content: "[data-now-fold] > div > div > * { min-height: 200px }" });
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-        await fromTheTop();
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
-        await wheel(300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await frames();
-        before = await at();
-        await page.evaluate(() => {
-          const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement;
-          for (const one of document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true })) one.currentTime = Number(one.effect!.getComputedTiming().duration) * .9;
-          node.scrollTop += 150;
-        });
-        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
-        await reached(before, 150, "the card folds most of the way in the frame of the move");
+        for (const due of [false, true]) {
+          await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await fromTheTop();
+          await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+          await wheel(300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await frames();
+          before = await at();
+          await page.evaluate(due => {
+            const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement;
+            // The 300ms timer is taken hold of as the page arms it (a scroll of the agent page does), and run by hand.
+            let settle: TimerHandler | undefined;
+            if (due) {
+              const real = window.setTimeout;
+              window.setTimeout = ((run: TimerHandler, ms?: number) => { if (ms === 300) settle = run; return real(run, ms); }) as typeof window.setTimeout;
+              document.querySelector(".session-workspace")!.dispatchEvent(new Event("scroll"));
+              window.setTimeout = real;
+            }
+            for (const one of document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true })) one.currentTime = Number(one.effect!.getComputedTiming().duration) * .9;
+            node.scrollTop += 150;
+            if (due) (settle as () => void)();
+          }, due);
+          await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await reached(before, 150, `the card folds most of the way in the frame of the move${due ? ", the place about to be noted" : ""}`);
+        }
         await card.evaluate(node => (node as Element).remove());
       }
       // The end reached in the very frame in which the card folds by (not on a phone, where the page scrolls): the list grows at its end and the browser has

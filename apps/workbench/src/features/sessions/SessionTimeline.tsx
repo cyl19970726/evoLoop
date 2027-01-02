@@ -862,14 +862,17 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     let hidden = node.clientHeight === 0;
     // After the page scrolled by itself or the list was put back, the place is read again once things are at rest. Not at once: while the 现在 card folds
     // (200ms) the page scrolls back and the list grows step by step, and the place from before the fold is the one to keep through all of it.
-    let rest = 0;
+    let rest = 0, frame = 0;
+    const note = () => {
+      putBack.current = null;
+      // A place still waiting to be opened on (the conversation is being read) is not overwritten by where the empty list stands.
+      if (mayKeep.current(node) && !travelling(node) && !restore.current && readingPositions.has(scope)) keepPlace(scope, node, follow.current);
+    };
+    // The timer can come due with the list already moved and the page not yet told (its scroll not heard, the observers not run). Noted then, the move
+    // would be kept for good instead of made up for, and the text jumped by it. So it is noted only after the next frame, which does both.
     const atRest = () => {
-      window.clearTimeout(rest);
-      rest = window.setTimeout(() => {
-        putBack.current = null;
-        // A place still waiting to be opened on (the conversation is being read) is not overwritten by where the empty list stands.
-        if (mayKeep.current(node) && !travelling(node) && !restore.current && readingPositions.has(scope)) keepPlace(scope, node, follow.current);
-      }, 300);
+      window.clearTimeout(rest); cancelAnimationFrame(frame);
+      rest = window.setTimeout(() => { frame = requestAnimationFrame(() => { rest = window.setTimeout(note); }); }, 300);
     };
     const observer = new ResizeObserver(() => {
       if (node.clientHeight === 0) { hidden = true; viewportSize.current = { width: 0, height: 0 }; return; }
@@ -911,7 +914,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     page?.addEventListener("scroll", atRest, { passive: true });
     return () => {
       observer.disconnect(); above.disconnect(); node.removeEventListener(placing, leave); node.removeEventListener(placed, land);
-      window.clearTimeout(rest); page?.removeEventListener("scroll", atRest);
+      window.clearTimeout(rest); cancelAnimationFrame(frame); page?.removeEventListener("scroll", atRest);
     };
   }, [scope]);
   useLayoutEffect(() => {
