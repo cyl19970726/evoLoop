@@ -3,7 +3,7 @@
  * conversation where there is no box.
  */
 import { useEffect, useId, useState } from "react";
-import { Check, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
@@ -131,17 +131,15 @@ export function CardHead({ card, go, still = false, told = false }: { card: Card
 }
 
 const marks: Record<StopLine["state"], string> = { done: "做完了", here: "停在这里", left: "还没做" };
+/** The squares of the plan's list (PlanBar), the one it stopped at in grey: yellow is for what waits for the person. */
+const squares: Record<StopLine["state"], string> = { done: "bg-(--role-green)", here: "bg-idle", left: "border-[1.5px] border-(--unstarted)" };
 
 /** What was done, where it stopped, and what is left. */
 export function StopList({ lines }: { lines: readonly StopLine[] }) {
   if (!lines.length) return null;
   return <ol aria-label="做到哪了" data-steps-done="" className="overflow-hidden rounded-md border border-border bg-card">
-    {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-2.5 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
-      <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-6"}`}>
-        {state === "done" ? <Check size={16} className="text-(--role-green)" />
-          : state === "here" ? <span className="flex size-3.5 items-center justify-center rounded-full border-2 border-warning"><span className="size-1.5 rounded-[2px] bg-warning" /></span>
-          : <span className="size-3 rounded-full border-[1.5px] border-muted-foreground" />}
-      </span>
+    {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-3 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
+      <span role="img" aria-label={marks[state]} className="flex h-6 flex-none items-center"><i className={`size-3 rounded-[2px] ${squares[state]}`} /></span>
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         {words && <p title={words} className={`line-clamp-2 text-label leading-6 ${state === "here" ? "font-semibold" : state === "done" ? "text-text-secondary" : ""}`}>{words}</p>}
         {at && <p className="text-small leading-6 text-warning">{at.before}{at.file && <> <span className="font-mono text-label">{at.file}</span></>}{at.after}</p>}

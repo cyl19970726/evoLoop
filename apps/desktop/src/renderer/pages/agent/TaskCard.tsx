@@ -41,7 +41,7 @@ export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
         <dl className="flex flex-col gap-2 text-small">
           <Fact name="状态"><span className="flex items-center gap-2"><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${placeDot(facts.status.place)}`} />{facts.status.words}</span></Fact>
           {owner && <Fact name="负责">{owner}</Fact>}
-          {row.added !== null && <Fact name="改动">{row.files !== null && <span className="mr-3">{row.files} 个文件</span>}<span className="text-(--role-green)">+{row.added}</span> <span className="text-destructive">−{row.removed}</span></Fact>}
+          {row.added !== null && (row.files !== null || !!row.added || !!row.removed) && <Fact name="改动">{row.files !== null && <span className="mr-3">{row.files} 个文件</span>}{!!row.added && <span className="text-(--role-green)">+{row.added}</span>} {!!row.removed && <span className="text-destructive">−{row.removed}</span>}</Fact>}
           {!!request && <Fact name="合并请求">#{request}</Fact>}
           {facts.check && <Fact name="检查"><span className={facts.check === "通过" ? "" : "text-destructive"}>{facts.check}</span></Fact>}
         </dl>
