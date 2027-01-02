@@ -1,12 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppView } from "../../shared/bridge";
-import { useResource } from "../data/hooks";
+import type { SearchTarget } from "../../shared/search";
+import { ask, useResource, useSpace } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
 import { DocsPage, type DocsAt } from "../pages/docs/DocsPage";
 import { SchedulePage, type ScheduleAt } from "../pages/schedule/SchedulePage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
-import { NewSessionPage } from "../pages/session/NewSessionPage";
+import { fillNewSession, NewSessionPage } from "../pages/session/NewSessionPage";
 import { SessionPage } from "../pages/session/SessionPage";
 import { SweepTaken } from "../pages/task/Sweep";
 import { TypedKeeper } from "../pages/task/Typed";
@@ -19,12 +20,44 @@ import { SquadsPage } from "../pages/team/SquadsPage";
 import { TeamPage } from "../pages/team/TeamPage";
 import { WorkPage } from "../pages/team/WorkPage";
 import { TodayPage } from "../pages/TodayPage";
+import { useFloating } from "../pages/scene/cover";
 import { places, type Place } from "./places";
+import { ProjectSearch } from "./ProjectSearch";
 import { Sidebar } from "./Sidebar";
+
+function searchTargetOf(place: Place): SearchTarget | undefined {
+  if (place.kind === "session" || place.kind === "task" || place.kind === "agent") return { kind: place.kind, id: place.id };
+  if (place.kind === "docs" && place.doc) return { kind: "document", id: place.doc };
+  if (place.kind === "team" && place.side === "work" && !place.heard && place.task) return { kind: "task", id: place.task };
+  if (place.kind === "team" && place.part === "squads" && !place.side && place.squad) return { kind: "squad", id: place.squad };
+  return undefined;
+}
 
 /** Sidebar and middle. The right side opens from inside a page (a preview, a diff); the browser there comes later. */
 export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const [place, setPlace] = useState<Place>({ kind: "today" });
+  const [searching, setSearching] = useFloating();
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const [focusStamp, setFocusStamp] = useState(0), { id: spaceId } = useSpace();
+  const showSearch = useCallback((trigger?: HTMLElement) => {
+    if (document.querySelector("[role=dialog],[role=alertdialog]")) return;
+    returnFocus.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSearching(true);
+  }, [setSearching]);
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      showSearch();
+    };
+    window.addEventListener("keydown", press);
+    const leave = window.evoloop.onSearch?.(showSearch);
+    return () => { leave?.(); window.removeEventListener("keydown", press); };
+  }, [showSearch]);
+  const visited = searchTargetOf(place), visitedKind = visited?.kind, visitedId = visited?.id;
+  useEffect(() => {
+    if (visitedKind && visitedId) void ask("search.visit", { spaceId, target: { kind: visitedKind, id: visitedId } });
+  }, [spaceId, visitedKind, visitedId]);
   const openAgent = useCallback((id: string) => setPlace({ kind: "agent", id }), []);
   /** A Task opened from another one goes back to that one first. */
   const openTask = useCallback((id: string, spread?: boolean) => setPlace(from => from.kind === "task" && from.id === id ? from : { kind: "task", id, from, spread }), []);
@@ -50,6 +83,18 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const onTeamTask = useCallback((id: string | null) => inTeam({ task: id ?? undefined }), [inTeam]);
   const onDocs = useCallback((to: DocsAt) => setPlace(from => ({ ...from.kind === "docs" && from, ...to, kind: "docs" })), []);
   const onSchedule = useCallback((to: ScheduleAt) => setPlace({ kind: "schedule", ...to }), []);
+  const goToResult = ({ kind, id }: SearchTarget) => {
+    if (kind === "session") openSession(id);
+    if (kind === "task") openTask(id);
+    if (kind === "document") onDocs({ doc: id });
+    if (kind === "agent") openAgent(id);
+    if (kind === "squad") setPlace({ kind: "team", part: "squads", squad: id });
+  };
+  const fill = async (words: string) => {
+    await fillNewSession(spaceId, words);
+    setPlace({ kind: "new-session" });
+    setFocusStamp(before => before + 1);
+  };
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} onOpenAgent={openAgent} />;
     if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} onOpenAgent={openAgent} />;
@@ -59,7 +104,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     if (place.kind === "team" && place.part === "squads") return <SquadsPage person={place.person ?? null} squad={place.squad ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onSquad={onSquad} onOpenAgent={openAgent} onWork={id => inTeam({ side: "work", heard: undefined, task: id })} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "team" && place.part) return <AbilityPage person={place.person ?? null} ability={place.ability ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onAbility={onAbility} onOpenAgent={openAgent} />;
     if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
-    if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
+    if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} focusStamp={focusStamp} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} onOpenSession={openSession} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}
       spread={!!place.spread} onSpread={on => spreadTask(place.id, on)} />;
@@ -68,8 +113,9 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   };
   return (
     <div className="flex h-full">
-      <Sidebar app={app} place={place} onPlace={setPlace} onOpenSession={openSession} onAdd={onAdd} />
+      <Sidebar app={app} place={place} onPlace={setPlace} onOpenSession={openSession} onSearch={showSearch} onAdd={onAdd} />
       <main className="flex min-w-0 flex-1 flex-col bg-background">{page()}</main>
+      {searching && <ProjectSearch own={own} returnFocus={returnFocus.current} close={() => setSearching(false)} go={goToResult} fill={words => void fill(words)} />}
       {/* The open page sees to its own Task. */}
       {place.kind !== "task" && <SweepTaken />}
       <TypedKeeper at={JSON.stringify(place)} />

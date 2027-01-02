@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import type { SearchCache } from "../../desktop/src/shared/search";
 
 export const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 
@@ -50,7 +51,7 @@ export interface Scene { /** With the bars that scroll drawn, as a browser is to
   /** How the review of a session's changes stands. */ reviews?: unknown;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown>;
   /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]>;
-  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string> }
+  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string>; searchCache?: SearchCache }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -63,6 +64,7 @@ const bridge = `function (given) {
     return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
   };
   const drafts = new Map(Object.entries(given.drafts || {}));
+  const search = given.searchCache || { recent: [], tasks: [], documents: [] };
   // One answer for each request of the bridge's contract (shared/bridge.ts) that the pages send. A name that is not here fails the test by name.
   const nothingBack = () => null;
   const answers = {
@@ -83,6 +85,9 @@ const bridge = `function (given) {
     "own.askReview": () => given.reviews, "own.skipReview": () => given.reviews, "own.stopReview": () => given.reviews,
     "place.read": input => ({ text: (given.places || {})[input.page] || null }),
     "place.write": nothingBack,
+    "search.cached": () => search,
+    "search.visit": ({ target }) => { search.recent = [target, ...search.recent.filter(row => row.kind !== target.kind || row.id !== target.id)].slice(0, 5); return null; },
+    "search.titles": ({ query }) => window.searchAnswer ? new Promise(done => window.searchAnswer(query, done)) : { matches: [], counts: { task: 0, document: 0 } },
     // What these come back with is what a test puts in their place.
     "own.create": nothingBack,
     "own.branches": () => [],
@@ -166,6 +171,7 @@ const bridge = `function (given) {
   window.sceneReads = (given.sceneReads ||= {});
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
   window.evoloop = {
+    onSearch: () => () => {},
     request: async (name, input) => {
       sent.push([name, input]);
       if (name === "external.open" && !input.url.startsWith("https:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "没有这个请求。" } };
@@ -261,7 +267,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, reviews: scene.reviews, taskPictures: scene.taskPictures, media: scene.media, places: scene.places })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, reviews: scene.reviews, taskPictures: scene.taskPictures, media: scene.media, places: scene.places, searchCache: scene.searchCache })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();

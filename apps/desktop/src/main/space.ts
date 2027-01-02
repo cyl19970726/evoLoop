@@ -38,6 +38,7 @@ import { FILES } from "../shared/preview";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
+import { readSearchTitles, type SearchTitles } from "../shared/search";
 import { rereads, teamRule, withSessionState } from "./team";
 import { openWorkRule } from "./today";
 
@@ -743,6 +744,14 @@ export class Space {
   findDocuments(asked: { search?: string; kind?: "report"; cursor?: string }): Promise<Reply<DocFound>> {
     if (!this.mayRead()) return Promise.resolve({ ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } });
     return findDocuments(this.deps.api, this.deps.info.projectId, asked).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error: failureOf(error) }));
+  }
+  async searchTitles(query: string): Promise<Reply<SearchTitles>> {
+    if (!this.mayRead() || this.link.view.state !== "online") return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } };
+    try {
+      const value = readSearchTitles(await this.deps.api.read<unknown>(projectPath(this.deps.info.projectId, `/jump/titles?${new URLSearchParams({ q: query })}`)));
+      if (!value) throw new ShapeError("jump titles");
+      return { ok: true, value };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** A web-format Document, read for a view of its own (main/webdoc.ts). */
   webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {
