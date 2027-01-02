@@ -152,6 +152,26 @@ test("desktop project search", { skip, timeout: 90_000 }, async t => {
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "示例项目", undefined, { timeout: 2_000 });
   });
 
+  await t.test("dismissing a search opened from a preview restores that preview, while opening a result does not", async t => {
+    const { page, sent } = await open(t, dist, kit.scene(task));
+    const dialog = page.getByRole("dialog", { name: "搜索项目" }), box = dialog.getByRole("combobox");
+    await page.evaluate(() => {
+      (window as any).menuSearch(7);
+      (window as any).menuSearch();
+    });
+    await dialog.waitFor({ timeout: 2_000 });
+    await box.press("Escape");
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "search.restore"), undefined, { timeout: 2_000 });
+    assert.deepEqual(await sent("search.restore"), [{ focus: 7 }]);
+
+    await page.evaluate(() => (window as any).menuSearch(8));
+    await box.fill("导出");
+    await dialog.getByRole("option", { name: /把导出改对/ }).waitFor({ timeout: 2_000 });
+    await box.press("Enter");
+    await page.getByRole("heading", { name: task.task.title, level: 1 }).waitFor({ timeout: 3_000 });
+    assert.deepEqual(await sent("search.restore"), [{ focus: 7 }]);
+  });
+
   await t.test("offline search includes tasks still visible in team work", async t => {
     const { page, sent } = await open(t, dist, { chat: kit.scene(task).chat, clock: teamTime("14:42"), ...itsWork() });
     await toWork(page);

@@ -82,8 +82,9 @@ function Mark({ row }: { row: SearchRow }) {
   return <span className="flex shrink-0 text-text-secondary"><LineIcon name={name} /></span>;
 }
 
-export function ProjectSearch({ own, returnFocus, close, go, fill }: {
-  own: boolean; returnFocus: HTMLElement | null; close: () => void; go: (target: SearchTarget) => void; fill: (words: string) => void;
+export function ProjectSearch({ own, returnFocus, returnPreviewFocus, close, go, fill }: {
+  own: boolean; returnFocus: HTMLElement | null; returnPreviewFocus: number | undefined;
+  close: () => void; go: (target: SearchTarget) => void; fill: (words: string) => void;
 }) {
   const { id: spaceId } = useSpace(), link = useLink().state;
   const offline = link === "offline" || link === "stopped";
@@ -124,7 +125,9 @@ export function ProjectSearch({ own, returnFocus, close, go, fill }: {
     close();
     // The browser finishes the outside click and its own dialog focus restoration first.
     requestAnimationFrame(() => {
-      if (returnFocus?.isConnected && !document.querySelector("[role=dialog],[role=alertdialog]")) returnFocus.focus({ preventScroll: true });
+      if (document.querySelector("[role=dialog],[role=alertdialog]")) return;
+      if (returnPreviewFocus !== undefined) void ask("search.restore", { focus: returnPreviewFocus });
+      else if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     });
   };
   const open = (row: SearchRow) => { close(); go(row.target); };

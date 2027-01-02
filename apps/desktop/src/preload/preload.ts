@@ -10,7 +10,7 @@ ipcRenderer.on(channels.push, (_event, id: string, message: unknown) => listener
 const bridge: DesktopBridge = {
   request: (name, input) => ipcRenderer.invoke(channels.request, name, input),
   onSearch: open => {
-    const pressed = () => open();
+    const pressed = (_event: Electron.IpcRendererEvent, previewFocus?: number) => open(previewFocus);
     ipcRenderer.on(channels.search, pressed);
     return () => { ipcRenderer.removeListener(channels.search, pressed); };
   },

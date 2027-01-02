@@ -106,6 +106,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "search.cached": ({ spaceId }) => inSpace(spaceId, space => space.store.searchCache()),
     "search.visit": ({ spaceId, target }) => inSpace(spaceId, space => { space.store.searchVisit(target); return null; }),
     "search.titles": ({ spaceId, query }) => flat(spaceId, space => space.engine.searchTitles(query)),
+    "search.restore": ({ focus }) => { client.preview?.restoreSearchFocus(focus); return done; },
     "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait, input.operationId, input.attachments)),
     "chat.attach": ({ spaceId, seatId, name, mediaType, bytes }) => flat(spaceId, space => space.engine.attach(seatId, { name, mediaType, bytes })),
     "own.attach": ({ spaceId, name, mediaType, bytes }) => flat(spaceId, space => space.engine.attachFirst({ name, mediaType, bytes })),

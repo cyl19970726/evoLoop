@@ -289,6 +289,7 @@ export const requestSchemas = {
   "search.cached": z.strictObject({ spaceId }),
   "search.visit": z.strictObject({ spaceId, target: searchTarget }),
   "search.titles": z.strictObject({ spaceId, query: z.string().trim().min(1).max(200) }),
+  "search.restore": z.strictObject({ focus: z.int().positive() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
   "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /**
@@ -505,6 +506,7 @@ export interface RequestValues {
   "search.cached": SearchCache;
   "search.visit": null;
   "search.titles": SearchTitles;
+  "search.restore": null;
   "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
@@ -530,7 +532,7 @@ export interface RequestValues {
 /** `window.evoloop`, the only thing the preload script puts on the page. */
 export interface DesktopBridge {
   request<N extends RequestName>(name: N, input: RequestInput<N>): Promise<Reply<RequestValues[N]>>;
-  onSearch(open: () => void): () => void;
+  onSearch(open: (previewFocus?: number) => void): () => void;
   /** Calls `onMessage` with the present value, then with every change, until the returned function is called. */
   subscribe<T extends Topic>(topic: T, onMessage: (message: TopicMessage<T>) => void): () => void;
 }

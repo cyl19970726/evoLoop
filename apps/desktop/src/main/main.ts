@@ -45,7 +45,7 @@ else {
       fetch: (url, init, lane) => sessions.fromPartition(lane ?? "service").fetch(url, init),
       network: () => net.isOnline(),
       onWaiting: total => { app.setBadgeCount(total); } });
-    Menu.setApplicationMenu(menu());
+    Menu.setApplicationMenu(menu(contents => previews.rememberSearchFocus(contents)));
     // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens no `http:` address.
     // The last is for pictures: the clipboard, and the folder a kept one is written into.
     serveRequests(client, openOutside, url => shell.openExternal(url), {

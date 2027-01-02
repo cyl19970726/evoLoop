@@ -38,13 +38,14 @@ function searchTargetOf(place: Place): SearchTarget | undefined {
 export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const [place, setPlace] = useState<Place>({ kind: "today" });
   const [searching, setSearching] = useFloating();
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const returnFocus = useRef<{ element: HTMLElement | null; preview: number | undefined } | null>(null);
   const [focusStamp, setFocusStamp] = useState(0), { id: spaceId } = useSpace();
-  const showSearch = useCallback((trigger?: HTMLElement) => {
-    if (document.querySelector("[role=dialog],[role=alertdialog]")) return;
+  const showSearch = useCallback((trigger?: HTMLElement, previewFocus?: number) => {
+    if (returnFocus.current || document.querySelector("[role=dialog],[role=alertdialog]")) return;
     const menu = document.querySelector<HTMLElement>('[role="menu"][data-state="open"]');
     const menuTrigger = menu && document.getElementById(menu.getAttribute("aria-labelledby") ?? "");
-    returnFocus.current = trigger ?? menuTrigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const element = trigger ?? menuTrigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    returnFocus.current = { element, preview: previewFocus };
     // Let the open dropdown release its focus and outside-click guard before showing the search dialog.
     if (menu) flushSync(() => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     setSearching(true);
@@ -56,7 +57,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
       showSearch();
     };
     window.addEventListener("keydown", press);
-    const leave = window.evoloop.onSearch?.(showSearch);
+    const leave = window.evoloop.onSearch?.(focus => showSearch(undefined, focus));
     return () => { leave?.(); window.removeEventListener("keydown", press); };
   }, [showSearch]);
   const visited = searchTargetOf(place), visitedKind = visited?.kind, visitedId = visited?.id;
@@ -120,7 +121,8 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     <div className="flex h-full">
       <Sidebar app={app} place={place} onPlace={setPlace} onOpenSession={openSession} onSearch={showSearch} onAdd={onAdd} />
       <main className="flex min-w-0 flex-1 flex-col bg-background">{page()}</main>
-      {searching && <ProjectSearch own={own} returnFocus={returnFocus.current} close={() => setSearching(false)} go={goToResult} fill={words => void fill(words)} />}
+      {searching && <ProjectSearch own={own} returnFocus={returnFocus.current?.element ?? null} returnPreviewFocus={returnFocus.current?.preview}
+        close={() => { returnFocus.current = null; setSearching(false); }} go={goToResult} fill={words => void fill(words)} />}
       {/* The open page sees to its own Task. */}
       {place.kind !== "task" && <SweepTaken />}
       <TypedKeeper at={JSON.stringify(place)} />

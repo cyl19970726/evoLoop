@@ -88,6 +88,7 @@ const bridge = `function (given) {
     "search.cached": () => search,
     "search.visit": ({ target }) => { search.recent = [target, ...search.recent.filter(row => row.kind !== target.kind || row.id !== target.id)].slice(0, 5); return null; },
     "search.titles": ({ query }) => window.searchAnswer ? new Promise(done => window.searchAnswer(query, done)) : { matches: [], counts: { task: 0, document: 0 } },
+    "search.restore": nothingBack,
     "look.set": nothingBack,
     // What these come back with is what a test puts in their place.
     "own.create": nothingBack,
@@ -172,7 +173,7 @@ const bridge = `function (given) {
   window.sceneReads = (given.sceneReads ||= {});
   window.push = (key, message) => { for (const listener of listeners.get(key) || []) listener(message); };
   window.evoloop = {
-    onSearch: () => () => {},
+    onSearch: open => { window.menuSearch = open; return () => { delete window.menuSearch; }; },
     request: async (name, input) => {
       sent.push([name, input]);
       if (name === "external.open" && !input.url.startsWith("https:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "没有这个请求。" } };
