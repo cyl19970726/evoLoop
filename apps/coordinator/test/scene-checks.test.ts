@@ -408,6 +408,17 @@ test("a run that cancelled a test has not passed, and a tally without its cancel
   assert.equal(checkOf("npm test | tail", 0, true, null, noCount)?.line, null);
   assert.equal(readOf("npm test | tail", 0, pass), true, "with the cancelled count a pass is a pass");
 });
+test("a complete zero-test tally makes a successful exit inconclusive for its own test run", () => {
+  const skipped = "ℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 2\nℹ todo 0\nℹ duration_ms 4.2";
+  const result = checkOf("npm test", 0, true, null, skipped)!;
+  assert.deepEqual([result.passed, result.line, result.ran[0]!.passed], [null, null, null]);
+  const chain = checkOf("npm test && npm run build", 0, true, null, skipped)!;
+  assert.deepEqual([chain.line, ...chain.ran.map(one => one.passed)], [null, null, true]);
+  assert.equal(readOf("npm test", 1, skipped), false);
+  assert.equal(readOf("npm test", 0, skipped.replace("ℹ cancelled 0\n", "")), true);
+  assert.equal(readOf("npm test --workspaces", 0, skipped), true);
+  assert.equal(readOf("npm run lint", 0, skipped), true);
+});
 test("a check that runs over and over is only believed when it failed: a pipe may have kept only the last run's tally", () => {
   const pass = ["✔ works", "ℹ pass 1", "ℹ fail 0", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");
   const fail = ["✔ works", "✖ breaks", "ℹ pass 2", "ℹ fail 1", "ℹ cancelled 0", "ℹ skipped 0", "ℹ todo 0", "ℹ duration_ms 8.928"].join("\n");

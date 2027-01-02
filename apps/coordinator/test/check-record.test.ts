@@ -1,6 +1,6 @@
 // What the page says of the checks that ran on one and the same code: a later one that passed does not stand for one that did not.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -80,6 +80,45 @@ test("a whole Node test file can cover a failed selection with the same test tim
   const whole = "node --import tsx --test --test-timeout=400000 test/cart.test.ts";
   const selected = "node --import tsx --test --test-timeout=400000 --test-name-pattern='adds an item' test/cart.test.ts";
   await said([[selected, 1, [selected, false]], [whole.replace("400000", "200000"), 0, [selected, false]], [whole, 0, [whole, true]]]);
+});
+
+test("in the service: an all-skipped Node test file leaves earlier failures open", async t => {
+  const file = "test/cart.test.mjs";
+  const w = await world(t, { [file]: `
+import assert from "node:assert/strict";
+import test from "node:test";
+const mode = process.env.SCENE_CHECK_TEST_MODE;
+test("adds an item", { skip: mode === "skip" }, () => assert.notEqual(mode, "fail"));
+test("removes an item", { skip: mode === "skip" }, () => {});
+` });
+  const node = ["--test", "--test-reporter=spec"], whole = `node ${node.join(" ")} ${file}`;
+  const selected = `node ${node.join(" ")} --test-name-pattern='adds an item' ${file}`;
+  let count = 0;
+  const run = async (mode: "skip" | "fail" | "pass", filtered = false) => {
+    const item = { id: `test-${++count}`, type: "commandExecution", command: filtered ? selected : whole, cwd: w.wt };
+    const env = { ...process.env, SCENE_CHECK_TEST_MODE: mode };
+    delete env.NODE_TEST_CONTEXT;
+    w.said("item/started", "turn", item, own);
+    const result = spawnSync(process.execPath, [...node, ...(filtered ? ["--test-name-pattern=adds an item"] : []), file], { cwd: w.wt, env, encoding: "utf8" });
+    assert.ifError(result.error);
+    assert.equal(result.status, mode === "fail" ? 1 : 0, result.stderr);
+    if (mode === "skip") assert.match(result.stdout, /ℹ pass 0\s+ℹ fail 0\s+ℹ cancelled 0\s+ℹ skipped 2/);
+    w.said("item/completed", "turn", { ...item, status: result.status ? "failed" : "completed", exitCode: result.status, aggregatedOutput: result.stdout }, own);
+    await w.state.scene.uncommitted(w.wt);
+    const { status, body } = await w.get<SceneProcesses>("processes");
+    assert.equal(status, 200);
+    return body.check;
+  };
+  const failed = { command: selected, passed: false, staleSinceChange: false };
+  assert.deepEqual(await run("fail", true), failed);
+  assert.deepEqual(await run("skip"), failed, "the whole file exited 0 after skipping both tests");
+  assert.deepEqual(await run("pass"), { command: whole, passed: true, staleSinceChange: false });
+  const wholeFailed = { command: whole, passed: false, staleSinceChange: false };
+  assert.deepEqual(await run("fail"), wholeFailed);
+  assert.deepEqual(await run("skip"), wholeFailed, "an all-skipped rerun of the same command keeps the failure too");
+  assert.deepEqual(await run("pass"), { command: whole, passed: true, staleSinceChange: false });
+  assert.deepEqual(await run("skip"), { command: whole, passed: null, staleSinceChange: false });
+  assert.deepEqual(w.notes, []);
 });
 
 test("in the service: whole-file coverage requires exactly the same inline environment after a restart", async t => {
