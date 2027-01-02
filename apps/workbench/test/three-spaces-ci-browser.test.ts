@@ -32,6 +32,7 @@ test("三个空间: 今天, 工作, 团队 with their sections, the count on 今
     const context = await browser.newContext({ viewport: { width, height }, locale: "zh-CN", timezoneId: "Asia/Shanghai" });
     const page = await context.newPage();
     const errors: string[] = []; page.on("pageerror", e => errors.push(e.message));
+    await page.clock.setSystemTime(new Date("2026-12-10T03:00:00.000Z")); // in the fixtures' year: their days are written without it
     await page.goto(`${fixture.base}${path}`); await login(page);
     await page.locator("main").waitFor({ timeout: 30000 });
     return { page, context, errors };
