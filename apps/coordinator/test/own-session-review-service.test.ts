@@ -32,21 +32,25 @@ const withKimi = () => {
   writeFileSync(at("integrations.json"), JSON.stringify(now), { mode: 0o600 });
 };
 
-test("it looks at a copy, by the model of another maker; what it writes there never reaches the Session, and what it found is there for its owner alone", async () => {
+test("it looks at a copy, by the first GPT, which wrote it too; what it writes there never reaches the Session, and what it found is there for its owner alone", async () => {
   const one = await opened();
-  assert.deepEqual((await reviews(one.id)).reviewers, [{ model: "gpt-6-sol", name: "gpt-6-sol", runtime: "codex", maker: "gpt", same: true, default: true }], "nobody else there: the same one, and it says so");
+  assert.deepEqual((await reviews(one.id)).reviewers, [{ model: "gpt-6-sol", name: "gpt-6-sol", runtime: "codex", maker: "gpt", same: true, default: true }], "it says so");
   assert.equal("review" in one, false);
   withKimi();
   const before = await reviews(one.id);
   assert.deepEqual(before.past, []);
-  assert.deepEqual([before.review, before.blocked, before.reviewers.map(value => [value.name, value.same, value.default])], [null, null, [["gpt-6-sol", true, false], ["Kimi", false, true]]]);
+  assert.deepEqual([before.review, before.blocked, before.reviewers.map(value => [value.name, value.same, value.default])], [null, null, [["gpt-6-sol", true, true], ["Kimi", false, false]]]);
+  // As a real project names them; and where there is no GPT, somebody else than whoever wrote it.
+  const defaults = async (...models: string[]) => { const was = readFileSync(at("integrations.json"), "utf8"), now = JSON.parse(was); now.ownSessions.projects[0].models = models.map(model => ({ model, name: model, runtime: "codex" }));
+    writeFileSync(at("integrations.json"), JSON.stringify(now), { mode: 0o600 }); const { reviewers } = await reviews(one.id); writeFileSync(at("integrations.json"), was, { mode: 0o600 }); return reviewers.filter(value => value.default).map(value => value.model); };
+  assert.deepEqual(await defaults(kimi, "codex/gpt-6.2-sol", "codex/gpt-6.1-sol"), ["codex/gpt-6.2-sol"]); assert.deepEqual(await defaults("other/one", kimi), ["other/one"]);
   later();
   const operationId = randomUUID(), begun: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review`, { operationId });
-  assert.deepEqual([begun.review!.id, begun.review!.state, begun.review!.by], [operationId, "waiting", { model: kimi, name: "Kimi" }]);
+  assert.deepEqual([begun.review!.id, begun.review!.state, begun.review!.by], [operationId, "waiting", { model: "gpt-6-sol", name: "gpt-6-sol" }]);
   assert.equal((await ok(`/own-sessions/${one.id}/review`, { operationId })).review.id, operationId, "pressed twice it is one");
   assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.error?.code ?? (await mine(`/own-sessions/${one.id}/review`, { operationId: randomUUID() })).body.code, "INVALID_STATE");
   assert.equal((await as(tokens.other)(`/own-sessions/${one.id}/review`)).status, 404);
-  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: "gpt-6-sol" })).body.code, "OPERATION_REUSED");
+  assert.equal((await mine(`/own-sessions/${one.id}/review`, { operationId, model: kimi })).body.code, "OPERATION_REUSED");
   await done(one.id, "looking"); await until("its engine looks", async () => asked().length, value => value === 1); assert.equal(copies().length, 1);
   // The git directory of the copy is its own to write: git told there to fetch what it misses with a program of its choice is not started by the service.
   const own = join(at("reviews"), operationId, ".git"), ran = at("ran-outside"); writeFileSync(at("fetch.sh"), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
@@ -59,7 +63,7 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
     { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, sent: false, skipped: false },
     { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, sent: false, skipped: false }]);
   const [said] = asked();
-  assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", kimi, join(realpathSync(at("reviews")), operationId)]);
+  assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", "gpt-6-sol", join(realpathSync(at("reviews")), operationId)]);
   assert.match(said!.text, /> 金额是负数的时候，减号放在前面/); assert.match(said!.text, /git diff [0-9a-f]{40}/); assert.match(said!.developerInstructions, /你来审另一个 AI 刚改的代码/);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
   assert.equal(existsSync(join(tree(one.id), "审的时候写的.txt")), false);
@@ -79,8 +83,8 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
 
   // Again: only what is new, with what was found before; what needs no change is not asked about, and stays to be taken back.
   writeFileSync(at("switch/review"), '```json\n{"findings":[],"untried":[]}\n```');
-  await start(one.id, "gpt-6-sol"); const again = await done(one.id); rmSync(at("switch/review"));
-  assert.deepEqual([again.by.name, again.found, again.open, again.findings[0]?.skipped, again.changedSince], ["gpt-6-sol", 1, 0, true, 0]);
+  await start(one.id, kimi); const again = await done(one.id); rmSync(at("switch/review"));
+  assert.deepEqual([again.by.name, again.found, again.open, again.findings[0]?.skipped, again.changedSince], ["Kimi", 1, 0, true, 0]);
   const second = asked().at(-1)!.text;
   assert.match(second, /git diff [0-9a-f]{40} [0-9a-f]{40}/); assert.match(second, /新毛病也要写：\n1\. src\/money\.js:1：金额是负数/); assert.match(second, /别再写：\n- src\/new\.js：没有填东西/);
   assert.equal((await mine(`/own-sessions/${one.id}/review/skip`, { operationId: randomUUID(), reviewId: review.id, findings: [review.findings[0]!.id], skip: true })).status, 409, "that was the one before");
@@ -97,7 +101,7 @@ test("no answer as asked for is no clean bill; a service killed in the middle be
   withKimi(); const one = await opened();
   writeFileSync(at("switch/review"), "看过了，没有问题。"); await start(one.id);
   const failed = await done(one.id, "failed"); rmSync(at("switch/review"));
-  assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["Kimi 没有照样子回，看不出它审得怎样。", 0, true]);
+  assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["gpt-6-sol 没有照样子回，看不出它审得怎样。", 0, true]);
   const looks = async () => { const count = asked().length; await start(one.id); await until("its engine looks", async () => asked().length, value => value === count + 1); };
   later(); await looks(); const count = asked().length;
   await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);

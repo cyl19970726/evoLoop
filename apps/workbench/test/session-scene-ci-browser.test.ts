@@ -890,6 +890,27 @@ test("the PR tab: how far it is, one square for each check, those that failed by
   const lookedOver = { id: "r1", state: "done", by: { model: "gpt", name: "GPT" }, startedAt: "2020-01-01T00:00:00Z", endedAt: null, found: 0, open: 0, changedSince: 0 };
   await become({ checks: pushed, review: lookedOver });
   await until(primary, "looked over and all passed, the one thing left to do is not the white button");
+  // Still a draft: not to be merged, so never the person's turn, and said so where the merge would be.
+  const draftNote = () => tab.getByText("还是草稿", { exact: true }).count();
+  await become({ checks: { ...pushed, draft: true }, review: lookedOver });
+  await status("草稿");
+  assert.deepEqual(await marks(), ["做：完", "审：GPT，没挑出毛病", "检查：完"]);
+  assert.deepEqual([await draftNote(), await tab.getByText(/等你|都过了/).count() - await tab.getByText("2 项都过了", { exact: true }).count()], [1, 0]);
+  await until(async () => !await primary(), "a draft has the white button");
+  await become({ checks: checks(["pending", "success"], { draft: true }) });
+  await status("草稿");
+  assert.deepEqual([await marks(), await draftNote()], [["做：完", "检查：在跑"], 1]);
+  // What is wrong is said first; a conflict is what 合进主线 then tells of.
+  await become({ checks: checks(["failure", "success"], { draft: true }) });
+  await status("1 项没过");
+  assert.equal(await draftNote(), 1);
+  await become({ checks: checks(["success"], { draft: true, conflict: "conflict" }) });
+  await status("有冲突");
+  assert.deepEqual([await marks(), await draftNote()], [["做：完", "检查：完", "合进主线：没过"], 0]);
+  // Not read this time: said as that, and what was read of it stays.
+  await become({ checks: checks(["success"], { draft: true, unread: true }) });
+  await status("没读到");
+  assert.equal(await draftNote(), 1);
   // Left to do here, or somebody still at it: not yet.
   for (const more of [{ activity: "working" }, { activity: "unknown" }, { activity: "blocked" }, { helpersAtWork: true }, { changes: { files: 1, added: 1, removed: 0 } }, { changes: null },
     { review: { ...lookedOver, state: "looking" } }, { problem: "PR 没更新成：推送被拒绝了。" }]) {
@@ -2880,7 +2901,7 @@ test("another AI is asked at the foot: who is picked there and kept, one white b
   await button("请 GPT 审一遍").waitFor();
   assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await button("提交并创建 PR").isEnabled(), await bar.count()], [true, false, true, 0]);
   await button("换谁来审").click();
-  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议，换一家看", "Claude", "Kimi 写的就是它"]);
+  assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.replace(/\s+/g, " ").trim()), ["GPT 建议", "Claude", "Kimi"]);
   // Picking asks nobody yet.
   await page.getByRole("menuitem", { name: "Claude" }).click();
   await button("请 Claude 审一遍").waitFor();
@@ -2911,6 +2932,16 @@ test("the one picked last is picked in the next session, but not to look at its 
   assert.deepEqual([await page.getByRole("button", { name: /审|重试/ }).count(), await page.getByRole("group", { name: "审得怎样" }).count()], [0, 0]);
 });
 
+test("a GPT is asked for what it wrote like anybody else: nothing is said of it, also where nobody else can be asked", { skip, timeout: 60_000 }, async t => {
+  const wrote = { ...whos[0], same: true }, model = { model: "gpt", name: "GPT", runtime: "codex" };
+  const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [wrote] }));
+  await stand(asReviews(null, { reviewers: [wrote] }), { model });
+  await button("请 GPT 审一遍").waitFor();
+  assert.deepEqual([await white("请 GPT 审一遍"), await white("提交并创建 PR"), await bar.count()], [true, false, 0]);
+  await button("请 GPT 审一遍").click();
+  assert.deepEqual(await calls(page, "review.ask"), [["gpt", null]]);
+});
+
 test("only its own maker can be asked: that is said, and sending it off stays white; nobody at all: why, on the button", { skip, timeout: 60_000 }, async t => {
   const { page, stand, white, bar, button } = await reviewing(t, asReviews(null, { reviewers: [{ ...whos[2], default: true }] }));
   await bar.getByText("没有别家能审", { exact: true }).waitFor();
@@ -2919,6 +2950,8 @@ test("only its own maker can be asked: that is said, and sending it off stays wh
   await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }] }), { model: { model: "kimi-mini", name: "Kimi mini", runtime: "codex" } });
   await bar.getByText("Kimi 跟写的是一家，容易漏掉同一处").waitFor();
   assert.deepEqual([await white("还是请 Kimi 审"), await white("提交并创建 PR"), await button(/审一遍/).count()], [false, true, 0]);
+  await stand(asReviews(null, { reviewers: [{ ...whos[2], default: true }, { ...whos[2], model: "kimi-mini", name: "Kimi mini" }] }));
+  await button("换谁来审").click(); assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((words: string) => words.trim()), ["Kimi", "Kimi mini"]); await page.keyboard.press("Escape");
   await button("还是请 Kimi 审").click();
   assert.deepEqual(await calls(page, "review.ask"), [["kimi", null]]);
   // Also after one that came to nothing, and after the files changed: never white for whoever wrote it.
@@ -3305,8 +3338,8 @@ test("in the application: a review is read through the bridge, asked for, set as
   const session = (review: any) => ({ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: uuid(801), sessionKey: `owned:${uuid(801)}`, title: "登录页修一下", mode: "branch_new",
     repository: { id: "r", name: "示例仓库" }, branch: "fix/login-mobile", model: { model: "kimi", name: "Kimi", runtime: "codex" }, state: "open", problem: null, firstMessage: null,
     activity: "idle", waitingYou: false, changes: { files: 1, added: 2, removed: 2 }, pullRequest: null, createdAt: at(0), lastAt: at(0), version: 1, ...review ? { review } : {} });
-  const app = async (reviews: any) => {
-    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
+  const app = async (reviews: any, reviewer?: string) => {
+    const { page, sent } = await openApp(t, await pages(), { chat: chatOf([words("q", "看一下")], [turn()]), reviews, ...reviewer ? { places: { reviewer } } : {}, sceneReads: { changes: changes([css], { tree: "a".repeat(40) }), processes },
       resources: { "resource:ownOptions": answered({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": answered([session(reviews.review)]) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     return { page, sent };
@@ -3318,7 +3351,12 @@ test("in the application: a review is read through the bridge, asked for, set as
   await never.page.getByRole("button", { name: "请 Claude 审一遍" }).click();
   await until(async () => (await never.sent("own.askReview")).length === 1, "not asked");
   assert.deepEqual(shape((await never.sent("own.askReview"))[0]), { spaceId: undefined, id: uuid(601), operationId: true, model: "claude" });
-  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ["claude"]);
+  assert.deepEqual((await never.sent("place.write")).filter((input: any) => input.page === "reviewer").map((input: any) => input.text), ['{"model":"claude"}']);
+  await (await app(asReviews(null), '{"model":"claude"}')).page.getByRole("button", { name: "请 Claude 审一遍" }).waitFor();
+  // Kept before a GPT was asked by default: a bare name.
+  const before = await app(asReviews(null), "claude");
+  await until(async () => (await before.sent("place.read")).some((input: any) => input.page === "reviewer"), "not read"); await before.page.waitForTimeout(300);
+  await before.page.getByRole("button", { name: "请 GPT 审一遍" }).waitFor();
   // Read again after the press, without waiting to be told.
   await until(async () => (await never.sent("own.review")).length > 1, "not read again");
   const found = await app(asReviews(looked({ id: uuid(900) }, [place(uuid(901))])));
