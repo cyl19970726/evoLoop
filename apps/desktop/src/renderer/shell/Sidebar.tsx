@@ -66,7 +66,7 @@ function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
   }, [onOpen]);
   return (
     <button type="button" aria-current={here ? "page" : undefined} aria-keyshortcuts="Meta+N" onClick={onOpen}
-      className="mt-1.5 flex h-8 flex-none items-center justify-center gap-2 rounded-md border border-line-strong text-label hover:bg-selected-on-shell">
+      className="flex h-8 min-w-0 flex-1 items-center justify-center gap-2 rounded-md border border-line-strong text-label hover:bg-selected-on-shell">
       <LineIcon name="plus" size={16} />新会话<span aria-hidden="true" className="text-caption text-muted-foreground">⌘N</span>
     </button>
   );
@@ -160,7 +160,9 @@ export const goes = ({ unsent, unreadable, with: names, others }: SignOut): stri
   unreadable && "有一份以前存的内容现在读不出来，里面可能也有没发的话。", (unsent || unreadable) && "退出后都会删掉。",
   others && `${others.map(title => `「${title}」`).join("、")}用的是同一个登录，也会一起退出。`].filter(Boolean).join("");
 
-export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onAdd: () => void }) {
+export function Sidebar({ app, place, onPlace, onOpenSession, onSearch, onAdd }: {
+  app: AppView; place: Place; onPlace: (place: Place) => void; onOpenSession: (id: string) => void; onSearch: (trigger: HTMLButtonElement) => void; onAdd: () => void;
+}) {
   const space = useSpace(), link = useLink(), look = useLook();
   const [holdBoth, holdTeam, room] = useRoom();
   const [widths, setWidths, saveWidths] = useWidths(), column = useRef<HTMLElement>(null);
@@ -207,7 +209,13 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {own && <NewSession here={at.kind === "new-session"} onOpen={newSession} />}
+      <div className="mt-1.5 flex justify-end gap-2">
+        {own && <NewSession here={at.kind === "new-session"} onOpen={newSession} />}
+        <button type="button" aria-label="搜索项目" aria-keyshortcuts="Meta+K" aria-haspopup="dialog" title="搜索项目 ⌘K" onClick={event => onSearch(event.currentTarget)}
+          className="flex size-8 flex-none items-center justify-center rounded-md border border-line-strong text-muted-foreground hover:bg-selected-on-shell hover:text-foreground">
+          <LineIcon name="search" />
+        </button>
+      </div>
 
       <nav aria-label="入口" className="flex flex-none flex-col gap-px pt-1.5">
         {places.map(item => (

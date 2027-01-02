@@ -9,6 +9,7 @@ import type { TerminalPush, TerminalRunning } from "./terminal";
 import { previewAt, previewPath, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
+import { searchTarget, type SearchCache, type SearchTitles } from "./search";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
 import type { Attached, Hanging } from "./attach";
@@ -285,6 +286,10 @@ export const requestSchemas = {
   "skill.words": z.strictObject({ spaceId, roleId: z.uuid(), name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), commit: z.string().regex(/^[a-f0-9]{40}$/), hash: z.string().regex(/^[a-f0-9]{64}$/) }),
   /** 文档: a title search over every document, or (`kind`) every report; `cursor` as the last answer gave it (main/docs.ts). */
   "documents.find": z.strictObject({ spaceId, search: z.string().trim().min(1).max(200).optional(), kind: z.literal("report").optional(), cursor: z.string().min(1).max(512).optional() }),
+  "search.cached": z.strictObject({ spaceId }),
+  "search.visit": z.strictObject({ spaceId, target: searchTarget }),
+  "search.titles": z.strictObject({ spaceId, query: z.string().trim().min(1).max(200) }),
+  "search.restore": z.strictObject({ focus: z.int().positive() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
   "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /**
@@ -498,6 +503,10 @@ export interface RequestValues {
   "document.words": { words: string; html: boolean; whole: boolean };
   "skill.words": { words: string };
   "documents.find": DocFound;
+  "search.cached": SearchCache;
+  "search.visit": null;
+  "search.titles": SearchTitles;
+  "search.restore": null;
   "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
@@ -523,6 +532,7 @@ export interface RequestValues {
 /** `window.evoloop`, the only thing the preload script puts on the page. */
 export interface DesktopBridge {
   request<N extends RequestName>(name: N, input: RequestInput<N>): Promise<Reply<RequestValues[N]>>;
+  onSearch(open: (previewFocus?: number) => void): () => void;
   /** Calls `onMessage` with the present value, then with every change, until the returned function is called. */
   subscribe<T extends Topic>(topic: T, onMessage: (message: TopicMessage<T>) => void): () => void;
 }
