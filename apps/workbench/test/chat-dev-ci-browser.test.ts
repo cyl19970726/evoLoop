@@ -106,16 +106,16 @@ test("developing by talking: the round's changes, its pull request, the images i
         capabilities: { ...agent.capabilities, ordinaryExecution: { state: "blocked", reasonCode: "SESSION_STARTING", reason: "此会话正在启动，就绪后即可发消息。", observedAt: stamp } } } : agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [], resources, metadata };
       else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "前端实现", partial: true,
         entries: [
-          timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1" }),
-          timelineAssistant("r1", "看到了，我先截三个宽度对一下；上次的 #741 也一起对。", { turnId: "turn-1", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+          timelineMessage("m1", "对话页在窄屏下输入框被挤出去了，看这张。", { turnId: "turn-1", occurredAt: stamp, observedAt: stamp }),
+          timelineAssistant("r1", "看到了，我先截三个宽度对一下；上次的 #741 也一起对。", { turnId: "turn-1", occurredAt: stamp, observedAt: stamp, author: { kind: "session", id: sessionId, label: "前端实现" } }),
           { id: "views", kind: "notice", label: "Image view", body: "", state: "completed", turnId: "turn-1", nativeItemId: "views", nativeKind: "imageView",
             author: { kind: "native", id: null, label: "原生" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false, media } as never,
-          timelineMessage("m2", "768 宽那张右栏还是挤，把输入框的最小宽度也固定下来。", { turnId: "turn-2" }),
-          timelineTool("t1", "Command", "npm run test:unit", "completed", { turnId: "turn-2", exitCode: 0, durationMs: 48_000 }),
+          timelineMessage("m2", "768 宽那张右栏还是挤，把输入框的最小宽度也固定下来。", { turnId: "turn-2", occurredAt: stamp, observedAt: stamp }),
+          timelineTool("t1", "Command", "npm run test:unit", "completed", { turnId: "turn-2", exitCode: 0, durationMs: 48_000, occurredAt: stamp, observedAt: stamp }),
           { id: "fig", kind: "notice", label: "Page", body: "本周各群下单量", state: "completed", turnId: "turn-2", nativeItemId: "fig", nativeKind: "page",
             author: { kind: "session", id: sessionId, label: "前端实现" }, origin: null, occurredAt: stamp, observedAt: stamp, freshness: "persisted", truncated: false,
             page: { id: id(60), title: "本周各群下单量", height: 220, createdAt: stamp, state: "available", expiresAt: null } } as never,
-          timelineAssistant("r2", "**改好了，已经开了拉取请求 #742。** 输入框现在最窄 12 个字宽，发送键不会再被挤出去。", { turnId: "turn-2", author: { kind: "session", id: sessionId, label: "前端实现" } }),
+          timelineAssistant("r2", "**改好了，已经开了拉取请求 #742。** 输入框现在最窄 12 个字宽，发送键不会再被挤出去。", { turnId: "turn-2", occurredAt: stamp, observedAt: stamp, author: { kind: "session", id: sessionId, label: "前端实现" } }),
         ],
         turns: [
           { id: "turn-1", state: "completed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: "m1", taskId: null, taskRevisionId: null, initiatingActorId: "reader" } },
