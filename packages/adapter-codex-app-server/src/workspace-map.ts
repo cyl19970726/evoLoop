@@ -105,6 +105,8 @@ const innerOf=(command:string):string=>{
   const read=writtenIn(command);
   return read!==command?read:/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command)?.[2]?.replaceAll("'\\''","'")??command;
 };
+/** A command as it was written, without the shell the engine handed it to. Credentials and all. */
+export const commandWritten=(command:string):string=>innerOf(command.trim());
 /** What there is to read of a command, for a list that shows it whole: credentials go before it is cut. */
 export function commandText(text:string):{text:string;cut:boolean}{
   const all=shownText(text,Infinity),shown=shownText(all,COMMAND_TEXT);

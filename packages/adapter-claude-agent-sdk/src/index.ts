@@ -11,6 +11,7 @@ import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolErr
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
+import { TrialSteps } from "./trial-steps.js";
 import { backgroundEnd, endOf, keptCommand, liveTail, mayMove, type CommandEnd, type CommandText, type LedgerCommand } from "./command.js";
 import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
@@ -1120,6 +1121,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (unfit) return { outcome: "error", detail: unfit, usage: null };
     if (spec.signal?.aborted) return { outcome: "error", detail: "the trial was stopped", usage: null };
     const read = new Set<string>(); let commands = 0;
+    const steps = spec.review?.step && this.options.commandText ? new TrialSteps(spec.cwd, randomUUID(), this.options.commandText, spec.review.step) : null;
     const controller = new AbortController();
     const spawned: { child: ChildProcess | null } = { child: null };
     let timedOut = false, assistantError: string | null = null;
@@ -1153,6 +1155,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       });
       for await (const message of trial) {
         if (message.type === "assistant" && typeof message.error === "string") assistantError = message.error;
+        if (message.type === "assistant" && message.parent_tool_use_id === null && !message.error) steps?.assistant(message.message.content);
+        if (message.type === "user" && message.parent_tool_use_id === null) await steps?.results(message as Parameters<TrialSteps["results"]>[0]);
         if (message.type === "assistant") for (const part of message.message.content) {
           if (part.type !== "tool_use") continue;
           const input = part.input as { file_path?: unknown } | null;
