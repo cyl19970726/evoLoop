@@ -63,10 +63,15 @@ export function prShown(state: "open" | "merged" | "closed", checks: OwnSession[
   const wrong = wrongWords(n);
   const mark: Mark = n.failed ? "red" : !n.total ? null : n.pending ? "now" : n.passed === n.total ? "done" : null;
   const note = n.failed ? `${n.total} 项，${wrong}` : !n.total ? "" : n.pending ? "在跑" : mark ? `${n.total} 项都过了` : `${n.total} 项`;
-  const say = (words: string, tone: Tone, merge: Mark = null, mergeNote = "", line: PrShown["line"] = null) =>
+  // A draft is not merged whatever else stands: 合进主线 says so under an empty ring, and 草稿 takes the place of the words that read
+  // as on the way there. What is wrong is still said first, and a conflict is what that station tells of.
+  const draft = checks.draft && !conflict;
+  const say = (words: string, tone: Tone, merge: Mark = null, mergeNote = "", line: PrShown["line"] = null) => {
     // Not read this time: what was read stays, and nothing is said to be going on, or to be waited for, now.
-    checks.unread ? shown("没读到", "quiet", [mark === "now" ? null : mark, conflict ? "red" : null], [mark === "now" ? "" : note, conflict ? "合不进去" : ""], "unread")
-      : shown(words, tone, [mark, merge], [note, mergeNote], line);
+    if (checks.unread) return shown("没读到", "quiet", [mark === "now" ? null : mark, conflict ? "red" : null], [mark === "now" ? "" : note, conflict ? "合不进去" : draft ? "还是草稿" : ""], "unread");
+    if (!draft) return shown(words, tone, [mark, merge], [note, mergeNote], line);
+    return shown(tone === "failed" ? words : "草稿", tone === "failed" ? tone : "quiet", [mark, null], [note, "还是草稿"], line);
+  };
   if (conflict) return say("有冲突", "failed", "red", "合不进去");
   if (n.failed) return say(wrong, "failed");
   if (!n.total) return say("还没开始", "quiet", null, "", "none_yet");
