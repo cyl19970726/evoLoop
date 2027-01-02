@@ -80,8 +80,8 @@ test("what is kept of its words has no credentials, and nothing the database ref
 });
 
 test("what it answers is read only as it was asked for: anything else is not known, and not clean", () => {
-  const whole = { findings: [{ says: " 会崩 ", how: "跑了", file: "./src/a.ts:12", line: 12 }, { says: "没试", how: null, file: "/etc/passwd", line: 3 }, { says: "外面的", how: "", file: "../x", line: 1 }], untried: ["手机", 3] };
-  const read = { findings: [{ says: "会崩", how: "跑了", file: "src/a.ts", line: 12 }, { says: "没试", how: null, file: null, line: null }, { says: "外面的", how: null, file: null, line: null }], untried: ["手机"] };
+  const whole = { findings: [{ says: " 会崩 ", how: "跑了", ran: "npm test", file: "./src/a.ts:12", line: 12 }, { says: "没试", how: null, file: "/etc/passwd", line: 3 }, { says: "外面的", how: "", file: "../x", line: 1 }], untried: ["手机", 3] };
+  const read = { findings: [{ says: "会崩", how: "跑了", ran: "npm test", file: "src/a.ts", line: 12 }, { says: "没试", how: null, ran: null, file: null, line: null }, { says: "外面的", how: null, ran: null, file: null, line: null }], untried: ["手机"] };
   assert.deepEqual(readReview(`先说两句。\n\`\`\`json\n${JSON.stringify(whole)}\n\`\`\``), read);
   assert.deepEqual(readReview(JSON.stringify(whole, null, 2)), read); assert.deepEqual(readReview(`结果：${JSON.stringify(whole)} 完`), read);
   assert.deepEqual(readReview('```json\n{"findings":[]}\n```'), { findings: [], untried: [] });

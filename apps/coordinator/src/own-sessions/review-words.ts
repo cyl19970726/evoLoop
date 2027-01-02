@@ -41,7 +41,7 @@ ${skipped.map(place => `- ${at(place)}${inOne(place.says, 1000)}`).join("\n")}
 ` : ""}
 看完，最后一条回话只写下面这样的 JSON，前后不写别的：
 \`\`\`json
-{"findings":[{"says":"会出什么事，一两句大白话，说给不看代码的人听","how":"怎么试出来的，一句话；没试过写 null","file":"从仓库根算起的路径，说不上哪个文件写 null","line":12${before?.places.length ? ',"before":"还是上面哪一处，写它的号；新的写 null"' : ""}}],"untried":["没试到的，一样一句"]}
+{"findings":[{"says":"会出什么事，一两句大白话，说给不看代码的人听","how":"怎么试出来的，一句话；没试过写 null","ran":"试出它来的那条命令，照你跑的原样抄，别改；太长只抄开头 200 个字；没试过写 null","file":"从仓库根算起的路径，说不上哪个文件写 null","line":12${before?.places.length ? ',"before":"还是上面哪一处，写它的号；新的写 null"' : ""}}],"untried":["没试到的，一样一句"]}
 \`\`\`
 要紧的在前，最多 20 处。\`line\` 是现在这份文件里的行号，说的是整个文件就写 null。没挑出毛病，\`findings\` 写空的；没试到的照实写进 \`untried\`。`;
 }
@@ -73,7 +73,7 @@ export function leftSaid(answers: readonly string[]): Map<number, string> {
   return said;
 }
 
-export interface Reviewed { findings: Array<{ says: string; how: string | null; file: string | null; line: number | null; /** Which one of the last time it is; left out: none. */ before?: number }>; untried: string[] }
+export interface Reviewed { findings: Array<{ says: string; how: string | null; /** The command it says it tried it with. */ ran: string | null; file: string | null; line: number | null; /** Which one of the last time it is; left out: none. */ before?: number }>; untried: string[] }
 const PLACES = 20;
 /** Words of whoever looked, or of a file, as they are kept: without credentials, which an ignored file may hold, and without what the database takes for no text. */
 export const kept = (value: string, most: number): string => shownText(value, most).replace(/\p{Surrogate}/gu, "");
@@ -103,7 +103,7 @@ export function readReview(answer: string): Reviewed | null {
       // One that says nothing is no answer: left out, it would look as if there were one place less.
       if (!says) return null;
       const file = inside(one!.file);
-      findings.push({ says, how: text(one!.how, 1000), file, line: file && Number.isSafeInteger(one!.line) && Number(one!.line) > 0 ? Number(one!.line) : null,
+      findings.push({ says, how: text(one!.how, 1000), ran: typeof one!.ran === "string" && one!.ran.trim() ? one!.ran.slice(0, 20_000) : null, file, line: file && Number.isSafeInteger(one!.line) && Number(one!.line) > 0 ? Number(one!.line) : null,
         ...Number.isSafeInteger(one!.before) && Number(one!.before) > 0 ? { before: Number(one!.before) } : {} });
     }
     return { findings: findings.slice(0, PLACES), untried: (Array.isArray(value.untried) ? value.untried : []).flatMap(one => text(one, 500) ?? []).slice(0, PLACES) };
