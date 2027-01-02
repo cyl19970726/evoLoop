@@ -109,7 +109,7 @@ export function EndDialog({ session, working = false, onClose, onSent, onDone }:
           <ul aria-label="还在的" className="flex flex-col border-t border-border empty:hidden">
             {pr && <Stands icon={merged ? Check : GitPullRequest} mark={merged ? "text-[var(--role-green)]" : undefined} name={`PR #${pr.number}`}>
               <span className={merged ? "text-[var(--role-green)]" : ""}>{merged ? "合了" : pr.state === "open" ? "还没合" : "关了，没合"}</span></Stands>}
-            {changes && <Stands icon={FileDiff} name={`${changes.files} 个文件，还没提交`}><span className="text-[var(--role-green)]">+{changes.added}</span> <span className="text-destructive">−{changes.removed}</span></Stands>}
+            {changes && <Stands icon={FileDiff} name={`${changes.files} 个文件，还没提交`}>{!!changes.added && <span className="text-[var(--role-green)]">+{changes.added}</span>} {!!changes.removed && <span className="text-destructive">−{changes.removed}</span>}</Stands>}
             {code && !stands.changes && <Unread icon={FileDiff} name="没提交的改动" />}
             {!!stands.unpushed && session.branch && <Stands icon={GitBranch} name={`${stands.unpushed} 个提交还没推`}>分支留着</Stands>}
             {!!stands.unbranched && <Stands icon={GitCommitHorizontal} name={`${stands.unbranched} 个提交不在任何分支上`}>会另存一份</Stands>}
