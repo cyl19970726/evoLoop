@@ -1,6 +1,5 @@
 /** One session of one's own (canvas boards DevTerm, DevEnd): the conversation on the left, what it works on to the right. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
@@ -42,6 +41,7 @@ import { useReviewNotes } from "./useReviewNotes";
 import { later } from "../../../shared/replied";
 import { useSeen } from "../../shell/side";
 import { useUndone } from "./Undone";
+import { Button } from "../../shell/Button";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void; onOpenSession: (id: string) => void }
 
@@ -54,7 +54,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
       <PageHead title="会话" back={props.back} arrow />
       {list.data || list.error ? <div className="flex flex-1 flex-col items-center justify-center gap-2 px-7">
         <p role="status" className="text-heading">这个会话读不到</p>
-        {list.error && <Button variant="secondary" size="compact" onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
+        {list.error && <Button onClick={() => void ask("resource.refresh", { spaceId, ref: { name: "ownSessions" } })}>重试</Button>}
       </div> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
     </div>
   );
@@ -143,7 +143,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
   const mayEnd = session.state !== "preparing" && session.state !== "ended";
   const head = <>
     <PageHead title={session.title} back={back} arrow long actions={<>
-      {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
+      {mayEnd && <Button onClick={() => setEnding(true)}>结束会话</Button>}
       {!right.open && !narrow && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
         className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
         {opens.mark && <span aria-hidden="true" className="absolute right-1 top-1 size-[7px] rounded-full bg-running" />}</button>}
@@ -153,13 +153,13 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
       <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-destructive [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
-      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>去结束</Button>
+      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" onClick={() => setEnding(true)}>去结束</Button>
         : session.state !== "open" ? null : !committedToEnd.has(session.sessionId) ? <PrAgain session={session} />
-          : !ending && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>接着结束</Button>}
+          : !ending && <Button onClick={() => setEnding(true)}>接着结束</Button>}
     </div>}
     {left && left !== "box" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
       <p role="status" className="min-w-0 flex-1 text-label">新改的字没发，还在新会话页的框里</p>
-      <Button variant="ghost" size="compact" onClick={() => setLeft(undefined)}>知道了</Button>
+      <Button variant="ghost" onClick={() => setLeft(undefined)}>知道了</Button>
     </div>}
     {ending && <EndDialog session={session} working={working || writing} onClose={() => setEnding(false)} />}
   </>;
@@ -189,7 +189,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew, onOpenSession }: 
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" onOpen={onOpenSession} />}
-            {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
+            {over === "ended" && <Button onClick={onNew}>新会话</Button>}
           </div> : undefined}
           composer={coming ? { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, notYet: "建好了才发得出去" } : { placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} onOpen={onOpenSession}
             words={() => points(session.title, chat.data, actorId)} />,

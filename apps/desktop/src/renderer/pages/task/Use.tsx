@@ -19,6 +19,7 @@ import { useWhenCurrent, type Situation } from "./held";
 import { useOnScreen } from "./Typed";
 import { ownWords, recordOf, tryWords } from "./model";
 import { unservedKey } from "../../../shared/draft-keys";
+import { Button } from "../../shell/Button";
 
 /** One thing somebody said of how it served, red or green: the same card wherever it is shown. */
 export function UseRecord({ record, name, day, earlier }: { record: LiveUseRecord; name: (id: string) => string; day: (at: string) => string;
@@ -115,9 +116,8 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
   };
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);
-  const action = "flex h-8 items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   // Not to be pressed for want of what is read: the buttons stay, dimmed, and say why to who rests on them.
-  const why = !online ? "现在离线，接上以后再点" : current === "old" && !newer ? "没读到最新的任务，先不能点" : null, dimmed = why ? "cursor-default opacity-50" : "";
+  const why = !online ? "现在离线，接上以后再点" : current === "old" && !newer ? "没读到最新的任务，先不能点" : null;
   return (
     <div className="flex flex-col gap-3.5">
       {records.length > 0 && (
@@ -136,9 +136,9 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
             className="select-text rounded-md border border-line-strong aria-invalid:border-destructive bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
           {missing && !missing.inBox && <p role="alert" className="text-label">{missing.missing}</p>}
           <span className="flex gap-2">
-            <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("good")} className={`${action} ${dimmed} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button></Why>
-            <Why words={why}><button type="button" aria-pressed={no} aria-disabled={!!why || undefined} disabled={!why && (locked || hold.holding)} onClick={() => why || askWrong()} className={`${action} ${dimmed} border ${no ? "border-destructive bg-selected" : "border-line-strong hover:bg-selected"}`}>不好用</button></Why>
-            {no && <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("bad")} className={`${action} ${dimmed} ml-auto bg-brand text-on-brand`}>让它接着改</button></Why>}
+            <Why words={why}><Button aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("good")} variant={no ? "secondary" : "primary"}>好用</Button></Why>
+            <Why words={why}><Button aria-pressed={no} aria-disabled={!!why || undefined} disabled={!why && (locked || hold.holding)} onClick={() => why || askWrong()} className={no ? "border-destructive bg-selected" : ""}>不好用</Button></Why>
+            {no && <Why words={why}><Button aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("bad")} variant="primary" className="ml-auto">让它接着改</Button></Why>}
             {(busy || hold.holding) && <Reading what={hold.holding ? "正在核对最新的" : "正在交"} className="self-center" />}
           </span>
           {hold.note && <p role="status" className="text-label">{hold.note}</p>}

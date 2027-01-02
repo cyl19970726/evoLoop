@@ -54,6 +54,7 @@ import { situationOf } from "./task/held";
 import { useStill } from "./task/still";
 import { useHeldAt } from "./team/useFlow";
 import { triedOf, useWho } from "./team/useWho";
+import { Button } from "../shell/Button";
 
 type Back = { name: string; go: () => void };
 
@@ -397,8 +398,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
           {/* Spread, the page goes along with what is written, except while it waits for the person: at other times there is nothing to offer. */}
           {waitingToShow && (holding || !full) && <span role="status" className="flex items-center gap-2 px-1 text-label">
             {another ?? `这件任务往下走了${phase === "review" ? "，等你看" : phase === "done" && mayRecordUse(live, me) && standing?.forYou ? "，等你去用" : ""}`}
-            <button type="button" onClick={takeNew} className="h-8 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
-          {full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button>
+            <Button onClick={takeNew}>看现在的</Button></span>}
+          {full ? <Button onClick={() => two(worker ? "chat" : undefined)}>{worker ? "聊这件" : "回两栏"}</Button>
             : headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
               <ExternalLink size={16} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>

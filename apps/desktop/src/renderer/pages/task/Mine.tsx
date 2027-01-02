@@ -10,13 +10,14 @@ import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { Reading } from "../../shell/Reading";
 import { NotDone } from "../../shell/NotDone";
-import { dimmed, Why } from "../../shell/Why";
+import { Why } from "../../shell/Why";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { against, type Results } from "./results";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
 import { useOnScreen } from "./Typed";
+import { Button } from "../../shell/Button";
 
 export type Run = (command: { type: PageCommandType; operationId: string } & Record<string, unknown>) => Promise<Reply<CommandOutcome>>;
 
@@ -37,13 +38,10 @@ export function givenWords({ state, recipientActorId, assignedBy }: NonNullable<
 }
 
 /** Not to be pressed now (`why`): it stays where the keyboard finds it, and says why to who rests on it. */
-function Held({ why, disabled, onClick, className, children }: { why: string | null; disabled: boolean; onClick: () => void; className: string; children: ReactNode }) {
-  return <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && disabled} onClick={() => why || onClick()}
-    className={`${className} ${dimmed}`}>{children}</button></Why>;
+function Held({ why, disabled, onClick, variant, children }: { why: string | null; disabled: boolean; onClick: () => void; variant?: "primary"; children: ReactNode }) {
+  return <Why words={why}><Button {...variant && { variant }} aria-disabled={!!why || undefined} disabled={!why && disabled} onClick={() => why || onClick()}>{children}</Button></Why>;
 }
 
-const main = "h-8 flex-none rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50";
-const other = "h-8 flex-none rounded-md border border-line-strong px-3.5 text-label font-semibold hover:bg-selected disabled:opacity-50";
 
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return <section aria-label={label} className="flex max-h-[40%] flex-none flex-col gap-2 overflow-y-auto border-b border-warning bg-card px-5 py-3">{children}</section>;
@@ -136,11 +134,11 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
             placeholder={refusing ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); (refusing ? setReason : setResult)(event.target.value); }}
             className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-destructive focus-visible:shadow-[var(--focus-ring)]" />}
           <span className="flex gap-2">
-            {taking && !stale && !returning && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</Held>}
-            {!taking && !stale && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => written("submit")}>交结果</Held>}
-            {taking && !stale && !returning && <button type="button" className={other} disabled={press.locked || hold.holding} onClick={() => setReturning(true)}>接不了</button>}
-            {(returning || stale) && <Held why={why} className={other} disabled={off || hold.holding} onClick={() => written("return")}>退回给{from}</Held>}
-            {returning && !stale && <button type="button" className={other} disabled={hold.holding} onClick={() => { setReturning(false); setWanted(false); }}>不退了</button>}
+            {taking && !stale && !returning && <Held why={why} variant="primary" disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</Held>}
+            {!taking && !stale && <Held why={why} variant="primary" disabled={off || hold.holding} onClick={() => written("submit")}>交结果</Held>}
+            {taking && !stale && !returning && <Button disabled={press.locked || hold.holding} onClick={() => setReturning(true)}>接不了</Button>}
+            {(returning || stale) && <Held why={why} disabled={off || hold.holding} onClick={() => written("return")}>退回给{from}</Held>}
+            {returning && !stale && <Button disabled={hold.holding} onClick={() => { setReturning(false); setWanted(false); }}>不退了</Button>}
           </span>
         </div>
       )}
@@ -166,7 +164,7 @@ export function Close({ situation, detail, deliveryId, accepted, found, online, 
     <Box label="等你收尾">
       <h2 className="text-body font-semibold">{found.failed ? "验收 " : ""}{against(found)?.words ?? "验收过了"}，等你收尾</h2>
       {may ? <>
-        <span ref={settles}><Held why={why} className={main} disabled={press.locked || hold.holding}
+        <span ref={settles}><Held why={why} variant="primary" disabled={press.locked || hold.holding}
           onClick={() => hold.press(accepted)}>关掉这件任务</Held></span>
       </> : <p>请项目所有者在网页工作台关</p>}
       <State press={press} holding={hold.holding} note={hold.note} />

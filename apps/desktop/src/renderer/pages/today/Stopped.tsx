@@ -13,6 +13,7 @@ import { lastStop, stoppedWork, waitingWords } from "../agent/stoppedWork";
 import { Memory } from "../agent/Troubles";
 import { useStop } from "../agent/useStop";
 import type { Stop } from "./useStops";
+import { Button } from "../../shell/Button";
 
 const name = "rounded-sm font-semibold hover:underline";
 const unread = "没读到原因";
@@ -81,7 +82,6 @@ function ChatWhy({ chat }: { chat: ChatTarget }) {
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
 export interface Stuck { member: TeamMember; since: string; words: string; percent: number | undefined }
 
-const small = "flex h-8 flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60";
 
 /** Stops what it is at now, a Task's run or a Turn: its chat is not read here. Stopping needs the same two rights as there. */
 function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { stuck: Stuck; onOpenAgent: (memberId: string) => void }) {
@@ -97,8 +97,8 @@ function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { s
         {note && <p role="alert" className="flex items-center gap-1.5 text-foreground"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${stop.trouble ? "bg-destructive" : "bg-muted-foreground"}`} />{note}</p>}
       </div>
       {percent !== undefined && <Memory percent={percent} />}
-      <button type="button" className={small} onClick={() => onOpenAgent(member.id)}>去看</button>
-      {mayDecide && !refused && <button type="button" className={small} disabled={stop.phase === "stopping"} onClick={stop.press}>{stop.phase === "stopping" ? "正在停" : "停下这一轮"}</button>}
+      <Button onClick={() => onOpenAgent(member.id)}>去看</Button>
+      {mayDecide && !refused && <Button busy={stop.phase === "stopping"} disabled={stop.phase === "stopping"} onClick={stop.press}>{stop.phase === "stopping" ? "正在停" : "停下这一轮"}</Button>}
     </li>
   );
 }

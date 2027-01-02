@@ -19,6 +19,7 @@ import { markWords, Sign } from "./Sign";
 import { Tell } from "./Tell";
 import { useVendor } from "./useVendor";
 import { Words } from "./Words";
+import { Button } from "../../shell/Button";
 
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
   <section aria-label={name} className="flex flex-col gap-2"><h3 className="text-label font-semibold text-text-secondary">{name}</h3>{children}</section>
@@ -92,7 +93,7 @@ export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /**
             <h2 className="truncate text-label font-semibold">{member.name}</h2>
             {beside && <p className="truncate text-label text-text-secondary">{beside}</p>}
           </div>
-          <button type="button" onClick={() => onOpenAgent(member.id)} className="h-8 flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
+          <Button variant="primary" onClick={() => onOpenAgent(member.id)}>跟它聊</Button>
           <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={16} aria-hidden="true" /></button>
         </header>
         <Checked id={member.id} me={me?.actorId} />

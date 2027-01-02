@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ago, notRules, tabNameOf, type DocRow } from "../../../shared/docs";
 import { ask, useSpace, useZone } from "../../data/hooks";
 import { Mark } from "./Card";
+import { Button } from "../../shell/Button";
 
 export function Rows({ rows, onOpen, kind = true, manual }: { rows: readonly DocRow[]; onOpen: (id: string) => void; /** Whether each says which tab it belongs to. */ kind?: boolean; /** Those on 手册. */ manual?: readonly DocRow[] }) {
   const zone = useZone();
@@ -44,7 +45,7 @@ export function Found({ search, reports, manual, onOpen }: { /** What to look fo
       {rows.length > 0 ? <Rows rows={rows} onOpen={onOpen} kind={!reports} manual={manual} />
         : !state.problem && !state.next && <p role="status" className="py-6 text-center text-text-secondary">{search ? "没有叫这个的文档。" : reports ? "一份报告也没有。" : "还没有文档。"}</p>}
       {state.problem && <p role="alert" className="flex items-center justify-center gap-3 py-2 text-text-secondary">{state.problem}
-        <button type="button" onClick={() => void read(state.rows.length ? state.next : null)} className="rounded-md border border-line-strong px-2.5 py-1 text-label text-foreground hover:bg-selected">重试</button></p>}
+        <Button onClick={() => void read(state.rows.length ? state.next : null)} className="text-foreground">重试</Button></p>}
       {!state.problem && state.next && <button type="button" disabled={state.reading} onClick={() => void read(state.next)} className="h-8 rounded-md border border-border text-text-secondary hover:bg-selected disabled:opacity-60">{state.reading ? "正在读" : "更多 ›"}</button>}
     </div>
   );

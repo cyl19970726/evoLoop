@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Button, Field, Input, Logo } from "@evoloop/ui";
+import { Field, Input, Logo } from "@evoloop/ui";
 import type { AppView, Failure } from "../../shared/bridge";
 import { ask } from "../data/hooks";
 import { NotDone } from "../shell/NotDone";
+import { Button } from "../shell/Button";
 
 export function LoginPage({ notice, onDone, onCancel }: { notice: AppView["notice"]; onDone: () => void; onCancel?: (() => void) | undefined }) {
   const [address, setAddress] = useState(notice?.origin ?? "");
@@ -29,8 +30,8 @@ export function LoginPage({ notice, onDone, onCancel }: { notice: AppView["notic
           <Field label="访问令牌">{control => <Input {...control} className="h-8" type="password" value={token} onChange={event => setToken(event.target.value)} autoFocus={!!address} autoComplete="off" required />}</Field>
           <div className="min-h-6 text-small">{error && <NotDone>{error.message}</NotDone>}</div>
           <div className="flex gap-2">
-            <Button type="submit" variant="primary" className="h-8" disabled={busy || !address.trim() || !token.trim()}>{busy ? "正在登录" : "登录"}</Button>
-            {onCancel && <Button type="button" variant="ghost" className="h-8" onClick={onCancel}>取消</Button>}
+            <Button type="submit" variant="primary" busy={busy} disabled={busy || !address.trim() || !token.trim()}>{busy ? "正在登录" : "登录"}</Button>
+            {onCancel && <Button variant="ghost" onClick={onCancel}>取消</Button>}
           </div>
         </form>
       </main>

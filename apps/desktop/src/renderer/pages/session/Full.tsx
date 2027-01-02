@@ -3,7 +3,6 @@
  * is asked about in the box that asks before ending. Once a place asked for here is free, `onRoom`.
  */
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@evoloop/ui";
 import { holdsSlot, type OwnSession } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { shortDay } from "../../../shared/day";
@@ -13,6 +12,7 @@ import { noAnswer, NotDone } from "../../shell/NotDone";
 import { useOwnState } from "../../shell/useOwnState";
 import { useFloating } from "../scene/cover";
 import { askToEnd, EndDialog, movedSince } from "./EndDialog";
+import { Button } from "../../shell/Button";
 
 /** Ending it would take away nothing that is not kept elsewhere, and interrupt nothing. What could not be read is not taken for there being none. */
 function nothingToLose(session: OwnSession, stands: Ending): boolean {
@@ -105,7 +105,7 @@ export function Full({ said, most, onOpen, onRoom }: { said: string; most?: numb
                 <span className={`w-[64px] flex-none text-right text-label ${state.sideClass ?? "text-text-secondary"}`}>{going ? "正在结束" : state.side}</span>
               </button>
               {/* One that is still being made cannot be ended; one that is ending and says why it is stuck can be asked about again. */}
-              <Button type="button" variant="secondary" size="compact" aria-label={`结束：${item.title}`} disabled={offline || item.state === "preparing" || !!looking || going && !item.problem}
+              <Button type="button" aria-label={`结束：${item.title}`} disabled={offline || item.state === "preparing" || !!looking || going && !item.problem}
                 onClick={() => void (item.state === "ending" ? askAbout(item.id) : end(item))}>结束</Button>
             </li>
           );

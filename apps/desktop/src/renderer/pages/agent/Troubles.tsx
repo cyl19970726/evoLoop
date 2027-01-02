@@ -2,6 +2,7 @@
 import { AlertTriangle, Info } from "lucide-react";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { Stop } from "./useStop";
+import { Button } from "../../shell/Button";
 
 /** How much of its memory is still taken after the last time it was compacted: the empty end is what it has left to work with. */
 export function Memory({ percent }: { percent: number }) {
@@ -23,10 +24,9 @@ export function Troubles({ troubles, stop }: { troubles: readonly SessionTrouble
         {stuck ? <AlertTriangle size={16} aria-hidden="true" className="flex-none text-text-secondary" /> : <Info size={16} aria-hidden="true" className="flex-none text-text-secondary" />}
         <p role="status" className="min-w-0 flex-[1_1_200px] select-text text-pretty">{trouble.words}</p>
         {stuck && trouble.percent !== undefined && <Memory percent={trouble.percent} />}
-        {stuck && stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
-          className="flex h-8 flex-none items-center gap-2 rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected disabled:cursor-default disabled:opacity-60">
+        {stuck && stop && <Button onClick={stop.press} disabled={stop.phase === "stopping"}>
           <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
-        </button>}
+        </Button>}
       </div>
     );
   });

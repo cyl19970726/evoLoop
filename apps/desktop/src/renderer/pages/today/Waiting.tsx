@@ -15,6 +15,7 @@ import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { Stop } from "./useStops";
 import { TaskItem, type TaskRow } from "./TaskRows";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
+import { Button } from "../../shell/Button";
 
 /** A row of small ones: one width each, and the row filled. */
 const row = "grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-3.5";
@@ -49,7 +50,6 @@ export function seenAnswered(decisions: DecisionsForMe | null, id: string): Seen
 const kinds = { stage_proposal: "阶段提议", role_proposal: "角色提议", task_question: "任务里的提问" } as const;
 /** No space between two Chinese words, one before a number. */
 const waited = (time: string): string => /^\d/.test(time) ? `等了 ${time}` : `等了${time}`;
-const action = "flex h-8 w-fit items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected";
 
 /** Where everything stood when the person came among the cards; `after`: what has arrived since. */
 interface Layout { stops: string[]; large: string[]; small: string[]; tasks: string[]; after: string[] }
@@ -156,7 +156,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
         {by && <span>{by}</span>}<span className="text-muted-foreground">{waited(since(waitingSince(item), now))}</span>
       </p>
     );
-    const foot = member ? <button type="button" className={`${action} flex-none`} onClick={() => onOpenAgent(member.id)}>去聊天</button> : null;
+    const foot = member ? <Button onClick={() => onOpenAgent(member.id)}>去聊天</Button> : null;
     if (item.kind === "other") return (
       <section key={waitingId(item)} aria-label={plainCodeText(item.item.title)} tabIndex={-1} className="appear flex flex-col overflow-hidden rounded-lg border border-warning waiting-card">
         {head}
@@ -196,7 +196,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
   return (
     <section ref={region} aria-label="等你" className={`flex flex-col gap-2 ${shown ? "" : "hidden"}`}>
       <h2 className="flex h-6 items-center gap-2 font-semibold">等你{(tasks?.counted ?? true) && total > 0 && <span className="text-label font-normal text-muted-foreground">{total} 件</span>}
-        {spent && <button type="button" onClick={event => cards.relayout(event.detail === 0)} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
+        {spent && <Button onClick={event => cards.relayout(event.detail === 0)} className="ml-2 h-6 px-2.5">看下面 {next} 件</Button>}
       </h2>
       {/* The rows of cards are as far apart as two cards in one. */}
       <div className="flex flex-col gap-3.5 empty:hidden">

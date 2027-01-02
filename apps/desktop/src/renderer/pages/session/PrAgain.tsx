@@ -1,11 +1,11 @@
 /** 再试 at the top of a Session, for a pull request that was not made: what the button of the changes tab does, standing as it stands. */
 import { useState } from "react";
-import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { noAnswer, NotDone } from "../../shell/NotDone";
 import { prButton, useAskedForPr } from "../scene/asked";
 import { operationFor } from "./operation";
+import { Button } from "../../shell/Button";
 
 export function PrAgain({ session }: { session: OwnSession }) {
   const { id: spaceId } = useSpace(), link = useLink();
@@ -23,7 +23,7 @@ export function PrAgain({ session }: { session: OwnSession }) {
   return (
     <>
       {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
-      <Button variant="secondary" size="compact" disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
+      <Button disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
     </>
   );
 }

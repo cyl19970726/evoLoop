@@ -5,6 +5,7 @@ import { figure, goalTitle, watched, type GoalMap, type GoalMeasure } from "../.
 import { ask } from "../../data/hooks";
 import { lineAt, roadSummary, type RoadDrawing, type RoadRow, type StationState } from "./stations";
 import { at, card } from "./Whole";
+import { Button } from "../../shell/Button";
 
 const tone: Record<StationState, string> = { achieved: "text-(--role-green)", partial: "text-running", counting: "text-text-secondary", missed: "text-destructive", other: "text-text-secondary" };
 const dot: Record<StationState, string> = { achieved: "border-(--role-green) bg-(--role-green)", partial: "border-running goal-half", counting: "border-text-secondary bg-background", missed: "border-destructive bg-background", other: "border-text-secondary bg-background" };
@@ -34,7 +35,6 @@ function Spark({ held }: { held: GoalMeasure }) {
   );
 }
 
-const press = "flex h-8 flex-none items-center whitespace-nowrap rounded-md px-3 text-label transition-colors duration-150 hover:bg-selected";
 interface Presses { onGoal: (goalId: string) => void; onStation: (goalId: string, stageId: string) => void; onNumbers: (goalId: string) => void; /** Absent: there is nobody to say it to. */ onWrong: ((goalId: string) => void) | undefined }
 
 function GoalCard({ map, row, onGoal, onNumbers, onWrong }: { map: GoalMap; row: RoadRow } & Omit<Presses, "onStation">) {
@@ -51,9 +51,9 @@ function GoalCard({ map, row, onGoal, onNumbers, onWrong }: { map: GoalMap; row:
       {seen?.set && seen.now && <div className="min-w-0 flex-none text-label text-text-secondary"><p>{seen.now.on}读的</p><Source words={seen.now.source} /></div>}
       <p className={`mt-auto flex-none text-label ${sum.late ? "text-destructive" : "text-text-secondary"}`}>{sum.words}</p>
       <span className="flex flex-none gap-1.5">
-        {held?.readings.length ? <button type="button" onClick={() => onNumbers(goal.id)} className={`${press} border border-line-strong`}>看这些数</button>
-          : stations.length > 0 && <button type="button" onClick={() => onGoal(goal.id)} className={`${press} border border-line-strong`}>看这 {stations.length} 站</button>}
-        {held && onWrong && <button type="button" onClick={() => onWrong(goal.id)} className={`${press} text-text-secondary`}>写得不对</button>}
+        {held?.readings.length ? <Button onClick={() => onNumbers(goal.id)}>看这些数</Button>
+          : stations.length > 0 && <Button onClick={() => onGoal(goal.id)}>看这 {stations.length} 站</Button>}
+        {held && onWrong && <Button variant="ghost" onClick={() => onWrong(goal.id)}>写得不对</Button>}
       </span>
     </section>
   );

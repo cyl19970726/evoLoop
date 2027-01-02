@@ -1,11 +1,11 @@
 /** One press that changes where a session of one's own stands: made again, or taken up again. */
 import { useRef, useState } from "react";
-import { Button } from "@evoloop/ui";
 import { ownSessionsFull, type OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useResource, useSpace } from "../../data/hooks";
 import { noAnswer, NotDone } from "../../shell/NotDone";
 import { Full } from "./Full";
 import { operationFor } from "./operation";
+import { Button } from "../../shell/Button";
 
 export function Act({ session, what, label, onOpen }: { session: OwnSession; what: "own.retry" | "own.resume"; label: string; onOpen: (id: string) => void }) {
   const { id: spaceId } = useSpace(), link = useLink();
@@ -27,7 +27,7 @@ export function Act({ session, what, label, onOpen }: { session: OwnSession; wha
     <>
       {full && <div className="w-full"><Full said={full} most={most} onOpen={onOpen} onRoom={() => roomed.current()} /></div>}
       {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
-      <Button variant="secondary" size="compact" disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
+      <Button disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
     </>
   );
 }

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Button, ConfirmDialog } from "@evoloop/ui";
+import { ConfirmDialog } from "@evoloop/ui";
 import type { AppView, SignOut, Space } from "../../shared/bridge";
 import { ask } from "../data/hooks";
 import { goes } from "./Sidebar";
+import { Button } from "./Button";
 
 /** A project whose copy on this computer could not be opened: said, with the ways out. Its pages are not drawn, they would wait for ever. */
 export function Unopened({ app, space }: { app: AppView; space: Space }) {
@@ -23,13 +24,13 @@ export function Unopened({ app, space }: { app: AppView; space: Space }) {
           <h1 aria-live="polite" className="text-heading font-semibold">{state === "failed" ? "还是打不开这个项目" : "打不开这个项目"}</h1>
           <p className="truncate text-text-secondary">{space.projectTitle} · {new URL(space.origin).host}</p>
           <div className="flex gap-2">
-            <Button variant="primary" className="h-8" disabled={state === "trying"} onClick={() => void again()}>{state === "trying" ? "正在打开" : "再试"}</Button>
-            <Button variant="ghost" className="h-8" onClick={() => void logout(false)}>退出登录</Button>
+            <Button variant="primary" busy={state === "trying"} disabled={state === "trying"} onClick={() => void again()}>{state === "trying" ? "正在打开" : "再试"}</Button>
+            <Button variant="ghost" onClick={() => void logout(false)}>退出登录</Button>
           </div>
           {others.length > 0 && (
             <nav aria-label="别的项目" className="flex flex-col border-t border-border pt-3">
               {others.map(item => (
-                <Button key={item.id} variant="ghost" className="h-8 justify-start" onClick={() => void ask("space.select", { spaceId: item.id })}>{item.projectTitle}</Button>
+                <Button key={item.id} variant="ghost" className="justify-start" onClick={() => void ask("space.select", { spaceId: item.id })}>{item.projectTitle}</Button>
               ))}
             </nav>
           )}
