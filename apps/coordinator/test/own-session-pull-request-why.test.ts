@@ -23,6 +23,22 @@ test("what git and gh write is told in plain words", () => {
     ["open", create, "pull request create failed: GraphQL: acme-bot does not have the correct permissions to execute `CreatePullRequest` (createPullRequest)\n", 1, "会话里登录的 GitHub 账号没有权限。"],
     ["open", create, "pull request create failed: GraphQL: No commits between main and work (createPullRequest)\n", 1, "这条分支和主线比，没有新的提交，没有可提的。"],
     ["open", create, "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n", 1, "会话里连不上 GitHub。"],
+    // It answers 403 to one who asks too often, too: that is over by itself.
+    ["open", create, "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)\n", 1, "GitHub 说问得太勤，等一会儿再试。"], ["open", create, "GraphQL: API rate limit already exceeded for user ID 1.\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
+    ["open", create, "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
+    ["open", create, "pull request create failed: GraphQL: was submitted too quickly (createPullRequest)\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
+    ["open", create, "HTTP 403: Resource not accessible by personal access token (https://api.github.com/graphql)\n", 1, "会话里登录的 GitHub 账号没有权限。"],
+    ["open", create, "HTTP 403: You have triggered an abuse detection mechanism.\n", 1, "GitHub 说问得太勤，等一会儿再试。"], ["open", create, "pull request create failed: HTTP 429: Too Many Requests\n", 1, "GitHub 说问得太勤，等一会儿再试。"],
+    // The help that comes with it says nothing; run by an agent, `gh` writes another one than to somebody at a terminal.
+    ["open", "gh pr create --json url", "unknown flag: --json\n\nCreate a pull request on GitHub.\n\nUpon success, the URL of the created pull request will be printed.\n\nUSAGE\n  gh pr create [flags]\n\nLEARN MORE\n  Learn about accessibility experiences using `gh help accessibility`\n", 1, "开 PR 时报错：unknown flag: --json"],
+    ["open", "gh pr create -Z", "unknown shorthand flag: 'Z' in -Z\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -w, --web   Open the web browser to create a pull request\n", 1, "开 PR 时报错：unknown shorthand flag: 'Z' in -Z"],
+    ["open", "gh pr create --title a x y", "unknown arguments [\"x\" \"y\"]; please quote all values that have spaces\n\nUSAGE\n  gh pr create [flags]\n", 1, "开 PR 时报错：unknown arguments [\"x\" \"y\"]; please quote all values that have spaces"],
+    ["open", "gh pr create --title", "flag needs an argument: --title\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -w, --web   Open the web browser to create a pull request\n", 1, "开 PR 时报错：flag needs an argument: --title"],
+    ["open", "gh pr create --json url", "unknown flag: --json\n\nUsage:  gh pr create [flags]\n\nFlags:\n  -a, --assignee login\n\nLEARN MORE\n  Learn about accessibility experiences using `gh help accessibility`\n", 1, "开 PR 时报错：unknown flag: --json"],
+    ["push", "git push --nope", "error: unknown option `nope'\nusage: git push [<options>] [<repository> [<refspec>...]]\n\n    -v, --[no-]verbose    be more verbose\n", 129, "报错：error: unknown option `nope'"],
+    // What is asked of an address may sign it.
+    ["push", push, "fatal: unable to access 'https://git.example.test/a.git?X-Amz-Signature=0123abcd&sig=ZZZ/': The requested URL returned error: 500\n", 128, "报错：fatal: unable to access 'https://git.example.test/a.git?…': The requested URL returned error: 500"],
+    ["push", push, "error: no answer from git.example.test/a.git?sig=ZZZ, see https://git.example.test/why#token=ZZZ or https://git.example.test/why?\n", 1, "报错：error: no answer from git.example.test/a.git?… see https://git.example.test/why?… or https://git.example.test/why?…"],
     ["open", create, "Warning: 2 uncommitted changes\n\nX No default remote repository has been set.\n", 1, "开 PR 时报错：X No default remote repository has been set."],
     ["push", push, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n", 128, "会话里没登录 GitHub。"],
     ["push", push, "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n", 128, "会话里没登录 GitHub。"],
@@ -147,7 +163,7 @@ test("a page is told what failed and why without reading the words", () => {
   assert.deepEqual(said("开 PR 时报错：X 会话里没登录 GitHub"), ["open", true, "other", "开 PR 时报错：X 会话里没登录 GitHub"]);
   for (const [missing, reason] of [["会话里的 GitHub 登录失效了，要重新登录。", "not_logged_in"], ["会话里没装 GitHub 的命令行 gh。", "no_gh"], ["仓库的远端不是 GitHub 上的仓库。", "wrong_repository"], ["这个仓库没有叫 origin 的远端。", "wrong_repository"],
     ["远端 origin 是这台电脑上的文件夹，不是 GitHub。", "wrong_repository"], ["GitHub 上找不到这个仓库，地址不对，或者登录的账号看不到它。", "wrong_repository"], ["会话里登录的 GitHub 账号没有权限。", "not_allowed"],
-    ["推送没成功，GitHub 不收这次推送，仓库的规矩拦下了。", "not_allowed"], ["会话里连不上 GitHub。", "offline"], ["这条分支和主线比，没有新的提交，没有可提的。", "nothing_new"], ["工作目录不在分支 work 上。", "other_branch"],
+    ["推送没成功，GitHub 不收这次推送，仓库的规矩拦下了。", "not_allowed"], ["会话里连不上 GitHub。", "offline"], ["GitHub 说问得太勤，等一会儿再试。", "too_often"], ["这条分支和主线比，没有新的提交，没有可提的。", "nothing_new"], ["工作目录不在分支 work 上。", "other_branch"],
     ["还有没提交的改动。", "uncommitted"], ["推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "others_pushed"], ["GitHub 上还是旧的一版。", "not_pushed"], ["没看到它去开 PR。", "not_tried"], ["没看到它去推，GitHub 上还是旧的一版。", "not_tried"],
     // As they were written before anybody looked for a reason.
     ["这条分支还没有开着的 PR。", "unknown"], ["推送没成功，GitHub 上还没有这条分支。", "unknown"]] as const) assert.equal(said(missing)![2], reason, missing);

@@ -525,6 +525,39 @@ test("changes: a check that did not pass is not ticked, nor one that is out of d
   assert.equal(await stale.locator("svg.lucide-check").count(), 0);
 });
 
+test("a check whose failures the old code has too says so after 检查没过 and keeps it red; where that is not known nothing is added", { skip, timeout: 60_000 }, async t => {
+  const names = Array.from({ length: 7 }, (_, n) => `登录页 › 第 ${n + 1} 条`), words = "旧代码上跑，这 7 条也没过";
+  const failed = { command: "npm test", passed: false, staleSinceChange: false };
+  const given = { ...processes, check: { ...failed, failedOnOldToo: { count: 7, names } } };
+  const page = await open(t, scene({}, { processes: given }));
+  const line = page.getByRole("button", { name: /检查没过/ }), half = line.getByText(words);
+  await half.waitFor();
+  const colour = (on: any) => on.evaluate((element: Element) => getComputedStyle(element).color);
+  assert.notEqual(await colour(half), await colour(line.locator("svg").first()), "the half is not red");
+  // Where the buttons leave it less room the half is cut and said whole on the way over it; narrower still the buttons go under and nothing runs off.
+  // How wide that is goes by the fonts: looked for, from a wide pane down.
+  const beside = page.getByRole("button", { name: "提交并创建 PR" });
+  let cut = false;
+  for (let side = 640; side >= 360 && !cut; side -= 6) {
+    await page.setViewportSize({ width: 420 + side, height: 700 });
+    const [a, b] = [await line.boundingBox(), await beside.boundingBox()];
+    cut = Math.abs(a!.y + a!.height / 2 - b!.y - b!.height / 2) < 4 && await half.evaluate((element: HTMLElement) => element.scrollWidth > element.clientWidth);
+  }
+  assert.equal(cut, true, "cut while the buttons stand beside it");
+  assert.equal(await half.getAttribute("title"), words);
+  await page.setViewportSize({ width: 420 + 331, height: 700 });
+  for (const on of [half, page.getByRole("button", { name: "提交并创建 PR" })]) assert.equal(await on.evaluate((element: HTMLElement) => element.getBoundingClientRect().right <= document.documentElement.clientWidth), true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("tab", { name: "PR" }).click();
+  await page.getByRole("region", { name: "PR" }).getByText(`检查没过，${words}`).waitFor();
+  // Not given: nothing is said of the old code, on either page.
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...given, check: failed });
+  await page.getByRole("region", { name: "PR" }).getByText(/检查没过/).filter({ hasNotText: "旧代码" }).waitFor();
+  await page.getByRole("tab", { name: "改动" }).click();
+  await line.waitFor();
+  assert.equal(await page.getByText(/旧代码/).count(), 0);
+});
+
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {
   const kept = [{ path: "a.ts", why: "mixed" }, { path: "b.ts", why: "later" }, { path: "big.bin", why: "unsaved" }];
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, kept, running: [{ pid: 9, name: "node", since: "2026-01-01T00:00:00Z", port: 5173 }] } }) }));

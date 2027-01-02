@@ -3,8 +3,8 @@ let from: { top: number; at: number } | null = null;
 /** Longer than this after the words were sent, the page is come to some other way. */
 const fresh = 3_000;
 
-/** Where the strip stands on the new-session page, as the words are sent from there. */
-export const leaving = (strip: Element | null): void => { from = strip && { top: strip.getBoundingClientRect().top, at: Date.now() }; };
+/** Where 环环's block begins on the new-session page, as the words are sent from there. */
+export const leaving = (block: Element | null): void => { from = block && { top: block.getBoundingClientRect().top, at: Date.now() }; };
 /** The page that is come to is where the box comes down to: it stands there at once, without fading in, so the same box and 环环 are seen all the way. */
 export const lands = (): boolean => !!from && Date.now() - from.at <= fresh && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /** 环环's small jump. */
