@@ -331,7 +331,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         for (const due of [false, true]) {
           await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
           await fromTheTop();
-          await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+          // Held still from before the move, so that the whole of the fold is still to come however slow the machine is.
+          await animations.send("Animation.setPlaybackRate", { playbackRate: 0 });
           await wheel(300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await frames();
           before = await at();
           await page.evaluate(due => {
