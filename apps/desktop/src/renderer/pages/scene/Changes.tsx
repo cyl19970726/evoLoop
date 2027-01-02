@@ -487,7 +487,7 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
   // Not run since the files changed is a ring with nothing in it: a dash is for one that ran and does not tell.
   const sign = !ran ? <span aria-hidden="true" data-not-run="" className="size-4 flex-none rounded-full border-[1.5px] border-idle" />
     : <Sign size={16} aria-hidden="true" className={`flex-none ${ran.passed === true ? "text-[var(--role-green)]" : ran.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
-  // Asked for here until somebody looked; from then on it stands over the files. Where only its own maker can be asked, that is said and asked there.
+  // Asked for here until somebody looked; from then on it stands over the files. Where only its own maker can be asked and that is no GPT, that is said and asked there.
   const stage = stageOf(review?.brief), askable = stage === "none" && !!review?.data && !review.onlyOwn && (!!review.data.reviewers.length || !!review.blocked);
   // One white button: to have it looked at, before that is done; else to send it off. With nobody else to ask, sending it off stays white.
   const asks = askable && !!review.data!.reviewers.length && !request;
@@ -551,7 +551,7 @@ function Foot({ props, data, again, review }: { props: SceneProps; data: SceneCh
           {request ? request.at === "opening" ? <Button variant="secondary" size="compact" aria-disabled="true"><LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在开 PR</Button>
             : request.at !== "in" && <Button variant={white} size="compact" disabled={busy} onClick={commit}>{request.at === "changed" ? "提交并更新 PR" : request.at === "unpushed" ? "更新 PR" : openPr ? "再推一次" : "再开一次 PR"}</Button>
             : canCommit && pr && <Button variant={white} size="compact" disabled={busy || pr.off} onClick={commit}>{pr.words}</Button>}
-          {askable && <Ask review={review} own={own!} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
+          {askable && <Ask review={review} who={review.pick} words={review.pick ? `请 ${review.pick.name} 审一遍` : "请别的 AI 审一遍"} white={asks} at="foot" />}
         </span>
       </div>
     </div>

@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import type { Principal } from "@evoloop/contracts";
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { OwnSessionReview, OwnSessionReviewBrief, OwnSessionReviewer, OwnSessionReviewFinding, OwnSessionReviewFixRequest, OwnSessionReviewRequest, OwnSessionReviewRest, OwnSessionReviews, OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewGpt, type OwnSessionReview, type OwnSessionReviewBrief, type OwnSessionReviewer, type OwnSessionReviewFinding, type OwnSessionReviewFixRequest, type OwnSessionReviewRequest, type OwnSessionReviewRest, type OwnSessionReviews, type OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
 import type { OwnSessionRecord, OwnSessionReviewPlace, OwnSessionReviewRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
 import { linkAbove } from "../scene/shadow.js";
@@ -103,8 +103,8 @@ export class OwnSessionReviewService {
   private async reviewers(record: OwnSessionRecord): Promise<OwnSessionReviewer[]> {
     const project = await this.deps.project(record.projectId), engines = this.deps.engines(), wrote = makerOf(record);
     const all = (project?.models ?? []).filter(model => engines.includes(model.runtime)).map(model => ({ model: model.model, name: model.name, runtime: model.runtime, maker: makerOf(model) }));
-    const other = all.find(model => model.maker !== wrote) ?? all[0];
-    return all.map(model => ({ ...model, same: model.maker === wrote, default: model === other }));
+    const asked = all.find(({ model }) => ownSessionReviewGpt(model)) ?? all.find(model => model.maker !== wrote) ?? all[0];
+    return all.map(model => ({ ...model, same: model.maker === wrote, default: model === asked }));
   }
   private async blocked(record: OwnSessionRecord, reviewers: readonly OwnSessionReviewer[]): Promise<string | null> {
     if (!record.repository) return "这个会话没有仓库，没有改动可审。";

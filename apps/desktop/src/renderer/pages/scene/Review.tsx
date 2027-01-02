@@ -13,7 +13,7 @@ import { Ring } from "./Ring";
 const turning = <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
 
 /** Asks, and beside it who: picking one asks nobody yet. `words` null: nobody can be asked, and that is said on it. */
-export function Ask({ review, own, who, words, white, at, over, choice = true }: { review: Reviewing; own: OwnSession; who: OwnSessionReviewer | null; words: string; white: boolean; at: Trouble["at"]; /** The review a pick is made over. */ over?: string; choice?: boolean }) {
+export function Ask({ review, who, words, white, at, over, choice = true }: { review: Reviewing; who: OwnSessionReviewer | null; words: string; white: boolean; at: Trouble["at"]; /** The review a pick is made over. */ over?: string; choice?: boolean }) {
   const variant = white ? "primary" : "secondary", asking = review.busy === "ask", many = choice && !!review.data && review.data.reviewers.length > 1;
   const why = review.blocked ?? (who ? null : "没有能来审的模型。");
   return (
@@ -30,7 +30,7 @@ export function Ask({ review, own, who, words, white, at, over, choice = true }:
             {review.data!.reviewers.map(one => (
               <DropdownMenuItem key={one.model} aria-current={one.model === who?.model || undefined} onSelect={() => review.choose(one.model, over)} className={`min-h-8 ${one.model === who?.model ? "bg-selected" : ""}`}>
                 <span className="min-w-0 flex-1 truncate">{one.name}</span>
-                <span className="flex-none text-caption text-text-secondary">{one.same ? one.model === own.model?.model ? "写的就是它" : "跟写的是一家" : one.default ? "建议，换一家看" : ""}</span>
+                {one.default && !review.onlyOwn && <span className="flex-none text-caption text-text-secondary">建议</span>}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -76,7 +76,7 @@ export function ReviewBar({ review, own, something, go, at, watch }: { review: R
     if (!data && review.unread && something) return line(<Dot look="border-[1.5px] border-idle" />, "没读到能请谁审", null, false, <Button variant="secondary" size="compact" onClick={review.again}>重试</Button>);
     if (!data || !review.onlyOwn || !something) return null;
     const who = review.pick!;
-    return line(<Dot look="bg-idle" />, "没有别家能审", `${who.name} ${who.model === own.model?.model ? "审自己写的" : "跟写的是一家"}，容易漏掉同一处`, false, <Ask review={review} own={own} who={who} words={`还是请 ${who.name} 审`} white={false} at="bar" />);
+    return line(<Dot look="bg-idle" />, "没有别家能审", `${who.name} ${who.model === own.model?.model ? "审自己写的" : "跟写的是一家"}，容易漏掉同一处`, false, <Ask review={review} who={who} words={`还是请 ${who.name} 审`} white={false} at="bar" />);
   }
   // Not read this time: what the list of Sessions says of it is still so.
   const retry = review.unread && <Button variant="secondary" size="compact" onClick={review.again}>重试</Button>;
@@ -88,7 +88,7 @@ export function ReviewBar({ review, own, something, go, at, watch }: { review: R
     const next = last && data && nextAfter(last, data.reviewers, review.pick), who = over ? review.pick : next?.who ?? null;
     const words = !who ? "再审一次" : over ? `请 ${who.name} 审` : next!.other ? `换 ${who.name} 审` : "再审一次";
     return line(stage === "failed" ? <Ring mark="red" /> : <Dot look="bg-idle" />, stage === "failed" ? `${name} 没审成` : "停了，没审完", last?.problem ?? (watch && last && lookedAt(last) || null), stage === "failed",
-      last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" over={last.id} /> : retry);
+      last ? <Ask review={review} who={who} words={words} white={!review.onlyOwn} at="bar" over={last.id} /> : retry);
   }
   const untried = (stage === "clear" || stage === "unsure") && last?.untried.length ? last.untried : null;
   const missed = untried && <div className="flex min-h-12 items-baseline gap-3 border-t border-border px-4 py-3 text-small"><span className="flex-none text-text-secondary">没试到的</span>
@@ -102,7 +102,7 @@ export function ReviewBar({ review, own, something, go, at, watch }: { review: R
   const rest = !brief!.open ? null : decided ? "让它改了" : brief!.rest ? restSaid[brief!.rest] : null;
   if (stage === "changed" || stage === "unsure") {
     const who = over ? review.pick : data?.reviewers.find(one => one.model === last?.by.model) ?? review.pick;
-    const again = (words: string) => last ? <Ask review={review} own={own} who={who} words={words} white={!review.onlyOwn} at="bar" choice={false} /> : retry;
+    const again = (words: string) => last ? <Ask review={review} who={who} words={words} white={!review.onlyOwn} at="bar" choice={false} /> : retry;
     return stage === "changed" ? line(<Dot look="bg-idle" />, `审过以后，又改了 ${brief!.changedSince} 个文件`, rest, false, again("审新改的"))
       : line(<Dot look="bg-idle" />, came, [last && lookedAt(last), "审过以后改没改，现在比不出"].filter(Boolean).join("；"), false, again("再审一次"), missed);
   }
