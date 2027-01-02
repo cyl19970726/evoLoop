@@ -113,7 +113,7 @@ function Roads({ map, kept, onRest, mover, lit, onGoal, onStation, onOpenAgent, 
 /** A card at the right of the canvas, as the one of a Task. */
 function Side({ label, title, onClose, children }: { label: string; title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <section data-pop="" aria-label={label} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3 overflow-y-auto rounded-lg border border-line-strong bg-card py-4 shadow-lg">
+    <section data-pop="" aria-label={label} className="appear absolute right-4 top-4 flex max-h-[calc(100%-88px)] w-[318px] flex-col gap-3 overflow-y-auto rounded-lg border border-line-strong bg-popover py-4 shadow-lg">
       <div className="flex items-start gap-2 px-4">
         <h2 className="min-w-0 flex-1 select-text text-body font-semibold">{title}</h2>
         <button type="button" autoFocus aria-label="关闭" onClick={onClose} className="-mr-1.5 -mt-1 flex size-8 flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground"><X size={16} aria-hidden="true" /></button>

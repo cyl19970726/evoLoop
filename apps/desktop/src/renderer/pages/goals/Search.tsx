@@ -27,7 +27,7 @@ export function Search({ value, onValue, found, onTask }: { value: string | null
         }} />
       <button type="button" aria-label="不找了" onClick={() => onValue(null)} className="flex size-8 flex-none items-center justify-center text-text-secondary hover:text-foreground"><X size={16} aria-hidden="true" /></button>
       {found && value.trim() && (
-        <div className="absolute right-0 top-[calc(100%+6px)] z-10 w-[380px] overflow-hidden rounded-lg border border-line-strong bg-card py-1 shadow-lg">
+        <div className="absolute right-0 top-[calc(100%+6px)] z-10 w-[380px] overflow-hidden rounded-lg border border-line-strong bg-popover py-1 shadow-lg">
           {!found.length && <p role="status" className="px-3 py-2 text-label">没有这样的任务</p>}
           {listed.map((task, n) => (
             <button key={task.id} type="button" onClick={() => onTask(task)} onPointerMove={() => setAt(n)} className={`flex h-8 w-full items-center gap-2.5 px-3 text-left text-label ${n === here ? "bg-selected" : ""}`}>

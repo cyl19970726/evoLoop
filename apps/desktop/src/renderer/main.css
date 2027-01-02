@@ -26,6 +26,14 @@
 .font-medium { font-weight: 600; }
 button[class*="control-height-compact"] > svg { width: 16px; height: 16px; }
 
+/* Yellow words are darker than a yellow dot where the ground is light (board 150); an icon is a dot, not words. */
+@theme inline { --text-color-warning: var(--warning-text); --color-popover: var(--popover); }
+svg.text-warning { color: var(--warning); }
+/* A menu and a dialog of the library's. */
+[data-ui].bg-raised { background-color: var(--popover); }
+:root[data-theme="light"] [data-send]:disabled { background: var(--send-off); color: var(--send-off-mark); opacity: 1; }
+:root[data-switching] * { transition: none !important; }
+
 /* The top of the window moves it; what can be pressed there does not. */
 @utility window-drag { -webkit-app-region: drag; }
 @utility window-still { -webkit-app-region: no-drag; }
