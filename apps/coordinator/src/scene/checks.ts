@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 
 /** Names a check has, as part of the program or script it runs. */
@@ -35,7 +36,17 @@ const TALLY_LINES = 12, TALLY_CHARS = 65_536;
 const quiet = new Set(["cd", "export", "set", "source", ".", "pushd", "unset", "ulimit"]);
 type Joint = "&&" | "||" | "|" | ";" | "&" | "";
 /** One command: its words as the program gets them and as they were written, without where its input and output go. */
-interface Simple { words: string[]; written: string[]; then: Joint; /** Inside brackets. */ inner: boolean; /** Those it stands in, the innermost. */ group: Group | null }
+interface Simple {
+  words: string[];
+  written: string[];
+  then: Joint;
+  /** Inside brackets. */
+  inner: boolean;
+  /** Those it stands in, the innermost. */
+  group: Group | null;
+  /** A process substitution can supply an argument, even though it looks like a redirection. */
+  processSubstitution: boolean;
+}
 interface Group { outer: Group | null; depth: number }
 interface Line { all: Simple[]; /** Commands in brackets. */ grouped: boolean; /** It ends inside a quote or tells a function, so what runs is not known. */ broken: boolean }
 
@@ -96,7 +107,7 @@ function split(line: string): Line {
     push();
     // Where input and output go is no word of the command; the file may stand apart from the arrow.
     const kept = written.filter((text, n) => !/^(?:\d*|&)[<>]/.test(text) && !/^(?:\d*|&)[<>]+[|&]?$/.test(written[n - 1] ?? ""));
-    if (kept.length) all.push({ written: kept, words: kept.map(plain), then, inner, group }); else if (all.length && then !== ";" && then !== "") all.at(-1)!.then = then;
+    if (kept.length) all.push({ written: kept, words: kept.map(plain), then, inner, group, processSubstitution: written.some(text => /^[<>]\(/.test(text)) }); else if (all.length && then !== ";" && then !== "") all.at(-1)!.then = then;
     written = []; inner = open !== 0; group = within;
   };
   for (let i = 0; i < line.length;) {
@@ -185,7 +196,44 @@ function nameOf({ words, written }: Simple): string {
   while (i < program && !["npx", "bunx"].includes(words[i]!)) i++;
   return written.slice(i).join(" ");
 }
-const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination)$/;
+const beside = /^--(?:import|require|loader|test-name-pattern|test-skip-pattern|test-reporter|test-reporter-destination|test-timeout)$/;
+const literalWord = /^(?:[\p{L}\p{M}\p{N}_@%+=:,./-]|'[^']*'|"[^"$`\\!]*")+$/u;
+// A plain assignment may contain quoted text and simple variable references, but cannot execute another command.
+const environmentWord = /^(?!NODE_OPTIONS=)[A-Za-z_]\w*=(?:[\w@%+=:,./-]|'[^']*'|"(?:[^"$`\\!]|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*"|\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*\}))*$/;
+const nodeFileOptions = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout"]);
+
+/** A direct Node test of one literal file, with options whose effect on file and test selection is known. */
+function nodeFileTest({ words, written, processSubstitution }: Simple, at = 0): { file: string; setup: string; filtered: boolean } | null {
+  const [program, ...args] = words.slice(at), file = args.pop();
+  if (processSubstitution || !program || posix.basename(program) !== "node" || !file || file.startsWith("-") || !/\.[cm]?[jt]s$/.test(file) ||
+      /[*?\[\]{}\\\0]/.test(file) || file.split("/").includes("..") || !written.slice(at).every(word => literalWord.test(word))) return null;
+
+  const setup = [program];
+  let testMode = false, filtered = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--test" && !testMode) { testMode = true; continue; }
+    if (arg === "--" && i === args.length - 1) break;
+    const equals = arg.indexOf("="), option = equals === -1 ? arg : arg.slice(0, equals);
+    if (option !== "--test-name-pattern" && !nodeFileOptions.has(option)) return null;
+    const value = equals === -1 ? args[++i] : arg.slice(equals + 1);
+    if (!value || equals === -1 && value.startsWith("-")) return null;
+    if (option === "--test-name-pattern") filtered = true;
+    else setup.push(option, value);
+  }
+  return testMode ? { file, setup: JSON.stringify(setup), filtered } : null;
+}
+
+/** Compare the program, setup options and literal file in the recorded names. */
+export function coversNodeFileTest(whole: string, filtered: string, dir: string): boolean {
+  const read = (name: string) => {
+    const { all, broken, grouped } = split(name);
+    return !broken && !grouped && all.length === 1 ? nodeFileTest(all[0]!) : null;
+  };
+  const a = read(whole), b = read(filtered);
+  return !!a && !a.filtered && !!b && b.filtered && a.setup === b.setup && posix.resolve(dir, a.file) === posix.resolve(dir, b.file);
+}
+
 /**
  * What a check was given that may be a file or a directory. What is only loaded before it, and what node takes as a name or writes its report to, is left
  * out. Null: the shell fills something in.
@@ -248,7 +296,16 @@ export function copiesIn(command: string, shell: Shell = null): Array<{ path: st
   });
 }
 /** One check of a line, and the directory the line went to before it, from where it began ("") or from the root. If not `sure`, only how that path ends is known. */
-export interface CheckIn { name: string; to: string; sure: boolean; given?: Given[] | null; tests?: TestRun }
+export interface CheckIn {
+  name: string;
+  to: string;
+  sure: boolean;
+  given?: Given[] | null;
+  tests?: TestRun;
+  nodeFile?: "whole" | "filtered" | "unknown";
+  /** Digest of the inline assignments as written, without saving their values. */
+  nodeEnvironment?: string;
+}
 /** `report`: the one file node was told to write what it says to. */
 export interface TestRun { files: string[]; report?: string }
 /** `aimed`: the check looks at it. `other`: it may, or writes there, or it is no path at all. `perhaps`: only worth a thought where it stands in the code. */
@@ -298,7 +355,18 @@ export function checkOf(command: string, exitCode: number, errexit = true, shell
   }
   // The last check's own verdict is what the code said of it; the whole line passed only when every check in it did.
   const passed: boolean | null = told ? came : null;
-  const settled = (i: number): SettledIn => ({ ...one(i), passed: verdicts.get(i) ?? null });
+  const settled = (i: number): SettledIn => {
+    const check = { ...one(i), passed: verdicts.get(i) ?? null };
+    const simple = all[i]!, { words, written } = simple, program = start(words);
+    if (posix.basename(words[program] ?? "") !== "node" || !words.includes("--test")) return check;
+    // Match the original assignments. NODE_OPTIONS can supply its own test filters, and a wrapper can run something else.
+    const assignments = written.slice(0, program);
+    const onlyChangedDirectory = all.slice(0, i).every(({ words, then }) => words[0] === "cd" && words.length === 2 && then === "&&");
+    const file = !line.broken && !grouped && onlyChangedDirectory && assignments.every(word => environmentWord.test(word)) ? nodeFileTest(simple, program) : null;
+    if (!file) return { ...check, nodeFile: "unknown" };
+    const nodeEnvironment = assignments.length ? createHash("sha256").update(JSON.stringify(assignments)).digest("hex") : undefined;
+    return { ...check, nodeFile: file.filtered ? "filtered" : "whole", ...(nodeEnvironment && { nodeEnvironment }) };
+  };
   // The shell found no such program, so nothing was checked. One that runs others may end like that as well.
   if (exitCode === 127 && passed === false && checks.length === 1 && !starts(all[at]!.words)) return null;
   // Of several it may be the one that is not there; nor is `timeout` on every machine.

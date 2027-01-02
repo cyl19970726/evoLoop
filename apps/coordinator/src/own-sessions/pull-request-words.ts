@@ -1,6 +1,6 @@
 import type { AcceptanceItem } from "@evoloop/contracts/live-use";
 import type { OwnSessionPullRequestFailed, OwnSessionPullRequestReason } from "@evoloop/contracts/own-sessions";
-import { aheadOfRemote, NO_REMOTE, NOT_FOUND, NOT_PUSHED, OLDER, STILL_OLD, THEIRS, UNCOMMITTED, UNREAD, type NotCommitted, type pullRequestFacts } from "./git.js";
+import { aheadOfRemote, gotThere, NO_REMOTE, NOT_FOUND, NOT_PUSHED, OLDER, STILL_OLD, THEIRS, UNCOMMITTED, UNREAD, type NotCommitted, type pullRequestFacts } from "./git.js";
 import type { whyNotDone } from "./pull-request-why.js";
 
 /**
@@ -124,13 +124,13 @@ const REASONS: ReadonlyArray<readonly [OwnSessionPullRequestReason, (says: strin
   // It quotes what may read like any of the others.
   ["other", says => /^(?:开 PR 时)?报错：/.test(says)], ["unknown", says => says === UNREAD.slice(NOT_FOUND.length) || says.includes(NO_REASON)],
   ["not_tried", says => says.startsWith(UNSEEN)], ["not_logged_in", says => /没登录 GitHub|GitHub 登录失效/.test(says)], ["no_gh", says => says.includes("没装 GitHub 的命令行")],
-  ["wrong_repository", says => says === NO_REMOTE || /不是 GitHub|找不到这个仓库/.test(says)], ["not_allowed", says => /没有权限|规矩拦下了/.test(says)], ["offline", says => says.includes("连不上 GitHub")],
+  ["wrong_repository", says => says === NO_REMOTE || /不是 GitHub|找不到这个仓库/.test(says)], ["not_allowed", says => /没有权限|规矩拦下了/.test(says)], ["too_often", says => says.includes("问得太勤")], ["offline", says => says.includes("连不上 GitHub")],
   ["nothing_new", says => says.includes("没有可提的")], ["other_branch", says => says.startsWith("工作目录不在分支")], ["uncommitted", says => says === UNCOMMITTED], ["others_pushed", says => says === THEIRS],
   ["not_pushed", says => /^GitHub 上还(?:没有这条分支|是旧的一版)/.test(says)], ["closed", says => says.includes("可能已经关了或者合了")],
 ];
 const reasonOf = (says: string): OwnSessionPullRequestReason => REASONS.find(([, is]) => is(says))?.[0] ?? "unknown";
 /** Found out from what was tried, or from the address: it holds until something else is tried. */
-const LASTING: ReadonlySet<OwnSessionPullRequestReason> = new Set(["other", "not_logged_in", "no_gh", "wrong_repository", "not_allowed", "offline", "nothing_new"]);
+const LASTING: ReadonlySet<OwnSessionPullRequestReason> = new Set(["other", "not_logged_in", "no_gh", "wrong_repository", "not_allowed", "too_often", "offline", "nothing_new"]);
 
 /** What `problem` says of a pull request that is not there, or not up to date, for a page that is not to read the words; null when it says no such thing. */
 export function pullRequestFailed(problem: string | null): OwnSessionPullRequestFailed | null {
@@ -152,13 +152,13 @@ export function pullRequestFailed(problem: string | null): OwnSessionPullRequest
  */
 export async function problemNow(problem: string | null, { cwd, branch, files, names }: { cwd: string; branch: string | null } & NotCommitted): Promise<string | null> {
   if (saysLeft(problem)) return files && branch && await aheadOfRemote(cwd, branch) ? notAllIn : leftBeside({ files, names });
-  const pushed = problem?.startsWith(PUSHED), older = isOlder(problem);
-  if (!pushed && !older) return problem;
-  const ahead = branch ? await aheadOfRemote(cwd, branch) : null;
-  // What is known of why it did not get there says more than that something was changed since.
-  if (older && ahead !== 0 && LASTING.has(reasonOf(problem!.slice(NOT_UPDATED.length + NOT_PUSHED.length)))) return problem;
-  // None ahead: it got there since, without being asked for again.
-  if (files) return pushed || ahead === 0 ? `${PUSHED}后来又改了 ${files} 个文件，还没推。` : `${NOT_UPDATED}GitHub 上还是旧的一版，后来又改了 ${files} 个文件。`;
-  if (pushed) return ahead ? `${PUSHED}后来又有新的提交，还没推。` : problem;
-  return ahead === 0 ? null : problem;
+  const pushed = problem?.startsWith(PUSHED);
+  if (!pushed && !isOlder(problem)) return problem;
+  if (pushed) return files ? `${PUSHED}后来又改了 ${files} 个文件，还没推。` : branch && await aheadOfRemote(cwd, branch) ? `${PUSHED}后来又有新的提交，还没推。` : problem;
+  const got = branch ? await gotThere(cwd, branch) : "none";
+  // What is known of why it did not get there says more than that something was changed since; not once another push did.
+  if (got === "none" && LASTING.has(reasonOf(problem!.slice(NOT_UPDATED.length + NOT_PUSHED.length)))) return problem;
+  // It got there since, without being asked for again.
+  if (files) return got === "all" ? `${PUSHED}后来又改了 ${files} 个文件，还没推。` : `${NOT_UPDATED}GitHub 上还是旧的一版，后来又改了 ${files} 个文件。`;
+  return got === "all" ? null : got === "some" ? NOT_UPDATED + STILL_OLD : problem;
 }
