@@ -5,14 +5,14 @@
 import { createContext, useContext } from "react";
 import type { OwnSessionCheckLog } from "@evoloop/contracts/own-sessions";
 import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evoloop/contracts/scene";
-import type { OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReview, OwnSessionReviews, OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { Zone } from "../../../shared/day";
 import type { TerminalPush } from "../../../shared/terminal";
 import type { Keep, Loaded } from "../view/keep";
 import type { PickedElement } from "./pointed";
-import type { Went } from "./review-steps";
+import type { Gathered } from "./review-steps";
 
 export type { PreviewState };
 
@@ -34,7 +34,6 @@ export interface Reads {
 }
 /** A sentence to show in place of what was asked for. */
 /** `unanswered`: no answer came, so it is not known whether it was done. */
-export interface StepDetail { input: string | null; output: string | null; error: string | null }
 export interface Refused { message: string; unanswered?: boolean }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
@@ -106,10 +105,12 @@ export interface SceneIO {
     fix(reviewId: string, findings?: string[]): Promise<OwnSessionReviews | Refused>;
     stop(reviewId: string): Promise<OwnSessionReviews | Refused>;
   };
-  /** How one review was gone about; asked again and again while it is `live`. Null: none is looked at. */
-  useProcess(reviewId: string | null, live: boolean): Read<Went>;
-  /** What one of its steps was given and gave back. */
-  reviewStep(reviewId: string, stepId: string): Promise<StepDetail | Refused>;
+  /** How one review was gone about, gathered and asked for again while there is more to come. Null: none is read. */
+  useReviewSteps(reviewId: string | null): Read<Gathered>;
+  /** One review of the past, whole. Null: none is read. */
+  useReviewRound(reviewId: string | null): Read<OwnSessionReview>;
+  /** One step with what it was given and what came back. */
+  reviewStep(reviewId: string, n: number): Promise<OwnSessionReviewStepWhole | Refused>;
   /** The model last picked to look, kept on this computer. */
   useReviewer(): [string | null, (model: string) => void];
   /** The zone times are written in. */

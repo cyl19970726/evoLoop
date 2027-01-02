@@ -18,7 +18,7 @@ import { resourceRef, type ResourceName, type ResourceTypes } from "./resources"
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionPullRequestFixRequest } from "@evoloop/contracts/own-session-fix";
 import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionCheckLog, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
-import { ownSessionReviewRequest, ownSessionReviewFixRequest, ownSessionReviewSkipRequest, type OwnSessionReviews } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewRequest, ownSessionReviewFixRequest, ownSessionReviewSkipRequest, type OwnSessionReviews, type OwnSessionReview, type OwnSessionReviewSteps, type OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 import { copiedPictureLimit } from "./picture";
 import type { DocFound } from "./docs";
@@ -373,6 +373,10 @@ export const requestSchemas = {
   "own.checkLog": z.strictObject({ spaceId, id: z.uuid(), url: z.string().max(500) }),
   /** Another AI looks at what was changed (contracts/own-session-review.ts): how that stands and who can be asked; asked for; these need no change; stopped. */
   "own.review": z.strictObject({ spaceId, id: z.uuid() }),
+  /** How one review was gone about: its steps, with `after` only what is new since; one step with what came back; one review of the past, whole. */
+  "own.reviewSteps": z.strictObject({ spaceId, id: z.uuid(), reviewId: z.uuid(), after: z.string().max(200).optional() }),
+  "own.reviewStep": z.strictObject({ spaceId, id: z.uuid(), reviewId: z.uuid(), n: z.number().int().min(1) }),
+  "own.reviewRound": z.strictObject({ spaceId, id: z.uuid(), reviewId: z.uuid() }),
   "own.askReview": ownSessionReviewRequest.extend({ spaceId, id: z.uuid() }),
   "own.skipReview": ownSessionReviewSkipRequest.extend({ spaceId, id: z.uuid() }),
   "own.stopReview": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
@@ -480,6 +484,9 @@ export interface RequestValues {
   "own.stopPullRequestFix": OwnSession;
   "own.checkLog": OwnSessionCheckLog;
   "own.review": OwnSessionReviews;
+  "own.reviewSteps": OwnSessionReviewSteps;
+  "own.reviewStep": OwnSessionReviewStepWhole;
+  "own.reviewRound": OwnSessionReview;
   "own.askReview": OwnSessionReviews;
   "own.skipReview": OwnSessionReviews;
   "own.stopReview": OwnSessionReviews;

@@ -18,6 +18,11 @@ export const sessionFits: Check = body => ["id", "seatId", "sessionId"].every(ke
 export const checkLogFits: Check = lists("lines");
 const reviewFits: Check = body => body === null || typeof at(body, "id") === "string" && object(at(body, "by")) && lists("findings", "untried")(body);
 export const reviewsFit: Check = body => lists("reviewers")(body) && reviewFits(at(body, "review")) && reviewFits(at(body, "before"));
+/** One that is asked for by name is there. */
+export const reviewRoundFits: Check = body => body !== null && reviewFits(body);
+export const reviewStepsFit: Check = body => typeof at(body, "cursor") === "string" && Array.isArray(at(body, "steps"))
+  && (at(body, "steps") as unknown[]).every(step => typeof at(step, "n") === "number" && (at(step, "kind") !== "entry" || typeof at(at(step, "entry"), "id") === "string"));
+export const reviewStepFits: Check = body => typeof at(at(body, "entry"), "id") === "string";
 /** What the dialog before ending goes through. */
 export const endingFits: Check = body => lists("services", "terminals")(body)
   && (at(body, "unsent") === undefined || Array.isArray(at(body, "unsent"))) && (at(body, "ignored") === undefined || Array.isArray(at(at(body, "ignored"), "names")))

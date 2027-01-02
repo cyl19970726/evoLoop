@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { OwnSessionReviewState } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReviewFinding, OwnSessionReviewRound, OwnSessionReviewState, OwnSessionReviewStep, OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import { clockTime, type Zone } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { StepsOf, type StepActions } from "../agent/context";
@@ -13,44 +13,43 @@ import { Markdown } from "../agent/Markdown";
 import { Group, StepRow } from "../agent/Steps";
 import type { Detail, Step } from "../agent/rows";
 import "../agent/agent.css";
-import { refused, useIO, type Refused, type StepDetail } from "./io";
+import { refused, useIO, type Read, type Refused } from "./io";
 import type { Reviewing } from "./reviewed";
-import { blocksOf, doing, passLines, passSaid, stoppedAt, type Finding, type Pass, type ProcessItem, type Watched } from "./review-steps";
+import { blocksOf, doing, passLines, passSaid, stepIn, stoppedAt, type Gathered } from "./review-steps";
 import { Ring } from "./Ring";
 
 export interface ProcessProps {
   /** All the passes, oldest first; empty from a service that does not say. */
-  passes: readonly Pass[];
+  passes: readonly OwnSessionReviewRound[];
   /** The one shown, and which in its row it is, where that is said. */
   id: string;
   round?: number | undefined;
   choose(id: string): void;
   close(): void;
   state: OwnSessionReviewState;
-  findings: readonly Finding[];
+  findings: readonly OwnSessionReviewFinding[];
   /** Null: not read yet. */
-  items: readonly ProcessItem[] | null;
+  items: readonly OwnSessionReviewStep[] | null;
   error: string | null;
   again(): void;
-  readStep(step: string): Promise<StepDetail | Refused>;
+  readStep(n: number): Promise<OwnSessionReviewStepWhole | Refused>;
   zone: Zone;
   /** A place to be gone to; a new one each time it is asked for. */
   jump: { finding: string } | null;
-  toCode(finding: Finding): void;
+  toCode(finding: OwnSessionReviewFinding): void;
 }
 
-/** One pass of a Session's reviews, read while it is looked at. */
-export function WatchedReview({ review, pass, jump, choose, close, toCode }: Pick<ProcessProps, "jump" | "choose" | "close" | "toCode"> & { review: Reviewing; pass: string }) {
+/** One pass of a Session's reviews. `steps` is read by whoever puts it here, who says of the one at work what it is doing. */
+export function WatchedReview({ review, pass, steps, jump, choose, close, toCode }: Pick<ProcessProps, "jump" | "choose" | "close" | "toCode"> & { review: Reviewing; pass: string; steps: Read<Gathered> }) {
   const io = useIO(), zone = io.useZone();
-  const passes = (review.data as { passes?: Pass[] } | null)?.passes ?? [];
-  const last = review.last?.id === pass ? review.last as Watched : null;
-  const known = last?.state ?? passes.find(one => one.id === pass)?.state ?? "done";
-  const read = io.useProcess(pass, known === "waiting" || known === "looking");
-  const went = read.data?.review.id === pass ? read.data : null;
-  // The last one is read with the Session's reviews, which also tells what was set aside since.
-  const now = last ?? went?.review;
-  return <Process passes={passes} id={pass} round={now?.round} choose={choose} close={close} jump={jump} toCode={toCode} zone={zone} state={now?.state ?? known} findings={(now?.findings ?? []) as Finding[]}
-    items={went?.items ?? null} error={read.error} again={read.again} readStep={step => io.reviewStep(pass, step)} />;
+  const passes = review.data?.rounds ?? [];
+  // The last one and the one whose places count are read with the Session's reviews, which also tells what was set aside since; another one by itself.
+  const held = review.last?.id === pass ? review.last : review.done?.id === pass ? review.done : null;
+  const earlier = io.useReviewRound(held ? null : pass);
+  const now = held ?? earlier.data;
+  const known = now?.state ?? passes.find(one => one.id === pass)?.state ?? "done";
+  return <Process passes={passes} id={pass} round={now?.round} choose={choose} close={close} jump={jump} toCode={toCode} zone={zone} state={known} findings={now?.findings ?? []}
+    items={steps.data?.steps ?? null} error={steps.error} again={steps.again} readStep={n => io.reviewStep(pass, n)} />;
 }
 
 export function Process(props: ProcessProps) {
@@ -59,7 +58,7 @@ export function Process(props: ProcessProps) {
   useEffect(() => { if (props.jump) setJump(props.jump); }, [props.jump]);
   const nth = props.round ?? passes.find(one => one.id === id)?.round;
   const label = nth ? `第 ${nth} 遍` : "";
-  const press = (finding: Finding) => { if (finding.step) setJump({ finding: finding.id }); else toCode(finding); };
+  const press = (finding: OwnSessionReviewFinding) => { if (typeof finding.step === "number") setJump({ finding: finding.id }); else toCode(finding); };
   const picked = jump?.finding ?? null;
   return (
     <section aria-label="它怎么审的" className="flex min-h-0 flex-1 flex-col">
@@ -107,10 +106,10 @@ export function Process(props: ProcessProps) {
   );
 }
 
-const tried = (finding: Finding) => finding.skipped ? "不用改" : finding.how === null ? "读出来的，没试" : "试出来的";
+const tried = (finding: OwnSessionReviewFinding) => finding.skipped ? "不用改" : finding.how === null ? "读出来的，没试" : "试出来的";
 
 /** One line a pass, the latest first. One whose going was not kept says so and cannot be opened. */
-function Passes({ passes, id, choose, label, zone }: { passes: readonly Pass[]; id: string; choose(id: string): void; label: string; zone: Zone }) {
+function Passes({ passes, id, choose, label, zone }: { passes: readonly OwnSessionReviewRound[]; id: string; choose(id: string): void; label: string; zone: Zone }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" className="-ml-2 font-semibold">{label}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
@@ -132,7 +131,7 @@ function Passes({ passes, id, choose, label, zone }: { passes: readonly Pass[]; 
 /** Within this of the foot, what is added is followed. */
 const atFoot = 24;
 
-function Steps({ items, findings, state, zone, readStep, jump, toCode }: ProcessProps & { items: readonly ProcessItem[] }) {
+function Steps({ items, findings, state, zone, readStep, jump, toCode }: ProcessProps & { items: readonly OwnSessionReviewStep[] }) {
   const looking = state === "waiting" || state === "looking";
   const blocks = useMemo(() => blocksOf(items, findings, zone), [items, findings, zone]);
   const stopped = stoppedAt(items, state);
@@ -146,16 +145,28 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
   const [pressed, setPressed] = useState<ReadonlyMap<string, boolean>>(new Map());
   const isOpen = (key: string) => pressed.get(key) ?? key === auto;
   const [details, setDetails] = useState<ReadonlyMap<string, Detail>>(new Map());
+  // What one was given and gave back is asked for by its number in the review.
+  const numbers = useMemo(() => new Map(items.flatMap(item => { const step = stepIn(item); return step ? [[step.id, item.n] as const] : []; })), [items]);
+  const numberOf = useRef(numbers);
+  numberOf.current = numbers;
   /** How each step stood when it was read: one read at work is read again once it is over. */
   const readAt = useRef(new Map<string, Step["state"]>());
   const read = useCallback((step: Step) => {
     readAt.current.set(step.id, step.state);
     const put = (detail: Detail) => setDetails(before => new Map(before).set(step.id, detail));
+    const failed = (message: string) => put({ state: "failed", input: null, output: null, error: null, message });
     put({ state: "loading", input: null, output: null, error: null, message: null });
-    void readStep(step.id).then(answer => put(refused(answer) ? { state: "failed", input: null, output: null, error: null, message: answer.message } : { state: "ready", message: null, ...answer }));
+    void readStep(numberOf.current.get(step.id)!).then(answer => {
+      if (refused(answer)) return failed(answer.message);
+      const { entry } = answer, detail = entry.kind === "tool" ? entry.detail : undefined;
+      if (!detail) return failed("这一步的结果没有留下来。");
+      // Of a long output the end is kept.
+      const output = detail.output !== null && (entry as { truncated?: boolean }).truncated ? `…\n${detail.output}` : detail.output;
+      put({ state: "ready", message: null, input: detail.input, output, error: detail.error });
+    });
   }, [readStep]);
   useEffect(() => {
-    for (const item of items) if (item.kind === "step" && item.entry.kind === "tool" && readAt.current.has(item.entry.id) && readAt.current.get(item.entry.id) !== item.entry.state) read(item.entry);
+    for (const item of items) { const step = stepIn(item); if (step?.kind === "tool" && readAt.current.has(step.id) && readAt.current.get(step.id) !== step.state) read(step); }
   }, [items, read]);
   const autoNow = useRef(auto);
   autoNow.current = auto;
@@ -181,12 +192,12 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
   const gone = useRef<object | null>(null);
   useEffect(() => {
     if (!jump || gone.current === jump) return;
-    const finding = findings.find(one => one.id === jump.finding), group = groups.find(one => one.steps.some(step => step.id === finding?.step));
+    const finding = findings.find(one => one.id === jump.finding), at = finding?.step, group = typeof at === "number" ? groups.find(one => one.numbers.includes(at)) : undefined;
     // Not among the steps yet: it is gone to once they are read.
-    if (!finding?.step || !group) return;
+    if (!group) return;
     gone.current = jump;
     follow.current = false;
-    const step = group.steps.find(one => one.id === finding.step)!;
+    const step = group.steps[group.numbers.indexOf(at!)]!;
     setPressed(before => new Map(before).set(group.key, true).set(`step:${step.id}`, true));
     if (step.kind === "tool" && step.detailAvailable && !details.has(step.id)) read(step);
     setLit(step.id);
@@ -211,7 +222,7 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
           const open = isOpen(block.key), running = looking && block.steps.some(step => step.state === "running");
           return (
             <div key={block.key}>
-              <Group row={{ id: block.key, steps: block.steps, running, cut: stopped, open }} title={running ? doing(block.steps.findLast(step => step.state === "running")) ?? undefined : undefined} />
+              <Group row={{ id: block.key, steps: block.steps, running, cut: stopped, open }} title={running ? doing(items.filter(item => block.numbers.includes(item.n))) ?? undefined : undefined} />
               {open && block.steps.map((step, index) => (
                 <div key={step.id} data-step={step.id} data-lit={lit === step.id || undefined} className={`rounded-md transition-colors motion-reduce:transition-none ${lit === step.id ? "bg-selected" : ""}`}>
                   <StepRow note={stopped === step.id ? "停在这" : undefined}
@@ -227,7 +238,7 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
 }
 
 /** A place, under the steps it was tried or read in. */
-function Place({ finding, toCode }: { finding: Finding; toCode(finding: Finding): void }) {
+function Place({ finding, toCode }: { finding: OwnSessionReviewFinding; toCode(finding: OwnSessionReviewFinding): void }) {
   return (
     <div role="group" aria-label={finding.says} className="my-2 flex items-center gap-3 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5">
       <Ring mark="red" size={16} />

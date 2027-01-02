@@ -7,7 +7,6 @@ import type { OwnSessionReviewFinding, OwnSessionReviewer } from "@evoloop/contr
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { cameTo, lookedAt, nextAfter, restSaid, roundSaid, spent, stageOf, type Reviewing, type Trouble } from "./reviewed";
-import { doing, type Watched } from "./review-steps";
 import { Ring } from "./Ring";
 
 const turning = <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />;
@@ -51,9 +50,10 @@ function Spent({ since }: { since: string }) {
 const Dot = ({ look }: { look: string }) => <i aria-hidden="true" className={`size-2 rounded-full ${look}`} />;
 
 /** Over the files and the lines. `something`: there are changes to look at. */
-export function ReviewBar({ review, own, something, go, at, watch }: { review: Reviewing; own: OwnSession; something: boolean; /** To the next place found; null: none can be gone to. */ go: (() => void) | null
+export function ReviewBar({ review, own, something, go, at, watch, doing }: { review: Reviewing; own: OwnSession; something: boolean; /** To the next place found; null: none can be gone to. */ go: (() => void) | null
   /** Which one was last gone to, of how many. */ at: { nth: number; of: number } | null;
-  /** How the last one was gone about, opened and shut by the second line; null: it was not kept. */ watch?: { open: boolean; press(): void } | null }) {
+  /** How the last one was gone about, opened and shut by the second line; null: it was not kept. */ watch?: { open: boolean; press(): void } | null;
+  /** What the one at work is doing this moment. */ doing?: string | null }) {
   const { brief, last, data, trouble } = review, stage = stageOf(brief), name = brief?.by.name;
   // Somebody picked over this one stands before what would be offered by itself.
   const over = !!last && review.picked === last.id;
@@ -82,7 +82,7 @@ export function ReviewBar({ review, own, something, go, at, watch }: { review: R
   const retry = review.unread && <Button variant="secondary" size="compact" onClick={review.again}>重试</Button>;
   // What it found has gone back to the Session: its changing the files is not a change to be asked about.
   if (brief!.fixing && stage !== "under_way") return line(<Dot look="bg-running" />, "在改，改完自动再审", roundSaid(brief!.round) || null, false, retry || null);
-  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, doing((last as Watched | null)?.doing) ?? (brief!.fixing ? roundSaid(brief!.round) || null : null), false,
+  if (stage === "under_way") return line(<Dot look={brief!.state === "looking" ? "bg-running" : "border-[1.5px] border-idle"} />, brief!.state === "looking" ? `${name} 在审` : `等 ${name} 来审`, doing || (brief!.fixing ? roundSaid(brief!.round) || null : null), false,
     <><Spent since={brief!.startedAt} />{last && <Button variant="secondary" size="compact" className={dimmed} aria-disabled={!!review.busy || undefined} onClick={() => { if (!review.busy) review.stop(); }}>{review.busy === "stop" ? <>{turning}正在停</> : "停下"}</Button>}{retry}</>);
   if (stage === "failed" || stage === "stopped") {
     const next = last && data && nextAfter(last, data.reviewers, review.pick), who = over ? review.pick : next?.who ?? null;

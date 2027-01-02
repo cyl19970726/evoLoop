@@ -23,7 +23,7 @@ import { SayBox, useBoxed } from "./SayBox";
 import { placed, stageOf, whereOf, type Reviewing } from "./reviewed";
 import { Ask, AskTrouble, Finding, ReviewBar } from "./Review";
 import { WatchedReview } from "./ReviewSteps";
-import type { Finding as Place, Watched } from "./review-steps";
+import { doing } from "./review-steps";
 import { useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -207,9 +207,14 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   };
 
   const still = stageOf(review?.brief) === "under_way" ? "正在审，审完再说。" : null;
-  const latest = review?.last as Watched | null | undefined, counted = review?.done as Watched | null | undefined;
-  const pass = !watching ? null : watching.pass ?? (latest?.kept ? latest.id : null);
-  const toCode = (finding: Place) => {
+  const latest = review?.last, counted = review?.done;
+  const kept = (id: string) => !!review?.data?.rounds?.some(one => one.id === id && one.kept);
+  const pass = !watching ? null : watching.pass ?? (latest && kept(latest.id) ? latest.id : null);
+  // The one at work is read also while it is not looked at, for what it is doing; and the same reading goes on once it is done and still looked at.
+  const io = useIO(), underWay = latest?.state === "waiting" || latest?.state === "looking";
+  const now = io.useReviewSteps(latest && (underWay && kept(latest.id) || pass === latest.id) ? latest.id : null);
+  const earlier = io.useReviewSteps(pass && pass !== latest?.id ? pass : null);
+  const toCode = (finding: OwnSessionReviewFinding) => {
     setWatching(null);
     const all = rows(data?.files ?? [], lines, new Set(), null, unreadOf(data), findings, byLine);
     const at = all.findIndex(row => row.type === "finding" && row.finding.id === finding.id), row = all[at];
@@ -224,7 +229,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const render = useCallback((row: Row) => {
     if (row.type === "finding") return <Finding finding={row.finding} where={row.on ? "" : whereOf(row.finding, !!row.path)} still={still} busy={!!review?.busy} lit={shown?.id === row.finding.id} skip={skip => review?.skip([row.finding.id], skip)}
       fix={review?.done?.fixing === undefined || props.own?.state !== "open" ? null : () => review.fix([row.finding.id])} fixing={!!review?.brief?.fixing}
-      watch={counted?.kept && (row.finding as Place).step ? () => setWatching({ pass: counted.id, jump: { finding: row.finding.id } }) : null}
+      watch={counted && kept(counted.id) && typeof row.finding.step === "number" ? () => setWatching({ pass: counted.id, jump: { finding: row.finding.id } }) : null}
       tall={height => setTalls(now => now.get(row.key) === height ? now : new Map(now).set(row.key, height))} />;
     if (row.type === "unread") return (
       <Why words="没读到">
@@ -313,7 +318,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {total && <Counts added={total.added} removed={total.removed} className="ml-auto" />}
       </div>
       {review && props.own && <ReviewBar review={review} own={props.own} something={something} go={list.length ? toPlace : null} at={gone && gone.review === review.done?.id ? gone : null}
-        watch={latest?.kept ? { open: !!pass, press: () => setWatching(pass ? null : { pass: null, jump: null }) } : null} />}
+        doing={underWay && now.data ? doing(now.data.steps) : null}
+        watch={latest && kept(latest.id) ? { open: !!pass, press: () => setWatching(pass ? null : { pass: null, jump: null }) } : null} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
       {/* Kept as it is under what is laid over it, so that closing that comes back to the same line. */}
       <div inert={!!pass} className={`flex min-h-0 flex-1 flex-col ${pass ? "invisible" : ""}`}>
@@ -333,7 +339,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}
       </div>
       {pass && review && <div className="absolute inset-0 flex flex-col">
-        <WatchedReview review={review} pass={pass} jump={watching!.jump} choose={next => setWatching({ pass: next === latest?.id ? null : next, jump: null })} close={() => setWatching(null)} toCode={toCode} />
+        <WatchedReview review={review} pass={pass} steps={pass === latest?.id ? now : earlier} jump={watching!.jump} choose={next => setWatching({ pass: next === latest?.id ? null : next, jump: null })} close={() => setWatching(null)} toCode={toCode} />
       </div>}
       </div>
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} review={something ? review : null} />

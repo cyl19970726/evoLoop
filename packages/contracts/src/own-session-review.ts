@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RuntimeProvider } from "./runtime.js";
+import type { WorkspaceEntry } from "./session-timeline.js";
 
 /** Another AI looks at what an own Session changed and tries it out (docs/architecture/own-sessions.md, 请另一个 AI 审). */
 const id = /* @__PURE__ */ z.uuid();
@@ -59,7 +60,27 @@ export interface OwnSessionReviewFinding {
   sent?: boolean;
   /** Why the Session left it as it is, one line in its own words, when it was asked to change all that was found; for one the next review found again as well. Left out: it did not say, or was asked once more since. */
   left?: string;
+  /** The step it was tried out with, or, when it was only read, the one that read those lines (`OwnSessionReviewStep.n`, of the same review). Null, or left out: none is known to be it. */
+  step?: number | null;
 }
+/**
+ * One step of whoever looked, in the shape of a Session's, so that the same parts show it. `n` counts from 1 through the whole review and never changes.
+ * `again`: the service was started again meanwhile, and from here on it was looked at from the beginning. `missing`: so many steps are not kept that stood here.
+ */
+export type OwnSessionReviewStep = { n: number } & ({ kind: "entry"; entry: WorkspaceEntry } | { kind: "again"; at: string } | { kind: "missing"; count: number });
+export interface OwnSessionReviewSteps {
+  reviewId: string; state: OwnSessionReviewState;
+  /** False: looked at before steps were kept; then there are none, and there will be none. */
+  kept: boolean;
+  /** In the order of `n`. With `after` only those that are new or not the same any more since then: each takes the place of the one with its `n`. */
+  steps: OwnSessionReviewStep[];
+  /** Goes with the next question as `after`. */
+  cursor: string;
+  /** There is more to come, now or later: ask again. */
+  more: boolean;
+}
+/** One step with what it was given and what came back (`entry.detail`), without credentials; of a long output the end. */
+export interface OwnSessionReviewStepWhole { n: number; entry: WorkspaceEntry }
 /** One review whole; here `found`, `open` and `changedSince` are its own. */
 export interface OwnSessionReview extends OwnSessionReviewBrief {
   /** The files it read and the commands it ran; null until it is done, and when the engine did not say. One that reads by way of scripts read none by name: `files` is null then too. */
@@ -72,6 +93,8 @@ export interface OwnSessionReview extends OwnSessionReviewBrief {
 }
 /** One that was done, as a line in the conversation says it. */
 export interface OwnSessionReviewPast { id: string; by: { model: string; name: string }; endedAt: string; /** How many places it found itself: not those the owner said earlier need no change, which `found` of the brief counts too. */ found: number; round: number }
+/** One of all that were asked for, however it ended; `found` is null for one that did not come to its end. `kept`: its steps can be read. */
+export interface OwnSessionReviewRound { id: string; state: OwnSessionReviewState; by: { model: string; name: string }; round: number; startedAt: string; endedAt: string | null; found: number | null; kept: boolean }
 export interface OwnSessionReviews {
   /** The last one; null: nobody was ever asked. */
   review: OwnSessionReview | null;
@@ -79,6 +102,8 @@ export interface OwnSessionReviews {
   before: OwnSessionReview | null;
   /** All that were done, oldest first, also the last one when it was; the newest 100. Left out by a service that does not say. */
   past?: OwnSessionReviewPast[];
+  /** All there were, oldest first, the one under way as well; the newest 100. Left out by a service that keeps no steps. */
+  rounds?: OwnSessionReviewRound[];
   reviewers: OwnSessionReviewer[];
   /** Why nobody can be asked now, in plain words. */
   blocked: string | null;
