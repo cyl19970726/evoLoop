@@ -29,7 +29,7 @@ function nothingToLose(session: OwnSession, stands: Ending): boolean {
 export function What({ session, className }: { session: OwnSession; className: string }) {
   return (
     <span className={`flex w-[150px] items-center gap-2 text-label text-text-secondary ${className}`}>
-      {session.changes?.files ? <><span>{session.changes.files} 个文件</span><span className="text-[var(--role-green)]">+{session.changes.added}</span>{session.changes.removed > 0 && <span className="text-destructive">−{session.changes.removed}</span>}</>
+      {session.changes?.files ? <><span>{session.changes.files} 个文件</span>{session.changes.added > 0 && <span className="text-[var(--role-green)]">+{session.changes.added}</span>}{session.changes.removed > 0 && <span className="text-destructive">−{session.changes.removed}</span>}</>
         : session.mode === "look" ? "只看代码" : session.mode === "talk" ? "只聊" : ""}
     </span>
   );

@@ -222,6 +222,27 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await line.count(), 1);
   });
 
+  await t.test("the time of a review goes on with the window behind another, and stands still with it hidden", async t => {
+    const review = { id: uuid(912), state: "looking", by: { model: "k", name: "Kimi" }, startedAt: new Date(Date.now() - 12_000).toISOString(), endedAt: null, found: 0, open: 0, changedSince: 0 };
+    const work = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, review });
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([work]) } });
+    await enter(page, "核对口径");
+    const line = page.locator("[data-doing]").getByRole("status");
+    // The words and the time are two pieces of one line: read together as they are written, not as they are laid out.
+    const said = async () => /在审，(\d+) 秒/.exec((await line.textContent())!)![1]!;
+    const goesOn = async () => { const was = await said(); await page.waitForFunction(old => !document.querySelector("[data-doing] [role=status]")!.textContent!.includes(`，${old} 秒`), was, { timeout: 5_000 }); };
+    const mark = (name: string, on: boolean) => page.evaluate(([attribute, value]: [string, boolean]) => { document.documentElement.toggleAttribute(attribute, value); }, [name, on]);
+    await line.filter({ hasText: /在审，\d+ 秒/ }).waitFor({ timeout: 5_000 });
+    await mark("data-behind", true);
+    await goesOn();
+    await mark("data-away", true);
+    const still = await said();
+    await page.waitForTimeout(2_200);
+    assert.equal(await said(), still);
+    await mark("data-away", false);
+    await goesOn();
+  });
+
   await t.test("the files tab keeps 提交并创建 PR once it was pressed, though nothing is left to commit and nothing is yet said of it", async t => {
     const work = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 } });
     const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([work]) } });
