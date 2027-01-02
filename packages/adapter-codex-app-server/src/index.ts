@@ -339,7 +339,7 @@ class TrialThread {
   commands = 0;
   private turnId: string | null = null;
   private whenKnown: ((turnId: string) => void) | null = null;
-  constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void, private readonly steps?: { binding: RuntimeBinding; step: (entry: WorkspaceEntry) => void }) {}
+  constructor(readonly questionReply: string | null, private readonly settle: (turn: Record<string, unknown>) => void, private readonly steps?: { binding: RuntimeBinding; step: NonNullable<NonNullable<CapabilityTrialTurn["review"]>["step"]> }) {}
   /** The Turn's id, from the answer to turn/start or from anything the thread reports about it: the answer may come late or never. */
   turnIs(id: unknown): void {
     if (!nonempty(id) || this.turnId) return;
@@ -367,7 +367,7 @@ class TrialThread {
       const entry = mapWorkspaceItem(item, this.turnId, this.steps.binding, new Date().toISOString(), params.startedAtMs ?? params.completedAtMs, true, params, true);
       if (!entry || entry.kind === "message" && entry.role === "input") return;
       if (method === "item/started" && "state" in entry) entry.state = "running";
-      this.steps.step(entry);
+      this.steps.step(entry, item?.type === "commandExecution" ? { cwd: nonempty(item.cwd) ? item.cwd : null } : {});
     } catch { /* an observer */ }
   }
 }

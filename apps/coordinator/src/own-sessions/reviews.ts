@@ -330,7 +330,7 @@ export class OwnSessionReviewService {
       const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
       // One that was asked for before steps were kept says that there are none, also when it is this service that does it.
       const kept = steps = !review.stepsKept ? null : new ReviewSteps(rows => this.deps.uow.transaction(record.projectId, tx => store(tx).writeReviewSteps(record.projectId, review.id, rows)), cwd, await this.read(record.projectId, records => records.reviewStepsSoFar(review.id)), this.deps.now());
-      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, step: (entry, shown) => { kept?.see(entry, shown); }, timeoutMs: LOOK_MS, signal });
+      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, step: (entry, more) => { kept?.see(entry, more); }, timeoutMs: LOOK_MS, signal });
       if (signal.aborted) return;
       if (!result) throw new NotReviewed(`${review.modelName} 的引擎没开着。`);
       if (result.outcome === "refused") throw new NotReviewed(FAILED[result.failure.category]?.(review.modelName) ?? `${review.modelName} 审到一半断了。`);

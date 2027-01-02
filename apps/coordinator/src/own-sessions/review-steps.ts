@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { posix } from "node:path";
 import { commandPreview, commandWritten, runningTail } from "@evoloop/adapter-codex-app-server";
 import type { OwnSessionReviewStepDetail, OwnSessionReviewStepRecord } from "@evoloop/contracts/own-session-store";
 import type { WorkspaceEntry, WorkspaceTool } from "@evoloop/contracts/session-timeline";
@@ -45,27 +46,33 @@ function inDiff(output: string): Seen[] {
   }
   return seen;
 }
-/** What a command showed of files: those it names itself, and those of a diff it wrote. Only what is sure: of anything else nothing is known. */
-export function seenIn(command: string, output: string, failed = false): Seen[] {
+/**
+ * What a command showed of files: those it names itself, and those of a diff it wrote. Only what is sure: of anything else nothing is known. `from`: the
+ * directory it ran in, from the top of the copy and with a `/` at its end; null when that is not known.
+ */
+export function seenIn(command: string, output: string, { failed = false, from = "" }: { failed?: boolean; from?: string | null } = {}): Seen[] {
   if (command.length > LONGEST) return [];
-  const text = command.replace(/\s2>(?:&1|\s*\/dev\/null)(?=\s|[|;&]|$)/g, " "), words = (text.match(WORD) ?? []).map(word => word.replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
-  const all: Piped = [[]], lines: Piped[] = [all];
-  for (const word of words) { if (word === "|") lines.at(-1)!.push([]); else if (/^(?:&&|\|\||[;&\n])$/.test(word)) lines.push([[]]); else lines.at(-1)!.at(-1)!.push(word); }
-  const seen: Seen[] = [], rows = output ? output.replace(/\n$/, "").split("\n").length : 0;
-  // Its files are named from where it stands, it may not have come to them, or what it wrote went elsewhere.
-  const unsure = /[$`(){}*?\\<>]/.test(text) || words.includes("||") || words.includes("&") || failed && words.includes("&&") || lines.some(([first]) => ["cd", "pushd", "popd"].includes(first![0] ?? ""));
-  for (const [first, ...then] of lines) {
-    const [name, ...rest] = first!, through = then.map(ranges);
-    if (name === "git" && rest.includes("diff")) {
-      // By way of something that leaves rows out in between, a row does not stand where it seems to.
-      if (rest.some(word => word === "-R" || word.startsWith("--relative")) || then.some((one, n) => !["head", "tail", "cat"].includes(one[0] ?? "") && through[n]?.length !== 1)) continue;
-      seen.push(...inDiff(output));
-    } else if (!unsure && (name === "cat" || name === "nl" || name === "sed")) {
-      const own = name === "sed" ? ranges(first!) : null, files = (name === "sed" ? first!.slice(3) : rest.filter(word => !word.startsWith("-"))).map(file => file.replace(/^\.\//, ""));
-      if (name === "sed" ? !own || then.length : then.length > 1 || then.length && (!through[0] || then[0]!.length > 3 || files.length !== 1)) continue;
-      // Never more than was written.
-      for (const file of files) for (const [from, to] of own ?? through[0] ?? [[1, Infinity] as const]) if (rows) seen.push({ file, from, to: Math.min(to, from + rows - 1) });
-    }
+  const text = command.replace(/\s2>(?:&1|\s*\/dev\/null)(?=\s|[|;&]|$)/g, " "), words = text.match(WORD) ?? [], has = (...any: string[]) => words.some(word => any.includes(word));
+  const lines: Piped[] = [[[]]];
+  for (const word of words) {
+    if (word === "|") lines.at(-1)!.push([]); else if (/^(?:&&|\|\||[;&\n])$/.test(word)) lines.push([[]]); else lines.at(-1)!.at(-1)!.push(word.replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
+  }
+  const all = lines.filter(([first]) => first!.length), seen: Seen[] = [];
+  // All it wrote is read as one: by way of something that leaves rows out in between, a row does not stand where it seems to.
+  const diffs = all.filter(([first]) => first![0] === "git" && first!.includes("diff"));
+  if (diffs.length && diffs.every(([first, ...then]) => !first!.some(word => word === "-R" || word.startsWith("--relative")) && then.every(one => ["head", "tail", "cat"].includes(one[0] ?? "") || ranges(one)?.length === 1))) seen.push(...inDiff(output));
+  // It may stand elsewhere, not have come to them, or have sent elsewhere what it wrote.
+  if (from === null || /[$`(){}*?\\<>]/.test(text) || has("||", "&") || has("&&") && (failed || has(";", "\n")) || words.some(word => word.startsWith("#")) || all.some(([first]) => ["cd", "pushd", "popd"].includes(first![0]!) && (first!.length !== 2 || first![1] !== "."))) return seen;
+  const cut = /^…（太长/m.exec(output), left = cut ? output.slice(0, cut.index) : output, rows = left ? left.replace(/\n$/, "").split("\n").length : 0;
+  // Never more than was written; where that was cut, it has to be that of one file.
+  if (!rows || cut && all.length > 1) return seen;
+  for (const [first, ...then] of all) {
+    const name = first![0]!, own = name === "sed" ? ranges(first!) : null, piped = then[0] ? ranges(then[0]) : null;
+    if (name === "sed" ? !own || then.length : name !== "cat" && name !== "nl" || then.length > 1 || then.length && (!piped || then[0]!.length > 3)) continue;
+    const files = name === "sed" ? first!.slice(3) : first!.slice(1).filter(word => !word.startsWith("-"));
+    // `sed`, and what comes after it, count through all of them as one.
+    if (files.length !== 1 && (own || piped || cut)) continue;
+    for (const file of files) if (!file.startsWith("/")) for (const [begin, end] of own ?? piped ?? [[1, Infinity] as const]) seen.push({ file: posix.normalize(from + file), from: begin, to: Math.min(end, begin + rows - 1) });
   }
   return seen;
 }
@@ -89,8 +96,8 @@ export class ReviewSteps {
     this.names = [...new Set([real, copy])];
     if (last) this.put(++this.last, { step: { n: this.last, kind: "again", at: now }, detail: null });
   }
-  /** `shown`: the lines of a file it was given, where the engine knows them. Never throws. */
-  see(entry: WorkspaceEntry, shown?: Seen): void {
+  /** `shown`: the lines of a file it was given, where the engine knows them; `cwd`: where a command ran, null when that is not known. Never throws. */
+  see(entry: WorkspaceEntry, { shown, cwd }: { shown?: Seen; cwd?: string | null } = {}): void {
     try {
       // What is said is there when it is said, and the last of it is the answer itself, which is shown as what was found.
       if ((entry.kind === "message" || entry.kind === "reasoning") && entry.state === "running") return;
@@ -100,7 +107,7 @@ export class ReviewSteps {
         if (this.last - this.first >= STEPS) { this.at.set(entry.id, 0); this.put(this.last + 1, { step: { n: this.last + 1, kind: "missing", count: ++this.over }, detail: null }); return; }
         this.at.set(entry.id, n = ++this.last);
       }
-      if (n) this.put(n, this.cut(n, entry));
+      if (n) this.put(n, this.cut(n, entry, cwd));
       if (n && shown) this.seen.set(n, [shown]);
     } catch (error) { this.warn(error); }
   }
@@ -138,7 +145,12 @@ export class ReviewSteps {
   private deep<T>(value: T): T {
     return (typeof value === "string" ? this.clean(value, GIVEN) : Array.isArray(value) ? value.map(one => this.deep(one)) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, this.deep(one)])) : value) as T;
   }
-  private cut(n: number, entry: WorkspaceEntry): OwnSessionReviewStepRecord {
+  /** The directory as `seenIn` takes it. A path written out is from the top, and no longer looks it: then only what ran there is sure. */
+  private from(cwd: string | null | undefined, given: string): string | null {
+    const from = cwd === undefined ? "" : cwd === null ? null : this.names.flatMap(name => cwd === name ? [""] : cwd.startsWith(`${name}/`) ? [`${cwd.slice(name.length + 1)}/`] : [])[0] ?? null;
+    return from && this.names.some(name => given.includes(name)) ? null : from;
+  }
+  private cut(n: number, entry: WorkspaceEntry, cwd?: string | null): OwnSessionReviewStepRecord {
     if (entry.kind === "message" || entry.kind === "reasoning") {
       const most = entry.kind === "message" ? SAYS : THINKS, truncated = entry.truncated || entry.body.length > most;
       return { step: { n, kind: "entry", entry: { ...this.deep({ ...entry, body: "" }), body: this.clean(entry.body, most), truncated } }, detail: null };
@@ -151,7 +163,7 @@ export class ReviewSteps {
       // As the engine gave it: one that begins with a shell of its own would lose that as well.
       Object.assign(shown, this.deep(commandPreview(this.here(detail!.input!))));
       // One that was not let run tried nothing and showed nothing.
-      if (!["pending", "running", "declined"].includes(entry.state)) { this.ran.set(n, this.plain(given)); this.seen.set(n, seenIn(this.here(given), this.here(detail?.output ?? ""), entry.state !== "completed")); }
+      if (!["pending", "running", "declined"].includes(entry.state)) { this.ran.set(n, this.plain(given)); this.seen.set(n, seenIn(this.here(given), this.here(detail?.output ?? ""), { failed: entry.state !== "completed", from: this.from(cwd, given) })); }
     }
     if (!detail) return { step: { n, kind: "entry", entry: shown }, detail: null };
     const change = entry.nativeKind === "fileChange", long = !!given && !change && given.length > GIVEN;

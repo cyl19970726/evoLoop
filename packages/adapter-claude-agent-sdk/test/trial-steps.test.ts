@@ -19,9 +19,15 @@ test("what Claude says, reads, runs and changes while it looks at a copy is told
 });
 
 test("of a file it read the lines are told that came back, whatever it asked for; none when it has no numbers or was refused", async () => {
-  const shown: unknown[] = [], steps = new TrialSteps("/tmp/copy", "t", { preview: command => ({ preview: command }), redact: text => text }, (entry, lines) => { if (entry.kind === "tool" && entry.state !== "running") shown.push(lines); });
+  const shown: unknown[] = [], steps = new TrialSteps("/tmp/copy", "t", { preview: command => ({ preview: command }), redact: text => text }, (entry, more) => { if (entry.kind === "tool" && entry.state !== "running") shown.push(more?.shown); });
   for (const [id, back, wrong] of [["a", "   880→x\n   881→y\n   882→\n\n<system-reminder>\n1→z", false], ["b", "1\tx\n2\ty", false], ["c", "an image", false], ["d", "1→x", true]] as const) {
     steps.assistant([{ type: "tool_use", id, name: "Read", input: { file_path: "/tmp/copy/src/a.ts" } }]); await steps.results(result(id, back, wrong));
   }
   assert.deepEqual(shown, [{ file: "src/a.ts", from: 880, to: 882 }, { file: "src/a.ts", from: 1, to: 2 }, undefined, undefined]);
+});
+
+test("where a command ran is told until it may have gone elsewhere, which holds on", async () => {
+  const where: unknown[] = [], steps = new TrialSteps("/tmp/copy", "t", { preview: command => ({ preview: command }), redact: text => text }, (entry, more) => { if (entry.kind === "tool" && entry.state !== "running") where.push(more?.cwd); });
+  for (const command of ["cat a", "cd /tmp/copy && cat a", "cd apps && cat a", "cat a"]) { steps.assistant([{ type: "tool_use", id: command, name: "Bash", input: { command } }]); await steps.results(result(command, "x")); }
+  assert.deepEqual(where, ["/tmp/copy", "/tmp/copy", "/tmp/copy", null]);
 });

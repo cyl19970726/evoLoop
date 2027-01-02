@@ -61,9 +61,10 @@ test("whoever asked for a look is told each step as it goes: a command when it b
   const { adapter } = connected([notice("item/started", { turnId: "t", item: { type: "userMessage", id: "u", content: [{ type: "text", text: "题目" }] } }), said("先看看"), notice("item/started", { turnId: "t", startedAtMs: 1_000, item: { ...item, status: "inProgress" } }),
     notice("item/completed", { turnId: "t", completedAtMs: 3_000, item: { ...item, status: "failed", exitCode: 1, durationMs: 2_000, aggregatedOutput: "1 failing\n" } }),
     notice("item/completed", { turnId: "t", item: { type: "fileChange", id: "f", status: "completed", changes: [{ path: "/tmp/trial/a.ts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-一\n+二\n" }] } }), said("{}"), ended()]);
-  const steps: Message[] = [], result = await adapter.trialTurn({ ...spec, questionReply: null, review: { instructions: "你来审。", step: entry => { steps.push(entry as unknown as Message); throw new Error("nobody's concern"); } } });
+  const steps: Message[] = [], where: unknown[] = [], result = await adapter.trialTurn({ ...spec, questionReply: null, review: { instructions: "你来审。", step: (entry, more) => { steps.push(entry as unknown as Message); where.push(more?.cwd); throw new Error("nobody's concern"); } } });
   assert.equal(result.outcome, "answered");
   assert.deepEqual(steps.map(step => [step.kind, step.state, step.body ?? step.preview]), [["message", "completed", "先看看"], ["tool", "running", "npm test"], ["tool", "failed", "npm test"], ["tool", "completed", "1 个文件 · a.ts · +1 −1"], ["message", "completed", "{}"]]);
+  assert.deepEqual(where, [undefined, "/tmp/trial", "/tmp/trial", undefined, undefined]);
   assert.equal(steps[1]!.id, steps[2]!.id); assert.deepEqual([steps[2]!.exitCode, steps[2]!.durationMs, (steps[2]!.detail as Message).output], [1, 2_000, "1 failing\n"]); assert.match(((steps[3]!.files as Message[])[0]!.diff as string), /\+二/);
 });
 

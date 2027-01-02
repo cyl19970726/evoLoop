@@ -277,7 +277,7 @@ const reviewTurn = (threadId, input) => {
     if (over) return; if (existsSync(`${file}-later`)) return void setTimeout(answer, 50).unref();
     over = true;
     ended(trying, "¥-5\n");
-    for (const path of changed.slice(0, 5)) command(`cat ${path}`, [{ type: "read", command: `cat ${path}`, name: basename(path), path: join(thread.cwd, path) }]);
+    for (const path of changed.slice(0, 5)) command(`cat ${path}`, [{ type: "read", command: `cat ${path}`, name: basename(path), path: join(thread.cwd, path) }], "文件里的字\n");
     command("npm test", [{ type: "unknown", command: "npm test" }]);
     writeFileSync(join(thread.cwd, "审的时候写的.txt"), "只在副本里\n");
     const text = existsSync(file) ? readFileSync(file, "utf8").trim() : `\`\`\`json\n${JSON.stringify(made)}\n\`\`\``;

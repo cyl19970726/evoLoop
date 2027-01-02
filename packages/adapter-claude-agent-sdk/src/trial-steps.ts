@@ -1,10 +1,11 @@
 import { relative } from "node:path";
 import type { CapabilityTrialTurn, RuntimeBinding, RuntimeHistoryItem } from "@evoloop/contracts/runtime";
 import type { WorkspaceEntry, WorkspaceFileChange, WorkspaceTool } from "@evoloop/contracts/session-timeline";
-import { endOf, keptCommand, textOf, type CommandText, type LedgerCommand } from "./command.js";
+import { endOf, keptCommand, mayMove, textOf, type CommandText, type LedgerCommand } from "./command.js";
 import { entryOfItem } from "./workspace.js";
 
-interface Open { item: RuntimeHistoryItem; tool: unknown; position: number; command?: LedgerCommand; input: Record<string, unknown> }
+type Step = NonNullable<NonNullable<CapabilityTrialTurn["review"]>["step"]>;
+interface Open { moved: boolean; item: RuntimeHistoryItem; tool: unknown; position: number; command?: LedgerCommand; input: Record<string, unknown> }
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 const lines = (value: string): string[] => value ? value.replace(/\n$/, "").split("\n") : [];
 
@@ -22,14 +23,16 @@ function linesIn(content: unknown): { from: number; to: number } | null {
 export class TrialSteps {
   private readonly open = new Map<string, Open>();
   private position = 0;
+  /** It may not be where it began any more: where its commands run is not known from then on. */
+  private moved = false;
   private readonly binding: RuntimeBinding;
-  constructor(private readonly cwd: string, private readonly turnId: string, private readonly words: CommandText, private readonly step: NonNullable<NonNullable<CapabilityTrialTurn["review"]>["step"]>) {
+  constructor(private readonly cwd: string, private readonly turnId: string, private readonly words: CommandText, private readonly step: Step) {
     this.binding = { sessionId: turnId, roleId: "", projectId: "", authorizationScope: "", cwd, nativeThreadId: turnId, nativeSessionId: turnId } as unknown as RuntimeBinding;
   }
   /** Whoever listens cannot break the Turn. */
-  private tell(item: RuntimeHistoryItem, position: number, running: boolean, command?: LedgerCommand, more: object = {}, shown?: { file: string; from: number; to: number }): void {
+  private tell(item: RuntimeHistoryItem, position: number, running: boolean, command?: LedgerCommand, more: object = {}, known: Parameters<Step>[1] = {}): void {
     const at = new Date().toISOString(), entry = entryOfItem(this.binding, { turnId: this.turnId, input: "", operationId: null, startedAt: at } as unknown as Parameters<typeof entryOfItem>[1], item, position, running ? "running" : "completed", at, item.id, command, true);
-    this.step({ ...entry, occurredAt: entry.occurredAt ?? at, ...more } as WorkspaceEntry, shown);
+    this.step({ ...entry, occurredAt: entry.occurredAt ?? at, ...more } as WorkspaceEntry, known);
   }
   assistant(parts: readonly unknown[]): void {
     for (const value of parts) try {
@@ -39,8 +42,9 @@ export class TrialSteps {
       else if (part.type === "tool_use" && typeof part.id === "string") {
         const input = (part.input ?? {}) as Record<string, unknown>, item = { id: part.id, type: "toolCall", name: part.name } as RuntimeHistoryItem;
         const command: LedgerCommand | undefined = part.name === "Bash" && text(input.command) ? { ...keptCommand(text(input.command), this.words), startedAt: new Date().toISOString(), end: null } : undefined;
-        this.open.set(part.id, { item, tool: part.name, position, input, ...(command ? { command } : {}) });
+        this.open.set(part.id, { moved: this.moved, item, tool: part.name, position, input, ...(command ? { command } : {}) });
         this.tell(item, position, true, command, command ? {} : this.given(part.name, input, false));
+        if (mayMove(part.name, text(input.command).replaceAll(`cd ${this.cwd} `, ""))) this.moved = true;
       }
     } catch { /* an observer */ }
   }
@@ -52,10 +56,10 @@ export class TrialSteps {
       this.open.delete(open.item.id);
       if (open.command) {
         open.command.end = { ...await endOf(result, content.length === 1 ? message.tool_use_result : undefined, this.words), at: new Date().toISOString() };
-        this.tell(open.item, open.position, false, open.command);
+        this.tell(open.item, open.position, false, open.command, {}, { cwd: open.moved ? null : this.cwd });
       } else {
         const given = this.given(open.tool, open.input, true), file = open.tool === "Read" && result.is_error !== true ? given.preview : undefined, lines = file ? linesIn(result.content) : null;
-        this.tell(open.item, open.position, false, undefined, { ...given, ...(result.is_error === true ? { state: "failed" } : {}) }, file && lines ? { file, ...lines } : undefined);
+        this.tell(open.item, open.position, false, undefined, { ...given, ...(result.is_error === true ? { state: "failed" } : {}) }, file && lines ? { shown: { file, ...lines } } : {});
       }
     } catch { /* an observer */ }
   }
