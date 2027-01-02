@@ -137,7 +137,7 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
           {missing && !missing.inBox && <p role="alert" className="text-label">{missing.missing}</p>}
           <span className="flex gap-2">
             <Why words={why}><Button aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("good")} variant={no ? "secondary" : "primary"}>好用</Button></Why>
-            <Why words={why}><Button aria-pressed={no} aria-disabled={!!why || undefined} disabled={!why && (locked || hold.holding)} onClick={() => why || askWrong()} className={no ? "border-destructive bg-selected" : ""}>不好用</Button></Why>
+            <Why words={why}><Button aria-pressed={no} aria-disabled={!!why || undefined} disabled={!why && (locked || hold.holding)} onClick={() => why || askWrong()} className={no ? "border-destructive bg-selected disabled:hover:bg-selected aria-disabled:hover:bg-selected" : ""}>不好用</Button></Why>
             {no && <Why words={why}><Button aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("bad")} variant="primary" className="ml-auto">让它接着改</Button></Why>}
             {(busy || hold.holding) && <Reading what={hold.holding ? "正在核对最新的" : "正在交"} className="self-center" />}
           </span>

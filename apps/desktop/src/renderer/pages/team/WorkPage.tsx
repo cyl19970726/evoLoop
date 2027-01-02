@@ -109,7 +109,7 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
       <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop && onStop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {onStop && !seen && !item.yours ? <Button onClick={onStop} className="relative hover:bg-background">看它怎么处理</Button>
+        {onStop && !seen && !item.yours ? <Button onClick={onStop} className="relative w-full justify-start hover:bg-background">看它怎么处理</Button>
           : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={16} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>

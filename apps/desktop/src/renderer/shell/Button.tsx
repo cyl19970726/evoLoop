@@ -8,8 +8,8 @@ import { LoaderCircle } from "lucide-react";
 
 const looks = {
   primary: "bg-brand text-on-brand hover:bg-brand-hover aria-disabled:hover:bg-brand",
-  secondary: "border border-line-strong hover:bg-selected aria-disabled:hover:bg-transparent",
-  ghost: "text-text-secondary hover:bg-selected hover:text-foreground aria-disabled:hover:bg-transparent aria-disabled:hover:text-text-secondary",
+  secondary: "border border-line-strong text-foreground hover:bg-selected aria-disabled:hover:bg-transparent",
+  ghost: "text-text-secondary hover:bg-selected hover:text-foreground disabled:hover:text-text-secondary aria-disabled:hover:bg-transparent aria-disabled:hover:text-text-secondary",
   danger: "border border-line-strong text-destructive hover:bg-selected aria-disabled:hover:bg-transparent",
 };
 
