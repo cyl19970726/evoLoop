@@ -64,7 +64,7 @@ export function ReviewBar({ review, own, something, go, at, watch, doing }: { re
         <span className="flex w-[18px] flex-none items-center justify-center">{sign}</span>
         <span role="status" className="min-w-0 flex-1 basis-32 select-text wrap-anywhere"><span className="block text-small font-semibold">{words}</span>{under && (watch
           ? <button type="button" aria-expanded={watch.open} aria-live="off" onClick={watch.press} className={`-mx-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption font-normal hover:bg-selected ${red ? "text-destructive" : "text-text-secondary"}`}>
-            <span className="min-w-0 wrap-anywhere">{under}</span>{watch.open ? <ChevronDown size={14} aria-hidden="true" className="flex-none" /> : <ChevronRight size={14} aria-hidden="true" className="flex-none" />}</button>
+            <span className="min-w-0 wrap-anywhere">{under}</span>{watch.open ? <ChevronDown size={16} aria-hidden="true" className="flex-none" /> : <ChevronRight size={16} aria-hidden="true" className="flex-none" />}</button>
           : <span className={`block text-caption ${red ? "text-destructive" : "text-text-secondary"}`}>{under}</span>)}</span>
         {right && <span className="ml-auto flex max-w-full flex-none items-center gap-3">{right}</span>}
         {said}
@@ -169,7 +169,7 @@ export function Finding({ finding, where, still, busy, lit, skip, fix, fixing, w
               <span className="block text-small font-semibold">{finding.says}</span>
               {watch && finding.how !== null
                 ? <button type="button" onClick={watch} className="-mx-1 mt-1 flex max-w-full items-center gap-0.5 rounded-sm px-1 text-left text-caption text-text-secondary hover:bg-selected hover:text-foreground">
-                  <span className="min-w-0 wrap-anywhere">试过：{finding.how}</span><ChevronRight size={14} aria-hidden="true" className="flex-none" /></button>
+                  <span className="min-w-0 wrap-anywhere">试过：{finding.how}</span><ChevronRight size={16} aria-hidden="true" className="flex-none" /></button>
                 : <span className="mt-1 block text-caption text-text-secondary">{finding.how === null ? "读出来的，没试" : `试过：${finding.how}`}</span>}
               {where && <span className="block text-caption text-text-secondary">{where}</span>}
             </span>

@@ -112,7 +112,7 @@ const tried = (finding: OwnSessionReviewFinding) => finding.skipped ? "不用改
 function Passes({ passes, id, choose, label, zone }: { passes: readonly OwnSessionReviewRound[]; id: string; choose(id: string): void; label: string; zone: Zone }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" className="-ml-2 font-semibold">{label}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant="ghost" size="compact" className="-ml-3 text-small font-semibold text-foreground">{label}<ChevronDown aria-hidden="true" /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[320px] w-[320px] overflow-y-auto">
         {passLines(passes, zone).map(row => "line" in row ? (
           <div key={`line:${row.line}`} role="separator" className="flex items-center gap-3 px-2 py-1 text-caption text-muted-foreground"><span className="h-px flex-1 bg-border" />{row.line}<span className="h-px flex-1 bg-border" /></div>
@@ -177,6 +177,8 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
   }), [read]);
 
   const box = useRef<HTMLDivElement>(null), follow = useRef(looking);
+  // One opened at work stands at the foot while it does not fill the room, and stays there when it is done; one opened after begins at the top.
+  const [atWork] = useState(looking);
   useLayoutEffect(() => { if (looking && follow.current) box.current!.scrollTop = box.current!.scrollHeight; }, [items, looking]);
   // One that was broken off is opened where it stands.
   useLayoutEffect(() => { if (stopped) box.current!.scrollTop = box.current!.scrollHeight; }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,7 +215,8 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
 
   return (
     <StepsOf.Provider value={actions}>
-      <div ref={box} onScroll={scrolled} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3">
+      <div ref={box} onScroll={scrolled} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+        <div className={`flex-none ${atWork ? "mt-auto" : ""}`}>
         {!blocks.length && <p role="status" className="text-small text-text-secondary">{looking ? "还没有做什么" : "没有记下步骤"}</p>}
         {blocks.map(block => {
           if (block.type === "said") return <div key={block.key} className="select-text py-2 text-small leading-6"><Markdown source={block.body} /></div>;
@@ -232,6 +235,7 @@ function Steps({ items, findings, state, zone, readStep, jump, toCode }: Process
             </div>
           );
         })}
+        </div>
       </div>
     </StepsOf.Provider>
   );

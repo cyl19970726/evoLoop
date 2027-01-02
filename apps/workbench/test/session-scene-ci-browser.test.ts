@@ -3443,11 +3443,15 @@ test("one under way grows with its last group open and is not shut when it is do
   assert.equal(await group(/正在运行 npm test/).getAttribute("aria-expanded"), "true");
   assert.equal(await panel.getByText("check-record.ts").count(), 0);
   await panel.getByText("runTests").waitFor();
+  // Not yet a screen full, it stands at the foot.
+  const room = async () => { const outer = (await panel.boundingBox())!, last = (await panel.getByText("runTests").boundingBox())!; return outer.y + outer.height - last.y; };
+  assert.ok(await room() < 100, `at the foot: ${await room()}`);
   // Done: what was open stays so, and the places come by themselves.
   const over = looked({}, wrong);
   await put(page, "steps:r1", gathered(over, [...went, did(step("s9", "Command", "npm test"))]));
   await stand(asReviews(over, { rounds: [pass("r1", { found: 3 })] }));
   await panel.getByRole("group", { name: wrong[2]!.says }).waitFor();
+  assert.ok(await room() < 160, `and stays there once done: ${await room()}`);
   assert.equal(await group(/读了 1 个文件，查了 1 次，跑了 1 条命令/).getAttribute("aria-expanded"), "true");
   // Stopped: the step whose result never came says so, and its group stands open.
   const cut = looked({ state: "stopped", found: 0, open: 0 });
