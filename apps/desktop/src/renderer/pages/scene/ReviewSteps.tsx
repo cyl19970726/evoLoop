@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { OwnSessionReviewFinding, OwnSessionReviewRound, OwnSessionReviewState, OwnSessionReviewStep, OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
+import type { OwnSessionReview, OwnSessionReviewFinding, OwnSessionReviewRound, OwnSessionReviewState, OwnSessionReviewStep, OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import { clockTime, type Zone } from "../../../shared/day";
 import { NotDone } from "../../shell/NotDone";
 import { StepsOf, type StepActions } from "../agent/context";
@@ -46,11 +46,16 @@ export function WatchedReview({ review, pass, steps, jump, choose, close, toCode
   // The last one and the one whose places count are read with the Session's reviews, which also tells what was set aside since; another one by itself.
   const held = review.last?.id === pass ? review.last : review.done?.id === pass ? review.done : null;
   const earlier = io.useReviewRound(held ? null : pass);
-  const now = held ?? earlier.data;
+  // What was read of this pass stays while it is read anew, as when a newer one takes its place: what the reader opened stays open.
+  const had = useRef<{ pass: string; review: OwnSessionReview | null; items: readonly OwnSessionReviewStep[] | null }>({ pass, review: null, items: null });
+  if (had.current.pass !== pass) had.current = { pass, review: null, items: null };
+  had.current.review = held ?? earlier.data ?? had.current.review;
+  had.current.items = steps.data?.steps ?? had.current.items;
+  const now = had.current.review;
   const known = now?.state ?? passes.find(one => one.id === pass)?.state ?? "done";
   return <Process passes={passes} id={pass} round={now?.round} choose={choose} close={close} jump={jump} toCode={toCode} zone={zone} state={known} findings={now?.findings ?? []}
     // An earlier one that was not read says so: its steps with no places beside them would pass for one that found none.
-    items={now ? steps.data?.steps ?? null : null} error={steps.error ?? (now ? null : earlier.error)} again={() => { steps.again(); earlier.again(); }} readStep={n => io.reviewStep(pass, n)} />;
+    items={now ? had.current.items : null} error={steps.error ?? (now ? null : earlier.error)} again={() => { steps.again(); earlier.again(); }} readStep={n => io.reviewStep(pass, n)} />;
 }
 
 export function Process(props: ProcessProps) {

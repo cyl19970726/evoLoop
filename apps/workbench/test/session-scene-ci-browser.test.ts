@@ -3476,6 +3476,18 @@ test("an earlier pass that cannot be read says so, and does not pass for one wit
   assert.equal(await panel.getByText("先看使用者要的是什么").count(), 0);
 });
 
+test("what is read of one pass stays when a newer one takes its place", { skip, timeout: 60_000 }, async t => {
+  const { page, panel, group, stand } = await watched(t, looked({ round: 1 }, wrong));
+  await page.getByRole("group", { name: wrong[1]!.says }).getByRole("button", { name: /试过/ }).click();
+  await group(/读了 2 个文件，跑了 1 条命令/).click();
+  // Another was done since: the one being read is asked for by itself, and until that is answered what was read stays.
+  await page.evaluate(() => { (window as any).h.set("steps:r1", undefined); });
+  await stand(asReviews(looked({ id: "r2", round: 1 }), { rounds: [pass("r1", { found: 3 }), pass("r2")] }));
+  await page.waitForTimeout(200);
+  assert.equal(await group(/读了 2 个文件，跑了 1 条命令/).getAttribute("aria-expanded"), "true");
+  await panel.getByRole("group", { name: wrong[0]!.says }).waitFor();
+});
+
 test("a narrow right half keeps the places behind a button", { skip, timeout: 60_000 }, async t => {
   const { page, panel, bar } = await watched(t, looked({}, wrong));
   await page.setViewportSize({ width: 420 + 480, height: 800 });
