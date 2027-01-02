@@ -990,6 +990,9 @@ test("what Claude read and ran while it looked at a copy is counted", async () =
     const spec = { model: "claude-fake-1", cwd: h.cwd, prompt: "A question", questionReply: null, skills: {} };
     const result = await h.adapter.trialTurn({ ...spec, review: { instructions: "Look at what the other one changed." } });
     assert.ok(result.outcome === "answered" && result.looked, JSON.stringify(result)); assert.equal((await h.launches()).length, 1);
+    // How hard it thinks is said when it is started; one Claude does not have starts nothing.
+    await h.adapter.trialTurn({ ...spec, effort: "high" }); assert.equal((await h.adapter.trialTurn({ ...spec, effort: "minimal" })).outcome, "error");
+    assert.deepEqual((await h.launches()).map(({ argv }) => flagValues(argv, "effort")), [[], ["high"]]);
   } finally { await h.cleanup(); }
 });
 

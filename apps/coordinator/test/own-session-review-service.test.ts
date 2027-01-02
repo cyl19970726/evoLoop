@@ -13,7 +13,7 @@ import { as, at, crash, mine, ok, origin, over, projectId, restart, rows, tokens
 
 const kimi = "kimi-code/kimi-for-coding", later = () => writeFileSync(at("switch/review-later"), ""), now = () => rmSync(at("switch/review-later"), { force: true });
 const tree = (id: string) => join(at("own-worktrees"), id), copies = () => existsSync(at("reviews")) ? readdirSync(at("reviews")) : [];
-const asked = () => !existsSync(at("codex/reviews.jsonl")) ? [] : readFileSync(at("codex/reviews.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { cwd: string; model: string; sandbox: string; developerInstructions: string; text: string; pid: number });
+const asked = () => !existsSync(at("codex/reviews.jsonl")) ? [] : readFileSync(at("codex/reviews.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { cwd: string; model: string; sandbox: string; effort: string | null; developerInstructions: string; text: string; pid: number });
 const reviews = (id: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`);
 const start = (id: string, model?: string): Promise<OwnSessionReviews> => ok(`/own-sessions/${id}/review`, { operationId: randomUUID(), ...model ? { model } : {} });
 const done = (id: string, state = "done") => until(`the review is ${state}`, () => reviews(id), value => value.review?.state === state).then(value => value.review!);
@@ -25,10 +25,11 @@ async function opened(): Promise<OwnSession> {
   writeFileSync(join(tree(id), "src/new.js"), "export const added = 1;\n");
   return ok(`/own-sessions/${id}`);
 }
-/** Another model beside the one the harness has. */
-const withKimi = () => {
+/** Another model beside the one the harness has; `review`: how it is to look. */
+const withKimi = (review?: { effort?: string; minutes?: number }) => {
   const now = JSON.parse(readFileSync(at("integrations.json"), "utf8")), [project] = now.ownSessions.projects;
   if (project.models.length === 1) project.models.push({ model: kimi, name: "Kimi", runtime: "codex" });
+  project.models[1].review = review;
   writeFileSync(at("integrations.json"), JSON.stringify(now), { mode: 0o600 });
 };
 
@@ -59,7 +60,7 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
     { says: "金额是负数的时候，减号跑到了钱的符号后面，看的人会当成写错了。", how: "写了一个小脚本，传 -5 进去，出来的是“¥-5”。", file: "src/money.js", line: 1, changed: false, sent: false, skipped: false },
     { says: "没有填东西的时候会显示 undefined。", how: null, file: "src/new.js", line: null, changed: false, sent: false, skipped: false }]);
   const [said] = asked();
-  assert.deepEqual([said!.sandbox, said!.model, said!.cwd], ["danger-full-access", kimi, join(realpathSync(at("reviews")), operationId)]);
+  assert.deepEqual([said!.sandbox, said!.model, said!.cwd, said!.effort], ["danger-full-access", kimi, join(realpathSync(at("reviews")), operationId), null]);
   assert.match(said!.text, /> 金额是负数的时候，减号放在前面/); assert.match(said!.text, /git diff [0-9a-f]{40}/); assert.match(said!.developerInstructions, /你来审另一个 AI 刚改的代码/);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
   assert.equal(existsSync(join(tree(one.id), "审的时候写的.txt")), false);
@@ -94,18 +95,21 @@ test("it looks at a copy, by the model of another maker; what it writes there ne
 });
 
 test("no answer as asked for is no clean bill; a service killed in the middle begins again, twice at most; stopped and ended, it is over", async () => {
-  withKimi(); const one = await opened();
+  withKimi({ effort: "high", minutes: 30 }); const one = await opened();
   writeFileSync(at("switch/review"), "看过了，没有问题。"); await start(one.id);
   const failed = await done(one.id, "failed"); rmSync(at("switch/review"));
+  // As hard as it is set to think, and that is written down with it.
+  assert.deepEqual([asked().at(-1)!.effort, await rows("SELECT effort FROM own_session_review WHERE review_id=$1", [failed.id])], ["high", [{ effort: "high" }]]);
   assert.deepEqual([failed.problem, failed.found, failed.changedSince === null || failed.changedSince === 0], ["Kimi 没有照样子回，看不出它审得怎样。", 0, true]);
   const looks = async () => { const count = asked().length; await start(one.id); await until("its engine looks", async () => asked().length, value => value === count + 1); };
   later(); await looks(); const count = asked().length;
-  await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
+  withKimi({ effort: "low" }); await crash(); await until("it was asked again", async () => asked().length, value => value === count + 1);
+  assert.deepEqual([asked().at(-1)!.effort, await rows("SELECT effort FROM own_session_review WHERE ended_at IS NULL")], ["low", [{ effort: "low" }]], "as it is set by now");
   assert.equal(copies().length, 1, "the copy of the first try is gone");
   await restart(); assert.match((await done(one.id, "failed")).problem!, /重启了两次/);
   await looks();
   const stopped: OwnSessionReviews = await ok(`/own-sessions/${one.id}/review/stop`, { operationId: randomUUID() });
-  assert.deepEqual([stopped.review!.state, stopped.review!.problem], ["stopped", null]);
+  assert.deepEqual([stopped.review!.state, stopped.review!.problem, await rows("SELECT effort FROM own_session_review WHERE review_id=$1", [stopped.review!.id])], ["stopped", null, [{ effort: "low" }]]);
   await until("the copy is gone", async () => copies(), value => value.length === 0);
   await looks();
   const { version } = await ok(`/own-sessions/${one.id}`), { tree: seen } = await ok(`/own-sessions/${one.id}/ending`);

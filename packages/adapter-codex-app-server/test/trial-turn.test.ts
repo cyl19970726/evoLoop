@@ -56,6 +56,13 @@ test("nothing the copy names is started for one that looks at it; it is told so 
   assert.deepEqual(started, { cwd: "/tmp/trial", model: "gpt-6-sol", sandbox: "danger-full-access", approvalPolicy: "never", ephemeral: true, developerInstructions: "你来审。", config: { projects: { "/tmp/trial": { trust_level: "untrusted" } } } });
 });
 
+test("how hard it thinks is said with the Turn; not given, nothing is said of it; one Codex does not have asks nothing", async () => {
+  const deep = connected([said("{}"), ended()]); assert.equal((await deep.adapter.trialTurn({ ...spec, effort: "high" })).outcome, "answered");
+  const plain = connected([said("{}"), ended()]); await plain.adapter.trialTurn(spec);
+  assert.deepEqual([deep, plain].map(({ requests }) => requests.find(({ method }) => method === "turn/start")!.params.effort), ["high", undefined]);
+  const wrong = connected([]); assert.equal((await wrong.adapter.trialTurn({ ...spec, effort: "very" })).outcome, "error"); assert.equal(wrong.requests.length, 0);
+});
+
 test("without a word to answer with, a question is refused; other requests are never granted", async () => {
   const { adapter, replies } = connected([
     { id: 1, method: "item/tool/requestUserInput", params: { threadId: "trial-thread", turnId: "t", itemId: "i", isBlocking: true, questions: [{ id: "q", header: "h", question: "?", options: null }] } },

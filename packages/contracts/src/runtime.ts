@@ -345,6 +345,8 @@ export interface CapabilityTrialTurn {
    * and nothing else. That is kept by the cage the engine as a whole was started in, not by the engine.
    */
   review?: { instructions: string };
+  /** How hard to think; as the engine has it when it is not given. One the engine does not have is an `error`, and nothing is asked. */
+  effort?: string;
   /** How long it may take; the engine's own limit for a trial when it is not given. */
   timeoutMs?: number;
   /** Give up at once. The Turn ends as `error`, and no process of its own is left when the call returns. */

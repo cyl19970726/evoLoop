@@ -16,7 +16,10 @@ const repository = z.strictObject({
   prepare: z.array(z.string().min(1).max(4000)).min(1).max(40).optional(),
 });
 const model = z.strictObject({ model: z.string().min(1).max(200), name: z.string().trim().min(1).max(100),
-  runtime: z.enum(["codex", "claude"]), default: z.boolean().optional() });
+  runtime: z.enum(["codex", "claude"]), default: z.boolean().optional(),
+  /** When it looks at what another changed: how hard it thinks, and how long it may take. Left out: as hard as its engine has it think by itself, and 20 minutes. */
+  review: z.strictObject({ effort: z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]).optional(), minutes: z.number().int().min(5).max(60).optional() }).optional(),
+}).refine(value => value.runtime !== "claude" || value.review?.effort !== "minimal", { path: ["review", "effort"], message: "Claude has no such effort" });
 const project = z.strictObject({
   projectId: z.uuid(),
   /** The identity that receives the owner's words in these Sessions: one of the identity file, not the owner. */
