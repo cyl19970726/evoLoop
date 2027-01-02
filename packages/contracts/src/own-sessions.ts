@@ -33,8 +33,9 @@ export interface OwnSessionNextModel { model: OwnSessionModel; effort: string | 
 export interface OwnSessionChanges { files: number; added: number; removed: number }
 export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
 /**
- * What GitHub said of an open pull request when it was asked last: about once a minute, and at once by `POST …/own-sessions/:id/checks`. Kept in the
- * service's memory only.
+ * What GitHub said of an open pull request, or one that was merged, when it was asked last: about once a minute, and at once by `POST …/own-sessions/:id/checks`. Kept in the
+ * service's memory only. Of a merged one it is what GitHub said when it told of that, without `pushed` and `unpushed`, and mostly with `conflict` unknown;
+ * left out where the service was started since, or could not read it then. A closed one has none.
  */
 export interface OwnSessionChecks {
   /** When that was; null: not once since the service was started, and the rest says nothing yet. */
@@ -156,7 +157,7 @@ export interface OwnSession {
  * another branch; files not committed; GitHub has commits of others on the branch; commits that are not there yet; closed or merged meanwhile; nobody
  * saw the agent try; `other`: `says` quotes the line that `git` or `gh` wrote; `unknown`: nobody could tell.
  */
-export type OwnSessionPullRequestReason = "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "offline" | "nothing_new" | "other_branch"
+export type OwnSessionPullRequestReason = "not_logged_in" | "no_gh" | "wrong_repository" | "not_allowed" | "too_often" | "offline" | "nothing_new" | "other_branch"
   | "uncommitted" | "others_pushed" | "not_pushed" | "closed" | "not_tried" | "other" | "unknown";
 export interface OwnSessionPullRequestFailed {
   /** None is open, or the open one was not brought up to date. */

@@ -62,3 +62,10 @@ test("a conflict goes back as well; nothing pushed, or a stop, and it goes no fu
   const count = (await told(one.id)).length; await ok(`/seats/${one.seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "慢慢说", whenBusy: "queue" }); await press(one as OwnSession & { sessionId: string });
   says(22, "3", "FAILURE"); assert.equal((await now(one.id, "over", 2, seen)).rest, "stopped"); assert.equal((await told(one.id)).length, count); assert.equal((await view(one.id)).activity, "blocked");
 });
+
+test("still in conflict after that, it is told once more by itself, and which time it is stands in the words", async () => {
+  const one = await opened(23); says(23, "1", null, "CONFLICTING"); await until("it is known", () => seen(one.id), value => value.checks?.conflict === "conflict");
+  assert.equal((await fix(one.id, "conflict")).status, 200); await over(one.id); says(23, "2", null, "CONFLICTING"); await now(one.id, "changing", 3, seen); await over(one.id);
+  says(23, "3", null, "CONFLICTING"); assert.equal((await now(one.id, "over", 3, seen)).rest, "limit");
+  assert.deepEqual((await told(one.id)).map(text => /（第 (\d) 遍，最多三遍）。$/.exec(text)?.[1]), ["2", "3"]);
+});

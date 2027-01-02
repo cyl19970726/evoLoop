@@ -808,6 +808,36 @@ export async function dropLostCarried(repository: string, waiting: ReadonlySet<s
   }
 }
 
+/** What GitHub had of the branch when it was last found not to have all of it (`there`), and what git took it to have (`copy`): that copy may be an old one.
+ * `over`: commits that were not there before then got there since, so that why they had not says nothing of the ones that came after. */
+interface NotThere { branch: string; at: string; there: string; copy: string; over: string | null }
+const notThere = async (cwd: string) => join(await gitDirectory(cwd), "evoloop-not-there.json");
+/** Null where nothing was written down of this branch, or something else than that: the Session can write there too. */
+const wasNotThere = async (cwd: string, branch: string): Promise<NotThere | null> => {
+  const was = await notThere(cwd).then(readPlain).then(({ bytes }) => JSON.parse(bytes.toString("utf8")) as Partial<NotThere> | null, () => null).catch(() => null);
+  return was?.branch === branch && [was.at, was.there, was.copy, was.over ?? ""].every(value => typeof value === "string") && !Number.isNaN(Date.parse(was.at!)) ? { ...was, over: was.over ?? null } as NotThere : null;
+};
+const holds = (cwd: string, older: string, newer: string) => attempt(cwd, ["merge-base", "--is-ancestor", older, newer]).then(value => value !== null);
+/** Whether something in `tip` that is in none of these was the branch's own: it ended there once, after it was begun. Another's, merged into it, is in it and was never its end. */
+const hasOwn = async (cwd: string, branch: string, tip: string, before: readonly string[]) => {
+  const ends = (await attempt(cwd, ["log", "-g", "--format=%H", `refs/heads/${branch}`, "--"]) ?? "").split("\n").filter(Boolean), begun = ends.at(-1);
+  if (!begun) return false;
+  const more = new Set((await attempt(cwd, ["rev-list", tip, "--not", begun, ...before.filter(Boolean)]) ?? "").split("\n"));
+  return ends.some(end => more.has(end));
+};
+/**
+ * What of the branch got to GitHub since it was last found not to be there, as far as git saw it go: all of it, commits before the last ones, or none.
+ * Where nothing was written down of that time, all of it is there when git's copy has it. GitHub is not asked.
+ */
+export async function gotThere(cwd: string, branch: string): Promise<"all" | "some" | "none"> {
+  const ahead = await aheadOfRemote(cwd, branch), was = await wasNotThere(cwd, branch);
+  if (ahead === null || !was) return ahead === 0 ? "all" : "none";
+  const own = `refs/heads/${branch}`;
+  // What was there, or was taken to be, before is nothing that got there.
+  if (ahead) return await hasOwn(cwd, branch, `refs/remotes/origin/${branch}`, [was.there, was.copy]) ? "some" : "none";
+  return was.there && await holds(cwd, own, was.there) || !(was.copy && await holds(cwd, own, was.copy)) ? "all" : "none";
+}
+
 /** Why the remote is not at the local head: what it has is an older one of ours. */
 export const STILL_OLD = "GitHub 上还是旧的一版。", NOT_PUSHED = "推送没成功，", OLDER = NOT_PUSHED + STILL_OLD;
 /** Why it is not there while something is not committed, and why nothing is known though the commits got there. */
@@ -843,7 +873,10 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
   pushed: "none" | "unread" | null; known: boolean;
   /** What did not get there though everything is committed: the commits, or the pull request itself. The Turn that was to do it may say why (./pull-request-why.ts). */
-  lacks: "push" | "open" | null }> {
+  lacks: "push" | "open" | null;
+  /** Of commits that did not get there. `went`: ones before them did, since it was last looked at; `since`: from when on a push that failed was one of these, null when that is not known. */
+  failing?: { went: boolean; since: string | null } }> {
+  const at = new Date().toISOString();
   const state = await workingState(cwd);
   const left = state.dirty && !changedSince ? { files: state.changes.files, names: state.names } : null;
   const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true, lacks: "push" | "open" | null = null) => ({ pullRequest: null, mark: state.mark, left: null, ...left ? { missing: UNCOMMITTED, pushed: null, known: true, lacks: null } : { missing, pushed, known, lacks } });
@@ -851,13 +884,19 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   let unreached = "";
+  const copy = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]) ?? "", was = await wasNotThere(cwd, branch), got = was && await gotThere(cwd, branch);
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, (error: Error & { stderr?: string }) => { unreached = whyServiceFailed(error.stderr ?? "", "git")?.says ?? UNREACHED; return null; });
   // Where the remote is no repository of GitHub's there can be no pull request, whoever asks; one that was found before may be on another remote.
   if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing(unreached, null, unreached === NOT_GITHUB && recorded === null) : nothing(NO_REMOTE);
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : THEIRS), null, true, remote && !older ? null : "push");
+    // What is there now tells it as well, where git did not see it go.
+    const went = !!was && (got !== "none" || older && await hasOwn(cwd, branch, remote, [was.there])), since = went ? was!.at : was?.over ?? null;
+    // Without it no more is known than before; and what was there before that is not to be taken for it.
+    if (!remote || older) await notThere(cwd).then(file => writePlain(file, JSON.stringify({ branch, at, there: remote, copy, over: since } satisfies NotThere)))
+      .catch(() => notThere(cwd).then(file => rm(file, { force: true }))).catch(() => undefined);
+    return { ...nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : THEIRS), null, true, remote && !older ? null : "push"), failing: { went, since } };
   }
   let pullRequest: OwnSessionPullRequest | null;
   try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }

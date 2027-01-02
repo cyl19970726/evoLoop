@@ -1,13 +1,22 @@
 // What the check says to the one who drew.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chrome, findChrome } from "../src/picture/chrome.mjs";
 import { tellFaults } from "../src/picture/check.mjs";
 import { Folder } from "../src/service/folder.mjs";
 import { serve } from "../src/service/server.mjs";
 import { fresh } from "./kit.mjs";
+
+test("a Chrome that does not come up is told with what it said for itself", { skip: process.platform === "win32" ? "a shell script stands in for it" : false }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "no-chrome-")), program = join(dir, "chrome");
+  try {
+    await writeFile(program, "#!/bin/sh\necho 'FATAL: the bus did not reply' >&2\ni=0; while [ $i -le 40 ]; do echo \"#$i\" >&2; i=$((i+1)); done\nexit 3\n", { mode: 0o755 });
+    await assert.rejects(Chrome.start({ CANVAS_CHROME: program }), error => error.code === "NO_CHROME" && /^Chrome 起不来（[^\n]+）\n(它退出了：3\n)?Chrome 自己说的：\nFATAL: the bus did not reply\n#29\n[\s\S]*#40$/.test(error.message));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 
 test("the same fault in many places is one line that says how many and where; others stay one by one", () => {
   const pale = (n, at) => ({ file: `${n}.dc.html`, n, kind: "看不清", say: `“${at}” 对比只有 2.3，要 4.5`, el: "0.1", like: "#aaaaaa 的字在 #ffffff 上，对比只有 2.3，要 4.5", at });

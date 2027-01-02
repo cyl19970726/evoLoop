@@ -364,9 +364,12 @@ export class OwnSessionService {
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
     const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const failed = pullRequestFailed(problem);
-    const checks = record.repository && record.pullRequest?.state === "open" ? this.checks.shown(prKey(record), record.pullRequest.number) : null;
-    const pushed = !!checks?.head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, checks.head);
-    const unpushed = !!checks?.head && !!record.branch && !pushed && await repo.goesPast(record.repository!.path, record.cwd, record.branch, checks.head);
+    const { repository, pullRequest } = record, checks = !repository || !pullRequest ? null : pullRequest.state === "open" ? this.checks.shown(prKey(record), pullRequest.number)
+      : pullRequest.state === "merged" ? this.checks.merged(prKey(record), pullRequest.number) : null;
+    // What was committed after it was merged is no matter of that one.
+    const head = pullRequest?.state === "open" ? checks?.head : null;
+    const pushed = !!head && !!record.branch && await repo.endsIn(record.repository!.path, record.cwd, record.branch, head);
+    const unpushed = !!head && !!record.branch && !pushed && await repo.goesPast(record.repository!.path, record.cwd, record.branch, head);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record), blocked = this.logins.why(record), helpers = this.deps.hooks?.helpers?.(record.sessionId) ?? [], review = await this.deps.reviews?.brief(record, working), pullRequestFix = await this.deps.fixes?.brief(record);
@@ -1218,13 +1221,13 @@ export class OwnSessionService {
 
   /** What the Turn the words `messageId` were said in tells of why it did not get there; without them the last one that tried, of the newest few: more than one may have ended since it was
    * looked at. Null when that cannot be read: it says no more then. */
-  private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string): Promise<ReturnType<typeof whyNotDone> | null> {
+  private async why(record: OwnSessionRecord, lacks: "push" | "open" | null, messageId?: string, since = record.createdAt): Promise<ReturnType<typeof whyNotDone> | null> {
     if (!lacks || !this.deps.commands) return null;
     try {
       const turns = await this.read(record.projectId, async (records, reader) => {
         const said = messageId ? await reader.seats?.message(messageId) : null;
         const own = said?.sessionMessageId && said.delivery !== "interjected" ? (await reader.sessionMessages?.getSessionMessageProcessing(said.sessionMessageId))?.nativeTurnId : null;
-        return own ? [own] : (await records.turnsSince(record.sessionId, record.createdAt)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
+        return own ? [own] : (await records.turnsSince(record.sessionId, since)).flatMap(value => value.nativeTurnId ?? []).slice(0, messageId ? 1 : 3);
       });
       let last: ReturnType<typeof whyNotDone> | null = null;
       for (const turn of turns) {
@@ -1359,7 +1362,9 @@ export class OwnSessionService {
       this.prUnknown.delete(key);
       if (this.stopped) return;
       const { state } = found;
-      if (state === "open" && this.checks.heard(key, recorded.number, found, new Date(now).toISOString())) this.untold.add(record.projectId, record.sessionId);
+      const at = new Date(now).toISOString();
+      if (state === "open" && this.checks.heard(key, recorded.number, found, at)) this.untold.add(record.projectId, record.sessionId);
+      if (state === "merged") this.checks.heardMerged(key, recorded.number, found, at);
       // What it was read as is written by whoever asked for it, first.
       if (record.pullRequestMessageId) return;
       if (extra && project && state === "open") { if (last?.failed) this.prAsked.set(key, { ...last, failed: 0 }); return; }
@@ -1395,11 +1400,13 @@ export class OwnSessionService {
         if (working && !beside) problem = null;
         else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
+          // Once commits got there, why they had not says nothing of the ones that came after.
+          const failing = facts.lacks === "push" ? facts.failing : undefined;
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks), record.problem) }, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem({ ...facts, missing: because(facts, await this.why(record, facts.lacks, undefined, failing?.since ?? undefined), failing?.went ? "" : record.problem) }, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }
