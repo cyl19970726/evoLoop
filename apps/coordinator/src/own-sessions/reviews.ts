@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import type { Principal } from "@evoloop/contracts";
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { ownSessionReviewGpt, type OwnSessionReview, type OwnSessionReviewBrief, type OwnSessionReviewer, type OwnSessionReviewFinding, type OwnSessionReviewFixRequest, type OwnSessionReviewRequest, type OwnSessionReviewRest, type OwnSessionReviews, type OwnSessionReviewSkipRequest } from "@evoloop/contracts/own-session-review";
+import { ownSessionReviewGpt, type OwnSessionReview, type OwnSessionReviewBrief, type OwnSessionReviewer, type OwnSessionReviewFinding, type OwnSessionReviewFixRequest, type OwnSessionReviewRequest, type OwnSessionReviewRest, type OwnSessionReviews, type OwnSessionReviewSkipRequest, type OwnSessionReviewSteps, type OwnSessionReviewStepWhole } from "@evoloop/contracts/own-session-review";
 import type { OwnSessionRecord, OwnSessionReviewPlace, OwnSessionReviewRecord, OwnSessionStore } from "@evoloop/contracts/own-session-store";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
 import { linkAbove } from "../scene/shadow.js";
@@ -12,6 +12,7 @@ import type { OwnSessionsProject } from "./config.js";
 import { git, workingState, type WorkingState } from "./git.js";
 import { changedBetween, leftAt, leftCopies, makeCopy, NotWhole, removeCopy } from "./review-copy.js";
 import { answersSince, endOf, mayStillSay, wouldGoOn, type Along } from "./said-for-owner.js";
+import { ReviewSteps } from "./review-steps.js";
 import { fixAsked, kept, leftSaid, readReview, reviewAsked, REVIEW_INSTRUCTIONS, rowsLike } from "./review-words.js";
 
 /**
@@ -25,7 +26,7 @@ export interface OwnSessionReviewDeps {
   /** The engines that can look without being able to change anything but the copy. */
   engines(): readonly RuntimeProvider[];
   /** One Turn in an engine of its own, that is gone when this returns. */
-  turn(runtime: RuntimeProvider, spec: Omit<CapabilityTrialTurn, "review"> & { instructions: string }): Promise<CapabilityTrialTurnResult | null>;
+  turn(runtime: RuntimeProvider, spec: Omit<CapabilityTrialTurn, "review"> & Required<NonNullable<CapabilityTrialTurn["review"]>>): Promise<CapabilityTrialTurnResult | null>;
   /**
    * What is said in the Session, by its owner's press: nothing the second time with the same ID. `along.write` is saved with the words or neither is;
    * those said `later` than the press let go of nothing the owner stopped since.
@@ -59,7 +60,7 @@ const FAILED: Record<string, (name: string) => string> = {
   unsupported_model: name => `这个账号用不了 ${name}。`, provider_rejected: name => `${name} 那边没有接受。`, provider_unavailable: name => `${name} 的服务连不上。`,
   connection_lost: name => `跟 ${name} 的连接断了。`, context_window_exceeded: name => `改动太长，${name} 装不下。`,
 };
-const FRESH = { tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null };
+const FRESH = { tree: null, attempts: 0, files: null, commands: null, findings: [], untried: [], problem: null, endedAt: null, fix: null, rest: null, stepsKept: true };
 /** Why it came to nothing, for the owner to read. */
 class NotReviewed extends Error {}
 /** Not said, and why it goes no further; null: that was decided elsewhere. */
@@ -94,7 +95,29 @@ export class OwnSessionReviewService {
   async list(principal: Principal, projectId: string, id: string): Promise<OwnSessionReviews> {
     const record = await this.deps.own(principal, projectId, id), reviewers = await this.reviewers(record);
     const [review, before] = await this.latest(projectId, id), working = review && await workingState(record.cwd).catch(() => null);
-    return { past: review ? await this.read(projectId, records => records.reviewsDone(id)) : [], review: review && await this.whole(record, review, working), before: before && await this.whole(record, before, working), reviewers, blocked: await this.blocked(record, reviewers) };
+    const [past, rounds] = review ? await this.read(projectId, async records => [await records.reviewsDone(id), await records.reviewRounds(id)] as const) : [[], []];
+    return { past, rounds, review: review && await this.whole(record, review, working), before: before && await this.whole(record, before, working), reviewers, blocked: await this.blocked(record, reviewers) };
+  }
+  /** One of all there were. */
+  async one(principal: Principal, projectId: string, id: string, reviewId: string): Promise<OwnSessionReview> {
+    const { record, review } = await this.its(principal, projectId, id, reviewId);
+    return this.whole(record, review, await workingState(record.cwd).catch(() => null));
+  }
+  async steps(principal: Principal, projectId: string, id: string, reviewId: string, after: number): Promise<OwnSessionReviewSteps> {
+    // Asked before they are read: what is written after that is there the next time.
+    const working = this.running.has(reviewId), { review } = await this.its(principal, projectId, id, reviewId);
+    const { steps, cursor } = await this.read(projectId, records => records.reviewSteps(reviewId, after));
+    return { reviewId, state: review.state, kept: review.stepsKept, steps, cursor: String(cursor), more: review.stepsKept && (working || !over(review)) };
+  }
+  async step(principal: Principal, projectId: string, id: string, reviewId: string, n: number): Promise<OwnSessionReviewStepWhole> {
+    await this.its(principal, projectId, id, reviewId);
+    const found = await this.read(projectId, records => records.reviewStep(reviewId, n));
+    if (found?.step.kind !== "entry") return fail("NOT_FOUND", "找不到这一步。");
+    return { n, entry: { ...found.step.entry, ...found.detail } as OwnSessionReviewStepWhole["entry"] };
+  }
+  private async its(principal: Principal, projectId: string, id: string, reviewId: string) {
+    const record = await this.deps.own(principal, projectId, id), review = await this.read(projectId, records => records.reviewById(reviewId));
+    return review?.ownSessionId === id ? { record, review } : fail("NOT_FOUND", "找不到这一次审。");
   }
   private async whole(record: OwnSessionRecord, review: OwnSessionReviewRecord, working: Pick<WorkingState, "tree"> | null): Promise<OwnSessionReview> {
     return { ...await this.shown(record, review, review, working), files: review.files, commands: review.commands, untried: review.untried, problem: review.problem,
@@ -207,7 +230,13 @@ export class OwnSessionReviewService {
     const running = this.running.get(review.id);
     if (stopped) running?.halt.abort();
     await running?.done;
+    // One the service was started again in the middle of, and that did not begin again.
+    if (stopped && !running) await this.noneRuns(review);
     return stopped;
+  }
+  /** Never throws: what it did is not worth what it found. */
+  private async noneRuns({ projectId, id }: OwnSessionReviewRecord): Promise<void> {
+    await this.deps.uow.transaction(projectId, tx => store(tx).endReviewSteps(projectId, id)).catch(error => { console.warn(`The steps of a review could not be ended: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); });
   }
   private async write(review: OwnSessionReviewRecord): Promise<boolean> {
     return this.deps.uow.transaction(review.projectId, tx => store(tx).updateReview(review));
@@ -285,8 +314,9 @@ export class OwnSessionReviewService {
 
   private async run(record: OwnSessionRecord, asked: OwnSessionReviewRecord, signal: AbortSignal): Promise<void> {
     let review: OwnSessionReviewRecord = { ...asked, attempts: asked.attempts + 1 };
-    let cwd = join(this.deps.root, review.id); const end = (change: Partial<OwnSessionReviewRecord>) => this.write({ ...review, ...change, endedAt: this.deps.now() });
+    let cwd = join(this.deps.root, review.id), steps: ReviewSteps | null = null; const end = (change: Partial<OwnSessionReviewRecord>) => this.write({ ...review, ...change, endedAt: this.deps.now() });
     try {
+      if (asked.attempts) await this.noneRuns(review);
       if (asked.attempts >= BEGUN) { await end({ state: "failed", problem: "审到一半，服务重启了两次，没审完。" }); return; }
       if (!await this.write(review)) return;
       const before = await this.read(record.projectId, records => records.reviewBefore(record.id, review.id));
@@ -298,7 +328,9 @@ export class OwnSessionReviewService {
       const skipped = before?.findings.filter(place => place.skipped) ?? [];
       const last = before?.tree && await git(record.cwd, ["cat-file", "-e", `${before.tree}^{tree}`]).then(() => true, () => false) ? { tree: before.tree, places: before.findings.filter(place => !place.skipped) } : null;
       const prompt = reviewAsked({ said, base, branch: record.branch, tree, skipped, before: last });
-      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, timeoutMs: LOOK_MS, signal });
+      // One that was asked for before steps were kept says that there are none, also when it is this service that does it.
+      const kept = steps = !review.stepsKept ? null : new ReviewSteps(rows => this.deps.uow.transaction(record.projectId, tx => store(tx).writeReviewSteps(record.projectId, review.id, rows)), cwd, await this.read(record.projectId, records => records.reviewStepsSoFar(review.id)), this.deps.now());
+      const result = await this.deps.turn(review.runtime, { model: review.model, cwd, prompt, questionReply: "没有人能答，照你自己的判断往下做。", skills: {}, instructions: REVIEW_INSTRUCTIONS, step: (entry, more) => { kept?.see(entry, more); }, timeoutMs: LOOK_MS, signal });
       if (signal.aborted) return;
       if (!result) throw new NotReviewed(`${review.modelName} 的引擎没开着。`);
       if (result.outcome === "refused") throw new NotReviewed(FAILED[result.failure.category]?.(review.modelName) ?? `${review.modelName} 审到一半断了。`);
@@ -308,22 +340,27 @@ export class OwnSessionReviewService {
       }
       const answer = readReview(result.text);
       if (!answer) throw new NotReviewed(`${review.modelName} 没有照样子回，看不出它审得怎样。`);
+      // Before it is over: whoever reads it then reads all of them, and nothing goes to one that is missing.
+      await kept?.end();
       const findings: OwnSessionReviewPlace[] = [];
-      for (const { before: which, ...place } of answer.findings) {
+      for (const { before: which, ran, ...place } of answer.findings) {
         // The same place as last time: why it was left then is why it is still there.
         const left = which ? last?.places[which - 1]?.left : undefined;
-        findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false, ...left ? { left } : {} });
+        findings.push({ id: this.deps.newId(), ...place, text: await lineOf(record.cwd, place.file, place.line, tree), skipped: false, step: kept?.stepOf({ ran, tried: place.how !== null, file: place.file, line: place.line }) ?? null, ...left ? { left } : {} });
       }
-      // What needs no change stays there, to be taken back.
+      // What needs no change stays there, to be taken back; the step that showed it is of the review before.
       // What the owner asked for once goes on: what is still there goes back again, until it was looked at three times.
       const again = review.byItself && findings.length > 0, more = again && review.round < ROUNDS;
-      await end({ state: "done", ...more ? { fix: { messageId: this.deps.newId(), state: "asked" as const, round: review.round + 1, tree } } : again ? { rest: "limit" as const } : {}, files: result.looked?.files || null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped], untried: answer.untried });
+      await end({ state: "done", ...more ? { fix: { messageId: this.deps.newId(), state: "asked" as const, round: review.round + 1, tree } } : again ? { rest: "limit" as const } : {}, files: result.looked?.files || null, commands: result.looked?.commands ?? null, findings: [...findings, ...skipped.map(place => ({ ...place, step: null }))], untried: answer.untried });
     } catch (error) {
       // Stopped with the service: begun again after the next start.
       if (signal.aborted) return;
       if (!(error instanceof NotReviewed)) console.warn(`A review of an own Session failed: ${error instanceof Error ? error.message.slice(0, 300) : "unknown"}`);
       await end({ state: "failed", problem: error instanceof NotReviewed ? error.message : "没审成：准备副本或者记下来的时候出错了。" }).catch(() => undefined);
-    } finally { await removeCopy(cwd).catch(notRemoved); }
+    } finally {
+      if (steps) { await steps.end(); await this.noneRuns(review); }
+      await removeCopy(cwd).catch(notRemoved);
+    }
   }
   /** What is copied is one state of the files: when they changed meanwhile it is copied once more. */
   private async copied(record: OwnSessionRecord, review: OwnSessionReviewRecord, signal: AbortSignal): Promise<{ tree: string; base: string | null; copy: string }> {

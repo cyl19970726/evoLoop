@@ -107,6 +107,7 @@ because("part of the conversation, read with the timeline", "session_media turn_
 because("bookkeeping of own Sessions; the own_session row reports itself", "own_session_role own_session_operation");
 because("read again by the page while a question is open; whoever else follows the project must not learn that something was asked", "own_session_question");
 because("the own_session row is written with it, and that reports it", "own_session_review own_session_pull_request_fix");
+because("whoever reads how a review goes asks for what came since; that it is under way or over is reported by the own_session row", "own_session_review_step");
 
 test("every table with a project says whether it writes an event", async () => {
   const { rows } = await pool.query(`SELECT c.relname AS name, EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid

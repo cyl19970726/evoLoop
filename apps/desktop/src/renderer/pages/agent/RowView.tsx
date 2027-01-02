@@ -169,7 +169,6 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   if (writtenFor(entry.body)) return <><ButtonSaid words={entry.body} who={mine ? "你" : from} at={entry.occurredAt} />{below}</>;
   // Said by the button, not typed: one line that says so, with what became of it under it.
   if (ownSessionPullRequestTexts.includes(entry.body)) return <><Sent line="你让它开 PR" at={entry.occurredAt} body={entry.body} />{below}</>;
-  // The service's words for what was found: the first time for a press, and by itself after that, so it is not said whose doing it was.
   return (
     <Bubble {...(queued ? { tone: "queued" as const } : gone ? { tone: "gone" as const } : went ? { tone: "landed" as const } : {})} below={below} rise={rise}>
       <Said text={entry.body} />
@@ -247,7 +246,7 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
     <>
       {trouble && <span className="flex-none text-caption text-destructive">{trouble}</span>}
       {step.kind === "tool" && kind === "command" && step.changeTotals && <span className="flex-none text-caption text-muted-foreground">改了 {step.changeTotals.files} 个文件</span>}
-      {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
+      {step.kind === "tool" && !!step.changeTotals && !!(step.changeTotals.added || step.changeTotals.removed) && <span className="flex-none text-caption">{!!step.changeTotals.added && <span className="text-(--role-green)">+{step.changeTotals.added}</span>} {!!step.changeTotals.removed && <span className="text-destructive">−{step.changeTotals.removed}</span>}</span>}
       {nothingFound(step) ? <span className="flex-none text-caption text-muted-foreground">没找到</span>
         : step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
@@ -289,7 +288,7 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
               const said = <>
                 <FileText size={16} aria-hidden="true" className="flex-none text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono group-hover/file:underline">{file.path ?? "项目外的文件"}</span>
-                <span className="flex-none text-caption text-(--role-green)">+{file.added}</span><span className="flex-none text-caption text-destructive">−{file.removed}</span>
+                {!!file.added && <span className="flex-none text-caption text-(--role-green)">+{file.added}</span>}{!!file.removed && <span className="flex-none text-caption text-destructive">−{file.removed}</span>}
               </>;
               const line = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-label";
               return <li key={index} className="border-t border-border first:border-t-0">

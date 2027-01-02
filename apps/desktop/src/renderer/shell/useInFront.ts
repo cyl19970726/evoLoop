@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from "react";
 
 export const inFront = () => !document.documentElement.hasAttribute("data-away") && !document.documentElement.hasAttribute("data-behind");
+/** Neither hidden nor minimised: behind another window it may still be looked at. */
+export const onScreen = () => !document.documentElement.hasAttribute("data-away");
 
 function subscribe(changed: () => void): () => void {
   const said = new MutationObserver(changed);

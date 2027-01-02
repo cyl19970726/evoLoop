@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { ownSessionWrittenFor } from "@evoloop/contracts/own-session-fix";
-import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionPullRequestFixRecord, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionNaming, type OwnSessionOperation, type OwnSessionPullRequestFixRecord, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionReviewRecord, type OwnSessionReviewStepRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -9,7 +9,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { NEVER_STARTED_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
-import { addReview, lastReview, reviewBefore, reviewById, reviewsDone, saidByOwner, updateReview } from "./own-session-reviews.js";
+import { addReview, endReviewSteps, lastReview, reviewBefore, reviewById, reviewRounds, reviewsDone, reviewStep, reviewSteps, reviewStepsSoFar, saidByOwner, updateReview, writeReviewSteps } from "./own-session-reviews.js";
 import { addFix, lastFix, updateFix } from "./own-session-fixes.js";
 
 /** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
@@ -204,6 +204,12 @@ export class PgOwnSessions implements OwnSessionStore {
   reviewById(reviewId: string) { return reviewById(this.client, this.projectId, reviewId); }
   reviewBefore(id: string, reviewId: string) { return reviewBefore(this.client, this.projectId, id, reviewId); }
   reviewsDone(id: string) { return reviewsDone(this.client, this.projectId, id); }
+  reviewRounds(id: string) { return reviewRounds(this.client, this.projectId, id); }
+  reviewSteps(reviewId: string, cursor: number) { return reviewSteps(this.client, this.projectId, reviewId, cursor); }
+  reviewStep(reviewId: string, n: number) { return reviewStep(this.client, this.projectId, reviewId, n); }
+  reviewStepsSoFar(reviewId: string) { return reviewStepsSoFar(this.client, this.projectId, reviewId); }
+  async writeReviewSteps(projectId: string, reviewId: string, steps: readonly OwnSessionReviewStepRecord[]) { this.scope(projectId); await writeReviewSteps(this.client, projectId, reviewId, steps); }
+  async endReviewSteps(projectId: string, reviewId: string) { this.scope(projectId); await endReviewSteps(this.client, projectId, reviewId); }
   addReview(v: OwnSessionReviewRecord) { this.scope(v.projectId); return addReview(this.client, v); }
   updateReview(v: OwnSessionReviewRecord, over = false) { this.scope(v.projectId); return updateReview(this.client, v, over); }
   saidByOwner(id: string) { return saidByOwner(this.client, this.projectId, id); }

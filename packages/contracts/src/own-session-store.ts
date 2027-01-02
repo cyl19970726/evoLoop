@@ -1,9 +1,10 @@
 import type { OwnSessionMode, OwnSessionPullRequest, OwnSessionState } from "./own-sessions.js";
 import type { OwnSessionQuestionDocument, OwnSessionQuestionOutcome } from "./own-session-questions.js";
-import type { OwnSessionReviewPast, OwnSessionReviewRest, OwnSessionReviewState } from "./own-session-review.js";
+import type { OwnSessionReviewPast, OwnSessionReviewRest, OwnSessionReviewRound, OwnSessionReviewState, OwnSessionReviewStep } from "./own-session-review.js";
 import type { OwnSessionPullRequestFix } from "./own-session-fix.js";
 import type { ProjectSessionState } from "./project-events.js";
 import type { RuntimeProvider } from "./runtime.js";
+import type { WorkspaceTool } from "./session-timeline.js";
 
 /**
  * The authorization scope of an own Session's runtime Session names the own Session. What picks a Session for the team's
@@ -112,7 +113,8 @@ export interface OwnSessionQuestionNow extends OwnSessionQuestionRecord {
 /** A place a review found, as it is kept. `text`: what stood on that line then. */
 export interface OwnSessionReviewPlace { id: string; says: string; how: string | null; file: string | null; line: number | null; text: string | null; skipped: boolean; /** Taken back to the Session to be changed; left out: not. */ sent?: boolean;
   /** Which one it was in the words that took it back last. */ number?: number;
-  /** Why the Session left it, in its own words, when it was asked to change all of them; left out: it did not say, or was asked once more since. */ left?: string }
+  /** Why the Session left it, in its own words, when it was asked to change all of them; left out: it did not say, or was asked once more since. */ left?: string;
+  /** The step of the same review that shows it (`OwnSessionReviewFinding.step`). */ step?: number | null }
 /** One time another AI looked at what an own Session changed (./own-session-review.ts is what clients see of it). */
 export interface OwnSessionReviewRecord {
   projectId: string; id: string; ownSessionId: string;
@@ -130,7 +132,12 @@ export interface OwnSessionReviewRecord {
    * `tree`: the files as they were then. `over`: nothing more comes of it. */
   fix: { messageId: string; state: "asked" | "over"; round: number; tree: string | null } | null;
   rest: OwnSessionReviewRest | null;
+  /** Its steps are kept. Said once, when it is added. */
+  stepsKept: boolean;
 }
+/** A step as it is kept: `detail`, apart, is what only the reader of this one step gets. */
+export interface OwnSessionReviewStepRecord { step: OwnSessionReviewStep; detail: OwnSessionReviewStepDetail | null }
+export type OwnSessionReviewStepDetail = Pick<WorkspaceTool, "detail" | "files" | "truncated">;
 /** One time a Session was told what is wrong with its pull request. `id`: of the words, at the seat; `fromHead`: the commit it was wrong with. */
 export interface OwnSessionPullRequestFixRecord extends OwnSessionPullRequestFix { projectId: string; id: string; ownSessionId: string; number: number; fromHead: string; createdAt: string; updatedAt: string }
 /** An answer on its way to the agent of the own Session. */
@@ -194,6 +201,13 @@ export interface OwnSessionReader {
   reviewBefore(id: string, reviewId: string): Promise<OwnSessionReviewRecord | null>;
   /** All that came to their end, oldest first; the newest 100. */
   reviewsDone(id: string): Promise<OwnSessionReviewPast[]>;
+  /** All there were, oldest first; the newest 100. */
+  reviewRounds(id: string): Promise<OwnSessionReviewRound[]>;
+  /** In their order; those written after `cursor`, which begins at 0, and where that is now. */
+  reviewSteps(reviewId: string, cursor: number): Promise<{ steps: OwnSessionReviewStep[]; cursor: number }>;
+  reviewStep(reviewId: string, n: number): Promise<OwnSessionReviewStepRecord | null>;
+  /** The `n` of the last one; 0: there is none. */
+  reviewStepsSoFar(reviewId: string): Promise<number>;
   /** What its owner said in it, oldest first: the first words and the newest ones, as many as fit. */
   saidByOwner(id: string): Promise<string[]>;
 }
@@ -229,4 +243,8 @@ export interface OwnSessionStore extends OwnSessionReader {
   addReview(value: OwnSessionReviewRecord): Promise<boolean>;
   /** Writes it over the row while that is not over, or, with `over`, what the owner said to a finished one; and announces it. False when there was nothing to write over. */
   updateReview(value: OwnSessionReviewRecord, over?: boolean): Promise<boolean>;
+  /** Each over the one with its `n`. Nobody is told: whoever watches asks again. */
+  writeReviewSteps(projectId: string, reviewId: string, steps: readonly OwnSessionReviewStepRecord[]): Promise<void>;
+  /** Nobody is at work on it any more: what still runs there has no result. */
+  endReviewSteps(projectId: string, reviewId: string): Promise<void>;
 }
