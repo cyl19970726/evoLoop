@@ -50,6 +50,8 @@ export interface OwnSessionChecks {
   conflict: "conflict" | "none" | "unknown";
   /** When the last of these checks ended, as GitHub says. Left out while one is not over, when there is none, when GitHub does not say, and by a service that does not. */
   doneAt?: string;
+  /** It is still marked as a draft. Left out: it is not, or a service that does not say. */
+  draft?: true;
   /** The last time it was asked there was no answer; the rest is as of `at`. */
   unread?: true;
   /** The Session's branch, and its working directory, are at that very commit now: whatever is committed there is on the pull request. Missing: it is not, somebody else pushed more, or that is not known. What is not committed is in `changes`. */
