@@ -27,7 +27,7 @@ export function Act({ session, what, label, onOpen }: { session: OwnSession; wha
     <>
       {full && <div className="w-full"><Full said={full} most={most} onOpen={onOpen} onRoom={() => roomed.current()} /></div>}
       {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
-      <Button disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
+      <Button busy={busy} disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
     </>
   );
 }

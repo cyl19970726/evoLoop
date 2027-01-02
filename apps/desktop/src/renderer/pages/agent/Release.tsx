@@ -181,7 +181,7 @@ export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended:
       {hold.state === "unpermitted" ? <p>要统筹来点“接着做”。</p> : <>
         <p>{hold.plan}</p>
         <div data-release="" className="flex items-center gap-3">
-          <Button variant="primary" disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }}>接着做</Button>
+          <Button variant="primary" busy={hold.releasing} disabled={hold.releasing} onClick={() => { const ended = hold.release(); onPress?.(ended); }}>接着做</Button>
           {hold.trouble && <p role="alert" className={`text-label ${hold.trouble === unheard ? "text-text-secondary" : "text-destructive"}`}>{hold.trouble}</p>}
         </div>
       </>}

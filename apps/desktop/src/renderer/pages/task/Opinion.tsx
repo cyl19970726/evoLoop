@@ -1,6 +1,5 @@
 /** A Task that asks for an opinion has one question and no checklist. */
 import { useRef, useState, type ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
@@ -72,8 +71,8 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
         <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
           className="select-text rounded-md border border-line-strong aria-invalid:border-destructive bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
         {hold.note && <p role="status" className="text-label">{hold.note}</p>}
-        <Why words={why}><Button variant="primary" type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()} className="self-start">
-          {(busy || hold.holding) && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}发给它</Button></Why>
+        <Why words={why}><Button variant="primary" busy={busy || hold.holding} type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()} className="self-start">
+          发给它</Button></Why>
       </>}
       {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
       {!busy && kept && <Reading what={checking} />}

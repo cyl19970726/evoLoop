@@ -23,7 +23,7 @@ export function PrAgain({ session }: { session: OwnSession }) {
   return (
     <>
       {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
-      <Button disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
+      <Button busy={busy} disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
     </>
   );
 }

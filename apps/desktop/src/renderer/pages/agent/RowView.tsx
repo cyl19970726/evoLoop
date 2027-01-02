@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useId, useMemo, useState } from 
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, LoaderCircle, X, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, CircleX, CornerDownRight, FileText, X, Undo2 } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -419,8 +419,8 @@ export function StopBody({ row, latest }: { row: Extract<Row, { kind: "failure" 
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {another && <Button aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}>
-          {another.turns && <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
+        {another && <Button busy={another.turns} aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}>
+          换一种办法
         </Button>}
         {row.changed > 0 && <Changed count={row.changed} open={openFile ? () => openFile(null) : null} />}
         {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-8 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">

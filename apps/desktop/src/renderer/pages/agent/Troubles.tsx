@@ -24,8 +24,8 @@ export function Troubles({ troubles, stop }: { troubles: readonly SessionTrouble
         {stuck ? <AlertTriangle size={16} aria-hidden="true" className="flex-none text-text-secondary" /> : <Info size={16} aria-hidden="true" className="flex-none text-text-secondary" />}
         <p role="status" className="min-w-0 flex-[1_1_200px] select-text text-pretty">{trouble.words}</p>
         {stuck && trouble.percent !== undefined && <Memory percent={trouble.percent} />}
-        {stuck && stop && <Button onClick={stop.press} disabled={stop.phase === "stopping"}>
-          <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
+        {stuck && stop && <Button busy={stop.phase === "stopping"} onClick={stop.press} disabled={stop.phase === "stopping"}>
+          {stop.phase === "stopping" ? "正在停" : <><i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />停下</>}
         </Button>}
       </div>
     );
